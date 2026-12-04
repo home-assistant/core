@@ -37,7 +37,7 @@ from homeassistant.components.lawn_mower import (
     LawnMowerService,
 )
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberService
-from homeassistant.components.select import ATTR_OPTIONS
+from homeassistant.components.select import SelectEntityCapabilityAttribute
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.vacuum import (
     DOMAIN as VACUUM_DOMAIN,
@@ -47,7 +47,6 @@ from homeassistant.components.vacuum import (
 )
 from homeassistant.components.valve import ValveService
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     CONF_TYPE,
     SERVICE_SELECT_OPTION,
     STATE_CLOSED,
@@ -55,6 +54,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_OPEN,
     CommonServiceArgument,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import Event, HomeAssistant, split_entity_id
@@ -325,7 +325,7 @@ async def test_vacuum_set_state_with_returnhome_and_start_support(
         entity_id,
         None,
         {
-            ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME
+            EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME
             | VacuumEntityFeature.START
         },
     )
@@ -343,7 +343,7 @@ async def test_vacuum_set_state_with_returnhome_and_start_support(
         entity_id,
         VacuumActivity.CLEANING,
         {
-            ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME
+            EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME
             | VacuumEntityFeature.START
         },
     )
@@ -354,7 +354,7 @@ async def test_vacuum_set_state_with_returnhome_and_start_support(
         entity_id,
         VacuumActivity.DOCKED,
         {
-            ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME
+            EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME
             | VacuumEntityFeature.START
         },
     )
@@ -390,7 +390,8 @@ async def test_vacuum_set_state_without_returnhome_support(
     """Test a Vacuum accessory without return home support stops the vacuum."""
     entity_id = "vacuum.roomba"
     attrs = {
-        ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.START | VacuumEntityFeature.STOP
+        EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.START
+        | VacuumEntityFeature.STOP
     }
 
     hass.states.async_set(entity_id, VacuumActivity.IDLE, attrs)
@@ -443,7 +444,7 @@ async def test_lawn_mower_set_state(
         entity_id,
         None,
         {
-            ATTR_SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK
+            EntityStateAttribute.SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK
             | LawnMowerEntityFeature.START_MOWING
         },
     )
@@ -461,7 +462,7 @@ async def test_lawn_mower_set_state(
         entity_id,
         LawnMowerActivity.MOWING,
         {
-            ATTR_SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK
+            EntityStateAttribute.SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK
             | LawnMowerEntityFeature.START_MOWING
         },
     )
@@ -472,7 +473,7 @@ async def test_lawn_mower_set_state(
         entity_id,
         LawnMowerActivity.DOCKED,
         {
-            ATTR_SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK
+            EntityStateAttribute.SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK
             | LawnMowerEntityFeature.START_MOWING
         },
     )
@@ -605,7 +606,9 @@ async def test_input_select_switch(
     entity_id = f"{domain}.test"
 
     hass.states.async_set(
-        entity_id, "option1", {ATTR_OPTIONS: ["option1", "option2", "option3"]}
+        entity_id,
+        "option1",
+        {SelectEntityCapabilityAttribute.OPTIONS: ["option1", "option2", "option3"]},
     )
     await hass.async_block_till_done()
     acc = SelectSwitch(hass, hk_driver, "SelectSwitch", entity_id, 2, None)
@@ -630,7 +633,9 @@ async def test_input_select_switch(
     assert events[-1].data[ATTR_VALUE] is None
 
     hass.states.async_set(
-        entity_id, "option2", {ATTR_OPTIONS: ["option1", "option2", "option3"]}
+        entity_id,
+        "option2",
+        {SelectEntityCapabilityAttribute.OPTIONS: ["option1", "option2", "option3"]},
     )
     await hass.async_block_till_done()
     assert acc.select_chars["option1"].value is False
@@ -638,7 +643,9 @@ async def test_input_select_switch(
     assert acc.select_chars["option3"].value is False
 
     hass.states.async_set(
-        entity_id, "option3", {ATTR_OPTIONS: ["option1", "option2", "option3"]}
+        entity_id,
+        "option3",
+        {SelectEntityCapabilityAttribute.OPTIONS: ["option1", "option2", "option3"]},
     )
     await hass.async_block_till_done()
     assert acc.select_chars["option1"].value is False
@@ -646,7 +653,9 @@ async def test_input_select_switch(
     assert acc.select_chars["option3"].value is True
 
     hass.states.async_set(
-        entity_id, "invalid", {ATTR_OPTIONS: ["option1", "option2", "option3"]}
+        entity_id,
+        "invalid",
+        {SelectEntityCapabilityAttribute.OPTIONS: ["option1", "option2", "option3"]},
     )
     await hass.async_block_till_done()
     assert acc.select_chars["option1"].value is False
@@ -665,7 +674,9 @@ async def test_select_switch_with_options_needing_name_cleanup(
     entity_id = f"{domain}.test"
     options = ["always_on", "always on"]
 
-    hass.states.async_set(entity_id, "always_on", {ATTR_OPTIONS: options})
+    hass.states.async_set(
+        entity_id, "always_on", {SelectEntityCapabilityAttribute.OPTIONS: options}
+    )
     await hass.async_block_till_done()
     acc = SelectSwitch(hass, hk_driver, "SelectSwitch", entity_id, 2, None)
     acc.run()
@@ -685,7 +696,9 @@ async def test_select_switch_with_options_needing_name_cleanup(
         "always on": False,
     }
 
-    hass.states.async_set(entity_id, "always on", {ATTR_OPTIONS: options})
+    hass.states.async_set(
+        entity_id, "always on", {SelectEntityCapabilityAttribute.OPTIONS: options}
+    )
     await hass.async_block_till_done()
     assert {option: char.value for option, char in acc.select_chars.items()} == {
         "always_on": False,
