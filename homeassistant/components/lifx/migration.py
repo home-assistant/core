@@ -1,5 +1,6 @@
-"""Migrate the stored form of a LIFX serial."""
+"""Migrate what earlier releases of LIFX registered."""
 
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -49,3 +50,25 @@ async def async_migrate_serials(hass: HomeAssistant, entry: LIFXConfigEntry) -> 
                 dev_entry.id, new_identifiers=identifiers
             )
     await er.async_migrate_entries(hass, entry.entry_id, _raw_unique_id)
+
+
+@callback
+def async_migrate_components(hass: HomeAssistant, entry: LIFXConfigEntry) -> None:
+    """Enable and hide the component lights an entry registered disabled.
+
+    Ceiling and Mirror components were disabled by default before they were
+    hidden by default, and they are the only LIFX lights ever disabled that way.
+    """
+    entity_registry = er.async_get(hass)
+    for reg_entity in er.async_entries_for_config_entry(
+        entity_registry, entry.entry_id
+    ):
+        if (
+            reg_entity.domain == Platform.LIGHT
+            and reg_entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+        ):
+            entity_registry.async_update_entity(
+                reg_entity.entity_id,
+                disabled_by=None,
+                hidden_by=reg_entity.hidden_by or er.RegistryEntryHider.INTEGRATION,
+            )
