@@ -455,6 +455,7 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
     """
 
     entity_description: TuyaClimateEntityDescription
+    _attr_assumed_state = True
     _attr_name = None
     _attr_target_temperature_step = 1.0
 
@@ -640,6 +641,31 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
                         self._attr_fan_modes or []
                     ):
                         self._attr_fan_mode = fan_mode
+            elif power is None:
+                # Partial cached status: reconcile whatever settings are
+                # available without assuming the device power state.
+                if self._hvac_mode_wrapper is not None:
+                    tuya_mode = self._hvac_mode_wrapper.read_device_status(
+                        self.device
+                    )
+                    if (
+                        tuya_mode is not None
+                        and (
+                            ha_mode := _TUYA_TO_HA_HVACMODE_MAPPINGS.get(tuya_mode)
+                        )
+                        and ha_mode != HVACMode.OFF
+                    ):
+                        self._last_on_hvac_mode = ha_mode
+                if self._set_temperature is not None:
+                    temperature = self._set_temperature.read_device_status(self.device)
+                    if temperature is not None:
+                        self._attr_native_target_temperature = temperature
+                if self._fan_mode_wrapper is not None:
+                    fan_mode = self._fan_mode_wrapper.read_device_status(self.device)
+                    if fan_mode is not None and fan_mode in (
+                        self._attr_fan_modes or []
+                    ):
+                        self._attr_fan_mode = fan_mode
 
     @override
     async def _handle_state_update(
@@ -693,17 +719,13 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
                 elif power is True:
                     updated = True
 
-            # Determine whether the device is currently off, so mode updates
-            # do not overwrite the OFF state. The mode is still remembered.
-            current_power = (
-                self._switch_wrapper.read_device_status(self.device)
-                if self._switch_wrapper is not None
-                else None
+            # Determine whether the device is currently off, so mode/temperature/
+            # fan updates do not overwrite pending off-state settings. Use the
+            # reported power when available, otherwise the locally tracked state,
+            # instead of a (possibly stale) cached power value.
+            device_off = power is False or (
+                power is None and self._attr_hvac_mode == HVACMode.OFF
             )
-            device_off = current_power is False or (
-                current_power is None and self._attr_hvac_mode == HVACMode.OFF
-            )
-
             # Fall back to the last on-mode when the hub reports power on
             # without a mode value.
             if power is True and "mode" not in updated_status_properties:
@@ -730,9 +752,12 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
                     self._attr_hvac_mode = self._last_on_hvac_mode
                     updated = True
 
-            # Check temperature status
+            # Check temperature status. Preserve pending off-state settings
+            # (e.g. a locally requested temperature while off) across hub
+            # reports when the device is off.
             if (
-                self._set_temperature is not None
+                not device_off
+                and self._set_temperature is not None
                 and "temp" in updated_status_properties
             ):
                 temperature = self._set_temperature.read_device_status(self.device)
@@ -742,7 +767,8 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
 
             # Check fan status
             if (
-                self._fan_mode_wrapper is not None
+                not device_off
+                and self._fan_mode_wrapper is not None
                 and "wind" in updated_status_properties
             ):
                 fan_mode = self._fan_mode_wrapper.read_device_status(self.device)
@@ -750,8 +776,6 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
                     self._attr_fan_mode = fan_mode
                     updated = True
 
-            if updated:
-                self.async_write_ha_state()
         return updated
 
     async def _update_all_status(self) -> bool:
@@ -791,7 +815,6 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
                 fan_mode = self._fan_mode_wrapper.read_device_status(self.device)
                 if fan_mode is not None and fan_mode in (self._attr_fan_modes or []):
                     self._attr_fan_mode = fan_mode
-        self.async_write_ha_state()
         return True
 
     @override
@@ -864,14 +887,11 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
 
         # Honor optional hvac_mode passed in kwargs
         if (hvac_mode := kwargs.get("hvac_mode")) is not None:
+            # Validate the requested HVAC mode before changing any state
+            self._valid_mode_or_raise("hvac", hvac_mode, self._attr_hvac_modes)
             try:
                 requested_mode = HVACMode(hvac_mode)
             except ValueError:
-                requested_mode = None
-            if requested_mode is None or requested_mode not in self._attr_hvac_modes:
-                async with self._action_lock:
-                    self._attr_native_target_temperature = temperature
-                    self.async_write_ha_state()
                 return
             async with self._action_lock:
                 # Set target temperature inside the action lock to prevent
@@ -881,9 +901,8 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
             return
 
         async with self._action_lock:
-            # Set target temperature inside the action lock to prevent race
-            # conditions with incoming status updates
-            self._attr_native_target_temperature = temperature
+            # Send the command first, then commit the locally tracked state
+            # only after it succeeds.
             if self._set_temperature and self._attr_hvac_mode not in (
                 None,
                 HVACMode.OFF,
@@ -891,6 +910,7 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
                 await self._async_send_sequentially(
                     self._set_temperature.get_update_commands(self.device, temperature)
                 )
+            self._attr_native_target_temperature = temperature
             self.async_write_ha_state()
 
     @override
@@ -900,7 +920,6 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
         While the device is off, the value is only remembered locally.
         """
         async with self._action_lock:
-            self._attr_fan_mode = fan_mode
             if self._fan_mode_wrapper and self._attr_hvac_mode not in (
                 None,
                 HVACMode.OFF,
@@ -908,6 +927,7 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
                 await self._async_send_sequentially(
                     self._fan_mode_wrapper.get_update_commands(self.device, fan_mode)
                 )
+            self._attr_fan_mode = fan_mode
             self.async_write_ha_state()
 
     @override
