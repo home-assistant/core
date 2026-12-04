@@ -68,74 +68,87 @@ async def test_entities(
     assert device_entry.manufacturer == "Sony"
 
 
+DEVICE_CONFIG: dict[SonyDeviceType, tuple[str, int, int]] = {
+    SonyDeviceType.TV: (TV_ENTITY_ID, SONY_TV_ADDRESS, SONY_TV_ADDRESS_BITS),
+    SonyDeviceType.BLURAY: (
+        BLURAY_ENTITY_ID,
+        SONY_BLURAY_ADDRESS,
+        SONY_BLURAY_ADDRESS_BITS,
+    ),
+}
+
+
+# @pytest.mark.parametrize("device_type", [SonyDeviceType.BLURAY])
 @pytest.mark.parametrize(
-    ("service", "service_data", "expected_code"),
+    ("device_type", "service", "service_data", "expected_code"),
     [
-        (MediaPlayerService.TURN_ON, {}, SonyTVCode.POWER),
-        (MediaPlayerService.TURN_OFF, {}, SonyTVCode.POWER),
-        (MediaPlayerService.VOLUME_UP, {}, SonyTVCode.VOLUME_UP),
-        (MediaPlayerService.VOLUME_DOWN, {}, SonyTVCode.VOLUME_DOWN),
-        (MediaPlayerService.VOLUME_MUTE, {"is_volume_muted": True}, SonyTVCode.MUTE),
-        (MediaPlayerService.MEDIA_NEXT_TRACK, {}, SonyTVCode.CHANNEL_UP),
-        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, {}, SonyTVCode.CHANNEL_DOWN),
+        (SonyDeviceType.TV, MediaPlayerService.TURN_ON, {}, SonyTVCode.POWER),
+        (SonyDeviceType.TV, MediaPlayerService.TURN_OFF, {}, SonyTVCode.POWER),
+        (SonyDeviceType.TV, MediaPlayerService.VOLUME_UP, {}, SonyTVCode.VOLUME_UP),
+        (SonyDeviceType.TV, MediaPlayerService.VOLUME_DOWN, {}, SonyTVCode.VOLUME_DOWN),
+        (
+            SonyDeviceType.TV,
+            MediaPlayerService.VOLUME_MUTE,
+            {"is_volume_muted": True},
+            SonyTVCode.MUTE,
+        ),
+        (
+            SonyDeviceType.TV,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
+            {},
+            SonyTVCode.CHANNEL_UP,
+        ),
+        (
+            SonyDeviceType.TV,
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+            {},
+            SonyTVCode.CHANNEL_DOWN,
+        ),
+        (SonyDeviceType.BLURAY, MediaPlayerService.MEDIA_PLAY, {}, SonyBlurayCode.PLAY),
+        (
+            SonyDeviceType.BLURAY,
+            MediaPlayerService.MEDIA_PAUSE,
+            {},
+            SonyBlurayCode.PAUSE,
+        ),
+        (SonyDeviceType.BLURAY, MediaPlayerService.MEDIA_STOP, {}, SonyBlurayCode.STOP),
+        (
+            SonyDeviceType.BLURAY,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
+            {},
+            SonyBlurayCode.NEXT,
+        ),
+        (
+            SonyDeviceType.BLURAY,
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+            {},
+            SonyBlurayCode.PREVIOUS,
+        ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
-async def test_tv_action_sends_correct_code(
+async def test_action_sends_correct_code(
     hass: HomeAssistant,
     mock_infrared_emitter_entity: MockInfraredEmitterEntity,
-    service: str,
+    device_type: SonyDeviceType,
+    service: MediaPlayerService,
     service_data: dict[str, bool],
-    expected_code: SonyTVCode,
+    expected_code: SonyTVCode | SonyBlurayCode,
 ) -> None:
-    """Test each TV media player action sends a three-frame key press."""
+    """Test each media player action sends a three-frame key press."""
+    entity_id, address, address_bits = DEVICE_CONFIG[device_type]
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {TargetKey.ENTITY_ID: TV_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
         blocking=True,
     )
 
     assert len(mock_infrared_emitter_entity.send_command_calls) == 1
     command = mock_infrared_emitter_entity.send_command_calls[0]
     assert isinstance(command, SonyCommand)
-    assert command.address == SONY_TV_ADDRESS
-    assert command.address_bits == SONY_TV_ADDRESS_BITS
-    assert command.command == expected_code
-    assert command.repeat_count == DEFAULT_SIRC_REPEAT_COUNT
-
-
-@pytest.mark.parametrize("device_type", [SonyDeviceType.BLURAY])
-@pytest.mark.parametrize(
-    ("service", "expected_code"),
-    [
-        (MediaPlayerService.MEDIA_PLAY, SonyBlurayCode.PLAY),
-        (MediaPlayerService.MEDIA_PAUSE, SonyBlurayCode.PAUSE),
-        (MediaPlayerService.MEDIA_STOP, SonyBlurayCode.STOP),
-        (MediaPlayerService.MEDIA_NEXT_TRACK, SonyBlurayCode.NEXT),
-        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, SonyBlurayCode.PREVIOUS),
-    ],
-)
-@pytest.mark.usefixtures("init_integration")
-async def test_bluray_action_sends_correct_code(
-    hass: HomeAssistant,
-    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
-    service: str,
-    expected_code: SonyBlurayCode,
-) -> None:
-    """Test each Blu-ray media player action sends a three-frame key press."""
-    await hass.services.async_call(
-        MEDIA_PLAYER_DOMAIN,
-        service,
-        {TargetKey.ENTITY_ID: BLURAY_ENTITY_ID},
-        blocking=True,
-    )
-
-    assert len(mock_infrared_emitter_entity.send_command_calls) == 1
-    command = mock_infrared_emitter_entity.send_command_calls[0]
-    assert isinstance(command, SonyCommand)
-    assert command.address == SONY_BLURAY_ADDRESS
-    assert command.address_bits == SONY_BLURAY_ADDRESS_BITS
+    assert command.address == address
+    assert command.address_bits == address_bits
     assert command.command == expected_code
     assert command.repeat_count == DEFAULT_SIRC_REPEAT_COUNT
 
