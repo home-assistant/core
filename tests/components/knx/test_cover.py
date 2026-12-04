@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import probatio
 import pytest
 from pytest_homeassistant.common import async_capture_events, mock_restore_cache
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
@@ -12,7 +13,7 @@ from homeassistant.components.cover import (
     CoverEntityFeature,
     CoverState,
 )
-from homeassistant.components.knx.const import CONF_SYNC_STATE
+from homeassistant.components.knx.const import CONF_SYNC_STATE, CoverConf
 from homeassistant.components.knx.schema import CoverSchema
 from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.const import (
@@ -158,6 +159,174 @@ async def test_cover_tilt_absolute(hass: HomeAssistant, knx: KNXTestKit) -> None
         "cover", "open_cover_tilt", target={"entity_id": "cover.test"}, blocking=True
     )
     await knx.assert_write("1/0/5", (0x00,))
+
+
+@pytest.mark.parametrize(
+    (
+        "tilt_config",
+        "angle_state",
+        "open_tilt_position",
+        "closed_tilt_positions",
+        "close_payload",
+        "open_payload",
+    ),
+    [
+        pytest.param({}, (0x30,), 100, [0], (0xFF,), (0x00,), id="default"),
+        pytest.param(
+            {CoverConf.OPEN_TILT_POSITION: 100},
+            (0x30,),
+            100,
+            [0],
+            (0xFF,),
+            (0x00,),
+            id="open_at_100",
+        ),
+        pytest.param(
+            {CoverConf.OPEN_TILT_POSITION: 0},
+            (0x30,),
+            0,
+            [100],
+            (0x00,),
+            (0xFF,),
+            id="open_at_0",
+        ),
+        pytest.param(
+            {CoverConf.OPEN_TILT_POSITION: 50},
+            (0x30,),
+            50,
+            [0, 100],
+            (0x00,),
+            (0x80,),
+            id="open_at_50_tilt_above",
+        ),
+        pytest.param(
+            {CoverConf.OPEN_TILT_POSITION: 50},
+            (0xCF,),
+            50,
+            [0, 100],
+            (0xFF,),
+            (0x80,),
+            id="open_at_50_tilt_below",
+        ),
+        pytest.param(
+            {CoverConf.OPEN_TILT_POSITION: 50},
+            (0x80,),
+            50,
+            [0, 100],
+            (0xFF,),
+            (0x80,),
+            id="open_at_50_tilt_at_open_position",
+        ),
+        # tilt 40 is below 50, but above the open position
+        pytest.param(
+            {CoverConf.OPEN_TILT_POSITION: 30},
+            (0x99,),
+            30,
+            [0, 100],
+            (0x00,),
+            (0xB2,),
+            id="open_at_30_tilt_above",
+        ),
+        pytest.param(
+            {CoverConf.OPEN_TILT_POSITION: 30},
+            (0xCF,),
+            30,
+            [0, 100],
+            (0xFF,),
+            (0xB2,),
+            id="open_at_30_tilt_below",
+        ),
+    ],
+)
+async def test_cover_tilt_positions(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    tilt_config: dict[str, Any],
+    angle_state: tuple[int],
+    open_tilt_position: int,
+    closed_tilt_positions: list[int],
+    close_payload: tuple[int],
+    open_payload: tuple[int],
+) -> None:
+    """Test the open tilt position of a KNX cover."""
+    await knx.setup_integration(
+        {
+            CoverSchema.PLATFORM: {
+                CONF_NAME: "test",
+                CoverSchema.CONF_MOVE_LONG_ADDRESS: "1/0/0",
+                CoverSchema.CONF_MOVE_SHORT_ADDRESS: "1/0/1",
+                CoverSchema.CONF_ANGLE_STATE_ADDRESS: "1/0/4",
+                CoverSchema.CONF_ANGLE_ADDRESS: "1/0/5",
+            }
+            | tilt_config
+        }
+    )
+    await knx.assert_read("1/0/4", response=angle_state)
+    knx.assert_state(
+        "cover.test",
+        STATE_UNKNOWN,
+        open_tilt_position=open_tilt_position,
+        closed_tilt_positions=closed_tilt_positions,
+    )
+
+    await hass.services.async_call(
+        "cover", "close_cover_tilt", target={"entity_id": "cover.test"}, blocking=True
+    )
+    await knx.assert_write("1/0/5", close_payload)
+
+    # the tilt is closed, so toggling opens it
+    await hass.services.async_call(
+        "cover", "toggle_cover_tilt", target={"entity_id": "cover.test"}, blocking=True
+    )
+    await knx.assert_write("1/0/5", open_payload)
+
+    await hass.services.async_call(
+        "cover", "open_cover_tilt", target={"entity_id": "cover.test"}, blocking=True
+    )
+    await knx.assert_write("1/0/5", open_payload)
+
+
+async def test_cover_tilt_positions_unknown_tilt(
+    hass: HomeAssistant, knx: KNXTestKit
+) -> None:
+    """Test closing the tilt of a KNX cover with an unknown tilt position."""
+    await knx.setup_integration(
+        {
+            CoverSchema.PLATFORM: {
+                CONF_NAME: "test",
+                CoverSchema.CONF_MOVE_LONG_ADDRESS: "1/0/0",
+                CoverSchema.CONF_MOVE_SHORT_ADDRESS: "1/0/1",
+                CoverSchema.CONF_ANGLE_ADDRESS: "1/0/5",
+                CoverConf.OPEN_TILT_POSITION: 50,
+            }
+        }
+    )
+    knx.assert_state("cover.test", STATE_UNKNOWN, current_tilt_position=None)
+
+    await hass.services.async_call(
+        "cover", "close_cover_tilt", target={"entity_id": "cover.test"}, blocking=True
+    )
+    await knx.assert_write("1/0/5", (0xFF,))
+
+
+@pytest.mark.parametrize(
+    ("open_tilt_position", "error"),
+    [
+        pytest.param(101, "value must be at most 100", id="above_range"),
+        pytest.param(-1, "value must be at least 0", id="below_range"),
+    ],
+)
+def test_cover_open_tilt_position_invalid(open_tilt_position: int, error: str) -> None:
+    """Test an invalid open tilt position of a KNX cover."""
+    with pytest.raises(probatio.Invalid, match=error):
+        CoverSchema.ENTITY_SCHEMA(
+            {
+                CONF_NAME: "test",
+                CoverSchema.CONF_MOVE_LONG_ADDRESS: "1/0/0",
+                CoverSchema.CONF_ANGLE_ADDRESS: "1/0/5",
+                CoverConf.OPEN_TILT_POSITION: open_tilt_position,
+            }
+        )
 
 
 async def test_cover_tilt_move_short(hass: HomeAssistant, knx: KNXTestKit) -> None:
@@ -438,6 +607,44 @@ async def test_cover_ui_create(
     )
 
 
+async def test_cover_ui_tilt_positions(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    create_ui_entity: KnxEntityGenerator,
+) -> None:
+    """Test the open tilt position of a cover created from the UI."""
+    await knx.setup_integration()
+    await create_ui_entity(
+        platform=Platform.COVER,
+        entity_data={"name": "test"},
+        knx_data={
+            "ga_up_down": {"write": "1/0/0"},
+            "ga_step": {"write": "1/0/1"},
+            "ga_angle": {"write": "1/0/5", "state": "1/0/4"},
+            # the number selector of the frontend sends a float
+            "open_tilt_position": 50.0,
+            "sync_state": True,
+        },
+    )
+    await knx.assert_read("1/0/4", response=(0x30,))
+    knx.assert_state(
+        "cover.test",
+        STATE_UNKNOWN,
+        open_tilt_position=50,
+        closed_tilt_positions=[0, 100],
+    )
+
+    await hass.services.async_call(
+        "cover", "open_cover_tilt", target={"entity_id": "cover.test"}, blocking=True
+    )
+    await knx.assert_write("1/0/5", (0x80,))
+
+    await hass.services.async_call(
+        "cover", "close_cover_tilt", target={"entity_id": "cover.test"}, blocking=True
+    )
+    await knx.assert_write("1/0/5", (0xFF,))
+
+
 async def test_cover_ui_load(knx: KNXTestKit) -> None:
     """Test loading a cover from storage."""
     await knx.setup_integration(config_store_fixture="config_store_cover.json")
@@ -445,6 +652,7 @@ async def test_cover_ui_load(knx: KNXTestKit) -> None:
     await knx.assert_read("2/0/0", response=(0xFF,), ignore_order=True)
     await knx.assert_read("3/1/0", response=(0xFF,), ignore_order=True)
     await knx.assert_read("3/2/0", response=(0xFF,), ignore_order=True)
+    await knx.assert_read("4/2/0", response=(0xFF,), ignore_order=True)
 
     knx.assert_state(
         "cover.minimal",
@@ -468,4 +676,10 @@ async def test_cover_ui_load(knx: KNXTestKit) -> None:
         | CoverEntityFeature.SET_TILT_POSITION
         | CoverEntityFeature.STOP
         | CoverEntityFeature.STOP_TILT,
+    )
+    knx.assert_state(
+        "cover.venetian",
+        STATE_UNKNOWN,
+        open_tilt_position=50,
+        closed_tilt_positions=[0, 100],
     )

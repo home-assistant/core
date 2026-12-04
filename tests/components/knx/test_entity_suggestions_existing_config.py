@@ -413,6 +413,7 @@ async def test_suggestions_for_other_channels(
         "invert_updown": False,
         "invert_position": False,
         "invert_angle": False,
+        "open_tilt_position": 100,
         "sync_state": True,
     }
     assert channel_2["suggestions"]["cover"]["matched_group_addresses"] == [
