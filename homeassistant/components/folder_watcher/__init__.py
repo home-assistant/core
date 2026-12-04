@@ -2,6 +2,7 @@
 
 import logging
 import os
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import cast, override
 
 from watchdog.events import (
@@ -74,7 +75,18 @@ class EventHandler(PatternMatchingEventHandler):
 
     def __init__(self, patterns: list[str], hass: HomeAssistant, entry_id: str) -> None:
         """Initialise the EventHandler."""
-        super().__init__(patterns=patterns)
+        # watchdog 7 uses full_match() instead of match(), so relative globs
+        # would otherwise stop matching files in nested directories. Preserve
+        # Folder Watcher's existing suffix-matching semantics.
+        recursive_patterns = [
+            pattern
+            if PurePosixPath(pattern).is_absolute()
+            or PureWindowsPath(pattern).anchor
+            or pattern.startswith("**/")
+            else f"**/{pattern}"
+            for pattern in patterns
+        ]
+        super().__init__(patterns=recursive_patterns)
         self.hass = hass
         self.entry_id = entry_id
 

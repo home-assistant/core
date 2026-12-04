@@ -10,7 +10,9 @@ from unittest.mock import patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
+from watchdog.events import FileCreatedEvent
 
+from homeassistant.components.folder_watcher import create_event_handler
 from homeassistant.components.folder_watcher.const import DOMAIN
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
@@ -79,6 +81,7 @@ async def test_event_entity(
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Requires Linux inotify")
+@pytest.mark.timeout(15)
 async def test_renamed_samba_directory_remains_watched(
     hass: HomeAssistant,
     load_int: MockConfigEntry,
@@ -128,7 +131,7 @@ async def test_renamed_samba_directory_remains_watched(
     with patch("watchdog.observers.inotify_c.os.read", side_effect=paused_read):
         try:
             (tmp_path / "wake-reader.txt").touch()
-            assert await asyncio.to_thread(read_blocked.wait, 5), (
+            assert await asyncio.to_thread(read_blocked.wait, 3), (
                 "The inotify reader did not reach the test barrier"
             )
 
@@ -137,13 +140,41 @@ async def test_renamed_samba_directory_remains_watched(
             initial_file.write_bytes(b"recording")
 
             allow_read.set()
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(4):
                 await initial_seen.wait()
 
             # The repaired recursive watch must continue delivering new files,
             # not just synthesize events for files found during reconciliation.
             later_file.write_bytes(b"another recording")
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(4):
                 await later_seen.wait()
         finally:
             allow_read.set()
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path", "matches"),
+    [
+        ("*", "/watched/day/recording.mp4", True),
+        ("*.mp4", "/watched/day/recording.mp4", True),
+        ("*.mp4", "/watched/day/recording.txt", False),
+        ("day/*.mp4", "/watched/camera/day/recording.mp4", True),
+        ("/watched/*.mp4", "/watched/day/recording.mp4", False),
+        ("/watched/*.mp4", "/watched/recording.mp4", True),
+    ],
+)
+async def test_patterns_preserve_recursive_matching(
+    hass: HomeAssistant, pattern: str, path: str, matches: bool
+) -> None:
+    """Keep existing Folder Watcher pattern behavior with watchdog 7."""
+    seen_paths: list[str] = []
+
+    @callback
+    def on_event(event: Event) -> None:
+        seen_paths.append(event.data["path"])
+
+    hass.bus.async_listen(DOMAIN, on_event)
+    create_event_handler([pattern], hass, "test").dispatch(FileCreatedEvent(path))
+    await hass.async_block_till_done()
+
+    assert (path in seen_paths) is matches
