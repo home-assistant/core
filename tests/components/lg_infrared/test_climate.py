@@ -33,14 +33,13 @@ from pytest_homeassistant.components.infrared.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_SWING_HORIZONTAL_MODE,
-    ATTR_SWING_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -771,8 +770,8 @@ async def test_target_temperature_feature_follows_configured_modes(
                 "fan_mode": FAN_HIGH,
                 "temperature": 29.0,
                 "temperature_unit": UnitOfTemperature.CELSIUS,
-                ATTR_SWING_MODE: "high",
-                ATTR_SWING_HORIZONTAL_MODE: "left",
+                ClimateEntityStateAttribute.SWING_MODE: "high",
+                ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE: "left",
             },
             (HVACMode.COOL, FAN_HIGH, 29.0, "high", "left"),
             id="full_state",
@@ -822,8 +821,11 @@ async def test_state_restored_on_restart(
     assert state.state == expected_mode
     assert state.attributes["fan_mode"] == expected_fan
     assert state.attributes["temperature"] == expected_temp
-    assert state.attributes[ATTR_SWING_MODE] == expected_swing
-    assert state.attributes[ATTR_SWING_HORIZONTAL_MODE] == expected_swing_h
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] == expected_swing
+    assert (
+        state.attributes[ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE]
+        == expected_swing_h
+    )
 
 
 @pytest.mark.parametrize(
@@ -1137,7 +1139,7 @@ async def test_set_swing_mode(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SWING_MODE] == swing_mode
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] == swing_mode
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -1178,7 +1180,10 @@ async def test_set_swing_horizontal_mode(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SWING_HORIZONTAL_MODE] == swing_mode
+    assert (
+        state.attributes[ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE]
+        == swing_mode
+    )
 
 
 @pytest.mark.parametrize("has_receiver", [True])
@@ -1187,11 +1192,14 @@ async def test_set_swing_horizontal_mode(
     ("button", "attribute", "expected"),
     [
         pytest.param(
-            LGACCode.SWING_V_HIGH, ATTR_SWING_MODE, "high", id="vertical_position"
+            LGACCode.SWING_V_HIGH,
+            ClimateEntityStateAttribute.SWING_MODE,
+            "high",
+            id="vertical_position",
         ),
         pytest.param(
             LGACCode.SWING_H_RIGHT,
-            ATTR_SWING_HORIZONTAL_MODE,
+            ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE,
             "right",
             id="horizontal_position",
         ),
