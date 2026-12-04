@@ -7,19 +7,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from starlink_grpc import GrpcError
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    TargetKey,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.json import JsonArrayType
@@ -75,8 +64,8 @@ async def test_starlink_positioning_exclusive_not_reported(hass: HomeAssistant) 
 @pytest.mark.parametrize(
     ("service", "gps_enabled"),
     [
-        (SERVICE_TURN_ON, False),
-        (SERVICE_TURN_OFF, True),
+        (SwitchService.TURN_ON, False),
+        (SwitchService.TURN_OFF, True),
     ],
 )
 async def test_starlink_positioning_exclusive_set(
@@ -90,7 +79,7 @@ async def test_starlink_positioning_exclusive_set(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 

@@ -142,7 +142,7 @@ async def test_light_state_and_services(
     [
         pytest.param(
             True,
-            {ATTR_BRIGHTNESS: 50},
+            {LightServiceArgument.BRIGHTNESS: 50},
             [("set_attribute", "brightness", 50)],
             id="already_on_skips_repower",
         ),

@@ -7,13 +7,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 from transmission_rpc.session import Session
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -37,8 +32,8 @@ async def test_switches(
 @pytest.mark.parametrize(
     ("service", "api_method"),
     [
-        (SERVICE_TURN_ON, "start_all"),
-        (SERVICE_TURN_OFF, "stop_torrent"),
+        (SwitchService.TURN_ON, "start_all"),
+        (SwitchService.TURN_OFF, "stop_torrent"),
     ],
 )
 async def test_on_off_switch_without_torrents(
@@ -60,7 +55,7 @@ async def test_on_off_switch_without_torrents(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.transmission_switch"},
+        {TargetKey.ENTITY_ID: "switch.transmission_switch"},
         blocking=True,
     )
 
@@ -70,8 +65,8 @@ async def test_on_off_switch_without_torrents(
 @pytest.mark.parametrize(
     ("service", "api_method"),
     [
-        (SERVICE_TURN_ON, "start_all"),
-        (SERVICE_TURN_OFF, "stop_torrent"),
+        (SwitchService.TURN_ON, "start_all"),
+        (SwitchService.TURN_OFF, "stop_torrent"),
     ],
 )
 async def test_on_off_switch_with_torrents(
@@ -93,7 +88,7 @@ async def test_on_off_switch_with_torrents(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.transmission_switch"},
+        {TargetKey.ENTITY_ID: "switch.transmission_switch"},
         blocking=True,
     )
 
@@ -103,8 +98,8 @@ async def test_on_off_switch_with_torrents(
 @pytest.mark.parametrize(
     ("service", "alt_speed_enabled", "expected_state"),
     [
-        (SERVICE_TURN_ON, True, "on"),
-        (SERVICE_TURN_OFF, False, "off"),
+        (SwitchService.TURN_ON, True, "on"),
+        (SwitchService.TURN_OFF, False, "off"),
     ],
 )
 async def test_turtle_mode_switch(
@@ -137,7 +132,7 @@ async def test_turtle_mode_switch(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.transmission_turtle_mode"},
+        {TargetKey.ENTITY_ID: "switch.transmission_turtle_mode"},
         blocking=True,
     )
 

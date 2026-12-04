@@ -11,7 +11,6 @@ from midealocal.devices.cf import DeviceAttributes as CFAttributes, MideaCFDevic
 from midealocal.devices.fb import DeviceAttributes as FBAttributes, MideaFBDevice
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
@@ -30,14 +29,10 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_HALVES,
-    PRECISION_WHOLE,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_HALVES, PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -246,10 +241,10 @@ class MideaClimate(MideaEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Midea Climate set temperature."""
-        if ATTR_TEMPERATURE not in kwargs:
+        if ClimateServiceArgument.TEMPERATURE not in kwargs:
             return
-        temperature = kwargs[ATTR_TEMPERATURE]
-        hvac_mode = kwargs.get(ATTR_HVAC_MODE)
+        temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
+        hvac_mode = kwargs.get(ClimateServiceArgument.HVAC_MODE)
         if hvac_mode == HVACMode.OFF:
             await self.async_turn_off()
         else:
@@ -745,7 +740,7 @@ class MideaFBClimate(MideaClimate):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Midea FB Climate set temperature."""
-        wants_heat = kwargs.get(ATTR_HVAC_MODE) == HVACMode.HEAT
+        wants_heat = kwargs.get(ClimateServiceArgument.HVAC_MODE) == HVACMode.HEAT
         if wants_heat and self.hvac_mode == HVACMode.OFF:
             await self.async_turn_on()
         await super().async_set_temperature(**kwargs)

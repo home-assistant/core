@@ -16,8 +16,6 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     MediaPlayerService,
     MediaPlayerServiceArgument,
@@ -30,18 +28,7 @@ from homeassistant.components.onkyo.services import (
     ATTR_HDMI_OUTPUT,
     SERVICE_SELECT_HDMI_OUTPUT,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
-    STATE_UNAVAILABLE,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -109,23 +96,39 @@ async def test_availability(hass: HomeAssistant, read_queue: asyncio.Queue) -> N
 @pytest.mark.parametrize(
     ("action", "action_data", "message"),
     [
-        (SERVICE_TURN_ON, {}, command.Power(Zone.MAIN, command.Power.Param.ON)),
-        (SERVICE_TURN_OFF, {}, command.Power(Zone.MAIN, command.Power.Param.STANDBY)),
         (
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+            MediaPlayerService.TURN_ON,
+            {},
+            command.Power(Zone.MAIN, command.Power.Param.ON),
+        ),
+        (
+            MediaPlayerService.TURN_OFF,
+            {},
+            command.Power(Zone.MAIN, command.Power.Param.STANDBY),
+        ),
+        (
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
             command.Volume(Zone.MAIN, 40),
         ),
-        (SERVICE_VOLUME_UP, {}, command.Volume(Zone.MAIN, command.Volume.Param.UP)),
-        (SERVICE_VOLUME_DOWN, {}, command.Volume(Zone.MAIN, command.Volume.Param.DOWN)),
         (
-            SERVICE_VOLUME_MUTE,
-            {ATTR_MEDIA_VOLUME_MUTED: True},
+            MediaPlayerService.VOLUME_UP,
+            {},
+            command.Volume(Zone.MAIN, command.Volume.Param.UP),
+        ),
+        (
+            MediaPlayerService.VOLUME_DOWN,
+            {},
+            command.Volume(Zone.MAIN, command.Volume.Param.DOWN),
+        ),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
             command.Muting(Zone.MAIN, command.Muting.Param.ON),
         ),
         (
-            SERVICE_VOLUME_MUTE,
-            {ATTR_MEDIA_VOLUME_MUTED: False},
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: False},
             command.Muting(Zone.MAIN, command.Muting.Param.OFF),
         ),
     ],
@@ -141,7 +144,7 @@ async def test_actions(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: ENTITY_ID, **action_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **action_data},
         blocking=True,
     )
     assert writes[0] == message
