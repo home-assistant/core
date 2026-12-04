@@ -13,15 +13,12 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_HVAC_ACTION,
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
     FAN_OFF,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -32,7 +29,7 @@ from homeassistant.components.saunum.const import (
     OPT_PRESET_NAME_TYPE_2,
     OPT_PRESET_NAME_TYPE_3,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -155,7 +152,10 @@ async def test_hvac_actions(
     state = hass.states.get("climate.saunum_leil")
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes.get(ATTR_HVAC_ACTION) == expected_hvac_action
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION)
+        == expected_hvac_action
+    )
 
 
 @pytest.mark.parametrize(
@@ -193,8 +193,14 @@ async def test_temperature_attributes(
 
     state = hass.states.get("climate.saunum_leil")
     assert state is not None
-    assert state.attributes.get(ATTR_CURRENT_TEMPERATURE) == expected_current
-    assert state.attributes.get(ATTR_TEMPERATURE) == expected_target
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.CURRENT_TEMPERATURE)
+        == expected_current
+    )
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
+        == expected_target
+    )
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -354,7 +360,7 @@ async def test_fan_mode_attributes(
 
     state = hass.states.get("climate.saunum_leil")
     assert state is not None
-    assert state.attributes.get(ATTR_FAN_MODE) == fan_mode
+    assert state.attributes.get(ClimateEntityStateAttribute.FAN_MODE) == fan_mode
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -433,7 +439,9 @@ async def test_preset_mode_attributes_default_names(
 
     state = hass.states.get("climate.saunum_leil")
     assert state is not None
-    assert state.attributes.get(ATTR_PRESET_MODE) == expected_preset
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == expected_preset
+    )
 
 
 async def test_preset_mode_attributes_custom_names(
@@ -462,7 +470,9 @@ async def test_preset_mode_attributes_custom_names(
 
     state = hass.states.get("climate.saunum_leil")
     assert state is not None
-    assert state.attributes.get(ATTR_PRESET_MODE) == "Turkish Bath"
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == "Turkish Bath"
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,

@@ -8,8 +8,8 @@ from homeassistant.components.homeassistant import (
     HomeAssistantService,
 )
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -92,7 +92,7 @@ async def test_turn_on_brightness(
     pywemo_device.set_brightness.assert_called_once_with(80)
     states = hass.states.get(wemo_entity.entity_id)
     assert states.state == STATE_ON
-    assert states.attributes[ATTR_BRIGHTNESS] == 204
+    assert states.attributes[LightEntityStateAttribute.BRIGHTNESS] == 204
 
 
 async def test_light_registry_state_callback(
