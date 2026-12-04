@@ -10,7 +10,15 @@ from unittest.mock import patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
-from watchdog.events import FileCreatedEvent
+from watchdog.events import (
+    DirAttribEvent,
+    DirModifiedEvent,
+    FileAttribEvent,
+    FileCreatedEvent,
+    FileModifiedEvent,
+    FileMovedEvent,
+    FileSystemEvent,
+)
 
 from homeassistant.components.folder_watcher import create_event_handler
 from homeassistant.components.folder_watcher.const import DOMAIN
@@ -178,3 +186,76 @@ async def test_patterns_preserve_recursive_matching(
     await hass.async_block_till_done()
 
     assert (path in seen_paths) is matches
+
+
+@pytest.mark.parametrize(
+    ("event_class", "expect_modified"),
+    [
+        (FileAttribEvent, True),
+        (FileModifiedEvent, True),
+        (DirAttribEvent, False),
+        (DirModifiedEvent, False),
+    ],
+)
+async def test_attribute_events_keep_modified_contract(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    tmp_path: Path,
+    event_class: type[FileSystemEvent],
+    expect_modified: bool,
+) -> None:
+    """Keep the modified event contract for file metadata changes."""
+    path = str(tmp_path / "20261102" / "recording.mp4")
+    events: list[Event] = []
+
+    @callback
+    def on_folder_event(event: Event) -> None:
+        events.append(event)
+
+    hass.bus.async_listen(DOMAIN, on_folder_event)
+    create_event_handler(["*"], hass, load_int.entry_id).dispatch(event_class(path))
+    await hass.async_block_till_done()
+
+    assert len(events) == int(expect_modified)
+    if expect_modified:
+        assert events[0].data == {
+            "event_type": "modified",
+            "path": path,
+            "file": "recording.mp4",
+            "folder": str(tmp_path / "20261102"),
+        }
+        entries = er.async_entries_for_config_entry(entity_registry, load_int.entry_id)
+        assert len(entries) == 1
+        assert (state := hass.states.get(entries[0].entity_id))
+        assert state.attributes["event_type"] == "modified"
+
+
+@pytest.mark.parametrize(
+    ("source_extension", "destination_extension"),
+    [(".mp4", ".txt"), (".txt", ".mp4")],
+)
+async def test_moved_file_matches_source_or_destination(
+    hass: HomeAssistant,
+    source_extension: str,
+    destination_extension: str,
+) -> None:
+    """Preserve move events even if only one path matches the file filter."""
+    source = f"/watched/day/recording{source_extension}"
+    destination = f"/watched/day/recording{destination_extension}"
+    events: list[Event] = []
+
+    @callback
+    def on_folder_event(event: Event) -> None:
+        events.append(event)
+
+    hass.bus.async_listen(DOMAIN, on_folder_event)
+    create_event_handler(["*.mp4"], hass, "test").dispatch(
+        FileMovedEvent(source, destination)
+    )
+    await hass.async_block_till_done()
+
+    assert len(events) == 1
+    assert events[0].data["event_type"] == "moved"
+    assert events[0].data["path"] == source
+    assert events[0].data["dest_path"] == destination

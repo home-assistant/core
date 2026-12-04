@@ -6,10 +6,12 @@ from pathlib import PurePosixPath, PureWindowsPath
 from typing import cast, override
 
 from watchdog.events import (
+    DirAttribEvent,
     DirCreatedEvent,
     DirDeletedEvent,
     DirModifiedEvent,
     DirMovedEvent,
+    FileAttribEvent,
     FileClosedEvent,
     FileCreatedEvent,
     FileDeletedEvent,
@@ -123,6 +125,12 @@ class EventHandler(PatternMatchingEventHandler):
     def on_modified(self, event: DirModifiedEvent | FileModifiedEvent) -> None:
         """File modified."""
         self.process(event)
+
+    @override
+    def on_attrib(self, event: DirAttribEvent | FileAttribEvent) -> None:
+        """Preserve modified events for metadata changes under watchdog 7."""
+        if not event.is_directory:
+            self.process(FileModifiedEvent(event.src_path))
 
     @override
     def on_moved(self, event: DirMovedEvent | FileMovedEvent) -> None:
