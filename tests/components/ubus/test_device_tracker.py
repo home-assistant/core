@@ -4971,6 +4971,8 @@ async def test_startup_migration_skips_entry_merging_into_hub(
 
     async def _migrate_during_reload(entry_id: str) -> bool:
         nonlocal merging_seen, left_to_its_merge
+        # A successful reload leaves the hub loaded, as real core does.
+        hub._async_set_state(hass, ConfigEntryState.LOADED, None)
         merging_seen = legacy.entry_id in manager._merging
         await manager.async_migrate()
         left_to_its_merge = (
@@ -5408,19 +5410,20 @@ async def test_late_hub_merge_normalizes_raw_case_tracker_ids(
     assert hass.states.get(legacy_tracker.entity_id).state == STATE_HOME
 
 
-async def test_late_hub_merge_reload_failure_still_merges(
+async def test_late_hub_merge_setup_failure_keeps_entrant(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test a hub whose reload fails during a late merge still gets it.
+    """Test a hub whose reload fails to set up keeps the entrant.
 
-    The merge drives the hub through a reload, and a failed setup
-    returns False rather than raising: the hub still exists, so the
-    entrant merges into it anyway, and no repair is left behind — the
-    hub's own retry, or the next reload, picks the merged router up.
+    The merge drives the hub through a reload, and a failed setup leaves
+    the hub unable to poll a merged router: the entrant keeps its
+    configuration, sets up standalone on its own coordinator, and a
+    repair points at the failed hub, so the next startup migration
+    retries the merge once the hub is healthy.
     """
-    _mock, _ubus = mock_ubus_by_host
+    _mock, ubus = mock_ubus_by_host
     hub = MockConfigEntry(
         domain=DOMAIN,
         data={},
@@ -5441,8 +5444,11 @@ async def test_late_hub_merge_reload_failure_still_merges(
     real_setup = ConfigEntries.async_setup
 
     async def fail_hub_setup(entry_id: str, _lock: bool = True) -> bool:
-        # The hub's reload fails; other entries set up as usual.
+        # The hub's reload fails; model core's bookkeeping, which
+        # leaves the entry in SETUP_ERROR. Other entries set up as
+        # usual.
         if entry_id == hub.entry_id and not _lock:
+            hub._async_set_state(hass, ConfigEntryState.SETUP_ERROR, None)
             return False
         return await real_setup(hass.config_entries, entry_id, _lock=_lock)
 
@@ -5452,16 +5458,29 @@ async def test_late_hub_merge_reload_failure_still_merges(
         assert await hass.config_entries.async_setup(legacy.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    # The hub's reload was attempted and failed, and the merge went
-    # ahead of it: the hub holds the moved router, the merged entry is
-    # removed, and nothing is left to repair.
+    # The hub's reload was attempted and failed, and the merge backed
+    # off of it: the hub keeps its own router, the entrant polls its
+    # own, and the repair points at the failed hub.
     assert any(
         call.args[0] == hub.entry_id and call.kwargs.get("_lock") is False
         for call in mock_setup.call_args_list
     )
-    assert MOCK_HOST_B in {sub.unique_id for sub in hub.subentries.values()}
-    assert not hass.config_entries.async_get_entry(legacy.entry_id)
-    assert issue_registry.issues == {}
+    assert hub.state is ConfigEntryState.SETUP_ERROR
+    assert {sub.unique_id for sub in hub.subentries.values()} == {MOCK_HOST}
+    assert hass.config_entries.async_get_entry(legacy.entry_id) is legacy
+    assert legacy.state is ConfigEntryState.LOADED
+    subentry = next(iter(legacy.subentries.values()))
+    assert subentry.unique_id == MOCK_HOST_B
+    assert subentry.data == MOCK_HOST_CONFIG_B
+    assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count > 0
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"migration_failed_{legacy.entry_id}"
+    )
+    assert issue is not None
+    assert issue.severity == ir.IssueSeverity.ERROR
+    assert issue.translation_key == "migration_failed"
+    assert issue.config_entry_id == legacy.entry_id
+    assert issue.translation_placeholders == {"host": MOCK_HOST_B}
 
 
 async def test_late_merge_enables_hub_polling(

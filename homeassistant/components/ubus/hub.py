@@ -521,14 +521,15 @@ class HubLifecycleManager:
         data, as it would have after a finished merge. The entrant's
         removal is deferred to a task, which waits on the setup lock
         core holds until the entrant's setup finishes. Returns True if
-        the entrant was merged, or None if a collision with differing
-        settings kept its router: the caller claims the hub on False,
-        and sets the entrant up normally on None.
+        the entrant was merged, None if it keeps its data — the hub's
+        reload failed to set up, or a collision with differing settings
+        kept its router — and False if the hub was removed or disabled:
+        the caller retries or claims the hub on False, and sets the
+        entrant up normally on None.
         """
         hass = self._hass
         # A hub removed before the reload looked it up is re-checked
-        # below; a hub stuck in a failed-unload state comes back from
-        # the reload as False and is merged anyway.
+        # below.
         with contextlib.suppress(UnknownEntry, OperationNotAllowed):
             await hass.config_entries.async_reload(hub.entry_id)
         # A hub removal or disable which won the hub's lock leaves no
@@ -539,6 +540,19 @@ class HubLifecycleManager:
             or hub.disabled_by is not None
         ):
             return False
+        # A hub whose reload could not complete its setup cannot poll a
+        # merged router: the entrant keeps its data, sets up standalone,
+        # and the repair points at the failed hub; the next startup
+        # migration retries the merge once the hub is healthy. A hub
+        # stuck in a failed-unload state comes back from the reload as
+        # False and is merged anyway, as its own failure is visible on
+        # the hub and its retry picks the merged router up.
+        if hub.state in (
+            ConfigEntryState.NOT_LOADED,
+            ConfigEntryState.SETUP_ERROR,
+        ):
+            self._async_create_migration_failed_issue(entry, self._async_host_of(entry))
+            return None
         if self._async_reconcile_polling(hub, [entry]):
             for subentry in hub.subentries.values():
                 self._async_create_polling_enabled_issue(hub, subentry)
