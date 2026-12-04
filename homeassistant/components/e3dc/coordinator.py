@@ -1,6 +1,7 @@
 """Data update coordinator for E3/DC devices."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
@@ -89,6 +90,23 @@ PART_SLOTS: dict[PartKind, Callable[[E3dcPowerStation], Iterable[int]]] = {
 type E3dcConfigEntry = ConfigEntry[E3dcDataUpdateCoordinator]
 
 
+@contextmanager
+def _translate_errors() -> Iterator[None]:
+    """Raise the library's errors as config entry or update errors."""
+    try:
+        yield
+    except NotAnE3dcError as err:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="not_e3dc",
+        ) from err
+    except ModbusError as err:
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="modbus_error",
+        ) from err
+
+
 class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
     """Poll the power station."""
 
@@ -131,9 +149,8 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
     @override
     async def _async_setup(self) -> None:
-        # An empty poll runs the setup, which reads the identity and probes which
-        # blocks the station serves
-        await self._async_poll(())
+        with _translate_errors():
+            await self.device.async_ensure_setup()
         if self.device.serial_number != self.config_entry.unique_id:
             raise ConfigEntryError(
                 translation_domain=DOMAIN,
@@ -173,18 +190,8 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
     async def _async_poll(self, components: tuple[str, ...]) -> None:
         """Read the components from the power station, or raise."""
-        try:
+        with _translate_errors():
             report = await self.device.async_poll(components)
-        except NotAnE3dcError as err:
-            raise ConfigEntryError(
-                translation_domain=DOMAIN,
-                translation_key="not_e3dc",
-            ) from err
-        except ModbusError as err:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="modbus_error",
-            ) from err
         if report.failed:
             raise UpdateFailed(
                 translation_domain=DOMAIN,

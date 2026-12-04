@@ -58,7 +58,7 @@ BINARY_SENSORS: tuple[E3dcBinarySensorDescription, ...] = (
 
 @dataclass(frozen=True, kw_only=True)
 class E3dcPartBinarySensorDescription(BinarySensorEntityDescription):
-    """Describe a binary sensor of a wallbox."""
+    """Describe a binary sensor of a power meter, inverter or wallbox."""
 
     value_fn: Callable[[E3dcPowerStation, int], bool | None]
 
@@ -109,7 +109,7 @@ class E3dcBinarySensor(E3dcEntity, BinarySensorEntity):
 
 
 class E3dcPartBinarySensor(E3dcPartEntity, BinarySensorEntity):
-    """Defines a binary sensor of a wallbox."""
+    """Defines a binary sensor of a power meter, inverter or wallbox."""
 
     entity_description: E3dcPartBinarySensorDescription
 
