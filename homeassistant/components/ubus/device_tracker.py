@@ -428,6 +428,9 @@ class UbusScannerEntity(ScannerEntity):
     async def async_added_to_hass(self) -> None:
         """Subscribe to client list updates from the routers."""
         await super().async_added_to_hass()
+        coordinator: UbusDataUpdateCoordinator = self._config_entry.runtime_data
+        coordinator.track_client(self._mac)
+        self.async_on_remove(partial(coordinator.untrack_client, self._mac))
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass, SIGNAL_CLIENTS_UPDATED, self._async_clients_updated

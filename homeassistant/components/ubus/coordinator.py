@@ -4,6 +4,7 @@ import asyncio
 from collections import deque
 from collections.abc import AsyncIterator, Sequence
 import contextlib
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
 from typing import NamedTuple, override
@@ -21,6 +22,9 @@ from homeassistant.const import (
     CONF_SSL,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    STATE_HOME,
+    STATE_NOT_HOME,
+    STATE_UNAVAILABLE,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
@@ -53,6 +57,15 @@ EXPIRY_SIGNAL_SLACK = timedelta(seconds=1)
 LAST_SEEN_BY_RETENTION_MULTIPLIER = 30
 
 type UbusConfigEntry = ConfigEntry["UbusDataUpdateCoordinator"]
+
+
+@dataclass(frozen=True, slots=True)
+class ClientState:
+    """One tracker's observable: state, hostname and reporting source."""
+
+    state: str
+    hostname: str | None
+    source: str | None
 
 
 class InvalidCredentialsError(UpdateFailed):
@@ -663,9 +676,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # here, as the drain's final reconcile re-hosts the outcome
         # with the new signature, retaining its result.
         self._polled_signatures: dict[str, tuple] = {}
-        # The signature last published to the trackers; the first
-        # signal always dispatches.
-        self._last_signature: tuple | None = None
+        # The per-client state last published to the trackers, as the
+        # signal is their diff; the first signal always dispatches.
+        self._last_client_states: dict[str, ClientState] = {}
+        # The clients a live tracker watches, so their state is
+        # signalled even while no router sees them.
+        self._tracked_macs: set[str] = set()
         self._expiry_handle: asyncio.TimerHandle | None = None
         # A follow-up refresh for a subentry change, pending or in
         # flight, or None.
@@ -993,8 +1009,8 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         machine until the next tick re-signals, which with polling
         disabled never comes and with polling enabled can land a full
         interval past the window. The signal deduplicates on the
-        signature, so a deadline whose change it already reflects sends
-        nothing.
+        per-client state, so a deadline whose change it already
+        reflects sends nothing.
         """
         self._cancel_expiry_handle()
         if self._shutdown_requested or self.hass.is_stopping:
@@ -1056,75 +1072,70 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         ir.async_delete_issue(self.hass, DOMAIN, f"invalid_credentials_{subentry_id}")
 
     @callback
-    def async_signal_clients_updated(self) -> None:
-        """Signal the trackers when the presence, health or options changed.
+    def track_client(self, mac: str) -> None:
+        """Register a live tracker for a client.
 
-        The signal names the clients whose presence entry changed, so a
-        settled router leaves the other clients' trackers and the
-        discovery scans quiet; a router-health, subentry or options
-        change affects every client and signals all of them.
+        The client joins the signal's universe, so its state is
+        signalled even while no router sees it.
         """
-        signature = self._signature()
-        if signature == self._last_signature:
+        self._tracked_macs.add(mac.lower())
+
+    @callback
+    def untrack_client(self, mac: str) -> None:
+        """Forget a client whose tracker is gone."""
+        self._tracked_macs.discard(mac.lower())
+        self._last_client_states.pop(mac.lower(), None)
+
+    @callback
+    def async_signal_clients_updated(self) -> None:
+        """Signal the trackers whose per-client state changed, naming them.
+
+        The signal is the diff of the per-client state — home, not_home
+        or unavailable, with the hostname and reporting source — as a
+        tracker computes it, so a router change names only the clients
+        it affects, and nothing is sent when it affects none.
+        """
+        states = self._client_states()
+        if states == self._last_client_states:
             return
-        changed: set[str] | None = None
-        if (
-            self._last_signature is not None
-            and signature[1:] == self._last_signature[1:]
-        ):
-            last_home = {mac: rest for mac, *rest in self._last_signature[0]}
-            home = {mac: rest for mac, *rest in signature[0]}
-            changed = {
-                mac
-                for mac in set(home) | set(last_home)
-                if home.get(mac) != last_home.get(mac)
-            }
-        self._last_signature = signature
+        changed = {
+            mac
+            for mac in set(states) | set(self._last_client_states)
+            if states.get(mac) != self._last_client_states.get(mac)
+        }
+        self._last_client_states = states
         async_dispatcher_send(self.hass, SIGNAL_CLIENTS_UPDATED, changed)
 
-    def _signature(self) -> tuple:
-        """Return a signature of the presence, router health and setup."""
-        presence = self.data_or_none or ClientPresence()
-        home: list[tuple[str, str | None, str | None, bool]] = []
-        for mac in presence:
-            if (latest := presence.latest_stamp(mac, self.consider_home())) is None:
-                home.append((mac, None, None, False))
+    def _client_states(self) -> dict[str, ClientState]:
+        """Return each client's state, as a tracker would compute it now.
+
+        Home while a reportable stamp stands, not_home while the
+        client's absence is established, unavailable otherwise; the
+        hostname and reporting source ride along, as a tracker's
+        attributes do.
+        """
+        presence = self.data_or_none
+        if presence is None:
+            return {
+                mac: ClientState(STATE_UNAVAILABLE, None, None)
+                for mac in self._tracked_macs
+            }
+        consider_home = self.consider_home()
+        subentries = self.config_entry.subentries
+        states: dict[str, ClientState] = {}
+        for mac in set(presence) | set(presence.last_seen_by) | self._tracked_macs:
+            if (latest := presence.latest_stamp(mac, consider_home)) is not None:
+                subentry = subentries.get(latest[0])
+                states[mac] = ClientState(
+                    STATE_HOME,
+                    presence.known_hostname(mac),
+                    subentry.data[CONF_HOST] if subentry is not None else None,
+                )
+            elif presence.known_away(mac):
+                states[mac] = ClientState(STATE_NOT_HOME, None, None)
             else:
-                subentry_id, _ = latest
-                # The reporting router and the resolved hostname, so a
-                # client roaming or a hostname learned by another router
-                # signals even when the tracker state is unchanged.
-                home.append(
-                    (
-                        mac,
-                        subentry_id,
-                        presence.known_hostname(mac),
-                        True,
-                    )
-                )
-        return (
-            tuple(sorted(home)),
-            tuple(
-                sorted(
-                    (
-                        subentry_id,
-                        isinstance(outcome, _UbusHostSucceeded),
-                    )
-                    for subentry_id, outcome in self._outcome_by_subentry.items()
-                )
-            ),
-            self._signature_from_subentries(),
-            self.consider_home(),
-            # The published presence's completeness: a router failure
-            # which changes no client map is visible only here, as the
-            # health tuple reads the stored outcomes, which flush at
-            # the drain's end.
-            presence.complete,
-            # The reporter records: a record's appearance or pruning
-            # changes a client's per-client absence without touching
-            # the stamps, the health tuple or the subentries.
-            tuple(sorted(presence.last_seen_by)),
-        )
+                states[mac] = ClientState(STATE_UNAVAILABLE, None, None)
+        return states
 
     def consider_home(self) -> timedelta:
         """Return the configured keep-home window, defaulting to the standard one."""

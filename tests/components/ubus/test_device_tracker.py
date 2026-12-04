@@ -21,6 +21,7 @@ from homeassistant.components.ubus.const import (
     DATA_UBUS,
     DOMAIN,
     HUB_TITLE,
+    SIGNAL_CLIENTS_UPDATED,
     SUBENTRY_TYPE_ROUTER,
 )
 from homeassistant.components.ubus.coordinator import (
@@ -61,6 +62,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
     label_registry as lr,
 )
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
@@ -3387,9 +3389,9 @@ async def test_restored_tracker_adopted_on_entity_add(
 ) -> None:
     """Test a restored tracker is adopted without a new sighting.
 
-    The presence signals only reach clients whose sighting changed, so
-    a restored tracker for an unseen client is adopted from the
-    registry event instead of waiting for the client's next sighting.
+    A restored tracker for an unseen client is adopted from the
+    registry event, instead of waiting for the client's state to
+    change next.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -3440,6 +3442,79 @@ async def test_restored_tracker_adopted_on_entity_add(
     )
     assert entity_id is not None
     assert hass.states.get(entity_id) is not None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_router_failure_names_only_the_clients_it_affects(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    two_router_hub: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a downed router signals only the clients whose state it changes.
+
+    Each router saw a different client, and a restored tracker watches
+    a client no router has seen; the downed router's failure drops its
+    client's unverifiable view and the restored client's completeness
+    fallback, so the signal names those two alone, and the healthy
+    router's client stays quiet.
+    """
+    _mock, ubus = mock_ubus_by_host
+    two_router_hub.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_LAPTOP: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
+    await hass.async_block_till_done()
+
+    # A restored tracker for a client no router has seen; with the
+    # fleet healthy its absence stands on the complete view.
+    entity_registry.async_get_or_create(
+        DEVICE_TRACKER_DOMAIN,
+        DOMAIN,
+        unique_id=MAC_GUEST,
+        config_entry=two_router_hub,
+    )
+    await hass.async_block_till_done()
+    guest_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_GUEST
+    )
+    assert guest_id is not None
+    assert hass.states.get(guest_id).state == STATE_NOT_HOME
+
+    named: list[set[str] | None] = []
+
+    @callback
+    def capture(changed: set[str] | None) -> None:
+        named.append(changed)
+
+    async_dispatcher_connect(hass, SIGNAL_CLIENTS_UPDATED, capture)
+
+    # Router B fails; its client's view is dropped as unverifiable,
+    # and the unseen client loses its completeness fallback.
+    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = ConnectionError
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # A scoped signal names exactly the two affected clients, in one or
+    # two dispatches as the settles order; the healthy router's client
+    # is never named, and no dispatch wakes the whole fleet.
+    assert all(changed is not None for changed in named)
+    assert set().union(*named) == {MAC_LAPTOP.lower(), MAC_GUEST.lower()}
+    phone_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    laptop_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_LAPTOP
+    )
+    assert hass.states.get(phone_id).state == STATE_HOME
+    assert hass.states.get(laptop_id).state == STATE_UNAVAILABLE
+    assert hass.states.get(guest_id).state == STATE_UNAVAILABLE
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
