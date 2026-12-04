@@ -5,9 +5,11 @@ import json
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
+from aiohttp import web
 import httpx2
 from mcp import MCPError
 import pytest
+from pytest_aiohttp.plugin import AiohttpServer
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -27,6 +29,7 @@ from homeassistant.const import CONF_API_TOKEN, CONF_TOKEN, CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from .conftest import (
@@ -446,6 +449,90 @@ async def perform_oauth_flow(
     )
 
     return result
+
+
+@pytest.mark.usefixtures(
+    "credential", "current_request_with_host", "disable_mock_zeroconf_resolver"
+)
+@respx.mock
+async def test_oauth_token_requests_do_not_send_cookies(
+    hass: HomeAssistant,
+    mock_mcp_client: AsyncMock,
+    hass_client_no_auth: ClientSessionGenerator,
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Verify both MCP token grants reach the endpoint without cookies."""
+    requests: list[tuple[str, str | None]] = []
+
+    async def token_endpoint(request: web.Request) -> web.Response:
+        form = await request.post()
+        requests.append((str(form["grant_type"]), request.headers.get("Cookie")))
+        response = web.json_response(OAUTH_TOKEN_PAYLOAD)
+        response.set_cookie("session", "from-token-endpoint")
+        return response
+
+    app = web.Application()
+    app.router.add_post("/token", token_endpoint)
+    server = await aiohttp_server(app)
+    token_url = server.make_url("/token").with_host("localhost")
+    ordinary_session = async_get_clientsession(hass)
+    ordinary_session.cookie_jar.update_cookies({"session": "existing"}, token_url)
+    respx.get(OAUTH_DISCOVERY_ENDPOINT).mock(
+        return_value=httpx2.Response(
+            200,
+            json={
+                "authorization_endpoint": OAUTH_AUTHORIZE_URL,
+                "token_endpoint": str(token_url),
+            },
+        )
+    )
+    mock_mcp_client.side_effect = httpx2.HTTPStatusError(
+        "Authentication required", request=None, response=httpx2.Response(401)
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: MCP_SERVER_URL}
+    )
+    assert result["step_id"] == "credentials_choice"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "pick_implementation"}
+    )
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    state = URL(result["url"]).query["state"]
+    client = await hass_client_no_auth()
+    async with client.get(
+        f"{CALLBACK_PATH}?code={OAUTH_CODE}&state={state}"
+    ) as response:
+        assert response.status == 200
+
+    mock_mcp_client.side_effect = None
+    session = mock_mcp_client.return_value
+    session.initialize.return_value.server_info.name = TEST_API_NAME
+    session.initialize.return_value.server_info.title = None
+    session.list_tools.return_value.tools = []
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    entry = result["result"]
+    await hass.async_block_till_done()
+    hass.config_entries.async_update_entry(
+        entry,
+        data={**entry.data, CONF_TOKEN: {**entry.data[CONF_TOKEN], "expires_at": 0}},
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+
+    async with ordinary_session.post(
+        token_url, data={"grant_type": "ordinary"}
+    ) as response:
+        assert response.status == 200
+
+    assert requests == [
+        ("authorization_code", None),
+        ("refresh_token", None),
+        ("ordinary", "session=existing"),
+    ]
 
 
 @pytest.mark.parametrize(

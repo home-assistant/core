@@ -27,9 +27,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 import respx
-from yarl import URL
 
-from homeassistant.components.mcp.application_credentials import MCPOAuth2Implementation
 from homeassistant.components.mcp.const import CONF_SERVER_NAME, CONF_SLUG, DOMAIN
 from homeassistant.components.mcp.coordinator import (
     META_USER_ID,
@@ -46,7 +44,6 @@ from homeassistant.exceptions import (
     OAuth2TokenRequestReauthError,
 )
 from homeassistant.helpers import llm
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.config_entry_oauth2_flow import (
     ImplementationUnavailableError,
 )
@@ -1249,53 +1246,6 @@ async def test_llm_api_id(hass: HomeAssistant) -> None:
     apis = llm.async_get_apis(hass)
     api = next(iter([api for api in apis if api.name == TEST_API_NAME]))
     assert api.id == "mcp-a0d7b954_mcp"
-
-
-async def test_oauth_token_requests_do_not_send_cookies(
-    hass: HomeAssistant,
-) -> None:
-    """Test that code exchange and refresh use a session that ignores cookies."""
-    token_url = URL(OAUTH_TOKEN_URL)
-    ordinary_session = async_get_clientsession(hass)
-    ordinary_session.cookie_jar.update_cookies({"session": "existing"}, token_url)
-    mocker = AiohttpClientMocker()
-    mocker.post(
-        token_url,
-        json={
-            "access_token": "access-token",
-            "refresh_token": "refresh-token",
-            "expires_in": 3600,
-        },
-    )
-    implementation = MCPOAuth2Implementation(
-        hass,
-        DOMAIN,
-        CLIENT_ID,
-        "https://example.com/authorize",
-        str(token_url),
-        MCP_SERVER_URL,
-    )
-
-    cookie_free_session = async_get_clientsession(hass, cookies=False)
-    with patch.object(
-        cookie_free_session, "_request", side_effect=mocker.match_request
-    ):
-        token = await implementation.async_resolve_external_data(
-            {"code": "code", "state": {"redirect_uri": "https://example.com/callback"}}
-        )
-        cookie_free_session.cookie_jar.update_cookies(
-            {"session": "from-token-endpoint"}, token_url
-        )
-        await implementation.async_refresh_token(token)
-
-    assert [call[2]["grant_type"] for call in mocker.mock_calls] == [
-        "authorization_code",
-        "refresh_token",
-    ]
-    assert not cookie_free_session.cookie_jar.filter_cookies(token_url)
-    assert ordinary_session.cookie_jar.filter_cookies(token_url)["session"].value == (
-        "existing"
-    )
 
 
 @pytest.mark.parametrize(
