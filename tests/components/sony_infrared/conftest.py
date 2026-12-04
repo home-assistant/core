@@ -48,7 +48,6 @@ def mock_config_entry(device_type: SonyDeviceType) -> MockConfigEntry:
             CONF_DEVICE_TYPE: device_type,
             CONF_INFRARED_ENTITY_ID: EMITTER_ENTITY_ID,
         },
-        unique_id=f"sony_infrared_{device_type}_{EMITTER_ENTITY_ID}",
     )
 
 
