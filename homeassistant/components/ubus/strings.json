@@ -88,7 +88,7 @@
       "title": "Failed to migrate router {host}"
     },
     "migration_host_collision": {
-      "description": "The router `{host}` was also configured on an entry with different settings: {differences}. Each setting shows the main entry's value, then the other entry's; the password value is never shown. The other entry was kept in place, so its configuration is not lost. To resolve the conflict, update the `{host}` router on the main entry (\"Change router\") or on the other entry so that both match, then remove the other entry, or restart Home Assistant to merge it.",
+      "description": "The router `{host}` was also configured on an entry with different settings: {differences}. Each setting shows the main entry's value, then the other entry's; the password value is never shown. The other entry was kept in place, so its configuration is not lost. Until the conflict is resolved, the main entry's trackers for this router update only when the main entry's own poll of it succeeds. To resolve the conflict, update the `{host}` router on the main entry (\"Change router\") or on the other entry so that both match, then remove the other entry, or restart Home Assistant to merge it.",
       "title": "Conflicting configuration kept for router {host}"
     },
     "migration_polling_enabled": {
