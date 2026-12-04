@@ -1,5 +1,6 @@
 """Tests for the Synology DSM backup agent."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from io import StringIO
 from typing import Any
@@ -20,6 +21,7 @@ from synology_dsm.exceptions import (
 )
 
 from homeassistant.components.backup import (
+    DATA_MANAGER,
     DOMAIN as BACKUP_DOMAIN,
     AddonInfo,
     AgentBackup,
@@ -419,6 +421,30 @@ async def test_agents_list_backups_cached(
     assert file_station.download_file.await_count == 4
 
 
+async def test_agents_list_backups_incomplete_not_cached(
+    hass: HomeAssistant,
+    setup_dsm_with_filestation: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a listing with a failed metadata download is not cached."""
+    file_station = setup_dsm_with_filestation.file
+    file_station.download_file = AsyncMock(
+        side_effect=[
+            SynologyDSMAPIErrorException("api", "500", "error"),
+            await _mock_download_file(
+                "/ha_backup/my_backup_path", f"{BASE_FILENAME}_meta.json"
+            ),
+        ]
+    )
+    client = await hass_ws_client(hass)
+
+    assert await _async_list_backup_ids(client) == set()
+    assert "Failed to download meta data" in caplog.text
+    assert await _async_list_backup_ids(client) == {"abcd12ef"}
+    assert file_station.get_files.await_count == 2
+
+
 async def test_agents_list_backups_error(
     hass: HomeAssistant,
     setup_dsm_with_filestation: MagicMock,
@@ -744,6 +770,49 @@ async def test_agents_upload_invalidates_cache(
     file_station.download_file = _mock_download_file_with_other_backup
     assert await _async_list_backup_ids(client) == {"abcd12ef", "1234abcd"}
     assert file_station.get_files.await_count == 2
+
+
+async def test_agents_list_backups_finishing_after_upload(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_ws_client: WebSocketGenerator,
+    setup_dsm_with_filestation: MagicMock,
+) -> None:
+    """Test a listing that finishes after an upload doesn't replace the cache."""
+    file_station = setup_dsm_with_filestation.file
+    files = file_station.get_files.return_value
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _get_files(**kwargs: Any) -> list[SynoFileFile]:
+        # Only the first listing waits, so it reads the folder before the upload
+        if file_station.get_files.await_count == 1:
+            started.set()
+            await release.wait()
+            return files
+        return [*files, OTHER_META_FILE]
+
+    file_station.get_files.side_effect = _get_files
+    file_station.download_file = _mock_download_file_with_other_backup
+    agent = hass.data[DATA_MANAGER].backup_agents[AGENT_ID]
+    client = await hass_ws_client(hass)
+
+    slow_listing = hass.async_create_task(agent.async_list_backups())
+    await started.wait()
+    resp = await upload_backup_via_http(await hass_client(), AGENT_ID, OTHER_BACKUP)
+    assert resp.status == 201
+    assert await _async_list_backup_ids(client) == {"abcd12ef", "1234abcd"}
+
+    release.set()
+    assert [backup.backup_id for backup in await slow_listing] == ["abcd12ef"]
+    assert await _async_list_backup_ids(client) == {"abcd12ef", "1234abcd"}
+    assert file_station.get_files.await_count == 2
+
+    # The file names come from the cached listing, not from the slow one
+    await agent.async_delete_backup("1234abcd")
+    assert [
+        call.kwargs["filename"] for call in file_station.delete_file.await_args_list
+    ] == [f"{OTHER_BASE_FILENAME}.tar", f"{OTHER_BASE_FILENAME}_meta.json"]
 
 
 async def test_agents_upload_error(

@@ -109,7 +109,14 @@ class SynologyDSMBackupAgent(BackupAgent):
         self.api = syno_data.api
         self.backup_base_names: dict[str, str] = {}
         self._cache_backups: dict[str, AgentBackup] = {}
+        self._cache_base_names: dict[str, str] = {}
         self._cache_expiration = 0.0
+        self._cache_version = 0
+
+    def _invalidate_cache(self) -> None:
+        """Make the next listing read the backup folder again."""
+        self._cache_expiration = 0.0
+        self._cache_version += 1
 
     @property
     def _file_station(self) -> SynoFileStation:
@@ -203,7 +210,7 @@ class SynologyDSMBackupAgent(BackupAgent):
         except SynologyDSMAPIErrorException as err:
             raise BackupAgentError("Failed to upload backup") from err
 
-        self._cache_expiration = 0.0
+        self._invalidate_cache()
 
     @override
     async def async_delete_backup(
@@ -232,7 +239,7 @@ class SynologyDSMBackupAgent(BackupAgent):
                     LOGGER.error("Failed to delete backup: %s", err)
                     raise BackupAgentError("Failed to delete backup") from err
 
-        self._cache_expiration = 0.0
+        self._invalidate_cache()
 
     @override
     async def async_list_backups(self, **kwargs: Any) -> list[AgentBackup]:
@@ -242,7 +249,10 @@ class SynologyDSMBackupAgent(BackupAgent):
     async def _async_list_backups(self, **kwargs: Any) -> dict[str, AgentBackup]:
         """List backups."""
         if monotonic() < self._cache_expiration:
+            # _async_backup_filenames reads the base names of the returned listing
+            self.backup_base_names = self._cache_base_names
             return self._cache_backups
+        cache_version = self._cache_version
 
         async def _download_meta_data(filename: str) -> JsonObjectType:
             try:
@@ -293,8 +303,11 @@ class SynologyDSMBackupAgent(BackupAgent):
             backups[backup_id] = agent_backup
             backup_base_names[backup_id] = filename.replace("_meta.json", "")
         self.backup_base_names = backup_base_names
-        self._cache_backups = backups
-        self._cache_expiration = monotonic() + CACHE_TTL
+        # Don't cache an incomplete listing or one older than the last upload or delete
+        if None not in meta_datas and cache_version == self._cache_version:
+            self._cache_backups = backups
+            self._cache_base_names = backup_base_names
+            self._cache_expiration = monotonic() + CACHE_TTL
         return backups
 
     @override
