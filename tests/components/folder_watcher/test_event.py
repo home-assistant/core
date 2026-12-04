@@ -108,8 +108,8 @@ async def test_renamed_samba_directory_remains_watched(
     initial_file = day_dir / "initial.mp4"
     ready_marker = tmp_path / "ready-marker.txt"
     later_file = day_dir / "later.mp4"
-    marker_seen = asyncio.Event()
-    later_seen = asyncio.Event()
+    marker_seen = threading.Event()
+    later_seen = threading.Event()
 
     @callback
     def on_folder_event(event: Event) -> None:
@@ -159,14 +159,16 @@ async def test_renamed_samba_directory_remains_watched(
             # An event in the watched root confirms the queued rename was
             # consumed without depending on whether the initial file receives
             # a synthetic event. The new write must then be observed separately.
-            async with asyncio.timeout(4):
-                await marker_seen.wait()
+            assert await asyncio.to_thread(marker_seen.wait, 4), (
+                "The inotify reader did not process the watched-root marker"
+            )
 
             # The repaired recursive watch must continue delivering new files,
             # not just synthesize events for files found during reconciliation.
             later_file.write_bytes(b"another recording")
-            async with asyncio.timeout(4):
-                await later_seen.wait()
+            assert await asyncio.to_thread(later_seen.wait, 4), (
+                "The renamed directory stopped reporting new file events"
+            )
         finally:
             allow_read.set()
 
