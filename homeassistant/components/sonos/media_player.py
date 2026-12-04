@@ -23,18 +23,12 @@ from sonos_websocket.exception import SonosWebsocketError
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ANNOUNCE,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_ENQUEUE,
-    ATTR_MEDIA_EXTRA,
-    ATTR_MEDIA_TITLE,
     BrowseMedia,
     MediaPlayerDeviceClass,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
@@ -517,8 +511,8 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             media_id = async_process_play_media_url(self.hass, media.url)
             mime_type = media.mime_type
 
-        if kwargs.get(ATTR_MEDIA_ANNOUNCE):
-            volume = kwargs.get("extra", {}).get("volume")
+        if kwargs.get(MediaPlayerServiceArgument.ANNOUNCE):
+            volume = kwargs.get(MediaPlayerServiceArgument.EXTRA, {}).get("volume")
             ext = os.path.splitext(urlparse(media_id).path)[1].lower()
             if ext and ext not in ANNOUNCE_AUDIOCLIP_SUPPORTED_FORMATS:
                 _LOGGER.warning(
@@ -593,7 +587,9 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
     ) -> None:
         """Wrap sync calls to async_play_media."""
         _LOGGER.debug("_play_media media_type %s media_id %s", media_type, media_id)
-        enqueue = kwargs.get(ATTR_MEDIA_ENQUEUE, MediaPlayerEnqueue.REPLACE)
+        enqueue = kwargs.get(
+            MediaPlayerServiceArgument.ENQUEUE, MediaPlayerEnqueue.REPLACE
+        )
         mime_type_kwargs = (
             {} if mime_type is None or is_radio else {"mime_type": mime_type}
         )
@@ -636,7 +632,7 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
 
         share_link = self.coordinator.share_link
         if share_link.is_share_link(media_id):
-            title = kwargs.get(ATTR_MEDIA_EXTRA, {}).get("title", "")
+            title = kwargs.get(MediaPlayerServiceArgument.EXTRA, {}).get("title", "")
             self._play_media_sharelink(
                 soco=soco,
                 media_type=media_type,
@@ -844,10 +840,10 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
         queue: list[DidlMusicTrack] = self.coordinator.soco.get_queue(max_items=0)
         return [
             {
-                ATTR_MEDIA_TITLE: getattr(track, "title", None),
-                ATTR_MEDIA_ALBUM_NAME: getattr(track, "album", None),
-                ATTR_MEDIA_ARTIST: getattr(track, "creator", None),
-                ATTR_MEDIA_CONTENT_ID: track.get_uri(),
+                "media_title": getattr(track, "title", None),
+                "media_album_name": getattr(track, "album", None),
+                "media_artist": getattr(track, "creator", None),
+                "media_content_id": track.get_uri(),
             }
             for track in queue
         ]
@@ -952,6 +948,15 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
                     translation_domain=DOMAIN,
                     translation_key="speaker_not_found",
                     translation_placeholders={"entity_id": entity_id},
+                )
+            if speaker.household_id != self.speaker.household_id:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="join_different_household",
+                    translation_placeholders={
+                        "entity_id": entity_id,
+                        "target_entity_id": self.entity_id,
+                    },
                 )
 
             speakers.append(speaker)

@@ -15,8 +15,6 @@ from aiosomecomfort import (
 from aiosomecomfort.device import Device as SomeComfortDevice
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DEFAULT_MAX_TEMP,
     DEFAULT_MIN_TEMP,
     FAN_AUTO,
@@ -26,10 +24,11 @@ from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -360,7 +359,7 @@ class HoneywellUSThermostat(ClimateEntity):
 
     async def _set_temperature(self, **kwargs) -> None:
         """Set new target temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
         try:
             # Get current mode
@@ -410,9 +409,9 @@ class HoneywellUSThermostat(ClimateEntity):
         if {HVACMode.COOL, HVACMode.HEAT} & set(self._hvac_mode_map):
             await self._set_temperature(**kwargs)
             try:
-                if temperature := kwargs.get(ATTR_TARGET_TEMP_HIGH):
+                if temperature := kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH):
                     await self._device.set_setpoint_cool(temperature)
-                if temperature := kwargs.get(ATTR_TARGET_TEMP_LOW):
+                if temperature := kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW):
                     await self._device.set_setpoint_heat(temperature)
 
             except (AscConnectionError, UnexpectedResponse) as err:

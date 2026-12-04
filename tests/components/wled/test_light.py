@@ -22,7 +22,6 @@ from homeassistant.components.light import (
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_MAX_COLOR_TEMP_KELVIN,
     ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
     ATTR_RGBW_COLOR,
     ATTR_RGBWW_COLOR,
     ATTR_SUPPORTED_COLOR_MODES,
@@ -616,8 +615,18 @@ async def test_color_temp_sets_white(
 @pytest.mark.parametrize(
     ("light_capabilities", "color", "service_data", "color_primary"),
     [
-        (7, [0, 0, 0, 255], {ATTR_RGBW_COLOR: (255, 0, 0, 0)}, (255, 0, 0, 0)),
-        (5, [255, 255, 255], {ATTR_RGB_COLOR: (255, 0, 0)}, (255, 0, 0)),
+        (
+            7,
+            [0, 0, 0, 255],
+            {LightServiceArgument.RGBW_COLOR: (255, 0, 0, 0)},
+            (255, 0, 0, 0),
+        ),
+        (
+            5,
+            [255, 255, 255],
+            {LightServiceArgument.RGB_COLOR: (255, 0, 0)},
+            (255, 0, 0),
+        ),
     ],
 )
 async def test_color_leaves_color_temp_alone(

@@ -22,9 +22,9 @@ from homeassistant.components.light import (
     ATTR_BRIGHTNESS_PCT,
     ATTR_RGB_COLOR,
     DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_OFF as LIGHT_SERVICE_TURN_OFF,
+    LightService,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.setup import async_setup_component
@@ -83,8 +83,8 @@ async def setup_light(hass: HomeAssistant):
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        LIGHT_SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: LIGHT_ENTITY},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: LIGHT_ENTITY},
         blocking=True,
     )
     await hass.async_block_till_done()

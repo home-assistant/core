@@ -3,7 +3,13 @@
 from typing import Any
 from unittest.mock import AsyncMock, call
 
-from pysmartthings import Attribute, Capability, Command, Status
+from pysmartthings import (
+    Attribute,
+    Capability,
+    Command,
+    SmartThingsConnectionError,
+    Status,
+)
 from pysmartthings.models import HealthStatus
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -15,13 +21,10 @@ from homeassistant.components.climate import (
     ATTR_FAN_MODE,
     ATTR_FAN_MODES,
     ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
     ATTR_HVAC_MODES,
     ATTR_MAX_TEMP,
     ATTR_MIN_TEMP,
     ATTR_SWING_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     ATTR_TARGET_TEMP_STEP,
     DEFAULT_MAX_TEMP,
     DEFAULT_MIN_TEMP,
@@ -38,10 +41,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.smartthings.const import DOMAIN, MAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_UNAVAILABLE,
     Platform,
@@ -230,6 +230,35 @@ async def test_ac_set_hvac_mode_turns_on(
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
+async def test_ac_set_hvac_mode_switch_on_fails(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test no mode is sent when turning on the AC fails."""
+    devices.execute_device_command.side_effect = SmartThingsConnectionError(
+        "Command failed"
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    with pytest.raises(SmartThingsConnectionError):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: "climate.theater_ac_office_granit",
+                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+            },
+            blocking=True,
+        )
+    assert devices.execute_device_command.mock_calls == [
+        call(
+            "96a5ef74-5832-a84b-f1f7-ca799957065d", Capability.SWITCH, Command.ON, MAIN
+        ),
+    ]
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
 async def test_ac_set_hvac_mode_auto_uses_aicomfort(
     hass: HomeAssistant,
     devices: AsyncMock,
@@ -370,17 +399,17 @@ async def test_ac_set_temperature_and_hvac_mode_auto_uses_aicomfort(
     assert devices.execute_device_command.mock_calls == [
         call(
             "96a5ef74-5832-a84b-f1f7-ca799957065d",
-            Capability.THERMOSTAT_COOLING_SETPOINT,
-            Command.SET_COOLING_SETPOINT,
-            MAIN,
-            argument=23.0,
-        ),
-        call(
-            "96a5ef74-5832-a84b-f1f7-ca799957065d",
             Capability.AIR_CONDITIONER_MODE,
             Command.SET_AIR_CONDITIONER_MODE,
             MAIN,
             argument="aIComfort",
+        ),
+        call(
+            "96a5ef74-5832-a84b-f1f7-ca799957065d",
+            Capability.THERMOSTAT_COOLING_SETPOINT,
+            Command.SET_COOLING_SETPOINT,
+            MAIN,
+            argument=23.0,
         ),
     ]
 
@@ -494,7 +523,10 @@ async def test_ac_set_temperature_and_hvac_mode_while_off(
     devices: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test setting AC temperature and HVAC mode while off."""
+    """Test setting AC temperature and HVAC mode while off.
+
+    The device is turned on once, then gets the mode, then the setpoint.
+    """
     await setup_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
@@ -516,23 +548,17 @@ async def test_ac_set_temperature_and_hvac_mode_while_off(
         ),
         call(
             "96a5ef74-5832-a84b-f1f7-ca799957065d",
-            Capability.THERMOSTAT_COOLING_SETPOINT,
-            Command.SET_COOLING_SETPOINT,
-            MAIN,
-            argument=23.0,
-        ),
-        call(
-            "96a5ef74-5832-a84b-f1f7-ca799957065d",
-            Capability.SWITCH,
-            Command.ON,
-            MAIN,
-        ),
-        call(
-            "96a5ef74-5832-a84b-f1f7-ca799957065d",
             Capability.AIR_CONDITIONER_MODE,
             Command.SET_AIR_CONDITIONER_MODE,
             MAIN,
             argument="auto",
+        ),
+        call(
+            "96a5ef74-5832-a84b-f1f7-ca799957065d",
+            Capability.THERMOSTAT_COOLING_SETPOINT,
+            Command.SET_COOLING_SETPOINT,
+            MAIN,
+            argument=23.0,
         ),
     ]
 
@@ -560,17 +586,17 @@ async def test_ac_set_temperature_and_hvac_mode(
     assert devices.execute_device_command.mock_calls == [
         call(
             "96a5ef74-5832-a84b-f1f7-ca799957065d",
-            Capability.THERMOSTAT_COOLING_SETPOINT,
-            Command.SET_COOLING_SETPOINT,
-            MAIN,
-            argument=23.0,
-        ),
-        call(
-            "96a5ef74-5832-a84b-f1f7-ca799957065d",
             Capability.AIR_CONDITIONER_MODE,
             Command.SET_AIR_CONDITIONER_MODE,
             MAIN,
             argument="auto",
+        ),
+        call(
+            "96a5ef74-5832-a84b-f1f7-ca799957065d",
+            Capability.THERMOSTAT_COOLING_SETPOINT,
+            Command.SET_COOLING_SETPOINT,
+            MAIN,
+            argument=23.0,
         ),
     ]
 
@@ -616,8 +642,8 @@ async def test_ac_set_temperature_and_hvac_mode_off(
 @pytest.mark.parametrize(
     ("service", "command"),
     [
-        (SERVICE_TURN_ON, Command.ON),
-        (SERVICE_TURN_OFF, Command.OFF),
+        (ClimateService.TURN_ON, Command.ON),
+        (ClimateService.TURN_OFF, Command.OFF),
     ],
 )
 async def test_ac_toggle_power(
@@ -633,7 +659,7 @@ async def test_ac_toggle_power(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "climate.theater_ac_office_granit"},
+        {TargetKey.ENTITY_ID: "climate.theater_ac_office_granit"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -1035,7 +1061,10 @@ async def test_thermostat_set_hvac_mode(
     [
         (
             "auto",
-            {ATTR_TARGET_TEMP_LOW: 15, ATTR_TARGET_TEMP_HIGH: 23},
+            {
+                ClimateServiceArgument.TARGET_TEMP_LOW: 15,
+                ClimateServiceArgument.TARGET_TEMP_HIGH: 23,
+            },
             [
                 call(
                     "2894dc93-0f11-49cc-8a81-3a684cebebf6",
@@ -1055,7 +1084,7 @@ async def test_thermostat_set_hvac_mode(
         ),
         (
             "cool",
-            {ATTR_TEMPERATURE: 15},
+            {ClimateServiceArgument.TEMPERATURE: 15},
             [
                 call(
                     "2894dc93-0f11-49cc-8a81-3a684cebebf6",
@@ -1068,7 +1097,7 @@ async def test_thermostat_set_hvac_mode(
         ),
         (
             "heat",
-            {ATTR_TEMPERATURE: 23},
+            {ClimateServiceArgument.TEMPERATURE: 23},
             [
                 call(
                     "2894dc93-0f11-49cc-8a81-3a684cebebf6",
@@ -1081,7 +1110,10 @@ async def test_thermostat_set_hvac_mode(
         ),
         (
             "heat",
-            {ATTR_TEMPERATURE: 23, ATTR_HVAC_MODE: HVACMode.COOL},
+            {
+                ClimateServiceArgument.TEMPERATURE: 23,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            },
             [
                 call(
                     "2894dc93-0f11-49cc-8a81-3a684cebebf6",
@@ -1398,8 +1430,8 @@ async def test_heat_pump_set_temperature(
 @pytest.mark.parametrize(
     ("service", "command"),
     [
-        (SERVICE_TURN_ON, Command.ON),
-        (SERVICE_TURN_OFF, Command.OFF),
+        (ClimateService.TURN_ON, Command.ON),
+        (ClimateService.TURN_OFF, Command.OFF),
     ],
 )
 async def test_heat_pump_turn_on_off(
@@ -1415,7 +1447,7 @@ async def test_heat_pump_turn_on_off(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "climate.warmepumpe_indoor1"},
+        {TargetKey.ENTITY_ID: "climate.warmepumpe_indoor1"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(

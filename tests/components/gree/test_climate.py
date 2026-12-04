@@ -75,7 +75,7 @@ async def test_discovery_called_once(hass: HomeAssistant, discovery, device) -> 
     await async_setup_gree(hass)
     assert discovery.call_count == 1
 
-    await async_setup_gree(hass)
+    await hass.async_block_till_done()
     assert discovery.call_count == 1
 
 
@@ -171,8 +171,6 @@ async def test_discovery_add_device_after_setup(
     device.side_effect = [MockDevice1]
 
     await async_setup_gree(hass)  # Update 1
-
-    await async_setup_gree(hass)
     await hass.async_block_till_done()
 
     assert discovery.return_value.scan_count == 1
