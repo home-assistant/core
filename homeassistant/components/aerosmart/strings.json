@@ -235,9 +235,6 @@
       "compressor_motor_operating_hours": {
         "name": "Compressor motor operating hours"
       },
-      "controller_clock": {
-        "name": "Controller clock"
-      },
       "conveyed_air_volume_since_filter_change": {
         "name": "Conveyed air volume since filter change"
       },

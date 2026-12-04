@@ -399,57 +399,6 @@
     'state': '1.0',
   })
 # ---
-# name: test_all_entities[sensor.aerosmart_controller_clock-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('aerosmart', '01JZ8M2Q4T6Y9V3B5N7K1W0XAE')]>,
-    'disabled_by': None,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.aerosmart_controller_clock',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Controller clock',
-    'options': dict({
-    }),
-    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
-    'original_icon': None,
-    'original_name': 'Controller clock',
-    'platform': 'aerosmart',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'controller_clock',
-    'unique_id': '01JZ8M2Q4T6Y9V3B5N7K1W0XAE_controller_clock',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_all_entities[sensor.aerosmart_controller_clock-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'aerosmart Controller clock',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.aerosmart_controller_clock',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '2026-01-05T09:05:09+00:00',
-  })
-# ---
 # name: test_all_entities[sensor.aerosmart_conveyed_air_volume_since_filter_change-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([

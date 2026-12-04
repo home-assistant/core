@@ -21,7 +21,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.util import dt as dt_util
 
 from .coordinator import AerosmartConfigEntry
 from .entity import AerosmartEntity, AerosmartEntityDescription
@@ -53,16 +52,6 @@ class AerosmartSensorEntityDescription(
 
     enum_options: dict[int, str] | None = None
 
-
-CONTROLLER_CLOCK_DESCRIPTION = AerosmartSensorEntityDescription(
-    key="controller_clock",
-    translation_key="controller_clock",
-    component="general",
-    attribute="time",
-    entity_category=EntityCategory.DIAGNOSTIC,
-    entity_registry_enabled_default=False,
-    device_class=SensorDeviceClass.TIMESTAMP,
-)
 
 HEAT_PUMP_STATUS_END_DESCRIPTION = AerosmartSensorEntityDescription(
     key="heat_pump_status_end",
@@ -642,7 +631,6 @@ async def async_setup_entry(
     ]
     entities.extend(
         (
-            AerosmartControllerClock(runtime.readings, CONTROLLER_CLOCK_DESCRIPTION),
             AerosmartHeatPumpStatusEnd(
                 runtime.readings, HEAT_PUMP_STATUS_END_DESCRIPTION
             ),
@@ -670,40 +658,6 @@ class AerosmartSensor(AerosmartEntity, SensorEntity):
             float | int,
             value,
         )
-
-
-class AerosmartControllerClock(AerosmartEntity, SensorEntity):
-    """Expose the controller's local date and time together."""
-
-    entity_description: AerosmartSensorEntityDescription
-
-    @property
-    @override
-    def native_value(self) -> datetime | None:
-        """Decode the controller's date and time as a local timestamp."""
-        general = self.coordinator.device.general
-        if general.date is None or general.time is None:
-            return None
-
-        day_month, year = divmod(general.date, 10_000)
-        day, month = divmod(day_month, 100)
-        hour_minute, second = divmod(general.time, 100)
-        hour, minute = divmod(hour_minute, 100)
-
-        # The controller reports local time without a time zone.
-        time_zone = dt_util.get_time_zone(self.hass.config.time_zone)
-        if time_zone is None:
-            return None
-        try:
-            timestamp = datetime(
-                year, month, day, hour, minute, second, tzinfo=time_zone
-            )
-        except ValueError:
-            return None
-        # A local reading in a daylight-saving transition can be ambiguous or invalid.
-        if timestamp.utcoffset() != timestamp.replace(fold=1).utcoffset():
-            return None
-        return timestamp
 
 
 class AerosmartHeatPumpStatusEnd(AerosmartEntity, SensorEntity):

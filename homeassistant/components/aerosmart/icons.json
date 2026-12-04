@@ -11,6 +11,9 @@
       }
     },
     "sensor": {
+      "active_fan_level": {
+        "default": "mdi:fan"
+      },
       "carbon_dioxide": {
         "default": "mdi:molecule-co2"
       },
