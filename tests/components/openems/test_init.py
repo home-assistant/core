@@ -18,6 +18,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.openems.const import DOMAIN
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY, ConfigEntryState
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -215,23 +216,42 @@ async def test_setup_fails_on_changed_hostname(
     assert not issue_registry.async_get_issue(DOMAIN, issue_id)
 
 
-async def test_setup_check_error_keeps_configuration(
+async def test_setup_check_error_retries(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
     mock_openems_client: MagicMock,
     edge_config: dict[str, Any],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A failed check keeps the cached configuration."""
+    """A failed check keeps the cached configuration and is retried."""
     store_edge_config(hass_storage, mock_config_entry, edge_config)
-    mock_openems_client.check_edge_config.side_effect = OpenEMSError("no answer")
+    current = {**edge_config, "meter1": edge_config["meter0"]}
+    mock_openems_client.check_edge_config.side_effect = [
+        OpenEMSError("no answer"),
+        OpenEMSError("no answer"),
+        (current, EdgeConfigChange(added=frozenset({"meter1"}))),
+        # the check after the reload
+        (current, EdgeConfigChange()),
+    ]
 
     await setup_integration(hass, mock_config_entry)
 
     assert _cached(hass_storage, mock_config_entry) == edge_config
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert f"Cannot check the configuration of edge {HOSTNAME}" in caplog.text
+
+    for _ in range(2):
+        freezer.tick(timedelta(seconds=60))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    assert mock_openems_client.check_edge_config.await_count == 4
+    assert _cached(hass_storage, mock_config_entry) == current
+    # the changed configuration reloads the entry
+    assert mock_openems_client.create_backend.call_count == 2
+    assert mock_config_entry.state is ConfigEntryState.LOADED
 
 
 @pytest.mark.parametrize(
@@ -315,6 +335,17 @@ async def test_unload_stops_backend(
     assert await hass.config_entries.async_unload(init_integration.entry_id)
 
     assert init_integration.state is ConfigEntryState.NOT_LOADED
+    assert fake_connection(mock_openems_client).stopped
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_homeassistant_stop_stops_backend(
+    hass: HomeAssistant, mock_openems_client: MagicMock
+) -> None:
+    """Stopping Home Assistant stops the backend, the entry is not unloaded then."""
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
     assert fake_connection(mock_openems_client).stopped
 
 
@@ -439,7 +470,7 @@ async def test_enabling_device_with_disabled_entities_reloads(
         disabled_by=dr.DeviceEntryDisabler.USER,
     )
     entity_registry.async_get_or_create(
-        "sensor",
+        Platform.SENSOR,
         DOMAIN,
         f"{HOSTNAME}/0/ess0/Soc",
         config_entry=mock_config_entry,

@@ -1,5 +1,6 @@
 """The OpenEMS integration."""
 
+import asyncio
 from functools import partial
 import logging
 from typing import Any
@@ -14,7 +15,7 @@ from openems_client.helpers import base_hostname
 from openems_client.openems import OpenEMSBackend, OpenEMSComponent
 
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import Platform
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import (
@@ -36,6 +37,9 @@ from .helpers import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# seconds between checks of a cached edge configuration which failed
+_CHECK_RETRY_INTERVAL = 60
 
 
 _PLATFORMS: list[Platform] = [Platform.SENSOR]
@@ -117,6 +121,14 @@ async def async_setup_entry(
     backend = client.create_backend(edge_id, components)
     # also called when the setup fails, after unloading the platforms otherwise
     config_entry.async_on_unload(backend.stop)
+
+    async def _async_stop_backend(event: Event) -> None:
+        await backend.stop()
+
+    # entries are not unloaded when Home Assistant stops
+    config_entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop_backend)
+    )
 
     device_registry = dr.async_get(hass)
     edge_device_entry: dr.DeviceEntry = device_registry.async_get_or_create(
@@ -257,17 +269,23 @@ async def _async_check_edge_components(
 ) -> None:
     """Read the edge configuration again, save it and reload if it changed."""
     backend: OpenEMSBackend = config_entry.runtime_data.backend
-    try:
-        components, change = await client.check_edge_config(
-            config_entry.data[c.CONF_EDGE], cached
-        )
-    except OpenEMSError as err:
-        _LOGGER.warning(
-            "Cannot check the configuration of edge %s: %s",
-            backend.the_edge.hostname,
-            err,
-        )
-        return
+    failed = False
+    while True:
+        try:
+            components, change = await client.check_edge_config(
+                config_entry.data[c.CONF_EDGE], cached
+            )
+        except OpenEMSError as err:
+            _LOGGER.log(
+                logging.DEBUG if failed else logging.WARNING,
+                "Cannot check the configuration of edge %s, retrying: %s",
+                backend.the_edge.hostname,
+                err,
+            )
+            failed = True
+            await asyncio.sleep(_CHECK_RETRY_INTERVAL)
+        else:
+            break
     if change.hostname is not None:
         # the setup reads the configuration again and refuses the new hostname
         _LOGGER.warning(
