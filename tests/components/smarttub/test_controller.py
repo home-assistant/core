@@ -8,7 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 import smarttub
 
-from homeassistant.components.climate import ATTR_TEMPERATURE
+from homeassistant.components.climate import ClimateEntityStateAttribute
 from homeassistant.components.smarttub.const import MAX_STALE_POLLS
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
@@ -205,10 +205,18 @@ async def test_failed_spa_does_not_discard_other_spas(
     second_spa.get_status_full.side_effect = TimeoutError
     await trigger_update(hass)
 
-    assert _thermostat(hass, spa).attributes[ATTR_TEMPERATURE] == 40
+    assert (
+        _thermostat(hass, spa).attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 40
+    )
     second_thermostat = _thermostat(hass, second_spa)
     assert second_thermostat.state != STATE_UNAVAILABLE
-    assert second_thermostat.attributes[ATTR_TEMPERATURE] == 39
+    assert (
+        second_thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == 39
+    )
 
 
 @pytest.mark.usefixtures("two_spa_account")
@@ -235,4 +243,7 @@ async def test_last_data_is_kept_for_each_spa_through_an_aggregate_failure(
 
     second_thermostat = _thermostat(hass, second_spa)
     assert second_thermostat.state != STATE_UNAVAILABLE
-    assert second_thermostat.attributes[ATTR_TEMPERATURE] == temperature
+    assert (
+        second_thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == temperature
+    )

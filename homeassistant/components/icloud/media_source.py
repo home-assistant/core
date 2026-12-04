@@ -169,12 +169,8 @@ async def _get_photo_asset(
     return photo
 
 
-async def _get_media_mime_type(
-    hass: HomeAssistant, identifier: IcloudMediaSourceIdentifier
-) -> str:
-    """Get media MIME type asynchronously."""
-    photo: PhotoAsset = await _get_photo_asset(hass, identifier)
-
+def _get_media_mime_type(photo: PhotoAsset) -> str | None:
+    """Get the MIME type for a supported iCloud asset."""
     match photo.item_type:
         case "image":
             if photo.filename.lower().endswith(".png"):
@@ -184,11 +180,7 @@ async def _get_media_mime_type(
             return "image/jpeg"
         case "movie":
             return "video/mp4"
-        case _:
-            raise Unresolvable(
-                translation_domain=DOMAIN,
-                translation_key="unsupported_media_type",
-            )
+    return None
 
 
 class PhotoCache:
@@ -313,7 +305,12 @@ class IcloudMediaSource(MediaSource):
             )
 
         identifier = IcloudMediaSourceIdentifier.from_identifier(item.identifier)
-        mime_type = await _get_media_mime_type(self._hass, identifier)
+        photo = await _get_photo_asset(self._hass, identifier)
+        if (mime_type := _get_media_mime_type(photo)) is None:
+            raise Unresolvable(
+                translation_domain=DOMAIN,
+                translation_key="unsupported_media_type",
+            )
 
         return PlayMedia(
             f"/api/icloud/media_source/serve/original/{b64encode(str(item.identifier).encode()).decode()}",
@@ -565,11 +562,7 @@ class IcloudMediaSource(MediaSource):
                         if photo.item_type == "image"
                         else MediaClass.VIDEO
                     ),
-                    media_content_type=(
-                        MediaType.IMAGE
-                        if photo.item_type == "image"
-                        else MediaType.VIDEO
-                    ),
+                    media_content_type=_get_media_mime_type(photo) or MediaType.VIDEO,
                     can_play=True,
                     can_expand=False,
                     title=photo.filename,

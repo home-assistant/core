@@ -18,14 +18,10 @@ from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_HALVES,
-    PRECISION_TENTHS,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_HALVES, PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -36,8 +32,11 @@ from homeassistant.helpers.temperature import display_temp as show_temp
 from .const import DOMAIN
 from .coordinator import IZoneConfigEntry, IZoneCoordinator
 from .entity import IZoneCoordinatorEntity, zone_device_info
+from .services import IZoneService, async_create_deprecated_airflow_issue
 
 _LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 0
 
 _IZONE_FAN_TO_HA = {
     Controller.Fan.LOW: FAN_LOW,
@@ -363,10 +362,7 @@ class ControllerDevice(IZoneCoordinatorEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if not self.supported_features & ClimateEntityFeature.TARGET_TEMPERATURE:
-            self.async_schedule_update_ha_state(True)
-            return
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
             temp = _normalize_setpoint(temp)
             await self._async_run_and_update(self.controller.set_temp_setpoint(temp))
 
@@ -502,29 +498,29 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
         return self.controller.temp_max
 
     @property
-    def airflow_min(self):
+    def airflow_min(self) -> int:
         """Return the minimum air flow."""
         return self._zone.airflow_min
 
     @property
-    def airflow_max(self):
+    def airflow_max(self) -> int:
         """Return the maximum air flow."""
         return self._zone.airflow_max
 
     async def async_set_airflow_min(self, airflow: int) -> None:
         """Set new airflow minimum."""
+        async_create_deprecated_airflow_issue(self.hass, IZoneService.AIRFLOW_MIN)
         await self._async_run_and_update(self._zone.set_airflow_min(airflow))
 
     async def async_set_airflow_max(self, airflow: int) -> None:
         """Set new airflow maximum."""
+        async_create_deprecated_airflow_issue(self.hass, IZoneService.AIRFLOW_MAX)
         await self._async_run_and_update(self._zone.set_airflow_max(airflow))
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if self._zone.mode is not Zone.Mode.AUTO:
-            return
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
             temp = _normalize_setpoint(temp)
             await self._async_run_and_update(self._zone.set_temp_setpoint(temp))
 
@@ -533,11 +529,6 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
         """Set new target operation mode."""
         mode = self._state_to_pizone[hvac_mode]
         await self._async_run_and_update(self._zone.set_mode(mode))
-
-    @property
-    def is_on(self) -> bool:
-        """Return true if on."""
-        return self._zone.mode is not Zone.Mode.CLOSE
 
     @override
     async def async_turn_on(self) -> None:
@@ -553,7 +544,7 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
         await self._async_run_and_update(self._zone.set_mode(Zone.Mode.CLOSE))
 
     @property
-    def zone_index(self):
+    def zone_index(self) -> int:
         """Return the zone index for matching to CtrlZone."""
         return self._zone.index
 

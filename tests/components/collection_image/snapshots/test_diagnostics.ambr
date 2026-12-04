@@ -12,7 +12,7 @@
       'state': '2025-11-08T12:00:00+00:00',
     }),
     'entry': dict({
-      'data': dict({
+      'options': dict({
         'media': list([
           dict({
             'media_content_id': 'media-source://mymedia',
@@ -90,7 +90,7 @@
       'state': 'unavailable',
     }),
     'entry': dict({
-      'data': dict({
+      'options': dict({
         'media': list([
           dict({
             'media_content_id': 'media-source://mymedia_empty',
@@ -129,7 +129,7 @@
       'state': '2025-11-08T12:00:00+00:00',
     }),
     'entry': dict({
-      'data': dict({
+      'options': dict({
         'media': list([
           dict({
             'media_content_id': 'media-source://mymedia',

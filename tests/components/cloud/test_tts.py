@@ -18,18 +18,21 @@ from homeassistant.components.assist_pipeline.pipeline import STORAGE_KEY  # pyl
 from homeassistant.components.cloud.const import DEFAULT_TTS_DEFAULT_VOICE, DOMAIN
 from homeassistant.components.cloud.tts import DEFAULT_VOICES, SUPPORT_LANGUAGES, Voice
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.components.tts import (
-    ATTR_LANGUAGE,
-    ATTR_MEDIA_PLAYER_ENTITY_ID,
-    ATTR_MESSAGE,
     DOMAIN as TTS_DOMAIN,
+    TextToSpeechServiceArgument,
     get_engine_instance,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    CommonServiceArgument,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.helpers.entity_registry import EntityRegistry
@@ -79,7 +82,7 @@ def test_default_voice_is_valid(language: str, voice: str) -> None:
     "engine_id",
     [
         DOMAIN,
-        "tts.home_assistant_cloud",
+        "tts.home_assistant_link",
     ],
 )
 async def test_prefs_default_voice(
@@ -136,7 +139,7 @@ async def test_yaml_platform_config_not_supported(
     "engine_id",
     [
         DOMAIN,
-        "tts.home_assistant_cloud",
+        "tts.home_assistant_link",
     ],
 )
 async def test_provider_properties(
@@ -168,7 +171,7 @@ async def test_provider_properties(
     [
         ({"platform": DOMAIN}, DOMAIN),
         ({"engine_id": DOMAIN}, DOMAIN),
-        ({"engine_id": "tts.home_assistant_cloud"}, "tts.home_assistant_cloud"),
+        ({"engine_id": "tts.home_assistant_link"}, "tts.home_assistant_link"),
     ],
 )
 @pytest.mark.parametrize(
@@ -317,7 +320,7 @@ async def test_tts_entity(
     on_start_callback = cloud.register_on_start.call_args[0][0]
     await on_start_callback()
     client = await hass_client()
-    entity_id = "tts.home_assistant_cloud"
+    entity_id = "tts.home_assistant_link"
 
     state = hass.states.get(entity_id)
     assert state
@@ -369,7 +372,7 @@ async def test_migrating_pipelines(
     hass_storage: dict[str, Any],
 ) -> None:
     """Test migrating pipelines when cloud tts entity is added."""
-    entity_id = "tts.home_assistant_cloud"
+    entity_id = "tts.home_assistant_link"
     mock_process_tts = AsyncMock(
         return_value=b"",
     )
@@ -395,7 +398,7 @@ async def test_migrating_pipelines(
     # The stt/tts engines should have been updated to the new cloud engine ids.
     assert (
         hass_storage[STORAGE_KEY]["data"]["items"][0]["stt_engine"]
-        == "stt.home_assistant_cloud"
+        == "stt.home_assistant_link"
     )
     assert hass_storage[STORAGE_KEY]["data"]["items"][0]["tts_engine"] == entity_id
 
@@ -414,7 +417,7 @@ async def test_migrating_pipelines(
     )
     assert hass_storage[STORAGE_KEY]["data"]["items"][0]["language"] == "language_1"
     assert (
-        hass_storage[STORAGE_KEY]["data"]["items"][0]["name"] == "Home Assistant Cloud"
+        hass_storage[STORAGE_KEY]["data"]["items"][0]["name"] == "Home Assistant Link"
     )
     assert hass_storage[STORAGE_KEY]["data"]["items"][0]["stt_language"] == "language_1"
     assert hass_storage[STORAGE_KEY]["data"]["items"][0]["tts_language"] == "language_1"
@@ -427,6 +430,13 @@ async def test_migrating_pipelines(
     assert hass_storage[STORAGE_KEY]["data"]["items"][1] == PIPELINE_DATA["items"][1]
     assert hass_storage[STORAGE_KEY]["data"]["items"][2] == PIPELINE_DATA["items"][2]
 
+    # A cloud pipeline with a custom name gets its engines migrated but keeps its name.
+    assert hass_storage[STORAGE_KEY]["data"]["items"][3] == {
+        **PIPELINE_DATA["items"][3],
+        "stt_engine": "stt.home_assistant_link",
+        "tts_engine": entity_id,
+    }
+
 
 @pytest.mark.parametrize(
     ("service", "service_data"),
@@ -434,18 +444,18 @@ async def test_migrating_pipelines(
         (
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.home_assistant_cloud",
-                ATTR_LANGUAGE: "id-ID",
-                ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                ATTR_MESSAGE: "There is someone at the door.",
+                TargetKey.ENTITY_ID: "tts.home_assistant_link",
+                TextToSpeechServiceArgument.LANGUAGE: "id-ID",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
         ),
         (
             "cloud_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                ATTR_LANGUAGE: "id-ID",
-                ATTR_MESSAGE: "There is someone at the door.",
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.LANGUAGE: "id-ID",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
         ),
     ],
@@ -458,7 +468,7 @@ async def test_tts_services(
     service_data: dict[str, Any],
 ) -> None:
     """Test tts services."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
     mock_process_tts = AsyncMock(return_value=b"")
     cloud.voice.process_tts = mock_process_tts
     mock_process_tts_stream = _make_stream_mock("There is someone at the door.")
@@ -478,7 +488,9 @@ async def test_tts_services(
 
     assert len(calls) == 1
 
-    url = await get_media_source_url(hass, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+    url = await get_media_source_url(
+        hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
+    )
     await hass.async_block_till_done()
     response = await client.get(url)
     assert response.status == HTTPStatus.OK
@@ -490,7 +502,7 @@ async def test_tts_services(
         assert mock_process_tts_stream.call_args is not None
         assert (
             mock_process_tts_stream.call_args.kwargs["language"]
-            == service_data[ATTR_LANGUAGE]
+            == service_data[TextToSpeechServiceArgument.LANGUAGE]
         )
         assert mock_process_tts_stream.call_args.kwargs["voice"] == "GadisNeural"
     else:
@@ -501,7 +513,8 @@ async def test_tts_services(
             mock_process_tts.call_args.kwargs["text"] == "There is someone at the door."
         )
         assert (
-            mock_process_tts.call_args.kwargs["language"] == service_data[ATTR_LANGUAGE]
+            mock_process_tts.call_args.kwargs["language"]
+            == service_data[TextToSpeechServiceArgument.LANGUAGE]
         )
         assert mock_process_tts.call_args.kwargs["voice"] == "GadisNeural"
         assert mock_process_tts.call_args.kwargs["output"] == "mp3"

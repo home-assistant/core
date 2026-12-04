@@ -131,7 +131,7 @@ class FullyKioskConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle dhcp discovery."""
         mac = format_mac(discovery_info.macaddress)
 
-        for entry in self._async_current_entries():
+        for entry in self._async_current_entries(include_ignore=False):
             if entry.data[CONF_MAC] == mac:
                 self.hass.config_entries.async_update_entry(
                     entry,

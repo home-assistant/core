@@ -8,6 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 
 from homeassistant.components import notify
 from homeassistant.components.demo import DOMAIN, notify as demo
+from homeassistant.components.notify import NotifyService, NotifyServiceArgument
 from homeassistant.const import Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -44,16 +45,16 @@ async def test_sending_message(hass: HomeAssistant, events: list[Event]) -> None
     """Test sending a message."""
     data = {
         "entity_id": "notify.notifier",
-        notify.ATTR_MESSAGE: "Test message",
+        NotifyServiceArgument.MESSAGE: "Test message",
     }
-    await hass.services.async_call(notify.DOMAIN, notify.SERVICE_SEND_MESSAGE, data)
+    await hass.services.async_call(notify.DOMAIN, NotifyService.SEND_MESSAGE, data)
     await hass.async_block_till_done()
     last_event = events[-1]
     assert last_event.data == {notify.ATTR_MESSAGE: "Test message"}
 
-    data[notify.ATTR_TITLE] = "My title"
+    data[NotifyServiceArgument.TITLE] = "My title"
     # Test with Title
-    await hass.services.async_call(notify.DOMAIN, notify.SERVICE_SEND_MESSAGE, data)
+    await hass.services.async_call(notify.DOMAIN, NotifyService.SEND_MESSAGE, data)
     await hass.async_block_till_done()
     last_event = events[-1]
     assert last_event.data == {

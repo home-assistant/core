@@ -3,11 +3,7 @@
 import pytest
 
 from homeassistant.components.air_quality import DOMAIN, AirQualityEntityStateAttribute
-from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    ATTR_UNIT_OF_MEASUREMENT,
-    UnitOfDensity,
-)
+from homeassistant.const import EntityStateAttribute, UnitOfDensity
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -45,7 +41,8 @@ async def test_attributes(hass: HomeAssistant) -> None:
     assert data.get(AirQualityEntityStateAttribute.PARTICULATE_MATTER_10) == 16
     assert data.get(AirQualityEntityStateAttribute.NITROGEN_OXIDE) is None
     assert data.get(AirQualityEntityStateAttribute.OZONE) is None
-    assert data.get(ATTR_ATTRIBUTION) == "Powered by Home Assistant"
+    assert data.get(EntityStateAttribute.ATTRIBUTION) == "Powered by Home Assistant"
     assert (
-        data.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfDensity.MICROGRAMS_PER_CUBIC_METER
+        data.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfDensity.MICROGRAMS_PER_CUBIC_METER
     )

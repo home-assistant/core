@@ -9,6 +9,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import notify
+from homeassistant.components.notify import NotifyService, NotifyServiceArgument
 from homeassistant.components.prowl.const import CONF_LEGACY_SERVICE_NAME, DOMAIN
 from homeassistant.components.prowl.notify import ProwlNotificationService
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, ConfigEntryState
@@ -107,7 +108,7 @@ async def test_yaml_import(
 
     assert hass.services.has_service(notify.DOMAIN, DOMAIN)
     await hass.services.async_call(
-        notify.DOMAIN, DOMAIN, {notify.ATTR_MESSAGE: "Test"}, blocking=True
+        notify.DOMAIN, DOMAIN, {NotifyServiceArgument.MESSAGE: "Test"}, blocking=True
     )
     mock_prowlpy.post.assert_called_once()
 
@@ -129,7 +130,7 @@ async def test_yaml_import_without_name(hass: HomeAssistant) -> None:
         CONF_API_KEY: TEST_API_KEY,
         CONF_LEGACY_SERVICE_NAME: notify.SERVICE_NOTIFY,
     }
-    assert hass.services.has_service(notify.DOMAIN, notify.SERVICE_NOTIFY)
+    assert hass.services.has_service(notify.DOMAIN, NotifyService.NOTIFY)
 
 
 @pytest.mark.usefixtures("mock_prowlpy")
@@ -183,7 +184,7 @@ async def test_yaml_import_entry_setup_failure(
 
     assert hass.services.has_service(notify.DOMAIN, DOMAIN)
     await hass.services.async_call(
-        notify.DOMAIN, DOMAIN, {notify.ATTR_MESSAGE: "Test"}, blocking=True
+        notify.DOMAIN, DOMAIN, {NotifyServiceArgument.MESSAGE: "Test"}, blocking=True
     )
     mock_prowlpy.post.assert_called_once()
 
@@ -200,7 +201,7 @@ async def test_config_entry_without_legacy_service(
 
     assert hass.states.get(ENTITY_ID) is not None
     assert not hass.services.has_service(notify.DOMAIN, DOMAIN)
-    assert not hass.services.has_service(notify.DOMAIN, notify.SERVICE_NOTIFY)
+    assert not hass.services.has_service(notify.DOMAIN, NotifyService.NOTIFY)
 
 
 @pytest.mark.parametrize(
@@ -287,7 +288,7 @@ async def test_legacy_service_from_config_entry(
     assert entry.state is ConfigEntryState.LOADED
     assert hass.services.has_service(notify.DOMAIN, service)
     await hass.services.async_call(
-        notify.DOMAIN, service, {notify.ATTR_MESSAGE: "Test"}, blocking=True
+        notify.DOMAIN, service, {NotifyServiceArgument.MESSAGE: "Test"}, blocking=True
     )
     mock_prowlpy.post.assert_called_once()
 

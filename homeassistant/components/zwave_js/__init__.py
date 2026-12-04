@@ -214,16 +214,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> N
         if use_addon:
             addon_manager = _get_addon_manager(hass)
             addon_manager.async_schedule_update_addon(catch_error=True)
-        else:
-            async_create_issue(
-                hass,
-                DOMAIN,
-                invalid_server_version_issue_id,
-                config_entry_id=entry.entry_id,
-                is_fixable=False,
-                severity=IssueSeverity.ERROR,
-                translation_key="invalid_server_version",
-            )
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="addon_invalid_server_version",
+                translation_placeholders={"server_version": err.server_version},
+            ) from err
+        async_create_issue(
+            hass,
+            DOMAIN,
+            invalid_server_version_issue_id,
+            config_entry_id=entry.entry_id,
+            is_fixable=False,
+            severity=IssueSeverity.ERROR,
+            translation_key="invalid_server_version",
+        )
         raise ConfigEntryNotReady(f"Invalid server version: {err}") from err
     except (TimeoutError, BaseZwaveJSServerError) as err:
         raise ConfigEntryNotReady(f"Failed to connect: {err}") from err
@@ -1318,11 +1322,31 @@ async def async_ensure_addon_running(
     hass: HomeAssistant, entry: ZwaveJSConfigEntry
 ) -> None:
     """Ensure that Z-Wave JS add-on is installed and running."""
-    addon_manager = _get_addon_manager(hass)
+    addon_manager = get_addon_manager(hass)
     try:
         addon_info = await addon_manager.async_get_addon_info()
     except AddonError as err:
         raise ConfigEntryNotReady(err) from err
+
+    if addon_info.state is AddonState.UPDATING:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_update_in_progress",
+        )
+    if addon_info.state is AddonState.INSTALLING or (
+        # The store reports the app as not installed until the download is done.
+        addon_info.state is AddonState.NOT_INSTALLED
+        and addon_manager.task_in_progress()
+    ):
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_install_in_progress",
+        )
+    if addon_manager.task_in_progress():
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_task_in_progress",
+        )
 
     addon_has_lr = (
         addon_info.version and AwesomeVersion(addon_info.version) >= LR_ADDON_VERSION
@@ -1360,14 +1384,20 @@ async def async_ensure_addon_running(
             addon_config,
             catch_error=True,
         )
-        raise ConfigEntryNotReady
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_not_installed",
+        )
 
     if addon_state is AddonState.NOT_RUNNING:
         addon_manager.async_schedule_setup_addon(
             addon_config,
             catch_error=True,
         )
-        raise ConfigEntryNotReady
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_not_running",
+        )
 
     addon_options = addon_info.options
     addon_device = addon_options.get(CONF_ADDON_DEVICE)
@@ -1417,8 +1447,11 @@ async def async_ensure_addon_running(
 
 @callback
 def _get_addon_manager(hass: HomeAssistant) -> AddonManager:
-    """Ensure that Z-Wave JS add-on is updated and running."""
+    """Return the add-on manager if no add-on task is in progress."""
     addon_manager: AddonManager = get_addon_manager(hass)
     if addon_manager.task_in_progress():
-        raise ConfigEntryNotReady
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_task_in_progress",
+        )
     return addon_manager

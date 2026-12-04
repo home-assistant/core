@@ -12,10 +12,10 @@ from homeassistant.components import device_tracker
 from homeassistant.components.opnsense import OPNsenseRuntimeData
 from homeassistant.components.opnsense.const import DOMAIN
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     STATE_HOME,
     STATE_NOT_HOME,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -206,11 +206,16 @@ async def test_device_tracker_device_names(
         (dr.CONNECTION_NETWORK_MAC, "ff:ff:ff:ff:ff:fe")
     }
     assert (
-        hass.states.get(no_hostname_entity_id).attributes[ATTR_FRIENDLY_NAME]
+        hass.states.get(no_hostname_entity_id).attributes[
+            EntityStateAttribute.FRIENDLY_NAME
+        ]
         == "ff:ff:ff:ff:ff:ff"
     )
     assert (
-        hass.states.get(hostname_entity_id).attributes[ATTR_FRIENDLY_NAME] == "Desktop"
+        hass.states.get(hostname_entity_id).attributes[
+            EntityStateAttribute.FRIENDLY_NAME
+        ]
+        == "Desktop"
     )
 
     mock_opnsense_client.get_arp_table.return_value = [
@@ -224,11 +229,15 @@ async def test_device_tracker_device_names(
     assert device_registry.async_get(no_hostname_device.id).name == "Laptop"
     assert device_registry.async_get(hostname_device.id).name == "Workstation"
     assert (
-        hass.states.get(no_hostname_entity_id).attributes[ATTR_FRIENDLY_NAME]
+        hass.states.get(no_hostname_entity_id).attributes[
+            EntityStateAttribute.FRIENDLY_NAME
+        ]
         == "Laptop"
     )
     assert (
-        hass.states.get(hostname_entity_id).attributes[ATTR_FRIENDLY_NAME]
+        hass.states.get(hostname_entity_id).attributes[
+            EntityStateAttribute.FRIENDLY_NAME
+        ]
         == "Workstation"
     )
 
@@ -242,10 +251,10 @@ async def test_device_tracker_device_names(
     assert device_registry.async_get(hostname_device.id).name == "Workstation"
     state = hass.states.get(no_hostname_entity_id)
     assert state.state == STATE_HOME
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Laptop"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Laptop"
     state = hass.states.get(hostname_entity_id)
     assert state.state == STATE_NOT_HOME
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Workstation"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Workstation"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

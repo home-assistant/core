@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Mapping
 from copy import deepcopy
+import logging
 from typing import Any, override
 
 import probatio
@@ -18,20 +19,23 @@ from homeassistant.components.notify import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_ACTION,
     CONF_ENTITIES,
     CONF_SERVICE,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from .const import GroupEntityStateAttribute
 from .entity import GroupEntity
+
+_LOGGER = logging.getLogger(__name__)
 
 CONF_SERVICES = "services"
 
@@ -122,8 +126,20 @@ class GroupNotifyPlatform(BaseNotificationService):
                 )
             )
 
-        if tasks:
-            await asyncio.wait(tasks)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for entity, result in zip(self.entities, results, strict=True):
+            if isinstance(result, Exception):
+                _LOGGER.error(
+                    "Failed to send notification to notify.%s"
+                    " from notify group notify.%s: %s",
+                    entity[CONF_ACTION],
+                    self._service_name,
+                    result,
+                    # Keep the traceback only for unexpected errors
+                    exc_info=None
+                    if isinstance(result, (HomeAssistantError, probatio.Invalid))
+                    else result,
+                )
 
 
 async def async_setup_entry(
@@ -177,9 +193,9 @@ class NotifyGroup(GroupEntity, NotifyEntity):
     async def async_send_message(self, message: str, title: str | None = None) -> None:
         """Send a message to all members of the group."""
 
-        data = {
+        data: dict[str, Any] = {
             NotifyServiceArgument.MESSAGE: message,
-            ATTR_ENTITY_ID: self._entity_ids,
+            TargetKey.ENTITY_ID: self._entity_ids,
         }
 
         # add title only if supported and provided

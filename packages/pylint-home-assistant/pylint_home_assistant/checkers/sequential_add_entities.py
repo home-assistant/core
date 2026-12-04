@@ -1,12 +1,18 @@
 """Checker for sequential async_add_entities calls.
 
 Multiple sequential ``async_add_entities()`` calls should be grouped into a
-single call, so all entities are added to the platform in one go.
+single call, so all entities are added to the platform in one go. Calls are
+sequential when only statements that can't suspend or leave the function, or
+touch names used in the call's other arguments, run between them, also when the
+later call is nested in an ``if`` or ``with``.
 
 Calls with different arguments besides the entities (for example a different
 ``config_subentry_id`` or ``update_before_add``) cannot be grouped and are not
 flagged.
 """
+
+from collections.abc import Iterable, Iterator
+from typing import NamedTuple
 
 from astroid import nodes
 from pylint.checkers import BaseChecker
@@ -20,6 +26,19 @@ PLATFORM_SETUP_FUNCTIONS = {
     "async_setup_platform",
     "setup_platform",
 }
+
+# Grouping calls across these changes when (or whether) entities are added
+BARRIER_NODES = (
+    nodes.Await,
+    nodes.AsyncFor,
+    nodes.AsyncWith,
+    nodes.Yield,
+    nodes.YieldFrom,
+    nodes.Return,
+    nodes.Raise,
+    nodes.Break,
+    nodes.Continue,
+)
 
 
 def _get_add_entities_call(node: nodes.NodeNG) -> nodes.Call | None:
@@ -49,7 +68,66 @@ def _get_add_entities_call(node: nodes.NodeNG) -> nodes.Call | None:
     return call
 
 
-def _extra_arguments(call: nodes.Call) -> list[str] | None:
+def _executed_nodes(node: nodes.NodeNG) -> Iterator[nodes.NodeNG]:
+    """Yield *node* and the nodes evaluated with it, skipping deferred bodies."""
+    yield node
+    children: Iterable[nodes.NodeNG | None]
+    if isinstance(node, (nodes.FunctionDef, nodes.Lambda)):
+        children = (*node.args.defaults, *node.args.kw_defaults)
+        if isinstance(node, nodes.FunctionDef) and node.decorators:
+            children = (*children, node.decorators)
+    elif isinstance(node, nodes.ClassDef):
+        children = (node.decorators, *node.bases, *node.keywords, *node.body)
+    else:
+        children = node.get_children()
+    for child in children:
+        if child is not None:
+            yield from _executed_nodes(child)
+
+
+def _contains_add_entities_call(node: nodes.NodeNG) -> bool:
+    """Return whether *node* contains an ``async_add_entities(...)`` statement."""
+    return any(_get_add_entities_call(child) for child in _executed_nodes(node))
+
+
+def _is_barrier(node: nodes.NodeNG) -> bool:
+    """Return whether *node* can suspend or leave the function."""
+    return any(
+        isinstance(child, BARRIER_NODES)
+        or (isinstance(child, nodes.Comprehension) and child.is_async)
+        for child in _executed_nodes(node)
+    )
+
+
+def _breaks_sequence(node: nodes.NodeNG, prev: _PrevCall | None) -> bool:
+    """Return whether *node* prevents grouping a later call with *prev*."""
+    if prev is None:
+        return False
+    # The arguments could change, so only names left untouched are compared
+    return _is_barrier(node) or any(
+        not prev.names.isdisjoint(_used_names(child)) for child in _executed_nodes(node)
+    )
+
+
+def _used_names(node: nodes.NodeNG) -> set[str]:
+    """Return the names *node* reads or binds."""
+    if isinstance(node, (nodes.Name, nodes.AssignName, nodes.DelName)):
+        return {node.name}
+    if isinstance(node, (nodes.FunctionDef, nodes.ClassDef)):
+        return {node.name}
+    if isinstance(node, (nodes.Import, nodes.ImportFrom)):
+        return {alias or name.partition(".")[0] for name, alias in node.names}
+    return set()
+
+
+class _PrevCall(NamedTuple):
+    """Arguments besides the entities of a preceding call."""
+
+    arguments: list[str]
+    names: frozenset[str]
+
+
+def _extra_arguments(call: nodes.Call) -> _PrevCall | None:
     """Return the arguments of *call* besides the entities, or None if unknown."""
     if any(isinstance(arg, nodes.Starred) for arg in call.args) or any(
         keyword.arg is None for keyword in call.keywords
@@ -65,7 +143,12 @@ def _extra_arguments(call: nodes.Call) -> list[str] | None:
     # update_before_add can also be passed positionally
     arguments = [f"update_before_add={arg.as_string()}" for arg in call.args[1:2]]
     arguments.extend(keyword.as_string() for keyword in keywords)
-    return sorted(arguments)
+    names = frozenset(
+        name.name
+        for node in (*call.args[1:2], *keywords)
+        for name in node.nodes_of_class(nodes.Name)
+    )
+    return _PrevCall(sorted(arguments), names)
 
 
 class SequentialAddEntitiesChecker(BaseChecker):
@@ -99,39 +182,66 @@ class SequentialAddEntitiesChecker(BaseChecker):
 
     visit_asyncfunctiondef = visit_functiondef
 
-    def _check_body(self, body: list[nodes.NodeNG]) -> None:
-        """Check a list of statements for sequential async_add_entities calls."""
-        prev_arguments: list[str] | None = None
+    def _check_body(
+        self, body: list[nodes.NodeNG], prev: _PrevCall | None = None
+    ) -> None:
+        """Check a list of statements for sequential async_add_entities calls.
 
+        *prev* is a call that precedes the block.
+        """
         for stmt in body:
             if (call := _get_add_entities_call(stmt)) is not None:
-                arguments = _extra_arguments(call)
-                if arguments is not None and arguments == prev_arguments:
+                current = _extra_arguments(call)
+                if (
+                    current is not None
+                    and prev is not None
+                    and current.arguments == prev.arguments
+                    and not _is_barrier(call)
+                ):
                     self.add_message(
                         "home-assistant-sequential-add-entities",
                         node=stmt,
                         args=(call.func.name,),
                     )
-                prev_arguments = arguments
+                prev = current
                 continue
 
-            prev_arguments = None
+            if not _contains_add_entities_call(stmt):
+                if _breaks_sequence(stmt, prev):
+                    prev = None
+                continue
 
-            # Recurse into control flow blocks (but not nested functions)
+            # A preceding call carries into branches, but not into loops, which
+            # can run the nested call more than once
             if isinstance(stmt, nodes.If):
-                self._check_body(stmt.body)
-                self._check_body(stmt.orelse)
+                carried = None if _breaks_sequence(stmt.test, prev) else prev
+                self._check_body(stmt.body, carried)
+                self._check_body(stmt.orelse, carried)
             elif isinstance(stmt, nodes.Try):
-                self._check_body(stmt.body)
+                self._check_body(stmt.body, prev)
                 for handler in stmt.handlers:
                     self._check_body(handler.body)
                 self._check_body(stmt.orelse)
                 self._check_body(stmt.finalbody)
-            elif isinstance(stmt, (nodes.With, nodes.AsyncWith)):
+            elif isinstance(stmt, nodes.AsyncWith):
                 self._check_body(stmt.body)
+            elif isinstance(stmt, nodes.With):
+                carried = (
+                    None
+                    if any(
+                        _breaks_sequence(item, prev)
+                        or (target is not None and _breaks_sequence(target, prev))
+                        for item, target in stmt.items
+                    )
+                    else prev
+                )
+                self._check_body(stmt.body, carried)
             elif isinstance(stmt, (nodes.For, nodes.AsyncFor, nodes.While)):
                 self._check_body(stmt.body)
                 self._check_body(stmt.orelse)
+
+            # Which nested calls ran is only known at runtime
+            prev = None
 
 
 def register(linter: PyLinter) -> None:

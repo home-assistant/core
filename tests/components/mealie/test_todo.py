@@ -30,13 +30,11 @@ from homeassistant.components.mealie.const import (
     CONF_PARSE_TODO_NEW,
 )
 from homeassistant.components.todo import (
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
+    TodoServiceArgument,
     TodoServices,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -61,13 +59,25 @@ async def test_entities(
 @pytest.mark.parametrize(
     ("service", "data", "method"),
     [
-        (TodoServices.ADD_ITEM, {ATTR_ITEM: "Soda"}, "add_shopping_item"),
+        (
+            TodoServices.ADD_ITEM,
+            {TodoServiceArgument.ITEM: "Soda"},
+            "add_shopping_item",
+        ),
         (
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "aubergine", ATTR_RENAME: "Eggplant", ATTR_STATUS: "completed"},
+            {
+                TodoServiceArgument.ITEM: "aubergine",
+                TodoServiceArgument.RENAME: "Eggplant",
+                TodoServiceArgument.STATUS: "completed",
+            },
             "update_shopping_item",
         ),
-        (TodoServices.REMOVE_ITEM, {ATTR_ITEM: "aubergine"}, "delete_shopping_item"),
+        (
+            TodoServices.REMOVE_ITEM,
+            {TodoServiceArgument.ITEM: "aubergine"},
+            "delete_shopping_item",
+        ),
     ],
 )
 async def test_todo_actions(
@@ -85,7 +95,7 @@ async def test_todo_actions(
         TODO_DOMAIN,
         service,
         data,
-        target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+        target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
         blocking=True,
     )
 
@@ -123,8 +133,8 @@ async def test_add_todo_item_parsed(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "1 can acorn squash"},
-        target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+        {TodoServiceArgument.ITEM: "1 can acorn squash"},
+        target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
         blocking=True,
     )
 
@@ -164,8 +174,8 @@ async def test_add_todo_item_parser_disabled(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "Misc Item"},
-        target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+        {TodoServiceArgument.ITEM: "Misc Item"},
+        target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
         blocking=True,
     )
 
@@ -186,8 +196,8 @@ async def test_add_todo_item_parse_fallback(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "Misc Item"},
-        target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+        {TodoServiceArgument.ITEM: "Misc Item"},
+        target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
         blocking=True,
     )
 
@@ -225,8 +235,8 @@ async def test_add_todo_item_low_confidence_fallback(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "Misc Item"},
-        target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+        {TodoServiceArgument.ITEM: "Misc Item"},
+        target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
         blocking=True,
     )
 
@@ -264,8 +274,8 @@ async def test_add_todo_item_without_food_fallback(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "Misc Item"},
-        target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+        {TodoServiceArgument.ITEM: "Misc Item"},
+        target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
         blocking=True,
     )
 
@@ -304,8 +314,8 @@ async def test_add_todo_item_without_unit_id_fallback(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "1 kg chicken"},
-        target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+        {TodoServiceArgument.ITEM: "1 kg chicken"},
+        target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
         blocking=True,
     )
 
@@ -333,8 +343,8 @@ async def test_add_todo_item_parse_error_fallback(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "Misc Item"},
-        target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+        {TodoServiceArgument.ITEM: "Misc Item"},
+        target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
         blocking=True,
     )
 
@@ -374,8 +384,11 @@ async def test_update_todo_item_parsed(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "aubergine", ATTR_RENAME: "1 can acorn squash"},
-        target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+        {
+            TodoServiceArgument.ITEM: "aubergine",
+            TodoServiceArgument.RENAME: "1 can acorn squash",
+        },
+        target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
         blocking=True,
     )
 
@@ -415,8 +428,8 @@ async def test_update_todo_item_parser_disabled(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "aubergine", ATTR_RENAME: "Eggplant"},
-        target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+        {TodoServiceArgument.ITEM: "aubergine", TodoServiceArgument.RENAME: "Eggplant"},
+        target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
         blocking=True,
     )
 
@@ -437,8 +450,8 @@ async def test_update_todo_item_parse_fallback(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "aubergine", ATTR_RENAME: "Eggplant"},
-        target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+        {TodoServiceArgument.ITEM: "aubergine", TodoServiceArgument.RENAME: "Eggplant"},
+        target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
         blocking=True,
     )
 
@@ -484,8 +497,11 @@ async def test_update_todo_item_without_unit_id_fallback(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "aubergine", ATTR_RENAME: "1 kg chicken"},
-        target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+        {
+            TodoServiceArgument.ITEM: "aubergine",
+            TodoServiceArgument.RENAME: "1 kg chicken",
+        },
+        target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
         blocking=True,
     )
 
@@ -520,8 +536,8 @@ async def test_update_todo_item_parse_error_fallback(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "aubergine", ATTR_RENAME: "Eggplant"},
-        target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+        {TodoServiceArgument.ITEM: "aubergine", TodoServiceArgument.RENAME: "Eggplant"},
+        target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
         blocking=True,
     )
 
@@ -559,8 +575,8 @@ async def test_add_todo_list_item_error(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.ADD_ITEM,
-            {ATTR_ITEM: "Soda"},
-            target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+            {TodoServiceArgument.ITEM: "Soda"},
+            target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
             blocking=True,
         )
 
@@ -581,8 +597,12 @@ async def test_update_todo_list_item_error(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "aubergine", ATTR_RENAME: "Eggplant", ATTR_STATUS: "completed"},
-            target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+            {
+                TodoServiceArgument.ITEM: "aubergine",
+                TodoServiceArgument.RENAME: "Eggplant",
+                TodoServiceArgument.STATUS: "completed",
+            },
+            target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
             blocking=True,
         )
 
@@ -601,8 +621,12 @@ async def test_update_non_existent_item(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "eggplant", ATTR_RENAME: "Aubergine", ATTR_STATUS: "completed"},
-            target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+            {
+                TodoServiceArgument.ITEM: "eggplant",
+                TodoServiceArgument.RENAME: "Aubergine",
+                TodoServiceArgument.STATUS: "completed",
+            },
+            target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
             blocking=True,
         )
 
@@ -624,8 +648,8 @@ async def test_delete_todo_list_item_error(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: "aubergine"},
-            target={ATTR_ENTITY_ID: "todo.mealie_supermarket"},
+            {TodoServiceArgument.ITEM: "aubergine"},
+            target={TargetKey.ENTITY_ID: "todo.mealie_supermarket"},
             blocking=True,
         )
 

@@ -7,6 +7,7 @@ import probatio
 from pyipp import (
     IPP,
     IPPConnectionError,
+    IPPConnectionTLSError,
     IPPConnectionUpgradeRequired,
     IPPError,
     IPPParseError,
@@ -42,6 +43,35 @@ DATA_SCHEMA = probatio.Schema(
         probatio.Required(CONF_VERIFY_SSL, default=False): bool,
     }
 )
+
+
+# OpenSSL reasons with a more specific message than "tls_error".
+_TLS_ERROR_KEYS = (
+    ("CERTIFICATE_VERIFY_FAILED", "tls_certificate"),
+    ("WRONG_VERSION_NUMBER", "tls_not_offered"),
+    ("RECORD_LAYER_FAILURE", "tls_not_offered"),
+    ("PACKET_LENGTH_TOO_LONG", "tls_not_offered"),
+    ("HANDSHAKE_FAILURE", "tls_unsupported"),
+    ("PROTOCOL_VERSION", "tls_unsupported"),
+    ("INSUFFICIENT_SECURITY", "tls_unsupported"),
+    ("NO_PROTOCOLS_AVAILABLE", "tls_unsupported"),
+    ("UNSUPPORTED_PROTOCOL", "tls_unsupported"),
+    ("NO_CIPHERS_AVAILABLE", "tls_unsupported"),
+)
+
+
+def _tls_reason_key(reason: str) -> str:
+    """Return the translation key for an OpenSSL failure reason."""
+    for code, key in _TLS_ERROR_KEYS:
+        if code in reason:
+            return key
+    return "tls_error"
+
+
+def _tls_error_key(err: IPPConnectionTLSError) -> str:
+    """Return the translation key for a failed TLS handshake."""
+    _LOGGER.debug("TLS connection to printer failed: %s", err.reason, exc_info=err)
+    return _tls_reason_key(err.reason)
 
 
 async def validate_input(hass: HomeAssistant, data: dict) -> dict[str, Any]:
@@ -86,6 +116,8 @@ class IPPFlowHandler(ConfigFlow, domain=DOMAIN):
             info = await validate_input(self.hass, user_input)
         except IPPConnectionUpgradeRequired:
             return self._show_setup_form({"base": "connection_upgrade"})
+        except IPPConnectionTLSError as err:
+            return self._show_setup_form({"base": _tls_error_key(err)})
         except IPPConnectionError, IPPResponseError:
             _LOGGER.debug("IPP Connection/Response Error", exc_info=True)
             return self._show_setup_form({"base": "cannot_connect"})
@@ -155,6 +187,8 @@ class IPPFlowHandler(ConfigFlow, domain=DOMAIN):
             info = await validate_input(self.hass, self.discovery_info)
         except IPPConnectionUpgradeRequired:
             return self.async_abort(reason="connection_upgrade")
+        except IPPConnectionTLSError as err:
+            return self.async_abort(reason=_tls_error_key(err))
         except IPPConnectionError, IPPResponseError:
             _LOGGER.debug("IPP Connection/Response Error", exc_info=True)
             return self.async_abort(reason="cannot_connect")
@@ -229,6 +263,8 @@ class IPPFlowHandler(ConfigFlow, domain=DOMAIN):
                 info = await validate_input(self.hass, user_input)
             except IPPConnectionUpgradeRequired:
                 errors["base"] = "connection_upgrade"
+            except IPPConnectionTLSError as err:
+                errors["base"] = _tls_error_key(err)
             except IPPConnectionError, IPPResponseError:
                 _LOGGER.debug("IPP Connection/Response Error", exc_info=True)
                 errors["base"] = "cannot_connect"

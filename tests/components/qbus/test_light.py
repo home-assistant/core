@@ -13,16 +13,14 @@ from pytest_homeassistant.typing import MqttMockHAClient
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
 from homeassistant.components.qbus.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -152,8 +150,8 @@ async def test_dimmer(
     mqtt_mock.reset_mock()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: _DIMMER_ENTITY_ID},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: _DIMMER_ENTITY_ID},
         blocking=True,
     )
 
@@ -168,10 +166,10 @@ async def test_dimmer(
     mqtt_mock.reset_mock()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: _DIMMER_ENTITY_ID,
-            ATTR_BRIGHTNESS: _BRIGHTNESS,
+            TargetKey.ENTITY_ID: _DIMMER_ENTITY_ID,
+            LightServiceArgument.BRIGHTNESS: _BRIGHTNESS,
         },
         blocking=True,
     )
@@ -185,14 +183,14 @@ async def test_dimmer(
 
     entity = hass.states.get(_DIMMER_ENTITY_ID)
     assert entity.state == STATE_ON
-    assert entity.attributes.get(ATTR_BRIGHTNESS) == _BRIGHTNESS
+    assert entity.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == _BRIGHTNESS
 
     # Switch OFF
     mqtt_mock.reset_mock()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: _DIMMER_ENTITY_ID},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: _DIMMER_ENTITY_ID},
         blocking=True,
     )
 
@@ -214,8 +212,8 @@ async def test_dimmer_ignore_missing_percentage(
     mqtt_mock.reset_mock()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: _DIMMER_ENTITY_ID},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: _DIMMER_ENTITY_ID},
         blocking=True,
     )
 
@@ -224,7 +222,7 @@ async def test_dimmer_ignore_missing_percentage(
     )
 
     entity = hass.states.get(_DIMMER_ENTITY_ID)
-    brightness = entity.attributes.get(ATTR_BRIGHTNESS)
+    brightness = entity.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
     assert entity.state == STATE_ON
     assert brightness > 0
 
@@ -234,7 +232,7 @@ async def test_dimmer_ignore_missing_percentage(
 
     entity = hass.states.get(_DIMMER_ENTITY_ID)
     assert entity.state == STATE_ON
-    assert entity.attributes.get(ATTR_BRIGHTNESS) == brightness
+    assert entity.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == brightness
 
 
 async def test_color(
@@ -248,8 +246,8 @@ async def test_color(
     mqtt_mock.reset_mock()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: _COLOR_ENTITY_ID},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: _COLOR_ENTITY_ID},
         blocking=True,
     )
 
@@ -264,10 +262,10 @@ async def test_color(
     mqtt_mock.reset_mock()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: _COLOR_ENTITY_ID,
-            ATTR_BRIGHTNESS: _BRIGHTNESS,
+            TargetKey.ENTITY_ID: _COLOR_ENTITY_ID,
+            LightServiceArgument.BRIGHTNESS: _BRIGHTNESS,
         },
         blocking=True,
     )
@@ -281,16 +279,16 @@ async def test_color(
 
     entity = hass.states.get(_COLOR_ENTITY_ID)
     assert entity.state == STATE_ON
-    assert entity.attributes.get(ATTR_BRIGHTNESS) == _BRIGHTNESS
+    assert entity.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == _BRIGHTNESS
 
     # Set effect
     mqtt_mock.reset_mock()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: _COLOR_ENTITY_ID,
-            ATTR_EFFECT: _EFFECT,
+            TargetKey.ENTITY_ID: _COLOR_ENTITY_ID,
+            LightServiceArgument.EFFECT: _EFFECT,
         },
         blocking=True,
     )
@@ -304,16 +302,16 @@ async def test_color(
 
     entity = hass.states.get(_COLOR_ENTITY_ID)
     assert entity.state == STATE_ON
-    assert entity.attributes.get(ATTR_EFFECT) == _EFFECT
+    assert entity.attributes.get(LightEntityStateAttribute.EFFECT) == _EFFECT
 
     # Stop effect
     mqtt_mock.reset_mock()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: _COLOR_ENTITY_ID,
-            ATTR_EFFECT: EFFECT_OFF,
+            TargetKey.ENTITY_ID: _COLOR_ENTITY_ID,
+            LightServiceArgument.EFFECT: EFFECT_OFF,
         },
         blocking=True,
     )
@@ -327,16 +325,16 @@ async def test_color(
 
     entity = hass.states.get(_COLOR_ENTITY_ID)
     assert entity.state == STATE_ON
-    assert entity.attributes.get(ATTR_EFFECT) == EFFECT_OFF
+    assert entity.attributes.get(LightEntityStateAttribute.EFFECT) == EFFECT_OFF
 
     # Set color
     mqtt_mock.reset_mock()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: _COLOR_ENTITY_ID,
-            ATTR_HS_COLOR: _HS_COLOR,
+            TargetKey.ENTITY_ID: _COLOR_ENTITY_ID,
+            LightServiceArgument.HS_COLOR: _HS_COLOR,
         },
         blocking=True,
     )
@@ -348,14 +346,14 @@ async def test_color(
 
     entity = hass.states.get(_COLOR_ENTITY_ID)
     assert entity.state == STATE_ON
-    assert entity.attributes.get(ATTR_HS_COLOR) == _HS_COLOR
+    assert entity.attributes.get(LightEntityStateAttribute.HS_COLOR) == _HS_COLOR
 
     # Switch OFF
     mqtt_mock.reset_mock()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: _COLOR_ENTITY_ID},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: _COLOR_ENTITY_ID},
         blocking=True,
     )
 

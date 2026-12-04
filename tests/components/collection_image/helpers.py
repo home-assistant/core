@@ -31,7 +31,8 @@ def data_from_uri(uri: str | list[str]) -> dict[str, Any]:
 def config_entry_from_uri(uri: str | list[str]) -> MockConfigEntry:
     """Construct a mock config entry from one URI or a list of URIs."""
     return MockConfigEntry(
-        data=data_from_uri(uri),
+        options=data_from_uri([uri] if isinstance(uri, str) else uri),
+        version=2,
         domain=DOMAIN,
         title="Random Image",
     )

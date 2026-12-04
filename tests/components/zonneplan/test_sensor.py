@@ -8,7 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.sensor import ATTR_LAST_RESET
+from homeassistant.components.sensor import SensorEntityStateAttribute
 from homeassistant.components.zonneplan import Platform
 from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
@@ -200,4 +200,4 @@ async def test_battery_earned_today_without_measurement_groups(
 
     assert (state := hass.states.get(EARNED_TODAY_ENTITY_ID))
     assert state.state == "0.5000000"
-    assert ATTR_LAST_RESET not in state.attributes
+    assert SensorEntityStateAttribute.LAST_RESET not in state.attributes
