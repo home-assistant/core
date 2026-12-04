@@ -10,10 +10,9 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.casper_glow.const import DEFAULT_DIMMING_TIME_MINUTES
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -102,7 +101,7 @@ async def test_color_mode(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     # color_mode is None until the device reports its state
-    assert state.attributes.get(ATTR_COLOR_MODE) is None
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) is None
     # supported_color_modes is a static class attribute, always present
     assert ColorMode.BRIGHTNESS in state.attributes["supported_color_modes"]
 
@@ -153,7 +152,7 @@ async def test_brightness_update_via_callback(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 153
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 153
 
 
 @pytest.mark.usefixtures("config_entry")
