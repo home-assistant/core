@@ -20,7 +20,11 @@ from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerat
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import mobile_app
-from homeassistant.components.mobile_app.const import DATA_LIVE_ACTIVITY_TOKENS, DOMAIN
+from homeassistant.components.mobile_app.const import (
+    CLEAR_NOTIFICATION,
+    DATA_LIVE_ACTIVITY_TOKENS,
+    DOMAIN,
+)
 from homeassistant.components.mobile_app.push_notification import PUSH_CONFIRM_TIMEOUT
 from homeassistant.components.notify import (
     ATTR_MESSAGE,
@@ -210,6 +214,40 @@ async def setup_apple_push_receiver(
 
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+
+
+@pytest.fixture
+async def setup_apple_websocket_channel_only_push(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Set up a local push only Apple device for Live Activity tests."""
+    entry = MockConfigEntry(
+        data={
+            "app_data": {"push_websocket_channel": True},
+            "app_id": "io.homeassistant.mobile_app",
+            "app_name": "mobile_app tests",
+            "app_version": "1.0",
+            "device_id": "apple-local-push-device-id",
+            "device_name": "Apple Local Push",
+            "manufacturer": "Apple",
+            "model": "mobile_app",
+            "os_name": "iOS",
+            "os_version": "5.0.6",
+            "secret": "123abc",
+            "supports_encryption": False,
+            "user_id": hass_admin_user.id,
+            "webhook_id": "apple-local-push-webhook-id",
+        },
+        domain=DOMAIN,
+        source="registration",
+        title="Apple local push test entry",
+        version=1,
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.services.has_service("notify", "mobile_app_apple_local_push")
 
 
 @pytest.fixture
@@ -606,6 +644,67 @@ async def test_notify_ws_not_confirming_local_push_only(
     assert msg_result["event"] == {"message": "Hello world 3"}
     assert msg_result["id"] == sub_id
     assert len(aioclient_mock.mock_calls) == 0
+
+
+@pytest.mark.usefixtures("setup_apple_websocket_channel_only_push")
+async def test_local_push_only_missed_confirm_keeps_live_activity_token(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a missed confirm of a clear notification keeps the stored activity token."""
+    client = await hass_ws_client(hass)
+
+    # Simulate the iOS app having registered a per-activity token via webhook.
+    expires_at = dt_util.utcnow().timestamp() + 3600
+    hass.data[DOMAIN][DATA_LIVE_ACTIVITY_TOKENS]["apple-local-push-webhook-id"] = {
+        "washer_cycle": {"token": "LIVE_ACTIVITY_TOKEN_HEX", "expires_at": expires_at}
+    }
+
+    await client.send_json_auto_id(
+        {
+            "type": "mobile_app/push_notification_channel",
+            "webhook_id": "apple-local-push-webhook-id",
+            "support_confirm": True,
+        }
+    )
+    sub_result = await client.receive_json()
+    assert sub_result["success"]
+
+    # The clear notification is delivered locally, but its confirmation times out
+    with patch(
+        "homeassistant.components.mobile_app.push_notification.PUSH_CONFIRM_TIMEOUT", 0
+    ):
+        await hass.services.async_call(
+            "notify",
+            "mobile_app_apple_local_push",
+            {
+                "message": CLEAR_NOTIFICATION,
+                "target": ["apple-local-push-webhook-id"],
+                "data": {"live_update": True, "tag": "washer_cycle"},
+            },
+            blocking=True,
+        )
+
+    msg_result = await client.receive_json()
+    assert msg_result["event"].pop("hass_confirm_id") is not None
+    assert msg_result["event"] == {
+        "message": CLEAR_NOTIFICATION,
+        "data": {"live_update": True, "tag": "washer_cycle"},
+    }
+
+    await hass.async_block_till_done()
+    await hass.async_block_till_done()
+
+    # The cloud fallback could not send, so its success callback must not
+    # delete the stored activity token
+    assert hass.data[DOMAIN][DATA_LIVE_ACTIVITY_TOKENS] == {
+        "apple-local-push-webhook-id": {
+            "washer_cycle": {
+                "token": "LIVE_ACTIVITY_TOKEN_HEX",
+                "expires_at": expires_at,
+            }
+        }
+    }
 
 
 @pytest.mark.parametrize(

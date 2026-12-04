@@ -264,7 +264,7 @@ class MobileAppNotificationService(BaseNotificationService):
                 self.hass, registration, data
             )
         try:
-            await _send_message(
+            sent = await _send_message(
                 async_get_clientsession(self.hass), device_name, registration, data
             )
         except HomeAssistantError as e:
@@ -273,7 +273,7 @@ class MobileAppNotificationService(BaseNotificationService):
             else:
                 _LOGGER.error(str(e))
         else:
-            if on_success_callback:
+            if sent and on_success_callback:
                 on_success_callback()
 
 
@@ -282,17 +282,20 @@ async def _send_message(
     device_name: str,
     registration: Mapping[str, Any],
     data: dict[str, Any],
-) -> None:
-    """Shared internal helper to send messages via cloud push notification services."""
+) -> bool:
+    """Send a message via cloud push notification services.
+
+    Return True when the message was sent, False when the registration
+    has no cloud push path.
+    """
     if ATTR_PUSH_URL not in registration[ATTR_APP_DATA]:
-        # The registration is local push only, so there is no cloud path
-        # for the safety copy of a notification whose local delivery was
-        # not confirmed in time
+        # Only the fallback of a notification whose local delivery was not
+        # confirmed in time can reach this point without a push URL
         _LOGGER.warning(
             "Unable to send notification to %s via cloud push: no push URL registered",
             device_name,
         )
-        return
+        return False
 
     reg_info = {
         ATTR_APP_ID: registration[ATTR_APP_ID],
@@ -321,7 +324,7 @@ async def _send_message(
             HTTPStatus.CREATED,
             HTTPStatus.ACCEPTED,
         ):
-            return
+            return True
 
         fallback_error = result.get("errorMessage", "Unknown error")
         fallback_message = (
