@@ -86,7 +86,7 @@
         "name": "Subtitle"
       },
       "top_menu": {
-        "name": "Top Menu"
+        "name": "Top menu"
       },
       "up": {
         "name": "[%key:common::entity::button::up::name%]"
