@@ -31,6 +31,7 @@ from homeassistant.components import (
     media_player,
     script,
 )
+from homeassistant.components.cover import CoverService
 from homeassistant.components.emulated_hue import Config, hue_api
 from homeassistant.components.emulated_hue.hue_api import (
     HUE_API_STATE_BRI,
@@ -53,8 +54,10 @@ from homeassistant.components.emulated_hue.hue_api import (
     HueUsernameView,
     _remote_is_allowed,
 )
+from homeassistant.components.fan import FanService
 from homeassistant.components.humidifier import HumidifierService
 from homeassistant.components.light import LightService, LightServiceArgument
+from homeassistant.components.media_player import MediaPlayerService
 from homeassistant.const import (
     ATTR_SUPPORTED_FEATURES,
     CONTENT_TYPE_JSON,
@@ -946,8 +949,8 @@ async def test_put_light_state_media_player(
     # Turn the music player off first
     await hass_hue.services.async_call(
         media_player.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "media_player.walkman"},
+        MediaPlayerService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "media_player.walkman"},
         blocking=True,
     )
 
@@ -978,8 +981,8 @@ async def test_open_cover_without_position(
     # Close cover first
     await hass_hue.services.async_call(
         cover.DOMAIN,
-        const.SERVICE_CLOSE_COVER,
-        {const.ATTR_ENTITY_ID: cover_id},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: cover_id},
         blocking=True,
     )
 
@@ -1045,8 +1048,8 @@ async def test_set_position_cover(
     # Turn the office light off first
     await hass_hue.services.async_call(
         cover.DOMAIN,
-        const.SERVICE_CLOSE_COVER,
-        {const.ATTR_ENTITY_ID: cover_id},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: cover_id},
         blocking=True,
     )
 
@@ -1102,8 +1105,8 @@ async def test_put_light_state_fan(
     # Turn the fan off first
     await hass_hue.services.async_call(
         fan.DOMAIN,
-        fan.FanService.TURN_OFF,
-        {const.TargetKey.ENTITY_ID: "fan.living_room_fan"},
+        FanService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "fan.living_room_fan"},
         blocking=True,
     )
 

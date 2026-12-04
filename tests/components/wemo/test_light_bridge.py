@@ -15,6 +15,7 @@ from homeassistant.components.light import (
     ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightService,
 )
 from homeassistant.const import STATE_OFF, STATE_ON, CommonServiceArgument
 from homeassistant.core import HomeAssistant
@@ -89,7 +90,12 @@ async def test_available_after_update(
     pywemo_bridge_light.turn_on.side_effect = pywemo.exceptions.ActionException
     pywemo_bridge_light.state["onoff"] = 1
     await entity_test_helpers.test_avaliable_after_update(
-        hass, pywemo_registry, pywemo_device, wemo_entity, LIGHT_DOMAIN
+        hass,
+        pywemo_registry,
+        pywemo_device,
+        wemo_entity,
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
     )
 
 
@@ -97,7 +103,9 @@ async def test_turn_off_state(
     hass: HomeAssistant, pywemo_bridge_light, wemo_entity
 ) -> None:
     """Test that the device state is updated after turning off."""
-    await entity_test_helpers.test_turn_off_state(hass, wemo_entity, LIGHT_DOMAIN)
+    await entity_test_helpers.test_turn_off_state(
+        hass, wemo_entity, LIGHT_DOMAIN, LightService.TURN_OFF
+    )
 
 
 async def test_light_update_entity(

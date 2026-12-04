@@ -9,7 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.lifx import DOMAIN
 from homeassistant.components.lifx.const import CONF_SERIAL, LIFXService
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, CONF_HOST, TargetKey
+from homeassistant.const import CONF_HOST, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
@@ -90,7 +90,7 @@ async def test_entity_action_does_not_control_device_after_failed_setup(
     await hass.services.async_call(
         DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "light.my_group_my_bulb", "power": True},
+        {TargetKey.ENTITY_ID: "light.my_group_my_bulb", "power": True},
         blocking=True,
     )
 

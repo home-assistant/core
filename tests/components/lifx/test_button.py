@@ -7,7 +7,7 @@ from lifx import HSBK, LifxError, Light, LightWaveform
 import pytest
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -61,7 +61,7 @@ async def test_button_press(
     assert entity.unique_id == f"{SERIAL}_{key}"
 
     await hass.services.async_call(
-        BUTTON_DOMAIN, "press", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        BUTTON_DOMAIN, "press", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
 
     getattr(loaded_device, method).assert_awaited_once_with(
@@ -78,7 +78,7 @@ async def test_identify_powers_a_dark_bulb_on_and_off(
     await hass.services.async_call(
         BUTTON_DOMAIN,
         "press",
-        {ATTR_ENTITY_ID: "button.my_group_my_bulb_identify"},
+        {TargetKey.ENTITY_ID: "button.my_group_my_bulb_identify"},
         blocking=True,
     )
 
@@ -109,6 +109,6 @@ async def test_button_library_error_becomes_home_assistant_error(
         await hass.services.async_call(
             BUTTON_DOMAIN,
             "press",
-            {ATTR_ENTITY_ID: f"button.my_group_my_bulb_{key}"},
+            {TargetKey.ENTITY_ID: f"button.my_group_my_bulb_{key}"},
             blocking=True,
         )
