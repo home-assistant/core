@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import deque
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 import contextlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -200,8 +200,13 @@ def subentry_signature(subentry: ConfigSubentry) -> tuple:
 class _UbusHost:
     """The ubus session and lease state of one router."""
 
-    def __init__(self, subentry: ConfigSubentry) -> None:
+    def __init__(
+        self,
+        loop_time: Callable[[], float],
+        subentry: ConfigSubentry,
+    ) -> None:
         """Initialize the host state from the subentry's router data."""
+        self._loop_time = loop_time
         data = subentry.data
         self.subentry_id: str = subentry.subentry_id
         self.host: str = data[CONF_HOST]
@@ -214,7 +219,7 @@ class _UbusHost:
             verify=data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
             timeout=UPDATE_INTERVAL.total_seconds(),
         )
-        self._poll_deadline: datetime | None = None
+        self._poll_deadline: float | None = None
         self.mac2name: dict[str, str] | None = None
         self.unnamed: set[str] = set()
         self.last_lease_read: datetime = datetime.min.replace(tzinfo=dt_util.UTC)
@@ -229,12 +234,12 @@ class _UbusHost:
         """
         if (deadline := self._poll_deadline) is None:
             return
-        remaining = (deadline - dt_util.utcnow()).total_seconds()
+        remaining = deadline - self._loop_time()
         if remaining <= 0:
             raise DeadlineExceeded("Poll deadline exceeded")
         self.ubus.timeout = remaining
 
-    def poll(self, deadline: datetime | None = None) -> ClientView:
+    def poll(self, deadline: float | None = None) -> ClientView:
         """Query the router, re-authenticating once if the session expired.
 
         Returns the client view, each client stamped at the read of its
@@ -255,7 +260,9 @@ class _UbusHost:
         The deadline is shared by every poll of the tick, and if it
         passes mid-poll, the next API call boundary raises
         DeadlineExceeded, so no request starts after the deadline and
-        the poll fails.
+        the poll fails. It is anchored to the event loop's monotonic
+        clock, so a step of the wall clock, such as an NTP
+        correction, cannot inflate or exhaust the polling budget.
         """
         saved_timeout: float | None = None
         if deadline is not None:
@@ -570,7 +577,7 @@ class _PollQueue:
         hass: HomeAssistant,
         outcomes: Sequence[_UbusHostOutcome],
         concurrency: int,
-        deadline: datetime,
+        deadline: float,
     ) -> None:
         self._hass = hass
         self._queued: deque[_UbusHostOutcome] = deque(outcomes)
@@ -581,7 +588,7 @@ class _PollQueue:
     def _start(self, outcome: _UbusHostOutcome) -> None:
         """Submit one outcome's poll to the executor, bounded by the tick's deadline."""
 
-        def _settled_poll(host: _UbusHost, deadline: datetime) -> ClientView:
+        def _settled_poll(host: _UbusHost, deadline: float) -> ClientView:
             """Fetch one router's client view, stamped per client."""
             return host.poll(deadline)
 
@@ -911,7 +918,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         """
         # Two seconds short of the interval, so the drain's overrun
         # margin ends the round before the next tick's nominal start.
-        deadline = dt_util.utcnow() + UPDATE_INTERVAL - timedelta(seconds=2)
+        deadline = self.hass.loop.time() + UPDATE_INTERVAL.total_seconds() - 2
         # The prior tick's hosts, as the carry-over judges a rehost
         # against them; the reconcile below may replace the hosts.
         prior_hosts = {
@@ -1008,11 +1015,15 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             if outcome is None:
                 # New router!  Let's add it.
                 outcomes[subentry_id] = _UbusHostUnpolled(
-                    _UbusHostOutcome.fresh_from_host(_UbusHost(subentry))
+                    _UbusHostOutcome.fresh_from_host(
+                        _UbusHost(self.hass.loop.time, subentry)
+                    )
                 )
             elif subentry_signature(subentry) != outcome.host.signature:
                 # New router config!
-                outcomes[subentry_id] = outcome.replace_host(_UbusHost(subentry))
+                outcomes[subentry_id] = outcome.replace_host(
+                    _UbusHost(self.hass.loop.time, subentry)
+                )
                 self._async_delete_credentials_issue(subentry_id)
 
         return outcomes

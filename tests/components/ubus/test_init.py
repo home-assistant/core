@@ -2288,8 +2288,25 @@ async def test_session_refreshed_after_permission_error(
     assert {e.unique_id for e in entries} == {MAC_PHONE, MAC_LAPTOP}
 
 
+class _FakeClock:
+    """A manually advanced monotonic clock for the deadline tests."""
+
+    def __init__(self) -> None:
+        self._now = 0.0
+
+    def time(self) -> float:
+        return self._now
+
+    def tick(self, seconds: float) -> None:
+        self._now += seconds
+
+
 def _host_with_recording_client() -> tuple[
-    _UbusHost, MagicMock, list[tuple[str, float]], dict[str, MagicMock]
+    _UbusHost,
+    MagicMock,
+    list[tuple[str, float]],
+    dict[str, MagicMock],
+    _FakeClock,
 ]:
     """Build a host whose ubus client records its timeout before each call."""
     subentry = ConfigSubentry(
@@ -2298,7 +2315,8 @@ def _host_with_recording_client() -> tuple[
         title=MOCK_HOST,
         unique_id=MOCK_HOST,
     )
-    host = _UbusHost(subentry)
+    clock = _FakeClock()
+    host = _UbusHost(clock.time, subentry)
     client = MagicMock()
     client.session_id = None
     client.timeout = UPDATE_INTERVAL.total_seconds()
@@ -2326,17 +2344,15 @@ def _host_with_recording_client() -> tuple[
 
         setattr(client, name, record)
     host.ubus = client
-    return host, client, timeouts, callers
+    return host, client, timeouts, callers, clock
 
 
-def test_poll_deadline_shrinks_timeout_before_each_call(
-    freezer: FrozenDateTimeFactory,
-) -> None:
+def test_poll_deadline_shrinks_timeout_before_each_call() -> None:
     """Test each blocking call sees the time left before the deadline."""
-    host, client, timeouts, _ = _host_with_recording_client()
+    host, client, timeouts, _, clock = _host_with_recording_client()
     horizon = UPDATE_INTERVAL - timedelta(seconds=4)
 
-    host.poll(dt_util.utcnow() + horizon)
+    host.poll(clock.time() + horizon.total_seconds())
 
     assert [name for name, _ in timeouts] == [
         "connect",
@@ -2351,25 +2367,21 @@ def test_poll_deadline_shrinks_timeout_before_each_call(
     assert client.timeout == UPDATE_INTERVAL.total_seconds()
 
 
-def test_poll_deadline_passed_raises_deadline_exceeded(
-    freezer: FrozenDateTimeFactory,
-) -> None:
+def test_poll_deadline_passed_raises_deadline_exceeded() -> None:
     """Test a passed deadline fails the poll at the next call boundary."""
-    host, client, _, _ = _host_with_recording_client()
-    host._poll_deadline = dt_util.utcnow() + timedelta(seconds=2)
+    host, client, _, _, clock = _host_with_recording_client()
+    host._poll_deadline = clock.time() + 2
 
     host._adjust_ubus_timeout_to_deadline()
     assert client.timeout == 2.0
-    freezer.tick(timedelta(seconds=2))
+    clock.tick(2)
     with pytest.raises(DeadlineExceeded):
         host._adjust_ubus_timeout_to_deadline()
 
 
-def test_poll_without_deadline_keeps_configured_timeout(
-    freezer: FrozenDateTimeFactory,
-) -> None:
+def test_poll_without_deadline_keeps_configured_timeout() -> None:
     """Test a poll without a deadline never touches the ubus timeout."""
-    host, client, timeouts, _ = _host_with_recording_client()
+    host, client, timeouts, _, _ = _host_with_recording_client()
 
     host.poll()
 
@@ -2379,15 +2391,13 @@ def test_poll_without_deadline_keeps_configured_timeout(
     assert client.timeout == UPDATE_INTERVAL.total_seconds()
 
 
-def test_poll_deadline_restores_timeout_when_poll_fails(
-    freezer: FrozenDateTimeFactory,
-) -> None:
+def test_poll_deadline_restores_timeout_when_poll_fails() -> None:
     """Test a failed poll leaves the ubus client's timeout as configured."""
-    host, client, _, callers = _host_with_recording_client()
+    host, client, _, callers, clock = _host_with_recording_client()
     callers["connect"].side_effect = ConnectionError("down")
 
     with pytest.raises(UpdateFailed):
-        host.poll(dt_util.utcnow() + UPDATE_INTERVAL - timedelta(seconds=2))
+        host.poll(clock.time() + UPDATE_INTERVAL.total_seconds() - 2)
 
     assert client.timeout == UPDATE_INTERVAL.total_seconds()
     assert host._poll_deadline is None
@@ -2401,7 +2411,7 @@ async def test_tick_hands_its_polls_one_shared_deadline(
 ) -> None:
     """Test every poll of a tick is handed the tick's shared deadline."""
     _mock, _ubus = mock_ubus_by_host
-    submitted: list[datetime] = []
+    submitted: list[float] = []
     original_add_job = hass.async_add_executor_job
 
     def capture_add_job(target: Any, *args: Any) -> Any:
@@ -2417,7 +2427,11 @@ async def test_tick_hands_its_polls_one_shared_deadline(
 
     assert len(submitted) == 2, "the tick did not submit both routers' polls"
     assert all(deadline == submitted[0] for deadline in submitted)
-    assert submitted[0] - dt_util.utcnow() == UPDATE_INTERVAL - timedelta(seconds=2)
+    # The deadline is the tick start on the loop's monotonic clock plus
+    # the budget, and this read lags the tick start by the tick's own
+    # duration, so assert a window, not an equality.
+    budget = UPDATE_INTERVAL.total_seconds() - 2
+    assert budget - 1 < submitted[0] - hass.loop.time() <= budget
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
