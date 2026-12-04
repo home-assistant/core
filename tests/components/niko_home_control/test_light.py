@@ -8,8 +8,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -120,7 +120,10 @@ async def test_updating(
 
     assert hass.states.get("light.room_dimmable_light").state == STATE_ON
     assert (
-        hass.states.get("light.room_dimmable_light").attributes[ATTR_BRIGHTNESS] == 100
+        hass.states.get("light.room_dimmable_light").attributes[
+            LightEntityStateAttribute.BRIGHTNESS
+        ]
+        == 100
     )
 
     dimmable_light.state = 204
@@ -129,7 +132,10 @@ async def test_updating(
 
     assert hass.states.get("light.room_dimmable_light").state == STATE_ON
     assert (
-        hass.states.get("light.room_dimmable_light").attributes[ATTR_BRIGHTNESS] == 204
+        hass.states.get("light.room_dimmable_light").attributes[
+            LightEntityStateAttribute.BRIGHTNESS
+        ]
+        == 204
     )
 
     dimmable_light.state = 0
@@ -138,5 +144,8 @@ async def test_updating(
 
     assert hass.states.get("light.room_dimmable_light").state == STATE_OFF
     assert (
-        hass.states.get("light.room_dimmable_light").attributes[ATTR_BRIGHTNESS] is None
+        hass.states.get("light.room_dimmable_light").attributes[
+            LightEntityStateAttribute.BRIGHTNESS
+        ]
+        is None
     )

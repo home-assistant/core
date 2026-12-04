@@ -8,13 +8,12 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_AWAY,
     PRESET_COMFORT,
     PRESET_ECO,
     PRESET_NONE,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -81,7 +80,7 @@ async def test_state_maps_zone_mode(
     await fire_hub_update(hass, mock_nobo_hub)
     state = hass.states.get(CLIMATE_ENTITY)
     assert state.state == expected_state
-    assert state.attributes[ATTR_PRESET_MODE] == expected_preset
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == expected_preset
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -104,7 +103,12 @@ async def test_current_temperature_unknown_when_missing(
     """A missing current temperature surfaces as None."""
     mock_nobo_hub.get_current_zone_temperature.return_value = None
     await fire_hub_update(hass, mock_nobo_hub)
-    assert hass.states.get(CLIMATE_ENTITY).attributes[ATTR_CURRENT_TEMPERATURE] is None
+    assert (
+        hass.states.get(CLIMATE_ENTITY).attributes[
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE
+        ]
+        is None
+    )
 
 
 @pytest.mark.parametrize(
