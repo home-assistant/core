@@ -7,7 +7,11 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.wiz.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_HOST, EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import (
+    CONF_HOST,
+    EVENT_HOMEASSISTANT_STOP,
+    EntityStateAttribute,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.util.dt import utcnow
 
@@ -93,6 +97,8 @@ async def test_reload_on_title_change(hass: HomeAssistant) -> None:
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert (
-        hass.states.get("switch.mock_title").attributes[ATTR_FRIENDLY_NAME]
+        hass.states.get("switch.mock_title").attributes[
+            EntityStateAttribute.FRIENDLY_NAME
+        ]
         == "Shop Switch"
     )
