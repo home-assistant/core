@@ -21,7 +21,15 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.climate import (
     ATTR_CURRENT_TEMPERATURE,
     ATTR_HVAC_ACTION,
+    ATTR_HVAC_MODE,
+    ATTR_HVAC_MODES,
+    ATTR_MAX_TEMP,
+    ATTR_MIN_TEMP,
     ATTR_PRESET_MODE,
+    ATTR_PRESET_MODES,
+    ATTR_TARGET_TEMP_STEP,
+    PRESET_BOOST,
+    PRESET_NONE,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
@@ -35,6 +43,7 @@ from homeassistant.util import dt as dt_util
 from .conftest import FixtureDevice, MockOverkizClient, SetupOverkizIntegration
 from .helpers import (
     assert_command_call,
+    assert_commands_call,
     async_deliver_events,
     device_available_event,
     device_removed_event,
@@ -90,6 +99,17 @@ HEAT_RECOVERY_VENTILATION = FixtureDevice(
     "io://1234-5678-6508/2840629#1",
     "climate.ventilation",
 )
+# Daikin units via DaikinCloud (ogp:HvacZone)
+DAIKIN_ALTHERMA = FixtureDevice(
+    "setup/cloud_somfy_tahoma_switch_daikin_europe.json",
+    "ogcp://OGCP-S-DAIKIN-1234567890abcdef12345678/00000000-0000-0000-0000-000000000001_climateControlMainZone_1",
+    "climate.my_house_altherma",
+)
+DAIKIN_AIR_CONDITIONER = FixtureDevice(
+    "setup/cloud_somfy_tahoma_switch_daikin_europe.json",
+    "ogcp://OGCP-S-DAIKIN-1234567890abcdef12345678/00000000-0000-0000-0000-000000000002_climateControl_1",
+    "climate.my_house_office",
+)
 
 SNAPSHOT_FIXTURES = [
     VALVE,
@@ -98,6 +118,7 @@ SNAPSHOT_FIXTURES = [
     THERMOSTAT_HEATING,
     HEAT_RECOVERY_VENTILATION,
     TOWEL_DRYER_HEATING_LEVEL,
+    DAIKIN_ALTHERMA,
 ]
 
 
@@ -1408,3 +1429,203 @@ async def test_towel_dryer_heating_level_set_level_fails_after_cancel(
     assert state is not None
     assert state.state == HVACMode.HEAT
     assert state.attributes[ATTR_PRESET_MODE] == "eco"
+
+
+async def test_dynamic_hvac_zone_state(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test the modes, bounds and presets come from the zone definition."""
+    await setup_overkiz_integration(fixture=DAIKIN_ALTHERMA.fixture)
+
+    altherma = hass.states.get(DAIKIN_ALTHERMA.entity_id)
+    assert altherma is not None
+    assert altherma.state == HVACMode.HEAT
+    assert altherma.attributes[ATTR_HVAC_MODES] == [
+        HVACMode.OFF,
+        HVACMode.HEAT,
+        HVACMode.COOL,
+        HVACMode.HEAT_COOL,
+    ]
+    assert altherma.attributes[ATTR_CURRENT_TEMPERATURE] == 21.1
+    assert altherma.attributes[ATTR_TEMPERATURE] == 20.5
+    assert altherma.attributes[ATTR_MIN_TEMP] == 18.0
+    assert altherma.attributes[ATTR_MAX_TEMP] == 23.0
+    assert altherma.attributes[ATTR_TARGET_TEMP_STEP] == 0.5
+    assert ATTR_PRESET_MODES not in altherma.attributes
+
+    office = hass.states.get(DAIKIN_AIR_CONDITIONER.entity_id)
+    assert office is not None
+    assert office.state == HVACMode.OFF
+    assert office.attributes[ATTR_HVAC_MODES] == [
+        HVACMode.OFF,
+        HVACMode.FAN_ONLY,
+        HVACMode.HEAT,
+        HVACMode.COOL,
+        HVACMode.HEAT_COOL,
+        HVACMode.DRY,
+    ]
+    assert office.attributes[ATTR_PRESET_MODES] == [PRESET_NONE, PRESET_BOOST]
+    assert office.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+
+
+async def test_dynamic_hvac_zone_follows_state_changes(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_client: MockOverkizClient,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test the entity follows the mode, power and boost state events."""
+    await setup_overkiz_integration(fixture=DAIKIN_AIR_CONDITIONER.fixture)
+
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            device_state_changed_event(
+                device_url=DAIKIN_AIR_CONDITIONER.device_url,
+                device_states=[
+                    {"name": OverkizState.CORE_ON_OFF, "type": 3, "value": "on"},
+                    {"name": OverkizState.CORE_MODE, "type": 3, "value": "cool"},
+                    {
+                        "name": OverkizState.CORE_ACTIVATED_OPTIONS,
+                        "type": 10,
+                        "value": ["boost"],
+                    },
+                ],
+            )
+        ],
+    )
+
+    state = hass.states.get(DAIKIN_AIR_CONDITIONER.entity_id)
+    assert state is not None
+    assert state.state == HVACMode.COOL
+    assert state.attributes[ATTR_PRESET_MODE] == PRESET_BOOST
+
+
+@pytest.mark.parametrize(
+    ("device", "hvac_mode", "commands"),
+    [
+        pytest.param(
+            DAIKIN_AIR_CONDITIONER,
+            HVACMode.DRY,
+            [("setMode", ["dry"]), ("on", None)],
+            id="turns_on_zone_that_is_off",
+        ),
+        pytest.param(
+            DAIKIN_ALTHERMA,
+            HVACMode.HEAT_COOL,
+            [("setMode", ["auto"])],
+            id="keeps_zone_that_is_on",
+        ),
+        pytest.param(
+            DAIKIN_ALTHERMA, HVACMode.OFF, [("off", None)], id="turns_off_zone"
+        ),
+    ],
+)
+async def test_dynamic_hvac_zone_set_hvac_mode(
+    hass: HomeAssistant,
+    mock_client: MockOverkizClient,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    device: FixtureDevice,
+    hvac_mode: HVACMode,
+    commands: list[tuple[str, list[Any] | None]],
+) -> None:
+    """Test setting the HVAC mode sends the mode and power in one execution."""
+    await setup_overkiz_integration(fixture=device.fixture)
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {"entity_id": device.entity_id, ATTR_HVAC_MODE: hvac_mode},
+        blocking=True,
+    )
+
+    assert_commands_call(mock_client, device_url=device.device_url, commands=commands)
+
+
+async def test_dynamic_hvac_zone_set_temperature(
+    hass: HomeAssistant,
+    mock_client: MockOverkizClient,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test setting the target temperature."""
+    await setup_overkiz_integration(fixture=DAIKIN_ALTHERMA.fixture)
+
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {
+            "entity_id": DAIKIN_ALTHERMA.entity_id,
+            ClimateServiceArgument.TEMPERATURE: 21.5,
+        },
+        blocking=True,
+    )
+
+    assert_command_call(
+        mock_client,
+        device_url=DAIKIN_ALTHERMA.device_url,
+        command_name="setTargetTemperature",
+        parameters=[21.5],
+    )
+
+
+@pytest.mark.parametrize(
+    ("preset_mode", "command_name"),
+    [
+        pytest.param(PRESET_BOOST, "activateOption", id="boost"),
+        pytest.param(PRESET_NONE, "deactivateOption", id="none"),
+    ],
+)
+async def test_dynamic_hvac_zone_set_preset_mode(
+    hass: HomeAssistant,
+    mock_client: MockOverkizClient,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    preset_mode: str,
+    command_name: str,
+) -> None:
+    """Test the boost preset activates and deactivates the boost option."""
+    await setup_overkiz_integration(fixture=DAIKIN_AIR_CONDITIONER.fixture)
+
+    await hass.services.async_call(
+        "climate",
+        "set_preset_mode",
+        {"entity_id": DAIKIN_AIR_CONDITIONER.entity_id, ATTR_PRESET_MODE: preset_mode},
+        blocking=True,
+    )
+
+    assert_command_call(
+        mock_client,
+        device_url=DAIKIN_AIR_CONDITIONER.device_url,
+        command_name=command_name,
+        parameters=["boost"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("service", "command_name"),
+    [("turn_on", "on"), ("turn_off", "off")],
+)
+async def test_dynamic_hvac_zone_turn_on_off(
+    hass: HomeAssistant,
+    mock_client: MockOverkizClient,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    service: str,
+    command_name: str,
+) -> None:
+    """Test turning the zone on and off."""
+    await setup_overkiz_integration(fixture=DAIKIN_AIR_CONDITIONER.fixture)
+
+    await hass.services.async_call(
+        "climate",
+        service,
+        {"entity_id": DAIKIN_AIR_CONDITIONER.entity_id},
+        blocking=True,
+    )
+
+    assert_command_call(
+        mock_client,
+        device_url=DAIKIN_AIR_CONDITIONER.device_url,
+        command_name=command_name,
+    )
