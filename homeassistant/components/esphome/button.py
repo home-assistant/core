@@ -29,22 +29,9 @@ class EsphomeButton(EsphomeEntity[ButtonInfo, EntityState], ButtonEntity):
         self._attr_device_class = try_parse_enum(
             ButtonDeviceClass, self._static_info.device_class
         )
-
-    @callback
-    @override
-    def _on_device_update(self) -> None:
-        """Call when device updates or entry data changes.
-
-        The default behavior is only to write entity state when the
-        device is unavailable when the device state changes.
-        This method overrides the default behavior since buttons do
-        not have a state, so we will never get a state update for a
-        button. As such, we need to write the state on every device
-        update to ensure the button goes available and unavailable
-        as the device becomes available or unavailable.
-        """
-        self._on_entry_data_changed()
-        self.async_write_ha_state()
+        # A connected button has no state packet to publish its updated name.
+        if self.hass is not None:
+            self.async_write_ha_state()
 
     @convert_api_error_ha_error
     @override
