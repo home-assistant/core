@@ -22,11 +22,6 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
     MediaPlayerService,
     MediaPlayerState,
 )
@@ -34,7 +29,7 @@ from homeassistant.components.sony_infrared.const import (
     DEFAULT_SIRC_REPEAT_COUNT,
     SonyDeviceType,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -114,11 +109,11 @@ async def test_tv_action_sends_correct_code(
 @pytest.mark.parametrize(
     ("service", "expected_code"),
     [
-        (SERVICE_MEDIA_PLAY, SonyBlurayCode.PLAY),
-        (SERVICE_MEDIA_PAUSE, SonyBlurayCode.PAUSE),
-        (SERVICE_MEDIA_STOP, SonyBlurayCode.STOP),
-        (SERVICE_MEDIA_NEXT_TRACK, SonyBlurayCode.NEXT),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, SonyBlurayCode.PREVIOUS),
+        (MediaPlayerService.MEDIA_PLAY, SonyBlurayCode.PLAY),
+        (MediaPlayerService.MEDIA_PAUSE, SonyBlurayCode.PAUSE),
+        (MediaPlayerService.MEDIA_STOP, SonyBlurayCode.STOP),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, SonyBlurayCode.NEXT),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, SonyBlurayCode.PREVIOUS),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -132,7 +127,7 @@ async def test_bluray_action_sends_correct_code(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: BLURAY_ENTITY_ID},
+        {TargetKey.ENTITY_ID: BLURAY_ENTITY_ID},
         blocking=True,
     )
 
@@ -149,9 +144,9 @@ async def test_bluray_action_sends_correct_code(
 @pytest.mark.parametrize(
     ("service", "expected_state"),
     [
-        (SERVICE_MEDIA_PLAY, MediaPlayerState.PLAYING),
-        (SERVICE_MEDIA_PAUSE, MediaPlayerState.PAUSED),
-        (SERVICE_MEDIA_STOP, MediaPlayerState.IDLE),
+        (MediaPlayerService.MEDIA_PLAY, MediaPlayerState.PLAYING),
+        (MediaPlayerService.MEDIA_PAUSE, MediaPlayerState.PAUSED),
+        (MediaPlayerService.MEDIA_STOP, MediaPlayerState.IDLE),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -162,7 +157,7 @@ async def test_bluray_state_change(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: BLURAY_ENTITY_ID},
+        {TargetKey.ENTITY_ID: BLURAY_ENTITY_ID},
         blocking=True,
     )
 
