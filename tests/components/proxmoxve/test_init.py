@@ -1,6 +1,7 @@
 """Tests for the Proxmox VE integration initialization."""
 
-from unittest.mock import MagicMock, create_autospec
+from dataclasses import replace
+from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 from aioproxmox.endpoints import NodeEndpoint
 from aioproxmox.exceptions import (
@@ -17,6 +18,7 @@ from aioproxmox.model.pve import (
     ContainerResource,
     NodeStorageResources,
     NodeTasks,
+    OperationalStatus,
     QemuResource,
 )
 from freezegun.api import FrozenDateTimeFactory
@@ -27,6 +29,7 @@ from pytest_homeassistant.common import (
     async_load_json_array_fixture,
 )
 
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
 from homeassistant.components.proxmoxve.const import (
     AUTH_OTHER,
     AUTH_PAM,
@@ -37,6 +40,7 @@ from homeassistant.components.proxmoxve.const import (
 from homeassistant.components.proxmoxve.coordinator import STATUS_UPDATE_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
@@ -50,6 +54,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
+
+VM_PVE2_STATUS_ENTITY_ID = "binary_sensor.vm_pve2_status"
 
 
 @pytest.mark.parametrize(
@@ -365,7 +371,7 @@ async def test_failed_node_does_not_fail_other_nodes(
     """Test a node whose resources fail only makes its own guests unavailable."""
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get("binary_sensor.vm_pve2_status").state == STATE_ON
+    assert hass.states.get(VM_PVE2_STATUS_ENTITY_ID).state == STATE_ON
 
     mock_pve2_node.qemu_all.side_effect = ProxmoxNodeUnreachableError(
         595, "No route to host", "nodes/pve2/qemu"
@@ -374,7 +380,7 @@ async def test_failed_node_does_not_fail_other_nodes(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert hass.states.get("binary_sensor.vm_pve2_status").state == STATE_UNAVAILABLE
+    assert hass.states.get(VM_PVE2_STATUS_ENTITY_ID).state == STATE_UNAVAILABLE
     assert hass.states.get("binary_sensor.pve2_status").state == STATE_ON
     assert hass.states.get("binary_sensor.vm_web_status").state == STATE_ON
     # Backups come from the failed fetch, the other node values from the cluster
@@ -395,11 +401,12 @@ async def test_failed_node_does_not_fail_other_nodes(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert hass.states.get("binary_sensor.vm_pve2_status").state == STATE_ON
+    assert hass.states.get(VM_PVE2_STATUS_ENTITY_ID).state == STATE_ON
     assert hass.states.get("binary_sensor.pve2_backup_status").state == STATE_OFF
     assert "Fetching the resources of node pve2 works again" in caplog.text
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_failed_node_keeps_devices_on_reload(
     hass: HomeAssistant,
     mock_proxmox_client: MagicMock,
@@ -407,6 +414,8 @@ async def test_failed_node_keeps_devices_on_reload(
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a node failing during a reload keeps only its own devices."""
     await setup_integration(hass, mock_config_entry)
@@ -427,6 +436,11 @@ async def test_failed_node_keeps_devices_on_reload(
         for vm in await async_load_json_array_fixture(hass, "nodes/qemu.json", DOMAIN)
         if vm["vmid"] != 100
     ]
+    mock_proxmox_client.cluster_resources.resources = [
+        resource
+        for resource in mock_proxmox_client.cluster_resources.resources
+        if resource.id != "qemu/100"
+    ]
     assert await hass.config_entries.async_reload(entry_id)
     await hass.async_block_till_done()
 
@@ -441,6 +455,14 @@ async def test_failed_node_keeps_devices_on_reload(
         )
         is None
     )
+
+    mock_pve2_node.qemu_all.side_effect = None
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(VM_PVE2_STATUS_ENTITY_ID).state == STATE_ON
+    assert "does not generate unique IDs" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -473,6 +495,106 @@ async def test_all_nodes_failed(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get("binary_sensor.pve1_status").state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_guest_follows_migration(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_pve2_node: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the entities of a migrated VM follow it to its new node."""
+    await setup_integration(hass, mock_config_entry)
+
+    vm = mock_pve2_node.qemu_all.return_value[0]
+    mock_pve2_node.qemu_all.return_value = []
+    pve1_node = mock_proxmox_client._node_mock
+    pve1_node.qemu_all.return_value = [*pve1_node.qemu_all.return_value, vm]
+    mock_proxmox_client.cluster_resources.resources = [
+        replace(resource, node="pve1") if resource.id == "qemu/300" else resource
+        for resource in mock_proxmox_client.cluster_resources.resources
+    ]
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(VM_PVE2_STATUS_ENTITY_ID).state == STATE_ON
+    assert "does not generate unique IDs" not in caplog.text
+    entry_id = mock_config_entry.entry_id
+    vm_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{entry_id}_vm_300"), entry_id
+    )
+    pve1_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{entry_id}_node_node/pve1"), entry_id
+    )
+    assert vm_device.via_device_id == pve1_device.id
+
+    qemu = MagicMock()
+    qemu.status.start = AsyncMock()
+    mock_proxmox_client._qemu_mocks[300] = qemu
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        SERVICE_PRESS,
+        {ATTR_ENTITY_ID: "button.vm_pve2_start"},
+        blocking=True,
+    )
+
+    qemu.status.start.assert_awaited_once()
+    mock_pve2_node.qemu.assert_not_called()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_offline_node_keeps_guest_devices(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_pve2_node: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the guests of an offline node keep their devices and entities."""
+    await setup_integration(hass, mock_config_entry)
+    entry_id = mock_config_entry.entry_id
+    vm_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{entry_id}_vm_300"), entry_id
+    )
+    assert vm_device
+    vm_entities = er.async_entries_for_device(entity_registry, vm_device.id)
+    assert vm_entities
+
+    online_resources = mock_proxmox_client.cluster_resources.resources
+    mock_proxmox_client.cluster_resources.resources = [
+        replace(resource, status=OperationalStatus.OFFLINE)
+        if resource.id == "node/pve2"
+        else resource
+        for resource in online_resources
+    ]
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(VM_PVE2_STATUS_ENTITY_ID).state == STATE_UNAVAILABLE
+    assert hass.states.get("binary_sensor.pve2_backup_status").state == (
+        STATE_UNAVAILABLE
+    )
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{entry_id}_vm_300"), entry_id
+    )
+    assert er.async_entries_for_device(entity_registry, vm_device.id) == vm_entities
+
+    mock_proxmox_client.cluster_resources.resources = online_resources
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(VM_PVE2_STATUS_ENTITY_ID).state == STATE_ON
+    assert "does not generate unique IDs" not in caplog.text
 
 
 async def test_new_vm_creates_entity(
@@ -649,7 +771,7 @@ async def test_new_node_registers_device_before_children(
     assert vm_device.via_device_id == node_device.id
 
     # The new node's VM entity was built and populated from the refresh.
-    state = hass.states.get("binary_sensor.vm_pve2_status")
+    state = hass.states.get(VM_PVE2_STATUS_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
 
@@ -674,6 +796,11 @@ async def test_stale_devices_removed(
     )
 
     # VM 100 is gone, VM 101 remains
+    mock_proxmox_client.cluster_resources.resources = [
+        resource
+        for resource in mock_proxmox_client.cluster_resources.resources
+        if resource.id != "qemu/100"
+    ]
     mock_proxmox_client._node_mock.qemu_all.return_value = [
         QemuResource.from_dict(vm)
         for vm in await async_load_json_array_fixture(hass, "nodes/qemu.json", DOMAIN)

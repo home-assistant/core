@@ -18,7 +18,10 @@ from aioproxmox.exceptions import (
 )
 from aioproxmox.model import PVEPermissions
 from aioproxmox.model.pve import (
+    ClusterContainerResource,
     ClusterNodeResource,
+    ClusterQemuResource,
+    ClusterResourcesCollection,
     ContainerResource,
     NodeAptUpdateProperty,
     NodeStorageResource,
@@ -192,8 +195,11 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         self.proxmox: ProxmoxVE
 
         self.known_nodes: set[str] = set()
-        self.known_vms: set[tuple[str, int]] = set()
-        self.known_containers: set[tuple[str, int]] = set()
+        self.known_vms: set[int] = set()
+        self.known_containers: set[int] = set()
+        # The node each guest runs on, by vmid, which PVE keeps unique across
+        # VMs and containers
+        self.guest_nodes: dict[int, str] = {}
         self.known_storages: set[tuple[str, str]] = set()
         self.permissions = PVEPermissions()
         # Online nodes whose resources could not be fetched in the last refresh
@@ -249,16 +255,18 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
     async def _async_update_data(self) -> dict[str, ProxmoxNodeData]:
         """Fetch data from Proxmox VE API."""
         with _translate_update_errors():
-            nodes, node_resources, failed = await self._fetch_all_nodes()
+            cluster_resources, node_resources, failed = await self._fetch_all_nodes()
 
         fetched = {
-            node.node for node in nodes if node.status == OperationalStatus.ONLINE
+            node.node
+            for node in cluster_resources.nodes
+            if node.status == OperationalStatus.ONLINE
         } - failed.keys()
         _log_failed_nodes("resources", self.failed_nodes, failed, fetched)
         self.failed_nodes = set(failed)
         previous_data = self.data or {}
         data: dict[str, ProxmoxNodeData] = {}
-        for node in nodes:
+        for node in cluster_resources.nodes:
             if (resources := node_resources.get(node.node)) is None:
                 # Keep the last known guests, so they are not added again on recovery
                 previous = previous_data.get(node.node)
@@ -278,7 +286,24 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
                 backups=resources.backups,
             )
 
+        previous_guest_nodes = self.guest_nodes
+        cluster_guests: list[ClusterQemuResource | ClusterContainerResource] = [
+            *cluster_resources.qemu,
+            *cluster_resources.lxc,
+        ]
+        # A node that answered knows its own guests best; cluster resources
+        # cover the guests of offline and failed nodes.
+        self.guest_nodes = {
+            guest.vmid: guest.node for guest in cluster_guests if guest.node in data
+        }
+        for node_name, node_data in data.items():
+            if node_name not in self.failed_nodes:
+                self.guest_nodes.update(
+                    dict.fromkeys((*node_data.vms, *node_data.containers), node_name)
+                )
+
         self._async_add_remove_nodes(data)
+        self._async_update_moved_guests(data, previous_guest_nodes)
         return data
 
     async def _init_proxmox(self) -> None:
@@ -315,7 +340,7 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
     async def _fetch_all_nodes(
         self,
     ) -> tuple[
-        list[ClusterNodeResource],
+        ClusterResourcesCollection,
         dict[str, NodeResources],
         dict[str, ProxmoxAPIError],
     ]:
@@ -344,7 +369,7 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
                     storages=[],
                     backups=[],
                 )
-        return cluster_resources.nodes, node_resources, failed
+        return cluster_resources, node_resources, failed
 
     async def _get_node_data(
         self,
@@ -394,12 +419,14 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
             (node_name, vmid)
             for node_name, node_data in data.items()
             for vmid in node_data.vms
+            if self.guest_nodes.get(vmid) == node_name
         }
-        self.known_vms &= current_vms
-        new_vms = current_vms - self.known_vms
+        # A guest stays known while the cluster lists it, also when its node is down
+        self.known_vms &= self.guest_nodes.keys()
+        new_vms = {guest for guest in current_vms if guest[1] not in self.known_vms}
         if new_vms:
             _LOGGER.debug("New VMs found: %s", new_vms)
-            self.known_vms.update(new_vms)
+            self.known_vms.update(vmid for _, vmid in new_vms)
             new_vm_data = [
                 (data[node_name], data[node_name].vms[vmid])
                 for node_name, vmid in new_vms
@@ -411,12 +438,17 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
             (node_name, vmid)
             for node_name, node_data in data.items()
             for vmid in node_data.containers
+            if self.guest_nodes.get(vmid) == node_name
         }
-        self.known_containers &= current_containers
-        new_containers = current_containers - self.known_containers
+        self.known_containers &= self.guest_nodes.keys()
+        new_containers = {
+            guest
+            for guest in current_containers
+            if guest[1] not in self.known_containers
+        }
         if new_containers:
             _LOGGER.debug("New containers found: %s", new_containers)
-            self.known_containers.update(new_containers)
+            self.known_containers.update(vmid for _, vmid in new_containers)
             new_container_data = [
                 (data[node_name], data[node_name].containers[vmid])
                 for node_name, vmid in new_containers
@@ -464,16 +496,15 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
                 f"{self.config_entry.entry_id}_node_{node_data.node.id}"
             )
             valid_identifiers.update(
-                f"{self.config_entry.entry_id}_vm_{vmid}" for vmid in node_data.vms
-            )
-            valid_identifiers.update(
-                f"{self.config_entry.entry_id}_container_{vmid}"
-                for vmid in node_data.containers
-            )
-            valid_identifiers.update(
                 f"{self.config_entry.entry_id}_storage_{storage}"
                 for storage in node_data.storages
             )
+
+        # Each vmid is either a VM or a container; the other identifier matches
+        # no device
+        for vmid in self.guest_nodes:
+            valid_identifiers.add(f"{entry_id}_vm_{vmid}")
+            valid_identifiers.add(f"{entry_id}_container_{vmid}")
 
         for device in dr.async_entries_for_config_entry(
             registry, self.config_entry.entry_id
@@ -486,6 +517,28 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
             ):
                 _LOGGER.debug("Removing stale device: %s", device.identifiers)
                 registry.async_remove_device(device.id)
+
+    @callback
+    def _async_update_moved_guests(
+        self, data: dict[str, ProxmoxNodeData], previous: dict[int, str]
+    ) -> None:
+        """Link the devices of migrated guests to their new node."""
+        registry = dr.async_get(self.hass)
+        entry_id = self.config_entry.entry_id
+        for vmid, node_name in self.guest_nodes.items():
+            if previous.get(vmid, node_name) == node_name:
+                continue
+            node_device = registry.async_get_device_by_identifier(
+                (DOMAIN, f"{entry_id}_node_{data[node_name].node.id}"), entry_id
+            )
+            for kind in ("vm", "container"):
+                guest_device = registry.async_get_device_by_identifier(
+                    (DOMAIN, f"{entry_id}_{kind}_{vmid}"), entry_id
+                )
+                if guest_device is not None and node_device is not None:
+                    registry.async_update_device(
+                        guest_device.id, via_device_id=node_device.id
+                    )
 
 
 class ProxmoxSoftwareCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeSoftware]]):
