@@ -1493,30 +1493,24 @@ async def test_raise_addon_install_in_progress_while_downloading(
     await hass.async_block_till_done()
 
 
-@pytest.mark.usefixtures("addon_info", "install_addon", "set_addon_options")
+@pytest.mark.usefixtures("install_addon", "set_addon_options")
 @pytest.mark.parametrize(
-    ("addon_installed", "first_reason", "in_progress_reason"),
+    ("addon_state_fixture", "first_reason", "in_progress_reason"),
     [
-        (False, "addon_not_installed", "addon_install_in_progress"),
-        (True, "addon_not_running", "addon_task_in_progress"),
+        ("addon_info", "addon_not_installed", "addon_install_in_progress"),
+        ("addon_installed", "addon_not_running", "addon_task_in_progress"),
     ],
 )
 async def test_raise_addon_install_or_start_in_progress(
     hass: HomeAssistant,
-    addon_store_info: AsyncMock,
-    addon_info: AsyncMock,
+    request: pytest.FixtureRequest,
     start_addon: AsyncMock,
-    addon_installed: bool,
+    addon_state_fixture: str,
     first_reason: str,
     in_progress_reason: str,
 ) -> None:
     """Test entry setup retry reason while the add-on install or start is in progress."""
-    if addon_installed:
-        addon_store_info.return_value.available = True
-        addon_store_info.return_value.installed = True
-        addon_info.return_value.available = True
-        addon_info.return_value.state = "stopped"
-        addon_info.return_value.version = "1.0.0"
+    request.getfixturevalue(addon_state_fixture)
     start_started = asyncio.Event()
     start_event = asyncio.Event()
 

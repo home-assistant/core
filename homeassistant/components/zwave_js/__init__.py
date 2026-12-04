@@ -1322,7 +1322,7 @@ async def async_ensure_addon_running(
     hass: HomeAssistant, entry: ZwaveJSConfigEntry
 ) -> None:
     """Ensure that Z-Wave JS add-on is installed and running."""
-    addon_manager: AddonManager = get_addon_manager(hass)
+    addon_manager = get_addon_manager(hass)
     try:
         addon_info = await addon_manager.async_get_addon_info()
     except AddonError as err:
