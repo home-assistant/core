@@ -2,17 +2,21 @@
 
 from unittest.mock import MagicMock
 
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass
 from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
 
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
+from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
 from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNKNOWN, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .common import replace_value_of_zwave_value
+from .common import SCHLAGE_BE469_LOCK_ENTITY, replace_value_of_zwave_value
 
 DEFAULT_TONE_SELECT_ENTITY = "select.indoor_siren_6_default_tone_2"
 PROTECTION_SELECT_ENTITY = "select.family_room_combo_local_protection_state"
@@ -350,3 +354,108 @@ async def test_lock_popp_electric_strike_lock_control_select(
         "property": "targetMode",
     }
     assert args["value"] == 1
+
+
+SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY = "select.touchscreen_deadbolt_current_lock_mode"
+
+
+@pytest.mark.parametrize(
+    ("lock_node", "select_entity_id", "lock_entity_id"),
+    [
+        pytest.param(
+            "lock_schlage_be469",
+            SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY,
+            SCHLAGE_BE469_LOCK_ENTITY,
+            id="schlage_be469",
+        ),
+        pytest.param(
+            "lock_august_pro",
+            "select.august_smart_lock_pro_3rd_gen_current_lock_mode",
+            "lock.august_smart_lock_pro_3rd_gen",
+            id="august_pro",
+        ),
+        pytest.param(
+            "lock_id_lock_as_id150",
+            "select.z_wave_module_for_id_lock_150_and_101_current_lock_mode",
+            "lock.z_wave_module_for_id_lock_150_and_101",
+            id="id_lock_as_id150",
+        ),
+        pytest.param(
+            "lock_popp_electric_strike_lock_control",
+            "select.node_62_current_lock_mode",
+            "lock.node_62",
+            id="popp_electric_strike",
+        ),
+        pytest.param(
+            "lock_home_connect_620",
+            "select.shed_door_lock_current_lock_mode",
+            "lock.shed_door_lock",
+            id="home_connect_620",
+        ),
+    ],
+    indirect=["lock_node"],
+)
+async def test_door_lock_mode_select_count(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    lock_node: Node,
+    integration: MockConfigEntry,
+    select_entity_id: str,
+    lock_entity_id: str,
+) -> None:
+    """Test each Door Lock CC node gets one current lock mode select and a lock."""
+    entries = [
+        entry
+        for entry in entity_registry.entities.values()
+        if entry.domain == SELECT_DOMAIN
+        and f".{lock_node.node_id}-{CommandClass.DOOR_LOCK}-" in entry.unique_id
+    ]
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry.entity_id == select_entity_id
+    assert entry.unique_id.endswith(f".{lock_node.node_id}-98-0-currentMode")
+    assert entry.original_name == "Current lock mode"
+    assert entry.entity_category is EntityCategory.CONFIG
+    assert entry.disabled_by is None
+    assert hass.states.get(select_entity_id)
+
+    lock_entry = entity_registry.async_get(lock_entity_id)
+    assert lock_entry
+    assert lock_entry.domain == LOCK_DOMAIN
+    assert lock_entry.unique_id == entry.unique_id
+    assert hass.states.get(lock_entity_id)
+
+
+async def test_door_lock_mode_select_value_updated(
+    hass: HomeAssistant,
+    lock_schlage_be469: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the current lock mode select state follows value updates."""
+    node = lock_schlage_be469
+    state = hass.states.get(SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY)
+    assert state
+    assert state.state == "Unsecured"
+
+    event = Event(
+        type="value updated",
+        data={
+            "source": "node",
+            "event": "value updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Door Lock",
+                "commandClass": 98,
+                "endpoint": 0,
+                "property": "currentMode",
+                "newValue": 255,
+                "prevValue": 0,
+                "propertyName": "currentMode",
+            },
+        },
+    )
+    node.receive_event(event)
+
+    state = hass.states.get(SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY)
+    assert state
+    assert state.state == "Secured"

@@ -4,14 +4,11 @@ import logging
 from typing import Any, override
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
     EFFECT_OFF,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -93,28 +90,30 @@ class TwinklyLight(TwinklyEntity, LightEntity):
         """Turn device on."""
         current_mode = self.coordinator.data.current_mode
 
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             await self.client.set_brightness(
                 max(
                     1,
                     round(
-                        brightness_to_value(BRIGHTNESS_SCALE, kwargs[ATTR_BRIGHTNESS])
+                        brightness_to_value(
+                            BRIGHTNESS_SCALE, kwargs[LightServiceArgument.BRIGHTNESS]
+                        )
                     ),
                 )
             )
 
         if (
-            ATTR_RGBW_COLOR in kwargs
-            and kwargs[ATTR_RGBW_COLOR] != self._attr_rgbw_color
+            LightServiceArgument.RGBW_COLOR in kwargs
+            and kwargs[LightServiceArgument.RGBW_COLOR] != self._attr_rgbw_color
         ):
             await self.client.interview()
             if LightEntityFeature.EFFECT & self.supported_features:
                 await self.client.set_static_colour(
                     (
-                        kwargs[ATTR_RGBW_COLOR][3],
-                        kwargs[ATTR_RGBW_COLOR][0],
-                        kwargs[ATTR_RGBW_COLOR][1],
-                        kwargs[ATTR_RGBW_COLOR][2],
+                        kwargs[LightServiceArgument.RGBW_COLOR][3],
+                        kwargs[LightServiceArgument.RGBW_COLOR][0],
+                        kwargs[LightServiceArgument.RGBW_COLOR][1],
+                        kwargs[LightServiceArgument.RGBW_COLOR][2],
                     )
                 )
                 await self.client.set_mode("color")
@@ -123,35 +122,42 @@ class TwinklyLight(TwinklyEntity, LightEntity):
             else:
                 await self.client.set_cycle_colours(
                     (
-                        kwargs[ATTR_RGBW_COLOR][3],
-                        kwargs[ATTR_RGBW_COLOR][0],
-                        kwargs[ATTR_RGBW_COLOR][1],
-                        kwargs[ATTR_RGBW_COLOR][2],
+                        kwargs[LightServiceArgument.RGBW_COLOR][3],
+                        kwargs[LightServiceArgument.RGBW_COLOR][0],
+                        kwargs[LightServiceArgument.RGBW_COLOR][1],
+                        kwargs[LightServiceArgument.RGBW_COLOR][2],
                     )
                 )
                 await self.client.set_mode("movie")
                 self.client.default_mode = "movie"
-            self._attr_rgbw_color = kwargs[ATTR_RGBW_COLOR]
+            self._attr_rgbw_color = kwargs[LightServiceArgument.RGBW_COLOR]
 
-        if ATTR_RGB_COLOR in kwargs and kwargs[ATTR_RGB_COLOR] != self._attr_rgb_color:
+        if (
+            LightServiceArgument.RGB_COLOR in kwargs
+            and kwargs[LightServiceArgument.RGB_COLOR] != self._attr_rgb_color
+        ):
             await self.client.interview()
             if LightEntityFeature.EFFECT & self.supported_features:
-                await self.client.set_static_colour(kwargs[ATTR_RGB_COLOR])
+                await self.client.set_static_colour(
+                    kwargs[LightServiceArgument.RGB_COLOR]
+                )
                 await self.client.set_mode("color")
                 self.client.default_mode = "color"
                 current_mode = "color"
             else:
-                await self.client.set_cycle_colours(kwargs[ATTR_RGB_COLOR])
+                await self.client.set_cycle_colours(
+                    kwargs[LightServiceArgument.RGB_COLOR]
+                )
                 await self.client.set_mode("movie")
                 self.client.default_mode = "movie"
 
-            self._attr_rgb_color = kwargs[ATTR_RGB_COLOR]
+            self._attr_rgb_color = kwargs[LightServiceArgument.RGB_COLOR]
 
         if (
-            ATTR_EFFECT in kwargs
+            LightServiceArgument.EFFECT in kwargs
             and LightEntityFeature.EFFECT & self.supported_features
         ):
-            effect = kwargs[ATTR_EFFECT]
+            effect = kwargs[LightServiceArgument.EFFECT]
             if effect in NO_EFFECT_OPTIONS:
                 await self.client.interview()
                 await self.client.set_mode("color")

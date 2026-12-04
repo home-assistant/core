@@ -1,7 +1,7 @@
 """Test the config manager."""
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
 from copy import deepcopy
 import dataclasses
@@ -648,6 +648,117 @@ async def test_migrate_raise_configentrynotready(
 
     assert len(mock_setup_entry.mock_calls) == 1
     assert entry.state is config_entries.ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize(
+    ("exception", "state"),
+    [
+        pytest.param(
+            ConfigEntryAuthFailed,
+            config_entries.ConfigEntryState.MIGRATION_ERROR,
+            id="auth_failed",
+        ),
+        pytest.param(
+            ConfigEntryNotReady,
+            config_entries.ConfigEntryState.SETUP_RETRY,
+            id="not_ready",
+        ),
+    ],
+)
+async def test_migrate_does_not_start_reauth(
+    hass: HomeAssistant,
+    exception: type[Exception],
+    state: config_entries.ConfigEntryState,
+) -> None:
+    """Test a reauth flow is not started for an entry which is not migrated."""
+    entry = MockConfigEntry(domain="comp", version=1, minor_version=1)
+    entry.add_to_hass(hass)
+
+    async def mock_migrate_entry(
+        hass: HomeAssistant, entry: config_entries.ConfigEntry
+    ) -> None:
+        """Start a reauth flow and fail the migration."""
+        entry.async_start_reauth(hass)
+        raise exception
+
+    mock_integration(
+        hass,
+        MockModule(
+            "comp",
+            async_setup_entry=AsyncMock(return_value=None),
+            async_migrate_entry=mock_migrate_entry,
+        ),
+    )
+    mock_platform(hass, "comp.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 2
+
+        async def async_step_reauth(
+            self, entry_data: Mapping[str, Any]
+        ) -> config_entries.ConfigFlowResult:
+            """Test reauth step."""
+            return self.async_show_form(step_id="reauth")
+
+    with mock_config_flow("comp", TestFlow):
+        assert await async_setup_component(hass, "comp", {})
+        await hass.async_block_till_done()
+        assert entry.state is state
+        assert hass.config_entries.flow.async_progress() == []
+
+        # The entry is still not migrated after the failed migration
+        entry.async_start_reauth(hass)
+        await hass.async_block_till_done()
+        assert hass.config_entries.flow.async_progress() == []
+
+
+async def test_reauth_starts_after_migration_retry(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a reauth flow can be started once a retried migration succeeds."""
+    entry = MockConfigEntry(domain="comp", version=1, minor_version=1)
+    entry.add_to_hass(hass)
+
+    mock_integration(
+        hass,
+        MockModule(
+            "comp",
+            async_setup_entry=AsyncMock(return_value=None),
+            async_migrate_entry=AsyncMock(side_effect=[ConfigEntryNotReady, None]),
+        ),
+    )
+    mock_platform(hass, "comp.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 2
+
+        async def async_step_reauth(
+            self, entry_data: Mapping[str, Any]
+        ) -> config_entries.ConfigFlowResult:
+            """Test reauth step."""
+            return self.async_show_form(step_id="reauth")
+
+    with mock_config_flow("comp", TestFlow):
+        assert await async_setup_component(hass, "comp", {})
+        await hass.async_block_till_done()
+        assert entry.state is config_entries.ConfigEntryState.SETUP_RETRY
+
+        entry.async_start_reauth(hass)
+        await hass.async_block_till_done()
+        assert hass.config_entries.flow.async_progress() == []
+
+        freezer.tick(timedelta(seconds=60))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert entry.state is config_entries.ConfigEntryState.LOADED
+
+        entry.async_start_reauth(hass)
+        await hass.async_block_till_done()
+        assert len(hass.config_entries.flow.async_progress()) == 1
 
 
 @pytest.mark.parametrize(("major_version", "minor_version"), [(2, 1), (2, 2)])
@@ -11708,12 +11819,13 @@ async def test_load_unique_id_collisions_backup_fails(
     await hass.async_block_till_done()
 
     assert manager.async_entry_ids() == ["a2"]
-    assert "Saving file failed" in caplog.text
     assert (
         "Config entry 'Title a1' (a1) of integration test was not loaded because "
         "config entry 'Title a2' (a2) has the same unique id 'uid'. It could not be "
         "backed up to"
     ) in caplog.text
+    # The log tells why the backup failed
+    assert "and is kept in storage: Saving file " in caplog.text
     assert not issue_registry.issues
     remove_entry.assert_not_called()
 

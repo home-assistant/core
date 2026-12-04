@@ -11,12 +11,10 @@ from switchbot import SwitchbotOperationError
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.switch import (
     DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_ON,
     SwitchService,
 )
-from homeassistant.const import ATTR_ENTITY_ID, TargetKey
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 
@@ -83,8 +81,8 @@ async def test_switchbot_switch_with_restore_state(
 @pytest.mark.parametrize(
     ("service", "mock_method"),
     [
-        (SERVICE_TURN_ON, "turn_on"),
-        (SERVICE_TURN_OFF, "turn_off"),
+        (SwitchService.TURN_ON, "turn_on"),
+        (SwitchService.TURN_OFF, "turn_off"),
     ],
 )
 async def test_exception_handling_switch(
@@ -114,7 +112,7 @@ async def test_exception_handling_switch(
             await hass.services.async_call(
                 SWITCH_DOMAIN,
                 service,
-                {ATTR_ENTITY_ID: entity_id},
+                {TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -131,8 +129,8 @@ async def test_exception_handling_switch(
 @pytest.mark.parametrize(
     ("service", "mock_method"),
     [
-        (SERVICE_TURN_ON, "turn_on"),
-        (SERVICE_TURN_OFF, "turn_off"),
+        (SwitchService.TURN_ON, "turn_on"),
+        (SwitchService.TURN_OFF, "turn_off"),
     ],
 )
 async def test_relay_switch_control(
@@ -163,7 +161,7 @@ async def test_relay_switch_control(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -172,7 +170,7 @@ async def test_relay_switch_control(
 
 @pytest.mark.parametrize(
     ("service", "mock_method"),
-    [(SERVICE_TURN_ON, "turn_on"), (SERVICE_TURN_OFF, "turn_off")],
+    [(SwitchService.TURN_ON, "turn_on"), (SwitchService.TURN_OFF, "turn_off")],
 )
 async def test_relay_switch_2pm_control(
     hass: HomeAssistant,
@@ -200,7 +198,7 @@ async def test_relay_switch_2pm_control(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id_1},
+            {TargetKey.ENTITY_ID: entity_id_1},
             blocking=True,
         )
 
@@ -211,7 +209,7 @@ async def test_relay_switch_2pm_control(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id_2},
+            {TargetKey.ENTITY_ID: entity_id_2},
             blocking=True,
         )
 
@@ -262,8 +260,8 @@ async def test_relay_switch_2pm_control(
 @pytest.mark.parametrize(
     ("service", "mock_method"),
     [
-        (SERVICE_TURN_ON, "turn_on"),
-        (SERVICE_TURN_OFF, "turn_off"),
+        (SwitchService.TURN_ON, "turn_on"),
+        (SwitchService.TURN_OFF, "turn_off"),
     ],
 )
 @pytest.mark.parametrize(
@@ -305,7 +303,7 @@ async def test_relay_switch_control_with_exception(
             await hass.services.async_call(
                 SWITCH_DOMAIN,
                 service,
-                {ATTR_ENTITY_ID: entity_id},
+                {TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -469,8 +467,8 @@ async def test_standing_fan_oscillation_switches(
 @pytest.mark.parametrize(
     ("service", "mock_method", "expected_arg"),
     [
-        (SERVICE_TURN_ON, "set_vertical_oscillation", True),
-        (SERVICE_TURN_OFF, "set_vertical_oscillation", False),
+        (SwitchService.TURN_ON, "set_vertical_oscillation", True),
+        (SwitchService.TURN_OFF, "set_vertical_oscillation", False),
     ],
 )
 async def test_circulator_fan_pro_vertical_oscillation_switch(
@@ -499,7 +497,7 @@ async def test_circulator_fan_pro_vertical_oscillation_switch(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: "switch.test_name_vertical_oscillation"},
+            {TargetKey.ENTITY_ID: "switch.test_name_vertical_oscillation"},
             blocking=True,
         )
 

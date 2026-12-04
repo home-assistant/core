@@ -33,7 +33,6 @@ from homeassistant.components.media_player import (
     ATTR_MEDIA_SHUFFLE,
     ATTR_MEDIA_TITLE,
     DOMAIN as MP_DOMAIN,
-    SERVICE_CLEAR_PLAYLIST,
     MediaPlayerEnqueue,
     MediaPlayerEntityFeature,
     MediaPlayerService,
@@ -54,16 +53,7 @@ from homeassistant.components.sonos.media_player import (
 )
 from homeassistant.components.sonos.services import SonosService, SonosServiceArgument
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_ENTITY_PICTURE,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    TargetKey,
-)
+from homeassistant.const import ATTR_ENTITY_PICTURE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
@@ -1405,12 +1395,12 @@ async def test_volume(
 @pytest.mark.parametrize(
     ("service", "client_call"),
     [
-        (SERVICE_MEDIA_PLAY, "play"),
-        (SERVICE_MEDIA_PAUSE, "pause"),
-        (SERVICE_MEDIA_STOP, "stop"),
-        (SERVICE_MEDIA_NEXT_TRACK, "next"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "previous"),
-        (SERVICE_CLEAR_PLAYLIST, "clear_queue"),
+        (MediaPlayerService.MEDIA_PLAY, "play"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause"),
+        (MediaPlayerService.MEDIA_STOP, "stop"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "next"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "previous"),
+        (MediaPlayerService.CLEAR_PLAYLIST, "clear_queue"),
     ],
 )
 async def test_media_transport(
@@ -1425,7 +1415,7 @@ async def test_media_transport(
         MP_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: "media_player.zone_a",
+            TargetKey.ENTITY_ID: "media_player.zone_a",
         },
         blocking=True,
     )

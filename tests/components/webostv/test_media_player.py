@@ -26,14 +26,12 @@ from homeassistant.components.media_player import (
     ATTR_APP_ID,
     ATTR_INPUT_SOURCE,
     ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
     ATTR_MEDIA_TITLE,
     ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
     MediaPlayerEntityFeature,
     MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
 )
@@ -55,20 +53,10 @@ from homeassistant.const import (
     ATTR_SUPPORTED_FEATURES,
     CONF_CLIENT_SECRET,
     ENTITY_MATCH_NONE,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     STATE_OFF,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import CoreState, HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import HomeAssistantError
@@ -94,11 +82,31 @@ async def mock_scan_interval(
 @pytest.mark.parametrize(
     ("service", "attr_data", "client_call"),
     [
-        (SERVICE_VOLUME_MUTE, {ATTR_MEDIA_VOLUME_MUTED: True}, ("set_mute", True)),
-        (SERVICE_VOLUME_MUTE, {ATTR_MEDIA_VOLUME_MUTED: False}, ("set_mute", False)),
-        (SERVICE_VOLUME_SET, {ATTR_MEDIA_VOLUME_LEVEL: 1.00}, ("set_volume", 100)),
-        (SERVICE_VOLUME_SET, {ATTR_MEDIA_VOLUME_LEVEL: 0.54}, ("set_volume", 54)),
-        (SERVICE_VOLUME_SET, {ATTR_MEDIA_VOLUME_LEVEL: 0.0}, ("set_volume", 0)),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
+            ("set_mute", True),
+        ),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: False},
+            ("set_mute", False),
+        ),
+        (
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 1.00},
+            ("set_volume", 100),
+        ),
+        (
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.54},
+            ("set_volume", 54),
+        ),
+        (
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.0},
+            ("set_volume", 0),
+        ),
     ],
 )
 async def test_services_with_parameters(
@@ -107,7 +115,7 @@ async def test_services_with_parameters(
     """Test services that has parameters in calls."""
     await setup_webostv(hass)
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID, **attr_data}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID, **attr_data}
     await hass.services.async_call(MP_DOMAIN, service, data, True)
 
     getattr(client, client_call[0]).assert_called_once_with(client_call[1])
@@ -116,19 +124,19 @@ async def test_services_with_parameters(
 @pytest.mark.parametrize(
     ("service", "client_call"),
     [
-        (SERVICE_TURN_OFF, "power_off"),
-        (SERVICE_VOLUME_UP, "volume_up"),
-        (SERVICE_VOLUME_DOWN, "volume_down"),
-        (SERVICE_MEDIA_PLAY, "play"),
-        (SERVICE_MEDIA_PAUSE, "pause"),
-        (SERVICE_MEDIA_STOP, "stop"),
+        (MediaPlayerService.TURN_OFF, "power_off"),
+        (MediaPlayerService.VOLUME_UP, "volume_up"),
+        (MediaPlayerService.VOLUME_DOWN, "volume_down"),
+        (MediaPlayerService.MEDIA_PLAY, "play"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause"),
+        (MediaPlayerService.MEDIA_STOP, "stop"),
     ],
 )
 async def test_services(hass: HomeAssistant, client, service, client_call) -> None:
     """Test simple services without parameters."""
     await setup_webostv(hass)
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
     await hass.services.async_call(MP_DOMAIN, service, data, True)
 
     getattr(client, client_call).assert_called_once()
@@ -138,7 +146,7 @@ async def test_media_play_pause(hass: HomeAssistant, client) -> None:
     """Test media play pause service."""
     await setup_webostv(hass)
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
 
     # After init state is playing - check pause call
     await hass.services.async_call(
@@ -160,8 +168,8 @@ async def test_media_play_pause(hass: HomeAssistant, client) -> None:
 @pytest.mark.parametrize(
     ("service", "client_call"),
     [
-        (SERVICE_MEDIA_NEXT_TRACK, ("fast_forward", "channel_up")),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, ("rewind", "channel_down")),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, ("fast_forward", "channel_up")),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, ("rewind", "channel_down")),
     ],
 )
 async def test_media_next_previous_track(
@@ -171,7 +179,7 @@ async def test_media_next_previous_track(
     await setup_webostv(hass)
 
     # check channel up/down for live TV channels
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
     await hass.services.async_call(MP_DOMAIN, service, data, True)
 
     getattr(client, client_call[0]).assert_not_called()
@@ -179,7 +187,7 @@ async def test_media_next_previous_track(
 
     # check next/previous for not Live TV channels
     client.tv_state.current_app_id = "in1"
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
     await hass.services.async_call(MP_DOMAIN, service, data, True)
 
     getattr(client, client_call[0]).assert_called_once()
@@ -194,8 +202,8 @@ async def test_select_source_with_empty_source_list(
     await client.mock_state_update()
 
     data = {
-        ATTR_ENTITY_ID: ENTITY_ID,
-        ATTR_INPUT_SOURCE: "nonexistent",
+        TargetKey.ENTITY_ID: ENTITY_ID,
+        MediaPlayerServiceArgument.SOURCE: "nonexistent",
     }
     with pytest.raises(
         HomeAssistantError,
@@ -215,8 +223,8 @@ async def test_select_app_source(hass: HomeAssistant, client) -> None:
     await client.mock_state_update()
 
     data = {
-        ATTR_ENTITY_ID: ENTITY_ID,
-        ATTR_INPUT_SOURCE: "Live TV",
+        TargetKey.ENTITY_ID: ENTITY_ID,
+        MediaPlayerServiceArgument.SOURCE: "Live TV",
     }
     await hass.services.async_call(
         MP_DOMAIN, MediaPlayerService.SELECT_SOURCE, data, True
@@ -232,8 +240,8 @@ async def test_select_input_source(hass: HomeAssistant, client) -> None:
     await client.mock_state_update()
 
     data = {
-        ATTR_ENTITY_ID: ENTITY_ID,
-        ATTR_INPUT_SOURCE: "Input01",
+        TargetKey.ENTITY_ID: ENTITY_ID,
+        MediaPlayerServiceArgument.SOURCE: "Input01",
     }
     await hass.services.async_call(
         MP_DOMAIN, MediaPlayerService.SELECT_SOURCE, data, True
@@ -455,9 +463,9 @@ async def test_play_media(hass: HomeAssistant, client, media_id, ch_id) -> None:
     await client.mock_state_update()
 
     data = {
-        ATTR_ENTITY_ID: ENTITY_ID,
-        ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
-        ATTR_MEDIA_CONTENT_ID: media_id,
+        TargetKey.ENTITY_ID: ENTITY_ID,
+        MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+        MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_id,
     }
     await hass.services.async_call(MP_DOMAIN, MediaPlayerService.PLAY_MEDIA, data, True)
 
@@ -475,9 +483,9 @@ async def test_play_media_channel_name_over_number(hass: HomeAssistant, client) 
     ]
 
     data = {
-        ATTR_ENTITY_ID: ENTITY_ID,
-        ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
-        ATTR_MEDIA_CONTENT_ID: "20",
+        TargetKey.ENTITY_ID: ENTITY_ID,
+        MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+        MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "20",
     }
     await hass.services.async_call(MP_DOMAIN, MediaPlayerService.PLAY_MEDIA, data, True)
 
@@ -497,9 +505,9 @@ async def test_play_media_duplicate_channel_number_selects_first(
     ]
 
     data = {
-        ATTR_ENTITY_ID: ENTITY_ID,
-        ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
-        ATTR_MEDIA_CONTENT_ID: "5",
+        TargetKey.ENTITY_ID: ENTITY_ID,
+        MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+        MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "5",
     }
     await hass.services.async_call(MP_DOMAIN, MediaPlayerService.PLAY_MEDIA, data, True)
 
@@ -747,7 +755,7 @@ async def test_control_error_handling(
     client.tv_state.is_on = is_on
     await client.mock_state_update()
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
     with pytest.raises(HomeAssistantError, match=error_message):
         await hass.services.async_call(
             MP_DOMAIN, MediaPlayerService.MEDIA_PLAY, data, True
@@ -762,7 +770,7 @@ async def test_turn_off_when_device_is_off(hass: HomeAssistant, client) -> None:
     client.is_on = False
     await client.mock_state_update()
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
     await hass.services.async_call(MP_DOMAIN, MediaPlayerService.TURN_OFF, data, True)
     assert client.power_off.call_count == 1
 
@@ -1477,7 +1485,10 @@ async def test_wake_after_restart(
         & MediaPlayerEntityFeature.TURN_ON
     )
     await hass.services.async_call(
-        "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        "media_player",
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     client.turn_on.assert_awaited_once_with([MAC_ADDRESS])
 
@@ -1500,7 +1511,10 @@ async def test_discover_mac(
         & MediaPlayerEntityFeature.TURN_ON
     )
     await hass.services.async_call(
-        "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        "media_player",
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     client.turn_on.assert_awaited_once_with([MAC_ADDRESS])
 
@@ -1546,7 +1560,10 @@ async def test_automation_priority(
         },
     )
     await hass.services.async_call(
-        "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        "media_player",
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     assert service_calls[-1].service == "automation"
     client.turn_on.assert_not_awaited()
@@ -1561,7 +1578,10 @@ async def test_wake_error(hass: HomeAssistant, client: MagicMock) -> None:
     await client.mock_state_update()
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
-            "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            "media_player",
+            MediaPlayerService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
         )
     assert err.value.translation_key == "wake_failed"
 
@@ -1610,6 +1630,9 @@ async def test_wake_options(
     await mock_scan_interval(hass, freezer)
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
     await hass.services.async_call(
-        "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        "media_player",
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     client.turn_on.assert_awaited_once_with(expected_macs, **kwargs)

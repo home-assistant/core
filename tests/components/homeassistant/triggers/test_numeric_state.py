@@ -31,6 +31,7 @@ from homeassistant.helpers import (
     script,
     trace,
 )
+from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -2015,6 +2016,38 @@ async def test_template_variable(
         assert len(service_calls) == 1
     else:
         assert len(service_calls) == 0
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "numeric_state", "above": 5},
+            [([0, "entity_id"], "required key not provided at '[0].entity_id'")],
+            id="top_level_missing_field",
+        ),
+        pytest.param(
+            {"platform": "numeric_state", "options": {"above": 5}},
+            [
+                (
+                    [0, "options", "entity_id"],
+                    "required key not provided at '[0].options.entity_id'",
+                )
+            ],
+            id="options_missing_field",
+        ),
+    ],
+)
+async def test_legacy_trigger_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
 
 
 @pytest.mark.parametrize(

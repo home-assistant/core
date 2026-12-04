@@ -12,12 +12,7 @@ from homeassistant.components.lifx import DOMAIN
 from homeassistant.components.lifx.const import LIFXService, LIFXServiceArgument
 from homeassistant.components.lifx.util import THEME_OPTIONS, THEME_SELECT_OPTIONS
 from homeassistant.components.select import ATTR_OPTIONS, DOMAIN as SELECT_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    EVENT_HOMEASSISTANT_STARTED,
-    STATE_UNKNOWN,
-    TargetKey,
-)
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, STATE_UNKNOWN, TargetKey
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -76,7 +71,7 @@ async def test_theme_select(
     await hass.services.async_call(
         SELECT_DOMAIN,
         "select_option",
-        {ATTR_ENTITY_ID: THEME_ENTITY_ID, "option": "intense"},
+        {TargetKey.ENTITY_ID: THEME_ENTITY_ID, "option": "intense"},
         blocking=True,
     )
 
@@ -115,7 +110,7 @@ async def test_theme_select_accepts_a_renamed_theme(
     await hass.services.async_call(
         SELECT_DOMAIN,
         "select_option",
-        {ATTR_ENTITY_ID: THEME_ENTITY_ID, "option": alias},
+        {TargetKey.ENTITY_ID: THEME_ENTITY_ID, "option": alias},
         blocking=True,
     )
 
@@ -188,7 +183,7 @@ async def test_mood_select_applies_and_shows_the_library_record(
     await hass.services.async_call(
         SELECT_DOMAIN,
         "select_option",
-        {ATTR_ENTITY_ID: MOOD_ENTITY_ID, "option": "dream"},
+        {TargetKey.ENTITY_ID: MOOD_ENTITY_ID, "option": "dream"},
         blocking=True,
     )
 
@@ -257,7 +252,7 @@ async def test_picking_one_select_blanks_the_other_at_once(
     await hass.services.async_call(
         SELECT_DOMAIN,
         "select_option",
-        {ATTR_ENTITY_ID: option_entity_id, "option": option},
+        {TargetKey.ENTITY_ID: option_entity_id, "option": option},
         blocking=True,
     )
 
@@ -335,7 +330,7 @@ async def test_mood_select_refreshes_the_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         SELECT_DOMAIN,
         "select_option",
-        {ATTR_ENTITY_ID: MOOD_ENTITY_ID, "option": "dream"},
+        {TargetKey.ENTITY_ID: MOOD_ENTITY_ID, "option": "dream"},
         blocking=True,
     )
 
@@ -372,7 +367,7 @@ async def test_infrared_brightness(
     await hass.services.async_call(
         SELECT_DOMAIN,
         "select_option",
-        {ATTR_ENTITY_ID: entity_id, "option": option},
+        {TargetKey.ENTITY_ID: entity_id, "option": option},
         blocking=True,
     )
     device.set_infrared.assert_awaited_once_with(level)
@@ -419,7 +414,7 @@ async def test_select_library_error_becomes_home_assistant_error(
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: entity_id, "option": option},
+            {TargetKey.ENTITY_ID: entity_id, "option": option},
             blocking=True,
         )
 
@@ -437,7 +432,7 @@ async def test_infrared_select_library_error_becomes_home_assistant_error(
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: INFRARED_SELECT_ENTITY_ID, "option": "50%"},
+            {TargetKey.ENTITY_ID: INFRARED_SELECT_ENTITY_ID, "option": "50%"},
             blocking=True,
         )
 

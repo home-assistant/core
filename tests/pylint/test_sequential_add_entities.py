@@ -35,21 +35,266 @@ async def async_setup_entry(hass, entry, async_add_entities):
             """
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities([SensorA()])
-    coordinator = entry.runtime_data
-    async_add_entities([SensorB(coordinator)])
+    await coordinator.async_refresh()
+    async_add_entities([SensorB()])
 """,
             INTEGRATION_MODULE,
-            id="separated_by_other_statement",
+            id="separated_by_await",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    if not entry.data["extra"]:
+        return
+    async_add_entities([SensorB()])
+""",
+            INTEGRATION_MODULE,
+            id="separated_by_early_return",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    if await coordinator.async_has_extra():
+        async_add_entities([SensorB()])
+""",
+            INTEGRATION_MODULE,
+            id="condition_with_await",
         ),
         pytest.param(
             """
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities([SensorA()])
     if entry.data["extra"]:
+        await coordinator.async_refresh()
         async_add_entities([SensorB()])
 """,
             INTEGRATION_MODULE,
-            id="separated_by_control_flow",
+            id="await_in_branch_before_call",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    async with lock:
+        pass
+    async_add_entities([SensorB()])
+""",
+            INTEGRATION_MODULE,
+            id="separated_by_async_with",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    async for device in coordinator.async_devices():
+        entities.append(SensorB(device))
+    async_add_entities(entities)
+""",
+            INTEGRATION_MODULE,
+            id="separated_by_async_for",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    entities = [SensorB(device) async for device in coordinator.async_devices()]
+    async_add_entities(entities)
+""",
+            INTEGRATION_MODULE,
+            id="separated_by_async_comprehension",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+
+    def helper(value=await coordinator.async_refresh()):
+        return value
+
+    async_add_entities([SensorB()])
+""",
+            INTEGRATION_MODULE,
+            id="separated_by_await_in_default",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+
+    @register(await coordinator.async_refresh())
+    def helper():
+        pass
+
+    async_add_entities([SensorB()])
+""",
+            INTEGRATION_MODULE,
+            id="separated_by_await_in_decorator",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    if entry.data["extra"]:
+
+        def helper(value=await coordinator.async_refresh()):
+            return value
+
+    async_add_entities([SensorB()])
+""",
+            INTEGRATION_MODULE,
+            id="separated_by_await_in_nested_default",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()], config_subentry_id=subentry_id)
+    subentry_id = "other"
+    async_add_entities([SensorB()], config_subentry_id=subentry_id)
+""",
+            INTEGRATION_MODULE,
+            id="argument_reassigned",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()], config_subentry_id=subentry.subentry_id)
+    if entry.data["extra"]:
+        subentry = entry.subentries["other"]
+        async_add_entities([SensorB()], config_subentry_id=subentry.subentry_id)
+""",
+            INTEGRATION_MODULE,
+            id="argument_reassigned_in_branch",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()], config_subentry_id=subentry_id)
+    with suppress(KeyError) as subentry_id:
+        async_add_entities([SensorB()], config_subentry_id=subentry_id)
+""",
+            INTEGRATION_MODULE,
+            id="argument_reassigned_by_with",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()], config_subentry_id=subentry.subentry_id)
+
+    class Helper:
+        subentry.subentry_id = "other"
+
+    async_add_entities([SensorB()], config_subentry_id=subentry.subentry_id)
+""",
+            INTEGRATION_MODULE,
+            id="argument_changed_in_class_body",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()], config_subentry_id=subentry_id)
+    from .const import OTHER_SUBENTRY_ID as subentry_id
+    async_add_entities([SensorB()], config_subentry_id=subentry_id)
+""",
+            INTEGRATION_MODULE,
+            id="argument_rebound_by_import",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()], config_subentry_id=subentry_id)
+    import subentry_id
+    async_add_entities([SensorB()], config_subentry_id=subentry_id)
+""",
+            INTEGRATION_MODULE,
+            id="argument_rebound_by_plain_import",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()], config_subentry_id=subentry_id)
+
+    def subentry_id():
+        pass
+
+    async_add_entities([SensorB()], config_subentry_id=subentry_id)
+""",
+            INTEGRATION_MODULE,
+            id="argument_rebound_by_function_definition",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()], config_subentry_id=subentry_id)
+
+    class subentry_id:
+        pass
+
+    async_add_entities([SensorB()], config_subentry_id=subentry_id)
+""",
+            INTEGRATION_MODULE,
+            id="argument_rebound_by_class_definition",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    async_add_entities(await coordinator.async_get_entities())
+""",
+            INTEGRATION_MODULE,
+            id="await_in_call",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    if entry.data["extra"]:
+        async_add_entities(await coordinator.async_get_entities())
+""",
+            INTEGRATION_MODULE,
+            id="await_in_nested_call",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    if entry.data["extra"]:
+        async_add_entities([SensorA()])
+    async_add_entities([SensorB()])
+""",
+            INTEGRATION_MODULE,
+            id="call_after_branch",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    for device in coordinator.data.devices:
+        async_add_entities([SensorB(device)])
+""",
+            INTEGRATION_MODULE,
+            id="call_in_loop",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    async with lock:
+        async_add_entities([SensorB()])
+""",
+            INTEGRATION_MODULE,
+            id="inside_async_with",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    try:
+        async_add_entities([SensorA()])
+    except ValueError:
+        async_add_entities([SensorB()])
+""",
+            INTEGRATION_MODULE,
+            id="call_in_except_handler",
         ),
         pytest.param(
             """
@@ -273,6 +518,115 @@ async def async_setup_entry(hass, entry, async_add_entities):
             [6],
             "async_add_entities",
             id="nested_callback",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    coordinator = entry.runtime_data
+    async_add_entities([SensorB(coordinator)])
+""",
+            [5],
+            "async_add_entities",
+            id="separated_by_other_statement",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    if entry.data["extra"]:
+        async_add_entities([SensorB()])
+""",
+            [5],
+            "async_add_entities",
+            id="inside_if_after_call",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    if entry.data["extra"]:
+        async_add_entities([SensorB()])
+    else:
+        async_add_entities([SensorC()])
+""",
+            [5, 7],
+            "async_add_entities",
+            id="inside_if_and_else_after_call",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    screensaver = coordinator.data.screensaver
+    if screensaver and screensaver.modes:
+        async_add_entities([SensorB()])
+""",
+            [6],
+            "async_add_entities",
+            id="inside_if_after_other_statement",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    with suppress(KeyError):
+        async_add_entities([SensorB(entry.data["extra"])])
+""",
+            [5],
+            "async_add_entities",
+            id="inside_with_after_call",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    try:
+        async_add_entities([SensorB()])
+    except ValueError:
+        pass
+""",
+            [5],
+            "async_add_entities",
+            id="inside_try_after_call",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+    for description in DESCRIPTIONS:
+        entities.append(SensorB(description))
+    async_add_entities(entities)
+""",
+            [6],
+            "async_add_entities",
+            id="separated_by_loop_without_call",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()])
+
+    async def _async_refresh():
+        await coordinator.async_refresh()
+
+    async_add_entities([SensorB()])
+""",
+            [8],
+            "async_add_entities",
+            id="separated_by_nested_function",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()], config_subentry_id=subentry_id)
+    coordinator = entry.runtime_data
+    if coordinator.data.extra:
+        async_add_entities([SensorB()], config_subentry_id=subentry_id)
+""",
+            [6],
+            "async_add_entities",
+            id="same_subentry_after_other_statement",
         ),
         pytest.param(
             """
