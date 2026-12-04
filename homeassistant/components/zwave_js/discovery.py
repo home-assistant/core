@@ -22,7 +22,6 @@ from zwave_js_server.const.command_class.meter import (
 from zwave_js_server.const.command_class.sound_switch import (
     DEFAULT_TONE_ID_PROPERTY,
     DEFAULT_VOLUME_PROPERTY,
-    TONE_ID_PROPERTY,
 )
 from zwave_js_server.const.command_class.thermostat import (
     THERMOSTAT_CURRENT_TEMP_PROPERTY,
@@ -43,7 +42,12 @@ from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceEntry
 
 from .binary_sensor import DISCOVERY_SCHEMAS as BINARY_SENSOR_SCHEMAS
-from .const import COVER_POSITION_PROPERTY_KEYS, COVER_TILT_PROPERTY_KEYS, LOGGER
+from .const import (
+    COVER_POSITION_PROPERTY_KEYS,
+    COVER_TILT_PROPERTY_KEYS,
+    LOGGER,
+    SIREN_TONE_SCHEMA,
+)
 from .discovery_data_template import (
     ConfigurableFanValueMappingDataTemplate,
     CoverTiltDataTemplate,
@@ -67,6 +71,7 @@ from .models import (
 )
 from .select import DISCOVERY_SCHEMAS as SELECT_SCHEMAS
 from .sensor import DISCOVERY_SCHEMAS as SENSOR_SCHEMAS
+from .siren import DISCOVERY_SCHEMAS as SIREN_SCHEMAS
 
 # The order is significant, since new schemas are tried in this order.
 # LOCK must come before SELECT: the Door Lock CC lock schema has allow_multi,
@@ -79,6 +84,7 @@ NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.LOCK: LOCK_SCHEMAS,
     Platform.SELECT: SELECT_SCHEMAS,
     Platform.SENSOR: SENSOR_SCHEMAS,
+    Platform.SIREN: SIREN_SCHEMAS,
 }
 SUPPORTED_PLATFORMS = tuple(NEW_DISCOVERY_SCHEMAS)
 
@@ -155,12 +161,6 @@ COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_COLOR},
     property={CURRENT_COLOR_PROPERTY},
     property_key={None},
-)
-
-SIREN_TONE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.SOUND_SWITCH},
-    property={TONE_ID_PROPERTY},
-    type={ValueType.NUMBER},
 )
 
 WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
@@ -1138,11 +1138,6 @@ DISCOVERY_SCHEMAS = [
                 property={TARGET_VALUE_PROPERTY},
             )
         ],
-    ),
-    # sirens
-    ZWaveDiscoverySchema(
-        platform=Platform.SIREN,
-        primary_value=SIREN_TONE_SCHEMA,
     ),
     # select
     # siren default tone
