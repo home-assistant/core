@@ -530,18 +530,17 @@ class LIFXManager:
         sky_type = service.data.get(
             LIFXServiceArgument.SKY_TYPE, EFFECT_SKY_DEFAULT_SKY_TYPE
         )
+        replacement = f"{DOMAIN}.{EFFECT_SKY_REPLACEMENT[sky_type]}"
         ir.async_create_issue(
             self.hass,
             DOMAIN,
             DEPRECATED_EFFECT_SKY,
             breaks_in_ha_version="2027.7.0",
             is_fixable=False,
+            learn_more_url=f"https://www.home-assistant.io/actions/{replacement}/",
             severity=ir.IssueSeverity.WARNING,
             translation_key=DEPRECATED_EFFECT_SKY,
-            translation_placeholders={
-                "sky_type": sky_type,
-                "replacement": f"{DOMAIN}.{EFFECT_SKY_REPLACEMENT[sky_type]}",
-            },
+            translation_placeholders={"sky_type": sky_type, "replacement": replacement},
         )
         await self._start_sky(
             devices,

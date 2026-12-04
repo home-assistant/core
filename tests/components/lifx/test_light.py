@@ -929,6 +929,9 @@ async def test_deprecated_sky_effect_still_runs_and_raises_an_issue(
     assert issue is not None
     assert issue.breaks_in_ha_version == "2027.7.0"
     assert not issue.is_fixable
+    assert (
+        issue.learn_more_url == f"https://www.home-assistant.io/actions/{replacement}/"
+    )
     assert issue.translation_placeholders == {
         "sky_type": sky_type,
         "replacement": replacement,

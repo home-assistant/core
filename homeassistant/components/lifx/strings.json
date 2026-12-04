@@ -906,7 +906,7 @@
   },
   "issues": {
     "deprecated_effect_sky": {
-      "description": "The `lifx.effect_sky` action, and the `effect_sky` effect of `light.turn_on`, are deprecated and will be removed in Home Assistant 2027.7.0. Each sky type now has an action and an effect of its own: `effect_clouds`, `effect_sunrise` and `effect_sunset`.\n\nThe last call used the {sky_type} sky type, so it can be replaced with `{replacement}`. Update the automations and scripts that use the Sky effect. This issue is raised again each time it runs.",
+      "description": "The `lifx.effect_sky` action, and the `effect_sky` effect of `light.turn_on`, are deprecated and will be removed in Home Assistant 2027.7.0. Each sky type now has an action and an effect of its own: `effect_clouds`, `effect_sunrise` and `effect_sunset`.\n\nThe last call used the {sky_type} sky type, so it can be replaced with `{replacement}`. Its options are not the same as the Sky effect's, so select **Learn more** to see them before you update the automations and scripts that use the Sky effect. This issue is raised again each time it runs.",
       "title": "The LIFX Sky effect is deprecated"
     },
     "deprecated_infrared_select": {
