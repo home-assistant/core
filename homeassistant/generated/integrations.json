@@ -2490,15 +2490,6 @@
       "config_flow": true,
       "iot_class": "cloud_polling"
     },
-    "collection_image": {
-      "integration_type": "service",
-      "categories": [
-        "helpers",
-        "productivity_information.documents_photos"
-      ],
-      "config_flow": true,
-      "iot_class": "calculated"
-    },
     "colmo": {
       "name": "Colmo",
       "integration_type": "virtual",
@@ -17706,6 +17697,18 @@
       ],
       "supported_by": "fibaro"
     },
+    "zendure": {
+      "name": "Zendure",
+      "integration_type": "device",
+      "categories": [
+        "energy.solar_batteries"
+      ],
+      "connectivity": [
+        "network"
+      ],
+      "config_flow": true,
+      "iot_class": "local_polling"
+    },
     "zerproc": {
       "name": "Zerproc",
       "integration_type": "hub",
@@ -17873,6 +17876,15 @@
     }
   },
   "helper": {
+    "collection_image": {
+      "integration_type": "helper",
+      "categories": [
+        "helpers",
+        "productivity_information.documents_photos"
+      ],
+      "config_flow": true,
+      "iot_class": "calculated"
+    },
     "compensation": {
       "name": "Compensation",
       "integration_type": "helper",

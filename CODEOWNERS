@@ -411,6 +411,7 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/default_config/ @home-assistant/core
 /tests/components/default_config/ @home-assistant/core
 /homeassistant/components/delijn/ @bollewolle @Emilv2
+/tests/components/delijn/ @bollewolle @Emilv2
 /homeassistant/components/deluge/ @tkdrob
 /tests/components/deluge/ @tkdrob
 /homeassistant/components/demo/ @home-assistant/core
@@ -549,8 +550,8 @@ AGENTS.md @home-assistant/core
 /tests/components/energenie_power_sockets/ @gnumpi
 /homeassistant/components/energieleser/ @AjinkyaGokhale @NiccoFink @rohit0407org
 /tests/components/energieleser/ @AjinkyaGokhale @NiccoFink @rohit0407org
-/homeassistant/components/energy/ @home-assistant/core
-/tests/components/energy/ @home-assistant/core
+/homeassistant/components/energy/ @home-assistant/frontend
+/tests/components/energy/ @home-assistant/frontend
 /homeassistant/components/energyid/ @JrtPec @Molier
 /tests/components/energyid/ @JrtPec @Molier
 /homeassistant/components/energyzero/ @klaasnicolaas
@@ -1221,8 +1222,8 @@ AGENTS.md @home-assistant/core
 /tests/components/media_extractor/ @joostlek
 /homeassistant/components/media_player/ @home-assistant/core
 /tests/components/media_player/ @home-assistant/core
-/homeassistant/components/media_source/ @hunterjm
-/tests/components/media_source/ @hunterjm
+/homeassistant/components/media_source/ @home-assistant/core @hunterjm
+/tests/components/media_source/ @home-assistant/core @hunterjm
 /homeassistant/components/mediaroom/ @dgomes
 /homeassistant/components/melcloud/ @erwindouna
 /tests/components/melcloud/ @erwindouna
@@ -1976,8 +1977,6 @@ AGENTS.md @home-assistant/core
 /tests/components/systemmonitor/ @gjohansson-ST
 /homeassistant/components/systemnexa2/ @konsulten
 /tests/components/systemnexa2/ @konsulten
-/homeassistant/components/tado/ @erwindouna
-/tests/components/tado/ @erwindouna
 /homeassistant/components/tag/ @home-assistant/core
 /tests/components/tag/ @home-assistant/core
 /homeassistant/components/tailscale/ @frenck
@@ -2325,6 +2324,8 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/zabbix/ @kruton
 /homeassistant/components/zamg/ @killer0071234
 /tests/components/zamg/ @killer0071234
+/homeassistant/components/zendure/ @shinecodes-lala
+/tests/components/zendure/ @shinecodes-lala
 /homeassistant/components/zengge/ @emontnemery
 /homeassistant/components/zeroconf/ @bdraco
 /tests/components/zeroconf/ @bdraco

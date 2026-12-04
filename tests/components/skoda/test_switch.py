@@ -24,20 +24,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.skoda.const import DOMAIN
 from homeassistant.components.skoda.coordinator import UPDATE_INTERVAL
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -109,28 +97,28 @@ async def test_switch_when_operations_unavailable(
         (
             "vehicle_electric.json",
             "switch.enyaq_coupe_charging",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "stop_charging",
             STATE_OFF,
         ),
         (
             "vehicle_hybrid.json",
             "switch.superb_charging",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "start_charging",
             STATE_ON,
         ),
         (
             "vehicle_combustion.json",
             "switch.octavia_active_ventilation",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "start_active_ventilation",
             STATE_ON,
         ),
         (
             "vehicle_combustion.json",
             "switch.octavia_active_ventilation",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "stop_active_ventilation",
             STATE_OFF,
         ),
@@ -149,7 +137,7 @@ async def test_switch_actions(
     await setup_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
 
     getattr(mock_skoda_client, method).assert_awaited_once_with(VIN)
@@ -195,6 +183,7 @@ async def test_switch_action_error(
     ("charging_state", "expected_state"),
     [
         (ChargingState.CHARGING, STATE_ON),
+        (ChargingState.CHARGING_ERROR, STATE_OFF),
         (ChargingState.UNKNOWN, STATE_UNKNOWN),
     ],
 )

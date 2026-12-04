@@ -209,11 +209,11 @@ class BenQProjectorIrMediaPlayerWithReceiver(
 
     @override
     @callback
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Update the assumed state from a command sent by the physical remote."""
         nec_command = NECCommand.from_raw_timings(signal.timings)
         if nec_command is None or nec_command.address != BENQ_PROJECTOR_ADDRESS:
-            return
+            return False
 
         try:
             code = BenQProjectorCode(nec_command.command)
@@ -221,13 +221,13 @@ class BenQProjectorIrMediaPlayerWithReceiver(
             _LOGGER.debug(
                 "Ignoring unknown BenQ infrared command: 0x%02X", nec_command.command
             )
-            return
+            return True
 
         _LOGGER.debug("Received BenQ infrared command: %s", code.name)
 
         if self._projector_busy:
             # The projector ignores the remote too while it warms up or cools down.
-            return
+            return True
 
         if code is BenQProjectorCode.POWER_ON or (
             code is BenQProjectorCode.POWER and self._attr_state is MediaPlayerState.OFF
@@ -238,10 +238,10 @@ class BenQProjectorIrMediaPlayerWithReceiver(
             code is BenQProjectorCode.POWER and self._attr_state is MediaPlayerState.ON
         ):
             if not self._runtime_data.request_power_off():
-                return
+                return True
             self._async_set_power_state(MediaPlayerState.OFF)
         elif code is BenQProjectorCode.POWER:
-            return
+            return True
         else:
             # Any other key dismisses the projector's power-off prompt.
             self._runtime_data.dismiss_power_off()
@@ -251,6 +251,7 @@ class BenQProjectorIrMediaPlayerWithReceiver(
             elif (source := CODE_TO_SOURCE.get(code)) is not None:
                 self._attr_source = source
             else:
-                return
+                return True
 
         self.async_write_ha_state()
+        return True
