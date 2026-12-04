@@ -65,7 +65,7 @@
         "name": "Options"
       },
       "pop_up_menu": {
-        "name": "Pop up/Menu"
+        "name": "Pop-up/Menu"
       },
       "power": {
         "name": "[%key:common::entity::button::power::name%]"
