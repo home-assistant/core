@@ -5,8 +5,8 @@ from unittest.mock import patch
 import pytest
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -42,7 +42,7 @@ def test_setup_params(hass: HomeAssistant) -> None:
     state = hass.states.get(ENTITY_SPEED)
     assert state
     assert state.state == "ridiculous_speed"
-    assert state.attributes.get(ATTR_OPTIONS) == [
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
         "light_speed",
         "ridiculous_speed",
         "ludicrous_speed",

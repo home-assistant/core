@@ -13,13 +13,7 @@ from homeassistant.components.demo.geo_location import (
     DEFAULT_UPDATE_INTERVAL,
     NUMBER_OF_DEMO_DEVICES,
 )
-from homeassistant.const import (
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
-    ATTR_UNIT_OF_MEASUREMENT,
-    Platform,
-    UnitOfLength,
-)
+from homeassistant.const import EntityStateAttribute, Platform, UnitOfLength
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -57,9 +51,24 @@ async def test_setup_entry(hass: HomeAssistant) -> None:
             if state.domain != geo_location.DOMAIN:
                 # ignore home zone state
                 continue
-            assert abs(state.attributes[ATTR_LATITUDE] - hass.config.latitude) < 1.0
-            assert abs(state.attributes[ATTR_LONGITUDE] - hass.config.longitude) < 1.0
-            assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfLength.KILOMETERS
+            assert (
+                abs(
+                    state.attributes[EntityStateAttribute.LATITUDE]
+                    - hass.config.latitude
+                )
+                < 1.0
+            )
+            assert (
+                abs(
+                    state.attributes[EntityStateAttribute.LONGITUDE]
+                    - hass.config.longitude
+                )
+                < 1.0
+            )
+            assert (
+                state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+                == UnitOfLength.KILOMETERS
+            )
 
         # Update (replaces 1 device).
         async_fire_time_changed(hass, utcnow + DEFAULT_UPDATE_INTERVAL)

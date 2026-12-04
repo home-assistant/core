@@ -15,19 +15,14 @@ from homeassistant.components.demo.vacuum import (
     FAN_SPEEDS,
 )
 from homeassistant.components.vacuum import (
-    ATTR_FAN_SPEED,
-    ATTR_FAN_SPEED_LIST,
     DOMAIN as VACUUM_DOMAIN,
     VacuumActivity,
+    VacuumEntityCapabilityAttribute,
+    VacuumEntityStateAttribute,
     VacuumService,
     VacuumServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
-    CONF_PLATFORM,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import CONF_PLATFORM, EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
@@ -68,33 +63,39 @@ async def setup_demo_vacuum(hass: HomeAssistant, vacuum_only: None):
 async def test_supported_features(hass: HomeAssistant) -> None:
     """Test vacuum supported features."""
     state = hass.states.get(ENTITY_VACUUM_COMPLETE)
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == 32700
-    assert state.attributes.get(ATTR_FAN_SPEED) == "medium"
-    assert state.attributes.get(ATTR_FAN_SPEED_LIST) == FAN_SPEEDS
+    assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == 32700
+    assert state.attributes.get(VacuumEntityStateAttribute.FAN_SPEED) == "medium"
+    assert (
+        state.attributes.get(VacuumEntityCapabilityAttribute.FAN_SPEED_LIST)
+        == FAN_SPEEDS
+    )
     assert state.state == VacuumActivity.DOCKED
 
     state = hass.states.get(ENTITY_VACUUM_MOST)
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == 12348
-    assert state.attributes.get(ATTR_FAN_SPEED) == "medium"
-    assert state.attributes.get(ATTR_FAN_SPEED_LIST) == FAN_SPEEDS
+    assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == 12348
+    assert state.attributes.get(VacuumEntityStateAttribute.FAN_SPEED) == "medium"
+    assert (
+        state.attributes.get(VacuumEntityCapabilityAttribute.FAN_SPEED_LIST)
+        == FAN_SPEEDS
+    )
     assert state.state == VacuumActivity.DOCKED
 
     state = hass.states.get(ENTITY_VACUUM_BASIC)
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == 12296
-    assert state.attributes.get(ATTR_FAN_SPEED) is None
-    assert state.attributes.get(ATTR_FAN_SPEED_LIST) is None
+    assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == 12296
+    assert state.attributes.get(VacuumEntityStateAttribute.FAN_SPEED) is None
+    assert state.attributes.get(VacuumEntityCapabilityAttribute.FAN_SPEED_LIST) is None
     assert state.state == VacuumActivity.DOCKED
 
     state = hass.states.get(ENTITY_VACUUM_MINIMAL)
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == 3
-    assert state.attributes.get(ATTR_FAN_SPEED) is None
-    assert state.attributes.get(ATTR_FAN_SPEED_LIST) is None
+    assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == 3
+    assert state.attributes.get(VacuumEntityStateAttribute.FAN_SPEED) is None
+    assert state.attributes.get(VacuumEntityCapabilityAttribute.FAN_SPEED_LIST) is None
     assert state.state == VacuumActivity.DOCKED
 
     state = hass.states.get(ENTITY_VACUUM_NONE)
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == 0
-    assert state.attributes.get(ATTR_FAN_SPEED) is None
-    assert state.attributes.get(ATTR_FAN_SPEED_LIST) is None
+    assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == 0
+    assert state.attributes.get(VacuumEntityStateAttribute.FAN_SPEED) is None
+    assert state.attributes.get(VacuumEntityCapabilityAttribute.FAN_SPEED_LIST) is None
     assert state.state == VacuumActivity.DOCKED
 
 
@@ -131,7 +132,7 @@ async def test_methods(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get(ENTITY_VACUUM_COMPLETE)
-    assert state.attributes.get(ATTR_FAN_SPEED) == FAN_SPEEDS[-1]
+    assert state.attributes.get(VacuumEntityStateAttribute.FAN_SPEED) == FAN_SPEEDS[-1]
 
     await common.async_clean_spot(hass, ENTITY_VACUUM_COMPLETE)
     await hass.async_block_till_done()
@@ -226,12 +227,22 @@ async def test_set_fan_speed(hass: HomeAssistant) -> None:
     new_state_most = hass.states.get(ENTITY_VACUUM_MOST)
 
     assert old_state_complete != new_state_complete
-    assert old_state_complete.attributes[ATTR_FAN_SPEED] == FAN_SPEEDS[1]
-    assert new_state_complete.attributes[ATTR_FAN_SPEED] == FAN_SPEEDS[0]
+    assert (
+        old_state_complete.attributes[VacuumEntityStateAttribute.FAN_SPEED]
+        == FAN_SPEEDS[1]
+    )
+    assert (
+        new_state_complete.attributes[VacuumEntityStateAttribute.FAN_SPEED]
+        == FAN_SPEEDS[0]
+    )
 
     assert old_state_most != new_state_most
-    assert old_state_most.attributes[ATTR_FAN_SPEED] == FAN_SPEEDS[1]
-    assert new_state_most.attributes[ATTR_FAN_SPEED] == FAN_SPEEDS[0]
+    assert (
+        old_state_most.attributes[VacuumEntityStateAttribute.FAN_SPEED] == FAN_SPEEDS[1]
+    )
+    assert (
+        new_state_most.attributes[VacuumEntityStateAttribute.FAN_SPEED] == FAN_SPEEDS[0]
+    )
 
 
 async def test_send_command(hass: HomeAssistant) -> None:
