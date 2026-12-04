@@ -21,10 +21,10 @@ from homeassistant.components.broadlink.remote import CODE_SAVE_DELAY, FLAG_SAVE
 from homeassistant.components.broadlink.updater import BroadlinkRMUpdateManager
 from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteService
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -106,7 +106,9 @@ async def test_remote_setup_works(
 
         remote = remotes[0]
         assert (
-            hass.states.get(remote.entity_id).attributes[ATTR_FRIENDLY_NAME]
+            hass.states.get(remote.entity_id).attributes[
+                EntityStateAttribute.FRIENDLY_NAME
+            ]
             == device.name
         )
         assert hass.states.get(remote.entity_id).state == STATE_ON
