@@ -535,7 +535,7 @@ async def _get_device_diagnostics(
     [
         pytest.param({}, SENSITIVE_ISSUE_DICT, id="no_redaction"),
         pytest.param(
-            {"ISSUES_TO_REDACT": {"password", "data", "domain"}},
+            {"ISSUE_KEYS_TO_REDACT": {"password", "data", "domain"}},
             {"password": REDACTED, "host": "192.168.1.2"},
             id="redaction",
         ),
