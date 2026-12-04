@@ -9,13 +9,12 @@ forward exercising the triggers.
 
 import asyncio
 from collections.abc import AsyncIterator, Callable, Generator
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 import datetime as dt
-from itertools import chain, repeat
 import logging
 from typing import Any
-from unittest.mock import DEFAULT, AsyncMock, patch
+from unittest.mock import AsyncMock, patch
 import zoneinfo
 
 from freezegun.api import FrozenDateTimeFactory
@@ -37,21 +36,16 @@ from homeassistant.components.calendar.trigger import (
     EVENT_START,
     OFFSET_TYPE_AFTER,
     OFFSET_TYPE_BEFORE,
-    RETRY_INTERVAL,
 )
 from homeassistant.const import (
     CONF_OFFSET,
     CONF_OPTIONS,
     CONF_PLATFORM,
     CONF_TARGET,
-    STATE_OFF,
     STATE_ON,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    EntityStateAttribute,
     TargetKey,
 )
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
@@ -384,30 +378,23 @@ def target_calendars(
     )
 
 
-def create_automation(
+@asynccontextmanager
+async def create_automation(
     hass: HomeAssistant,
     trigger_format: TriggerFormat,
     event_type: str,
     offset: dt.timedelta | None = None,
-) -> AbstractAsyncContextManager[None]:
+) -> AsyncIterator[None]:
     """Register an automation using the specified trigger format."""
     trigger_data = trigger_format.get_trigger_data(
         CALENDAR_ENTITY_ID, event_type, offset
     )
-    return create_automation_with_trigger(hass, event_type, trigger_data)
-
-
-@asynccontextmanager
-async def create_automation_with_trigger(
-    hass: HomeAssistant, alias: str, trigger_data: dict[str, Any]
-) -> AsyncIterator[None]:
-    """Register an automation and clean up its timers after use."""
     assert await async_setup_component(
         hass,
         automation.DOMAIN,
         {
             automation.DOMAIN: {
-                "alias": alias,
+                "alias": event_type,
                 "trigger": trigger_data,
                 "action": TEST_AUTOMATION_ACTION,
                 "mode": "queued",
@@ -423,7 +410,7 @@ async def create_automation_with_trigger(
         await hass.services.async_call(
             automation.DOMAIN,
             AutomationService.TURN_OFF,
-            {TargetKey.ENTITY_ID: f"automation.{alias}"},
+            {TargetKey.ENTITY_ID: f"automation.{event_type}"},
             blocking=True,
         )
 
@@ -759,7 +746,7 @@ async def test_invalid_calendar_id(
 async def test_legacy_entity_type(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Test creating a calendar trigger for a different entity domain."""
+    """Test creating a trigger with an invalid calendar id."""
     assert await async_setup_component(
         hass,
         automation.DOMAIN,
@@ -768,7 +755,7 @@ async def test_legacy_entity_type(
                 "action": TEST_AUTOMATION_ACTION,
                 "trigger": {
                     "platform": calendar.DOMAIN,
-                    "entity_id": "switch.test",
+                    "entity_id": "calendar.calendar_4",
                 },
             }
         },
@@ -1373,609 +1360,6 @@ async def test_config_entry_reload(
     ]
 
 
-@pytest.fixture
-async def late_calendar(test_entity: MockCalendarEntity) -> MockCalendarEntity:
-    """Leave the calendar registered but remove its live entity."""
-    await test_entity.platform.async_remove_entity(CALENDAR_ENTITY_ID)
-    return MockCalendarEntity("Calendar 2", unique_id=test_entity.unique_id)
-
-
-@pytest.mark.parametrize("event_type", [EVENT_START, EVENT_END])
-@pytest.mark.parametrize("initial_state", [STATE_UNAVAILABLE, STATE_UNKNOWN])
-async def test_calendar_loads_after_trigger_attachment(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entity: MockCalendarEntity,
-    late_calendar: MockCalendarEntity,
-    trigger_format: TriggerFormat,
-    event_type: str,
-    initial_state: str,
-) -> None:
-    """Test that a late calendar schedules only events that are still upcoming."""
-    elapsed = dt.datetime.fromisoformat("2022-04-19 10:32:00+00:00")
-    upcoming = dt.datetime.fromisoformat("2022-04-19 10:35:00+00:00")
-    duration = dt.timedelta(seconds=30)
-    late_calendar.create_event(start=elapsed, end=elapsed + duration)
-    event = late_calendar.create_event(start=upcoming, end=upcoming + duration)
-    hass.states.async_set(
-        CALENDAR_ENTITY_ID, initial_state, {EntityStateAttribute.RESTORED: True}
-    )
-
-    async with create_automation(hass, trigger_format, event_type):
-        await fake_schedule.fire_time(
-            dt.datetime.fromisoformat("2022-04-19 10:33:00+00:00")
-        )
-        await test_entity.platform.async_add_entities([late_calendar])
-        await hass.async_block_till_done()
-        assert calls_data() == []
-
-        await fake_schedule.fire_time(upcoming + duration)
-        assert calls_data() == [
-            trigger_format.get_expected_call_data(CALENDAR_ENTITY_ID, event_type, event)
-        ]
-
-
-async def test_unavailable_calendar_serves_cached_events(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entity: MockCalendarEntity,
-    trigger_format: TriggerFormat,
-) -> None:
-    """Test that an unavailable calendar can schedule cached events at attachment."""
-    test_entity._attr_available = False
-    start = dt.datetime.fromisoformat("2022-04-19 10:34:00+00:00")
-    event = test_entity.create_event(
-        start=start, end=dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
-    )
-    test_entity.async_write_ha_state()
-
-    async with create_automation(hass, trigger_format, EVENT_START):
-        assert hass.states.is_state(CALENDAR_ENTITY_ID, STATE_UNAVAILABLE)
-        await fake_schedule.fire_time(start)
-        assert calls_data() == [
-            trigger_format.get_expected_call_data(
-                CALENDAR_ENTITY_ID, EVENT_START, event
-            )
-        ]
-
-
-async def test_calendar_trigger_waits_for_first_live_state(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entity: MockCalendarEntity,
-    late_calendar: MockCalendarEntity,
-    entity_registry: er.EntityRegistry,
-    trigger_format: TriggerFormat,
-) -> None:
-    """Test that a calendar's setup hook finishes before the trigger fetches."""
-    entry = entity_registry.async_get(CALENDAR_ENTITY_ID)
-    assert entry is not None
-    entry.write_unavailable_state(hass)
-    start = dt.datetime.fromisoformat("2022-04-19 10:34:00+00:00")
-    end = dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
-    setup_started = asyncio.Event()
-    finish_setup = asyncio.Event()
-    event: dict[str, Any] = {}
-
-    async def delayed_setup() -> None:
-        setup_started.set()
-        await finish_setup.wait()
-        event.update(late_calendar.create_event(start=start, end=end))
-
-    fetch_events = AsyncMock(wraps=late_calendar.async_get_events)
-    late_calendar.async_get_events = fetch_events
-    with patch.object(late_calendar, "async_added_to_hass", side_effect=delayed_setup):
-        add_entities = asyncio.create_task(
-            test_entity.platform.async_add_entities([late_calendar])
-        )
-        try:
-            await asyncio.wait_for(setup_started.wait(), timeout=1)
-            async with create_automation(hass, trigger_format, EVENT_START):
-                fetch_events.assert_not_awaited()
-                finish_setup.set()
-                await add_entities
-                await hass.async_block_till_done()
-                await fake_schedule.fire_time(start)
-                assert calls_data() == [
-                    trigger_format.get_expected_call_data(
-                        CALENDAR_ENTITY_ID, EVENT_START, event
-                    )
-                ]
-        finally:
-            finish_setup.set()
-            await add_entities
-
-
-async def test_late_unavailable_calendar_serves_cached_events(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entity: MockCalendarEntity,
-    late_calendar: MockCalendarEntity,
-    trigger_format: TriggerFormat,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test that a live calendar can replace an unavailable placeholder."""
-    late_calendar._attr_available = False
-    start = dt.datetime.fromisoformat("2022-04-19 10:34:00+00:00")
-    event = late_calendar.create_event(
-        start=start, end=dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
-    )
-
-    entry = entity_registry.async_get(CALENDAR_ENTITY_ID)
-    assert entry is not None
-    entry.write_unavailable_state(hass)
-
-    async with create_automation(hass, trigger_format, EVENT_START):
-        await test_entity.platform.async_add_entities([late_calendar])
-        await hass.async_block_till_done()
-
-        assert hass.states.is_state(CALENDAR_ENTITY_ID, STATE_UNAVAILABLE)
-        await fake_schedule.fire_time(start)
-        assert calls_data() == [
-            trigger_format.get_expected_call_data(
-                CALENDAR_ENTITY_ID, EVENT_START, event
-            )
-        ]
-
-
-async def test_target_trigger_with_late_calendar(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entities: list[MockCalendarEntity],
-    late_calendar: MockCalendarEntity,
-) -> None:
-    """Test that a late calendar does not delay a loaded target calendar."""
-    calendar_1, calendar_2, _ = test_entities
-    end = dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
-    start_1 = dt.datetime.fromisoformat("2022-04-19 10:32:00+00:00")
-    start_2 = dt.datetime.fromisoformat("2022-04-19 10:34:00+00:00")
-    event_1 = calendar_1.create_event(start=start_1, end=end)
-    event_2 = late_calendar.create_event(start=start_2, end=end)
-    trigger_format = TargetTriggerFormat()
-    expected_1 = trigger_format.get_expected_call_data(
-        calendar_1.entity_id, EVENT_START, event_1
-    )
-
-    async with create_automation_with_trigger(
-        hass,
-        "late_calendar_target",
-        {
-            CONF_PLATFORM: "calendar.event_started",
-            CONF_TARGET: {
-                TargetKey.ENTITY_ID: [calendar_1.entity_id, CALENDAR_ENTITY_ID]
-            },
-        },
-    ):
-        await fake_schedule.fire_time(start_1)
-        assert calls_data() == [expected_1]
-
-        await calendar_2.platform.async_add_entities([late_calendar])
-        await hass.async_block_till_done()
-        await fake_schedule.fire_time(start_2)
-        assert calls_data() == [
-            expected_1,
-            trigger_format.get_expected_call_data(
-                CALENDAR_ENTITY_ID, EVENT_START, event_2
-            ),
-        ]
-
-
-async def test_target_trigger_dispatches_overdue_events_in_order(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entities: list[MockCalendarEntity],
-) -> None:
-    """Test that a clock jump preserves the order of queued events across targets."""
-    calendar_1, calendar_2, _ = test_entities
-    end = dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
-    trigger_format = TargetTriggerFormat()
-    expected = [
-        trigger_format.get_expected_call_data(
-            entity.entity_id,
-            EVENT_START,
-            entity.create_event(start=dt.datetime.fromisoformat(start), end=end),
-        )
-        for entity, start in (
-            (calendar_1, "2022-04-19 10:32:00+00:00"),
-            (calendar_1, "2022-04-19 10:33:00+00:00"),
-            (calendar_2, "2022-04-19 10:34:00+00:00"),
-        )
-    ]
-
-    async with create_automation_with_trigger(
-        hass,
-        "target_trigger_order",
-        {
-            CONF_PLATFORM: "calendar.event_started",
-            CONF_TARGET: {
-                TargetKey.ENTITY_ID: [calendar_1.entity_id, calendar_2.entity_id]
-            },
-        },
-    ):
-        after_events = dt.datetime.fromisoformat("2022-04-19 10:35:00+00:00")
-        await fake_schedule.fire_time(after_events)
-        # Include callbacks that the first batch of timers scheduled.
-        await fake_schedule.fire_time(after_events)
-        await fake_schedule.fire_time(after_events)
-
-        assert calls_data() == expected
-
-
-async def test_calendar_template_error_does_not_strand_queued_events(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entity: MockCalendarEntity,
-    trigger_format: TriggerFormat,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test that a trigger variable error affects only its calendar event."""
-    first = dt.datetime.fromisoformat("2022-04-19 10:33:00+00:00")
-    second = dt.datetime.fromisoformat("2022-04-19 10:34:00+00:00")
-    end = dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
-    test_entity.create_event(start=first, end=end, summary="Invalid")
-    event = test_entity.create_event(start=second, end=end, summary="Valid")
-    config = trigger_format.get_trigger_data(CALENDAR_ENTITY_ID, EVENT_START)
-    config["variables"] = {
-        "check": "{{ 1 / 0 if trigger.calendar_event.summary == 'Invalid' else 1 }}"
-    }
-
-    async with create_automation_with_trigger(hass, EVENT_START, config):
-        await fake_schedule.fire_time(first)
-        await fake_schedule.fire_time(second)
-        assert calls_data() == [
-            trigger_format.get_expected_call_data(
-                CALENDAR_ENTITY_ID, EVENT_START, event
-            )
-        ]
-    assert "division by zero" in caplog.text
-
-
-async def test_disable_calendar_trigger_before_entity_loads(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entity: MockCalendarEntity,
-    late_calendar: MockCalendarEntity,
-    trigger_format: TriggerFormat,
-) -> None:
-    """Test that loading a calendar cannot start a disabled trigger."""
-    start = dt.datetime.fromisoformat("2022-04-19 10:34:00+00:00")
-    late_calendar.create_event(
-        start=start, end=dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
-    )
-    fetch_events = AsyncMock(wraps=late_calendar.async_get_events)
-    late_calendar.async_get_events = fetch_events
-
-    async with create_automation(hass, trigger_format, EVENT_START):
-        assert hass.states.is_state("automation.start", STATE_ON)
-
-    await test_entity.platform.async_add_entities([late_calendar])
-    await fake_schedule.fire_until(start + TEST_UPDATE_INTERVAL)
-    assert calls_data() == []
-    fetch_events.assert_not_awaited()
-
-
-async def test_disable_calendar_trigger_during_initial_fetch(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entity: MockCalendarEntity,
-    late_calendar: MockCalendarEntity,
-    trigger_format: TriggerFormat,
-) -> None:
-    """Test that disabling a trigger cancels its pending first fetch."""
-    start = dt.datetime.fromisoformat("2022-04-19 10:34:00+00:00")
-    late_calendar.create_event(
-        start=start, end=dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
-    )
-    finish_fetch = asyncio.Event()
-    fetch_started = asyncio.Event()
-    fetch_cancelled = asyncio.Event()
-    fetch_events = late_calendar.async_get_events
-
-    async def delayed_fetch(
-        hass: HomeAssistant, start_date: dt.datetime, end_date: dt.datetime
-    ) -> list[calendar.CalendarEvent]:
-        fetch_started.set()
-        try:
-            await finish_fetch.wait()
-        except asyncio.CancelledError:
-            fetch_cancelled.set()
-            raise
-        return await fetch_events(hass, start_date, end_date)
-
-    fetch_mock = AsyncMock(side_effect=delayed_fetch)
-    late_calendar.async_get_events = fetch_mock
-
-    try:
-        async with create_automation(hass, trigger_format, EVENT_START):
-            await test_entity.platform.async_add_entities([late_calendar])
-            await asyncio.wait_for(fetch_started.wait(), timeout=1)
-    finally:
-        finish_fetch.set()
-        await hass.async_block_till_done()
-
-    assert fetch_cancelled.is_set()
-    await fake_schedule.fire_until(start + TEST_UPDATE_INTERVAL)
-    assert calls_data() == []
-    fetch_mock.assert_awaited_once()
-
-
-async def test_disable_legacy_calendar_trigger_during_initial_fetch(
-    hass: HomeAssistant,
-    test_entity: MockCalendarEntity,
-) -> None:
-    """Test that disabling cancels a first fetch for an already loaded calendar."""
-    hass.set_state(CoreState.running)
-    fetch_started = asyncio.Event()
-    finish_fetch = asyncio.Event()
-    fetch_cancelled = asyncio.Event()
-
-    async def blocked_fetch(*_: Any) -> list[calendar.CalendarEvent]:
-        fetch_started.set()
-        try:
-            await finish_fetch.wait()
-        except asyncio.CancelledError:
-            fetch_cancelled.set()
-            raise
-        return []
-
-    test_entity.async_get_events.side_effect = blocked_fetch
-    assert await async_setup_component(
-        hass,
-        automation.DOMAIN,
-        {
-            automation.DOMAIN: {
-                "alias": "calendar_initial_fetch",
-                "initial_state": False,
-                "trigger": LegacyTriggerFormat().get_trigger_data(
-                    CALENDAR_ENTITY_ID, EVENT_START, None
-                ),
-                "action": TEST_AUTOMATION_ACTION,
-            }
-        },
-    )
-    await hass.async_block_till_done()
-
-    automation_id = "automation.calendar_initial_fetch"
-    target = {TargetKey.ENTITY_ID: automation_id}
-    enable = hass.async_create_task(
-        hass.services.async_call(
-            automation.DOMAIN, AutomationService.TURN_ON, target, blocking=True
-        )
-    )
-    try:
-        await asyncio.wait_for(fetch_started.wait(), timeout=1)
-        await hass.services.async_call(
-            automation.DOMAIN, AutomationService.TURN_OFF, target, blocking=True
-        )
-        assert hass.states.is_state(automation_id, STATE_OFF)
-        await asyncio.sleep(0)
-        assert fetch_cancelled.is_set()
-    finally:
-        finish_fetch.set()
-        await enable
-        await hass.async_block_till_done()
-
-
-async def test_calendar_target_renamed(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entity: MockCalendarEntity,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test that a direct target drops queued events when its calendar is renamed."""
-    start = dt.datetime.fromisoformat("2022-04-19 10:34:00+00:00")
-    test_entity.create_event(
-        start=start, end=dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
-    )
-
-    async with create_automation(hass, TargetTriggerFormat(), EVENT_START):
-        entity_registry.async_update_entity(
-            CALENDAR_ENTITY_ID, new_entity_id="calendar.renamed"
-        )
-        await hass.async_block_till_done()
-        assert hass.states.get("calendar.renamed") is not None
-
-        await fake_schedule.fire_time(start)
-        assert calls_data() == []
-
-
-async def test_calendar_area_target_removed_during_refresh(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entity: MockCalendarEntity,
-    area_registry: ar.AreaRegistry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test that a refresh cannot schedule events from a removed area target."""
-    area = area_registry.async_get_or_create("Calendar area")
-    entity_registry.async_update_entity(CALENDAR_ENTITY_ID, area_id=area.id)
-    start = dt.datetime.fromisoformat("2022-04-19 10:40:00+00:00")
-    test_entity.create_event(
-        start=start, end=dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
-    )
-    fetch_started = asyncio.Event()
-    finish_fetch = asyncio.Event()
-
-    async def delayed_fetch(
-        hass: HomeAssistant, start_date: dt.datetime, end_date: dt.datetime
-    ) -> list[calendar.CalendarEvent]:
-        fetch_started.set()
-        await finish_fetch.wait()
-        return await MockCalendarEntity.async_get_events(
-            test_entity, hass, start_date, end_date
-        )
-
-    async with create_automation_with_trigger(
-        hass,
-        "area_calendar_target",
-        {
-            CONF_PLATFORM: "calendar.event_started",
-            CONF_TARGET: {TargetKey.AREA_ID: area.id},
-        },
-    ):
-        test_entity.async_get_events.side_effect = delayed_fetch
-        try:
-            await fake_schedule.fire_time(
-                dt.datetime.fromisoformat("2022-04-19 10:39:00+00:00")
-            )
-            assert fetch_started.is_set()
-            entity_registry.async_update_entity(CALENDAR_ENTITY_ID, area_id=None)
-            await hass.async_block_till_done()
-        finally:
-            finish_fetch.set()
-            await hass.async_block_till_done(wait_background_tasks=True)
-
-        await fake_schedule.fire_time(start)
-        assert calls_data() == []
-
-
-async def test_calendar_initial_fetch_fails(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entity: MockCalendarEntity,
-    trigger_format: TriggerFormat,
-) -> None:
-    """Test that the calendar trigger refreshes after an initial fetch error."""
-    start = dt.datetime.fromisoformat("2022-04-19 10:40:00+00:00")
-    upcoming = test_entity.create_event(
-        start=start, end=dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
-    )
-    test_entity.async_get_events.side_effect = chain(
-        [HomeAssistantError("Failure")], repeat(DEFAULT)
-    )
-
-    async with create_automation(hass, trigger_format, EVENT_START):
-        await fake_schedule.fire_until(start)
-        assert calls_data() == [
-            trigger_format.get_expected_call_data(
-                CALENDAR_ENTITY_ID, EVENT_START, upcoming
-            )
-        ]
-
-
-@pytest.mark.parametrize(
-    "error",
-    [
-        pytest.param(HomeAssistantError("Calendar data not ready"), id="not-ready"),
-        pytest.param(TimeoutError("Calendar provider timed out"), id="timeout"),
-    ],
-)
-async def test_calendar_retries_failed_initial_window(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entity: MockCalendarEntity,
-    trigger_format: TriggerFormat,
-    caplog: pytest.LogCaptureFixture,
-    error: Exception,
-) -> None:
-    """Test that a failed first fetch can recover before the scan window ends."""
-    end = dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
-    test_entity.create_event(
-        start=dt.datetime.fromisoformat("2022-04-19 10:31:30+00:00"), end=end
-    )
-    start = dt.datetime.fromisoformat("2022-04-19 10:35:00+00:00")
-    upcoming = test_entity.create_event(start=start, end=end)
-    test_entity.async_get_events.side_effect = chain([error], repeat(DEFAULT))
-
-    async with create_automation(hass, trigger_format, EVENT_START):
-        await fake_schedule.fire_until(start)
-        assert calls_data() == [
-            trigger_format.get_expected_call_data(
-                CALENDAR_ENTITY_ID, EVENT_START, upcoming
-            )
-        ]
-    assert (
-        f"Calendar trigger failed to fetch events for {CALENDAR_ENTITY_ID}"
-        in caplog.text
-    )
-    assert str(error) in caplog.text
-
-
-async def test_calendar_fetch_logs_one_error_per_outage(
-    hass: HomeAssistant,
-    fake_schedule: FakeSchedule,
-    test_entity: MockCalendarEntity,
-    trigger_format: TriggerFormat,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test that only the first failed fetch in each outage logs an error."""
-    caplog.set_level(logging.DEBUG, logger="homeassistant.components.calendar.trigger")
-    error = HomeAssistantError("Calendar data not ready")
-    test_entity.async_get_events.side_effect = chain(
-        [error, TimeoutError("Calendar provider timed out"), DEFAULT, error],
-        repeat(DEFAULT),
-    )
-    start = dt_util.utcnow()
-    recovered = start + 2 * RETRY_INTERVAL
-    async with create_automation(hass, trigger_format, EVENT_START):
-        await fake_schedule.fire_time(start + RETRY_INTERVAL)
-        await fake_schedule.fire_time(recovered)
-        await fake_schedule.fire_time(recovered + TEST_UPDATE_INTERVAL)
-
-    message = f"Calendar trigger failed to fetch events for {CALENDAR_ENTITY_ID}"
-    assert [
-        record.levelno
-        for record in caplog.records
-        if record.message.startswith(message)
-    ] == [logging.ERROR, logging.DEBUG, logging.ERROR]
-
-
-async def test_calendar_retry_does_not_replay_events_after_clock_rollback(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entity: MockCalendarEntity,
-    trigger_format: TriggerFormat,
-) -> None:
-    """Test that a retry cannot reenter a window the trigger already scanned."""
-    refresh = dt_util.utcnow() + TEST_UPDATE_INTERVAL
-    start = dt.datetime.fromisoformat("2022-04-19 10:34:00+00:00")
-    next_start = dt.datetime.fromisoformat("2022-04-19 10:39:00+00:00")
-    end = dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
-    first = test_entity.create_event(start=start, end=end)
-    second = test_entity.create_event(start=next_start, end=end)
-    fetch_started = asyncio.Event()
-    finish_fetch = asyncio.Event()
-
-    async def failed_fetch(*_: Any) -> None:
-        fetch_started.set()
-        await finish_fetch.wait()
-        raise HomeAssistantError("Calendar data not ready")
-
-    async with create_automation(hass, trigger_format, EVENT_START):
-        await fake_schedule.fire_time(start)
-        test_entity.async_get_events.side_effect = failed_fetch
-        await fake_schedule.fire_time(refresh)
-        await asyncio.wait_for(fetch_started.wait(), timeout=1)
-        fake_schedule.freezer.move_to(start - dt.timedelta(minutes=2))
-        finish_fetch.set()
-        await hass.async_block_till_done(wait_background_tasks=True)
-        test_entity.async_get_events.side_effect = None
-
-        await fake_schedule.fire_until(next_start)
-        assert calls_data() == [
-            trigger_format.get_expected_call_data(
-                CALENDAR_ENTITY_ID, EVENT_START, first
-            ),
-            trigger_format.get_expected_call_data(
-                CALENDAR_ENTITY_ID, EVENT_START, second
-            ),
-        ]
-
-
 async def test_config_entry_unload(
     hass: HomeAssistant,
     calls_data: Callable[[], list[dict[str, Any]]],
@@ -1986,21 +1370,143 @@ async def test_config_entry_unload(
     trigger_format: TriggerFormat,
 ) -> None:
     """Test an automation that references a calendar entity that is unloaded."""
-    caplog.set_level(logging.DEBUG, logger="homeassistant.components.calendar.trigger")
     async with create_automation(hass, trigger_format, EVENT_START):
         assert len(calls_data()) == 0
 
         assert await hass.config_entries.async_unload(config_entry.entry_id)
 
-        refresh = dt_util.utcnow() + TEST_UPDATE_INTERVAL
-        await fake_schedule.fire_time(refresh)
-        await fake_schedule.fire_time(refresh + RETRY_INTERVAL)
+        await fake_schedule.fire_until(
+            dt.datetime.fromisoformat("2022-04-19 11:15:00+00:00"),
+        )
 
-    assert [
-        record.levelno
-        for record in caplog.records
-        if record.message.startswith(f"Entity does not exist {CALENDAR_ENTITY_ID}")
-    ] == [logging.ERROR, logging.DEBUG]
+    assert "Entity does not exist calendar.calendar_2" in caplog.text
+
+
+@pytest.fixture
+async def late_calendar(
+    hass: HomeAssistant,
+    test_entity: MockCalendarEntity,
+    entity_registry: er.EntityRegistry,
+) -> MockCalendarEntity:
+    """Leave a restored state in place while the calendar loads."""
+    await test_entity.platform.async_remove_entity(CALENDAR_ENTITY_ID)
+    entry = entity_registry.async_get(CALENDAR_ENTITY_ID)
+    assert entry is not None
+    entry.write_unavailable_state(hass)
+    return MockCalendarEntity("Calendar 2", unique_id=test_entity.unique_id)
+
+
+async def test_legacy_trigger_attaches_when_calendar_loads(
+    hass: HomeAssistant,
+    calls_data: Callable[[], list[dict[str, Any]]],
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    late_calendar: MockCalendarEntity,
+) -> None:
+    """Test that a legacy trigger starts its schedule when the calendar loads."""
+    trigger_format = LegacyTriggerFormat()
+    elapsed = dt.datetime.fromisoformat("2022-04-19 10:32:00+00:00")
+    load = dt.datetime.fromisoformat("2022-04-19 10:42:00+00:00")
+    start = dt.datetime.fromisoformat("2022-04-19 10:44:00+00:00")
+    duration = dt.timedelta(minutes=1)
+    late_calendar.create_event(start=elapsed, end=elapsed + duration)
+    event = late_calendar.create_event(start=start, end=start + duration)
+
+    async with create_automation(hass, trigger_format, EVENT_START):
+        assert hass.states.is_state("automation.start", STATE_ON)
+        await fake_schedule.fire_time(load)
+        await test_entity.platform.async_add_entities([late_calendar])
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert calls_data() == []
+
+        await fake_schedule.fire_time(start)
+        assert calls_data() == [
+            trigger_format.get_expected_call_data(
+                CALENDAR_ENTITY_ID, EVENT_START, event
+            )
+        ]
+
+
+async def test_disable_legacy_trigger_before_calendar_loads(
+    hass: HomeAssistant,
+    calls_data: Callable[[], list[dict[str, Any]]],
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    late_calendar: MockCalendarEntity,
+) -> None:
+    """Test that loading a calendar cannot start a disabled trigger."""
+    start = dt.datetime.fromisoformat("2022-04-19 10:34:00+00:00")
+    late_calendar.create_event(start=start, end=start + dt.timedelta(minutes=1))
+    fetch_events = AsyncMock(wraps=late_calendar.async_get_events)
+    late_calendar.async_get_events = fetch_events
+
+    async with create_automation(hass, LegacyTriggerFormat(), EVENT_START):
+        assert hass.states.is_state("automation.start", STATE_ON)
+
+    await test_entity.platform.async_add_entities([late_calendar])
+    await fake_schedule.fire_until(start + TEST_UPDATE_INTERVAL)
+    fetch_events.assert_not_awaited()
+    assert calls_data() == []
+
+
+async def test_disable_legacy_trigger_during_deferred_attachment(
+    hass: HomeAssistant,
+    calls_data: Callable[[], list[dict[str, Any]]],
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    late_calendar: MockCalendarEntity,
+) -> None:
+    """Test that disabling the trigger cancels a deferred first fetch."""
+    fetch_started = asyncio.Event()
+    finish_fetch = asyncio.Event()
+    fetch_cancelled = asyncio.Event()
+
+    async def blocked_fetch(
+        hass: HomeAssistant, start_date: dt.datetime, end_date: dt.datetime
+    ) -> list[calendar.CalendarEvent]:
+        fetch_started.set()
+        try:
+            await finish_fetch.wait()
+        except asyncio.CancelledError:
+            fetch_cancelled.set()
+            raise
+        return []
+
+    fetch_events = AsyncMock(side_effect=blocked_fetch)
+    late_calendar.async_get_events = fetch_events
+
+    try:
+        async with create_automation(hass, LegacyTriggerFormat(), EVENT_START):
+            await test_entity.platform.async_add_entities([late_calendar])
+            await hass.async_block_till_done()
+            assert fetch_started.is_set()
+    finally:
+        finish_fetch.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert fetch_cancelled.is_set()
+    await fake_schedule.fire_until(dt_util.utcnow() + TEST_UPDATE_INTERVAL)
+    fetch_events.assert_awaited_once()
+    assert calls_data() == []
+
+
+async def test_legacy_trigger_logs_deferred_fetch_failure(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    test_entity: MockCalendarEntity,
+    late_calendar: MockCalendarEntity,
+) -> None:
+    """Test that a failed deferred fetch reports the calendar and error."""
+    late_calendar.async_get_events = AsyncMock(
+        side_effect=HomeAssistantError("Calendar data unavailable")
+    )
+
+    async with create_automation(hass, LegacyTriggerFormat(), EVENT_START):
+        await test_entity.platform.async_add_entities([late_calendar])
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert f"Failed to attach calendar trigger for {CALENDAR_ENTITY_ID}" in caplog.text
+    assert "Calendar data unavailable" in caplog.text
 
 
 @pytest.mark.usefixtures("target_calendars")
