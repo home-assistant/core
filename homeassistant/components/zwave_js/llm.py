@@ -279,7 +279,7 @@ class GetNetworkStatusTool(Tool):
         "when it was last seen, its power source, and its signal and route "
         "statistics. Use search__search to find the device_id. A node with an "
         "incomplete interview is not ready and needs to be re-interviewed, unless "
-        "its interview is in progress or waiting for the node to wake up."
+        "its interview is in progress."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
