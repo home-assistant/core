@@ -1,6 +1,5 @@
 """Tests for tplink button platform."""
 
-import logging
 from unittest.mock import PropertyMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -537,7 +536,6 @@ async def test_ptz_preset_buttons_hub_camera_read_error(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a preset read error on one hub camera does not drop the other buttons."""
-    caplog.set_level(logging.DEBUG)
     hub = mocked_hub_with_cameras
     back_pan_tilt = hub.children[1].modules[Module.PanTilt]
     presets = PropertyMock(side_effect=DeviceError("test error"))

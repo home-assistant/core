@@ -16,15 +16,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.enphase_envoy.const import Platform
 from homeassistant.components.enphase_envoy.coordinator import SCAN_INTERVAL
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -429,8 +421,8 @@ async def test_switch_generator_charge_operation(
 @pytest.mark.parametrize(
     ("service", "action"),
     [
-        pytest.param(SERVICE_TURN_OFF, "async_turn_off", id="turn_off"),
-        pytest.param(SERVICE_TURN_ON, "async_turn_on", id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, "async_turn_off", id="turn_off"),
+        pytest.param(SwitchService.TURN_ON, "async_turn_on", id="turn_on"),
     ],
 )
 async def test_switch_generator_charge_operation_with_error(
@@ -452,7 +444,7 @@ async def test_switch_generator_charge_operation_with_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: GENERATOR_CHARGE_ENTITY},
+            {TargetKey.ENTITY_ID: GENERATOR_CHARGE_ENTITY},
             blocking=True,
         )
 

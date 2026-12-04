@@ -1,7 +1,9 @@
 """The tests for the wake on lan switch platform."""
 
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components import switch
@@ -207,6 +209,58 @@ async def test_off_script(
         state = hass.states.get("switch.wake_on_lan")
         assert state.state == STATE_OFF
         assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("off_action", "error"),
+    [
+        pytest.param(
+            {"device_id": "abcd", "domain": "non_existing", "type": "turn_off"},
+            "Integration 'non_existing' not found",
+            id="device_action_unknown_domain",
+        ),
+        pytest.param(
+            {
+                "condition": "device",
+                "device_id": "abcd",
+                "domain": "non_existing",
+                "type": "is_on",
+            },
+            "Integration 'non_existing' not found",
+            id="device_condition_unknown_domain",
+        ),
+        pytest.param(
+            {"wait_for_trigger": {"trigger": "non_existing"}},
+            "Invalid trigger 'non_existing' specified",
+            id="wait_for_trigger_unknown_platform",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_send_magic_packet")
+async def test_invalid_off_script(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    off_action: dict[str, Any],
+    error: str,
+) -> None:
+    """Test the switch is not set up when the turn off actions are invalid."""
+    assert await async_setup_component(
+        hass,
+        switch.DOMAIN,
+        {
+            "switch": {
+                "platform": "wake_on_lan",
+                "mac": "00-01-02-03-04-05",
+                "host": "validhostname",
+                "turn_off": off_action,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("switch.wake_on_lan") is None
+    assert "Invalid turn_off for Wake on LAN" in caplog.text
+    assert error in caplog.text
 
 
 async def test_no_hostname_state(
