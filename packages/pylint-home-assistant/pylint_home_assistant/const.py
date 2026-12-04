@@ -26,6 +26,7 @@ class Platform(StrEnum):
     DEVICE_TRACKER = "device_tracker"
     EVENT = "event"
     FAN = "fan"
+    FORECAST = "forecast"
     GEO_LOCATION = "geo_location"
     HUMIDIFIER = "humidifier"
     IMAGE = "image"

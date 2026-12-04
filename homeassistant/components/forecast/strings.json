@@ -1,0 +1,22 @@
+{
+  "entity_component": {
+    "_": {
+      "name": "Forecast"
+    }
+  },
+  "exceptions": {
+    "no_forecast": {
+      "message": "No forecast provider serves {entity_id}"
+    },
+    "provider_does_not_serve": {
+      "message": "Forecast provider {provider} does not serve {entity_id}"
+    },
+    "target_has_primary": {
+      "message": "Forecast provider {provider} can not be the primary provider of {entity_id}, which already has one"
+    },
+    "target_not_owned": {
+      "message": "Forecast provider {provider} can only forecast sensors of its own config entry"
+    }
+  },
+  "title": "Forecast"
+}
