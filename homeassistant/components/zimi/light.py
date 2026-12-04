@@ -6,7 +6,7 @@ from typing import Any, override
 from zcc import ControlPoint
 from zcc.device import ControlPointDevice
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -103,7 +103,7 @@ class ZimiDimmer(ZimiLight):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on (with optional brightness)."""
 
-        brightness = kwargs.get(ATTR_BRIGHTNESS, 255) * 100 / 255
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS, 255) * 100 / 255
         _LOGGER.debug(
             "Sending turn_on(brightness=%d) for %s in %s",
             brightness,

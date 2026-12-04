@@ -5,7 +5,7 @@ from homeassistant.components.siren import (
     SirenEntityFeature,
     SirenServiceArgument,
 )
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_OFF
+from homeassistant.const import STATE_OFF, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 from .helper import HomeFactory, async_manipulate_test_data, get_and_check_entity_basics
@@ -28,7 +28,7 @@ async def test_hmip_mp3_siren(
 
     # Fixture has playingFileActive=false
     assert ha_state.state == STATE_OFF
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         SirenEntityFeature.TURN_ON
         | SirenEntityFeature.TURN_OFF
         | SirenEntityFeature.TONES

@@ -14,7 +14,6 @@ from homeassistant.components import hue
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonArrayType
 
 from .conftest import setup_platform
@@ -43,17 +42,6 @@ def mock_bridge_setup():
         )
         mock_bridge.return_value.api.config.name = "Mock Hue bridge"
         yield mock_bridge.return_value
-
-
-async def test_setup_with_no_config(hass: HomeAssistant) -> None:
-    """Test that we do not discover anything or try to set up a bridge."""
-    assert await async_setup_component(hass, hue.DOMAIN, {}) is True
-
-    # No flows started
-    assert len(hass.config_entries.flow.async_progress()) == 0
-
-    # No configs stored
-    assert not hass.config_entries.async_entries(hue.DOMAIN)
 
 
 async def test_unload_entry(hass: HomeAssistant, mock_bridge_setup) -> None:
@@ -169,7 +157,8 @@ async def test_fixing_unique_id_other_correct(
         minor_version=2,
     )
     entry.add_to_hass(hass)
-    assert await async_setup_component(hass, hue.DOMAIN, {}) is True
+    # Setting up one entry sets up the integration, which sets up both entries.
+    assert await hass.config_entries.async_setup(correct_entry.entry_id)
     await hass.async_block_till_done()
     assert hass.config_entries.async_entries() == [correct_entry]
 

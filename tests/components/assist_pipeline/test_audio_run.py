@@ -586,3 +586,34 @@ async def test_an_agent_that_hears_the_user_ends_the_command(
     assert b"".join(mock_audio_agent.received_audio) == COMMAND * 5
     assert client.websocket is not None
     assert client.websocket.closed
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_rejection_does_not_wait_for_wake_word_audio(
+    hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
+) -> None:
+    """Test a refused wake word ends the run even if the audio stops early.
+
+    The satellite said the wake word was two chunks but sent only one before
+    going quiet; nothing should wait for the second.
+    """
+    stalled = asyncio.Event()
+
+    async def _stalling_stream() -> AsyncGenerator[bytes]:
+        yield WAKE
+        await stalled.wait()
+
+    async with asyncio.timeout(5):
+        events = await _async_run_pipeline(
+            hass,
+            _stalling_stream(),
+            wake_word_audio_ms=2 * MS_PER_CHUNK,
+            client=MockClient([(1, rejected("last"))]),
+        )
+
+    assert [event.type for event in events] == [
+        PipelineEventType.RUN_START,
+        PipelineEventType.WAKE_WORD_REJECTED,
+        PipelineEventType.RUN_END,
+    ]
+    assert not mock_stt_provider_entity.received

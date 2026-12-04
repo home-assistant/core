@@ -4,19 +4,14 @@ from pytest_homeassistant.common import async_fire_mqtt_message
 from pytest_homeassistant.typing import MqttMockHAClient
 
 from homeassistant.components import cover
-from homeassistant.components.cover import (
-    DOMAIN as COVER_DOMAIN,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
-    SERVICE_STOP_COVER,
-)
+from homeassistant.components.cover import DOMAIN as COVER_DOMAIN, CoverService
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
     STATE_CLOSED,
     STATE_CLOSING,
     STATE_OPEN,
     STATE_OPENING,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 
@@ -76,7 +71,7 @@ async def test_cover_availability(
     for i in range(5):
         cover = hass.states.get(f"cover.test_shutter_{i}")
         assert cover.state == STATE_UNKNOWN
-        assert not cover.attributes.get(ATTR_ASSUMED_STATE)
+        assert not cover.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # The cover with id 7 should not be created.
     cover = hass.states.get("cover.test_shutter_7")
@@ -97,7 +92,7 @@ async def test_cover_change_state_via_mqtt(
     # Check initial state is unknown
     cover = hass.states.get("cover.test_shutter_0")
     assert cover.state == STATE_UNKNOWN
-    assert not cover.attributes.get(ATTR_ASSUMED_STATE)
+    assert not cover.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # Simulate the device responds sending mqtt messages and check if the cover state
     # change appropriately.
@@ -105,7 +100,7 @@ async def test_cover_change_state_via_mqtt(
     async_fire_mqtt_message(hass, "pglab/test/shutter/0/state", "OPEN")
     await hass.async_block_till_done()
     cover = hass.states.get("cover.test_shutter_0")
-    assert not cover.attributes.get(ATTR_ASSUMED_STATE)
+    assert not cover.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert cover.state == STATE_OPEN
 
     async_fire_mqtt_message(hass, "pglab/test/shutter/0/state", "OPENING")
@@ -138,23 +133,23 @@ async def test_cover_mqtt_state_by_calling_service(
 
     cover = hass.states.get("cover.test_shutter_0")
     assert cover.state == STATE_UNKNOWN
-    assert not cover.attributes.get(ATTR_ASSUMED_STATE)
+    assert not cover.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # Call HA covers services and verify that the MQTT messages are sent correctly
 
-    await call_service(hass, "cover.test_shutter_0", SERVICE_OPEN_COVER)
+    await call_service(hass, "cover.test_shutter_0", CoverService.OPEN)
     mqtt_mock.async_publish.assert_called_once_with(
         "pglab/test/shutter/0/set", "OPEN", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
 
-    await call_service(hass, "cover.test_shutter_0", SERVICE_STOP_COVER)
+    await call_service(hass, "cover.test_shutter_0", CoverService.STOP)
     mqtt_mock.async_publish.assert_called_once_with(
         "pglab/test/shutter/0/set", "STOP", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
 
-    await call_service(hass, "cover.test_shutter_0", SERVICE_CLOSE_COVER)
+    await call_service(hass, "cover.test_shutter_0", CoverService.CLOSE)
     mqtt_mock.async_publish.assert_called_once_with(
         "pglab/test/shutter/0/set", "CLOSE", 0, False, message_expiry_interval=None
     )

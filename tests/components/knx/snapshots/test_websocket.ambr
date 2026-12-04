@@ -992,6 +992,22 @@
         'type': 'ha_selector',
       }),
       dict({
+        'default': 100,
+        'name': 'open_tilt_position',
+        'optional': True,
+        'required': False,
+        'selector': dict({
+          'number': dict({
+            'max': 100.0,
+            'min': 0.0,
+            'mode': 'slider',
+            'step': 1.0,
+            'unit_of_measurement': '%',
+          }),
+        }),
+        'type': 'ha_selector',
+      }),
+      dict({
         'collapsible': False,
         'name': 'section_travel_time',
         'required': False,

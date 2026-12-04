@@ -1,0 +1,55 @@
+# serializer version: 1
+# name: test_order_medication_by_cnk
+  dict({
+    'basket_id': 'mock-basket-id',
+    'description': 'Dafalgan 1g',
+  })
+# ---
+# name: test_order_medication_from_history
+  dict({
+    'basket_id': 'mock-basket-id',
+    'description': 'Dafalgan 500mg',
+  })
+# ---
+# name: test_order_medication_from_later_history_page
+  dict({
+    'basket_id': 'mock-basket-id',
+    'description': 'Dafalgan 2g',
+  })
+# ---
+# name: test_order_medication_retries_after_a_price_lookup_failure
+  dict({
+    'basket_id': 'mock-basket-id',
+    'description': 'Dafalgan 500mg',
+  })
+# ---
+# name: test_search_medication
+  dict({
+    'products': list([
+      dict({
+        'brand': 'Bristol-Myers Squibb',
+        'cnk': '3093243',
+        'description': 'Dafalgan 1g',
+        'is_on_prescription': False,
+        'package_quantity': 60.0,
+        'price': 4.99,
+        'stock': 42,
+      }),
+    ]),
+  })
+# ---
+# name: test_search_medication_all_users
+  dict({
+    'products': list([
+      dict({
+        'brand': 'Bristol-Myers Squibb',
+        'cnk': '3093243',
+        'description': 'Dafalgan 1g',
+        'is_on_prescription': False,
+        'package_quantity': 60.0,
+        'price': 4.99,
+        'stock': 42,
+      }),
+    ]),
+  })
+# ---

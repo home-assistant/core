@@ -19,7 +19,6 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
     ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
     ATTR_MEDIA_ALBUM_NAME,
     ATTR_MEDIA_ARTIST,
     ATTR_MEDIA_CHANNEL,
@@ -28,14 +27,12 @@ from homeassistant.components.media_player import (
     ATTR_MEDIA_DURATION,
     ATTR_MEDIA_PLAYLIST,
     ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SHUFFLE,
     ATTR_MEDIA_TITLE,
     DOMAIN as MP_DOMAIN,
-    SERVICE_CLEAR_PLAYLIST,
     MediaPlayerEnqueue,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     RepeatMode,
@@ -54,16 +51,7 @@ from homeassistant.components.sonos.media_player import (
 )
 from homeassistant.components.sonos.services import SonosService, SonosServiceArgument
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_ENTITY_PICTURE,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    TargetKey,
-)
+from homeassistant.const import ATTR_ENTITY_PICTURE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
@@ -1163,13 +1151,13 @@ async def test_shuffle_get(
     sub_callback = subscription.callback
 
     state = hass.states.get("media_player.zone_a")
-    assert state.attributes[ATTR_MEDIA_SHUFFLE] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE] is False
 
     no_media_event.variables["current_play_mode"] = "SHUFFLE_NOREPEAT"
     sub_callback(no_media_event)
     await hass.async_block_till_done(wait_background_tasks=True)
     state = hass.states.get("media_player.zone_a")
-    assert state.attributes[ATTR_MEDIA_SHUFFLE] is True
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE] is True
 
     # The integration keeps a copy of the last event to check for
     # changes, so we create a new event.
@@ -1180,7 +1168,7 @@ async def test_shuffle_get(
     sub_callback(no_media_event)
     await hass.async_block_till_done(wait_background_tasks=True)
     state = hass.states.get("media_player.zone_a")
-    assert state.attributes[ATTR_MEDIA_SHUFFLE] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE] is False
 
 
 async def test_repeat_set(
@@ -1235,13 +1223,17 @@ async def test_repeat_get(
     sub_callback = subscription.callback
 
     state = hass.states.get("media_player.zone_a")
-    assert state.attributes[ATTR_MEDIA_REPEAT] == RepeatMode.OFF
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == RepeatMode.OFF
+    )
 
     no_media_event.variables["current_play_mode"] = "REPEAT_ALL"
     sub_callback(no_media_event)
     await hass.async_block_till_done(wait_background_tasks=True)
     state = hass.states.get("media_player.zone_a")
-    assert state.attributes[ATTR_MEDIA_REPEAT] == RepeatMode.ALL
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == RepeatMode.ALL
+    )
 
     no_media_event = SonosMockEvent(
         soco, soco.avTransport, no_media_event.variables.copy()
@@ -1250,7 +1242,9 @@ async def test_repeat_get(
     sub_callback(no_media_event)
     await hass.async_block_till_done(wait_background_tasks=True)
     state = hass.states.get("media_player.zone_a")
-    assert state.attributes[ATTR_MEDIA_REPEAT] == RepeatMode.ONE
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == RepeatMode.ONE
+    )
 
     no_media_event = SonosMockEvent(
         soco, soco.avTransport, no_media_event.variables.copy()
@@ -1259,7 +1253,9 @@ async def test_repeat_get(
     sub_callback(no_media_event)
     await hass.async_block_till_done(wait_background_tasks=True)
     state = hass.states.get("media_player.zone_a")
-    assert state.attributes[ATTR_MEDIA_REPEAT] == RepeatMode.OFF
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == RepeatMode.OFF
+    )
 
 
 async def test_play_media_favorite_item_id(
@@ -1405,12 +1401,12 @@ async def test_volume(
 @pytest.mark.parametrize(
     ("service", "client_call"),
     [
-        (SERVICE_MEDIA_PLAY, "play"),
-        (SERVICE_MEDIA_PAUSE, "pause"),
-        (SERVICE_MEDIA_STOP, "stop"),
-        (SERVICE_MEDIA_NEXT_TRACK, "next"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "previous"),
-        (SERVICE_CLEAR_PLAYLIST, "clear_queue"),
+        (MediaPlayerService.MEDIA_PLAY, "play"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause"),
+        (MediaPlayerService.MEDIA_STOP, "stop"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "next"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "previous"),
+        (MediaPlayerService.CLEAR_PLAYLIST, "clear_queue"),
     ],
 )
 async def test_media_transport(
@@ -1425,7 +1421,7 @@ async def test_media_transport(
         MP_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: "media_player.zone_a",
+            TargetKey.ENTITY_ID: "media_player.zone_a",
         },
         blocking=True,
     )
@@ -1670,7 +1666,10 @@ async def test_media_source_list(
 ) -> None:
     """Test the mapping between the speaker model name and source_list."""
     state = hass.states.get("media_player.zone_a")
-    assert state.attributes.get(ATTR_INPUT_SOURCE_LIST) == source_list
+    assert (
+        state.attributes.get(MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST)
+        == source_list
+    )
     features = MediaPlayerEntityFeature(state.attributes["supported_features"])
     assert features & MediaPlayerEntityFeature.SELECT_SOURCE
 
@@ -1700,7 +1699,10 @@ async def test_source_list_favorites_cleared(
     entity_id = "media_player.zone_a"
 
     state = hass.states.get(entity_id)
-    assert state.attributes.get(ATTR_INPUT_SOURCE_LIST) == expected_sources
+    assert (
+        state.attributes.get(MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST)
+        == expected_sources
+    )
     features = MediaPlayerEntityFeature(state.attributes["supported_features"])
     assert features & MediaPlayerEntityFeature.SELECT_SOURCE
 
@@ -1724,7 +1726,10 @@ async def test_source_list_favorites_cleared(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(entity_id)
-    assert state.attributes.get(ATTR_INPUT_SOURCE_LIST) == expected_after_clear
+    assert (
+        state.attributes.get(MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST)
+        == expected_after_clear
+    )
     features = MediaPlayerEntityFeature(state.attributes["supported_features"])
     assert bool(features & MediaPlayerEntityFeature.SELECT_SOURCE) == (
         expected_after_clear is not None
@@ -1824,9 +1829,11 @@ async def test_position_updates(
     entity_id = "media_player.zone_a"
     state = hass.states.get(entity_id)
 
-    assert state.attributes[ATTR_MEDIA_POSITION] == 42
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 42
     # updated_at should be recent
-    updated_at = state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT]
+    updated_at = state.attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+    ]
     assert updated_at == dt_util.utcnow()
 
     # Position only updated by 1 second; should not update attributes
@@ -1841,8 +1848,11 @@ async def test_position_updates(
         soco.avTransport.subscribe.return_value.callback(new_media_event)
         await hass.async_block_till_done(wait_background_tasks=True)
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_MEDIA_POSITION] == 42
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == updated_at
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 42
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == updated_at
+    )
 
     # Position jumped by more than 1.5 seconds; should update position
     new_track_info = current_track_info.copy()
@@ -1856,8 +1866,11 @@ async def test_position_updates(
         soco.avTransport.subscribe.return_value.callback(new_media_event)
         await hass.async_block_till_done(wait_background_tasks=True)
         state = hass.states.get(entity_id)
-        assert state.attributes[ATTR_MEDIA_POSITION] == 70
-        assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == dt_util.utcnow()
+        assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 70
+        assert (
+            state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+            == dt_util.utcnow()
+        )
 
 
 @pytest.mark.parametrize(

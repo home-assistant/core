@@ -19,16 +19,15 @@ from homeassistant.components.knx.const import (
 )
 from homeassistant.components.knx.schema import SensorSchema
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_NAME,
     CONF_TYPE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant, State
@@ -118,9 +117,9 @@ async def test_sensor_restore_ignores_stale_attributes(
         "ignored in favour of native_value",
         {
             ATTR_SOURCE: knx.INDIVIDUAL_ADDRESS,
-            ATTR_DEVICE_CLASS: SensorDeviceClass.POWER,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
-            ATTR_UNIT_OF_MEASUREMENT: "W",
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.POWER,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: "W",
         },
     )
     extra_data = {"native_value": "42", "native_unit_of_measurement": None}

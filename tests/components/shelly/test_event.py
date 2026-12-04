@@ -15,7 +15,7 @@ from homeassistant.components.event import (
     EventEntityCapabilityAttribute,
     EventEntityStateAttribute,
 )
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_registry import EntityRegistry
 
@@ -59,7 +59,10 @@ async def test_rpc_button(
         ["btn_down", "btn_up", "double_push", "long_push", "single_push", "triple_push"]
     )
     assert state.attributes.get(EventEntityStateAttribute.EVENT_TYPE) is None
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == EventDeviceClass.BUTTON
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == EventDeviceClass.BUTTON
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-input:0"
@@ -205,7 +208,10 @@ async def test_block_event(
         EventEntityCapabilityAttribute.EVENT_TYPES
     ) == unordered(["single", "long"])
     assert state.attributes.get(EventEntityStateAttribute.EVENT_TYPE) is None
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == EventDeviceClass.BUTTON
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == EventDeviceClass.BUTTON
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-relay_0-1"

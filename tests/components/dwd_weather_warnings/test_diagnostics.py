@@ -21,7 +21,7 @@ from homeassistant.components.dwd_weather_warnings.const import (
     API_ATTR_WARNING_TYPE,
     CONF_REGION_DEVICE_TRACKER,
 )
-from homeassistant.const import ATTR_LATITUDE, ATTR_LONGITUDE, STATE_HOME
+from homeassistant.const import STATE_HOME, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -83,7 +83,10 @@ async def test_diagnostics_device_tracker(
     hass.states.async_set(
         mock_tracker_entry.data[CONF_REGION_DEVICE_TRACKER],
         STATE_HOME,
-        {ATTR_LATITUDE: 50.180454, ATTR_LONGITUDE: 7.610263},
+        {
+            EntityStateAttribute.LATITUDE: 50.180454,
+            EntityStateAttribute.LONGITUDE: 7.610263,
+        },
     )
     await hass.config_entries.async_setup(mock_tracker_entry.entry_id)
     await hass.async_block_till_done()

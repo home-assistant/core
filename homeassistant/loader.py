@@ -1313,7 +1313,7 @@ class Integration:
                     try:
                         platforms.update(
                             await self.hass.async_add_import_executor_job(
-                                self._load_platforms, platform_names
+                                self._load_platforms, load_executor_platforms
                             )
                         )
                     except ModuleNotFoundError:
@@ -1331,7 +1331,7 @@ class Integration:
                         load_event_loop_platforms.extend(load_executor_platforms)
 
                 if load_event_loop_platforms:
-                    platforms.update(self._load_platforms(platform_names))
+                    platforms.update(self._load_platforms(load_event_loop_platforms))
 
                 for platform_name, import_future in import_futures:
                     import_future.set_result(platforms[platform_name])

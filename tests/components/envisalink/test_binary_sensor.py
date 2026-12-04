@@ -7,10 +7,10 @@ from freezegun.api import FrozenDateTimeFactory
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     ATTR_LAST_TRIP_TIME,
     STATE_OFF,
     STATE_ON,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -45,7 +45,7 @@ async def test_zone_attributes(
     assert await setup_envisalink(hass)
 
     attrs = hass.states.get(ZONE_ENTITY).attributes
-    assert attrs[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.DOOR
+    assert attrs[EntityStateAttribute.DEVICE_CLASS] == BinarySensorDeviceClass.DOOR
     assert attrs["zone"] == 1
     expected = dt_util.now().replace(microsecond=0) - timedelta(seconds=300)
     assert attrs[ATTR_LAST_TRIP_TIME] == expected.isoformat()

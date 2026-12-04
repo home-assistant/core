@@ -117,8 +117,10 @@ from .coordinator import (
 )
 from .helpers import (
     async_get_ble_parent,
+    async_handle_credits,
     async_update_device_sw_version,
     create_powerwall_client,
+    energy_site_not_paired_issue_id,
     flatten,
     gateway_issue_id,
 )
@@ -364,11 +366,11 @@ def _setup_energy_site_repairs(
     metadata_coordinator: TeslemetryMetadataCoordinator,
     energysites: list[TeslemetryEnergyData],
 ) -> None:
-    """Keep a repair issue for each battery site signed commands cannot reach."""
+    """Clear pairing repair issues once signed commands can reach their site."""
 
     @callback
     def _handle_metadata_update() -> None:
-        """Re-evaluate energy site repair issues when metadata changes."""
+        """Keep the pairing repair only for battery sites that are still unpaired."""
         with ir.async_refresh_issues(
             hass,
             DOMAIN,
@@ -376,30 +378,14 @@ def _setup_energy_site_repairs(
             config_entry_id=entry.entry_id,
         ):
             for energysite in energysites:
-                if (
-                    not energysite.can_local_control
-                    or energysite.signed_commands_available(metadata_coordinator.data)
+                if energysite.can_local_control and not (
+                    energysite.signed_commands_available(metadata_coordinator.data)
                 ):
-                    continue
-                placeholders = {
-                    "site": energysite.device["name"],
-                    "link": f"{energysite.device['configuration_url']}/setup",
-                }
-                ir.async_create_issue(
-                    hass,
-                    DOMAIN,
-                    f"{ISSUE_ENERGY_SITE_NOT_PAIRED}_{entry.entry_id}_{energysite.id}",
-                    config_entry_id=entry.entry_id,
-                    is_fixable=True,
-                    severity=ir.IssueSeverity.WARNING,
-                    translation_key=ISSUE_ENERGY_SITE_NOT_PAIRED,
-                    translation_placeholders=placeholders,
-                    data={
-                        "entry_id": entry.entry_id,
-                        "site_id": energysite.id,
-                        **placeholders,
-                    },
-                )
+                    ir.async_keep_issue(
+                        hass,
+                        DOMAIN,
+                        energy_site_not_paired_issue_id(entry.entry_id, energysite.id),
+                    )
 
     _handle_metadata_update()
     entry.async_on_unload(
@@ -1162,6 +1148,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
 
     if stream:
         entry.async_on_unload(stream.close)
+        entry.async_on_unload(
+            stream.listen_Credits(partial(async_handle_credits, hass, entry))
+        )
         # The stream is the only freshness signal for the energy coordinators, so
         # a dropped connection must mark their entities unavailable rather than
         # leaving stale live/info/tariff data available indefinitely.

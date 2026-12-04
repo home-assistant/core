@@ -16,16 +16,14 @@ from homeassistant.components.lektrico.const import (
     CONF_SERIAL_NUMBER,
     DOMAIN,
 )
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     CONF_TYPE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -65,8 +63,8 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("service", "target_value", "initial_state", "expected_state"),
     [
-        pytest.param(SERVICE_TURN_ON, True, STATE_OFF, STATE_ON, id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, False, STATE_ON, STATE_OFF, id="turn_off"),
+        pytest.param(SwitchService.TURN_ON, True, STATE_OFF, STATE_ON, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, False, STATE_ON, STATE_OFF, id="turn_off"),
     ],
 )
 async def test_set_compatibility_mode(
@@ -96,7 +94,7 @@ async def test_set_compatibility_mode(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: COMPATIBILITY_MODE_ENTITY_ID},
+        {TargetKey.ENTITY_ID: COMPATIBILITY_MODE_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
