@@ -4,9 +4,10 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, override
 
 from googlewifiapi import GoogleWifiAPI, GoogleWifiStatus
-from googlewifiapi.exception import GoogleWifiClientError
+from googlewifiapi.exception import GoogleWifiException, GoogleWifiInvalidHostError
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN, LOGGER
@@ -42,5 +43,7 @@ class GoogleWifiCoordinator(DataUpdateCoordinator[GoogleWifiStatus]):
         """Fetch data from the API."""
         try:
             return await self.api.async_update()
-        except GoogleWifiClientError as err:
-            raise UpdateFailed("Unable to fetch Google Wifi status") from err
+        except GoogleWifiInvalidHostError as err:
+            raise ConfigEntryError(str(err)) from err
+        except GoogleWifiException as err:
+            raise UpdateFailed(str(err)) from err

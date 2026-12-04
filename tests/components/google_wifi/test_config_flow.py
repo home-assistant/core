@@ -4,7 +4,17 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 from googlewifiapi.const import ENDPOINT
-from googlewifiapi.exception import GoogleWifiClientError, GoogleWifiDataValidationError
+from googlewifiapi.exception import (
+    GoogleWifiClientError,
+    GoogleWifiConnectionError,
+    GoogleWifiDataValidationError,
+    GoogleWifiException,
+    GoogleWifiHttpError,
+    GoogleWifiInvalidHostError,
+    GoogleWifiResponseError,
+    GoogleWifiSessionError,
+    GoogleWifiTimeoutError,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -25,6 +35,30 @@ IMPORT_DATA = {
     CONF_HOST: "192.168.86.1",
     CONF_NAME: "Test Wifi",
 }
+ROUTER_ERRORS = [
+    pytest.param(GoogleWifiConnectionError(), "cannot_connect", id="connection"),
+    pytest.param(GoogleWifiTimeoutError(), "timeout_connect", id="timeout"),
+    pytest.param(GoogleWifiHttpError(503), "cannot_connect", id="http"),
+    pytest.param(
+        GoogleWifiClientError("Could not request status from the router."),
+        "cannot_connect",
+        id="request",
+    ),
+    pytest.param(GoogleWifiInvalidHostError("not a host"), "invalid_host", id="host"),
+    pytest.param(GoogleWifiResponseError(), "unknown", id="response"),
+    pytest.param(GoogleWifiSessionError(), "unknown", id="session"),
+    pytest.param(
+        GoogleWifiDataValidationError({"setupState": "bad"}),
+        "unknown",
+        id="validation",
+    ),
+    pytest.param(
+        GoogleWifiException("Something went wrong while reading the router status."),
+        "unknown",
+        id="unexpected",
+    ),
+]
+RETRYABLE_IMPORT_ERRORS = {"cannot_connect", "timeout_connect"}
 NEW_HOST = "192.168.86.2"
 NEW_RESOURCE_URL = f"http://{NEW_HOST}{ENDPOINT}"
 
@@ -175,20 +209,14 @@ async def test_user_already_configured(
     assert result["reason"] == "already_configured"
 
 
-@pytest.mark.parametrize(
-    ("exception", "error"),
-    [
-        (GoogleWifiClientError(), "cannot_connect"),
-        (GoogleWifiDataValidationError(), "unknown"),
-    ],
-)
+@pytest.mark.parametrize(("exception", "error"), ROUTER_ERRORS)
 async def test_user_cannot_connect(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
     exception: Exception,
     error: str,
 ) -> None:
-    """Test user flow handles an unreachable or invalid response."""
+    """Test user flow reports each router failure."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -216,31 +244,33 @@ async def test_user_cannot_connect(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-@pytest.mark.parametrize(
-    ("exception", "expected_result_type", "expected_reason"),
-    [
-        pytest.param(
-            GoogleWifiClientError(),
-            FlowResultType.CREATE_ENTRY,
-            None,
-            id="cannot_connect",
-        ),
-        pytest.param(
-            GoogleWifiDataValidationError(),
-            FlowResultType.ABORT,
-            "unknown",
-            id="invalid_data",
-        ),
-    ],
-)
+async def test_user_invalid_host(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Test a host that cannot form a status URL."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_HOST: "not a host"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_host"}
+    assert len(mock_setup_entry.mock_calls) == 0
+
+
+@pytest.mark.parametrize(("exception", "error"), ROUTER_ERRORS)
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_import_cannot_connect(
     hass: HomeAssistant,
     exception: Exception,
-    expected_result_type: FlowResultType,
-    expected_reason: str | None,
+    error: str,
 ) -> None:
-    """Test YAML import handles an unreachable or invalid response."""
+    """Test YAML import retries connection failures and aborts other errors."""
     with patch(
         "homeassistant.components.google_wifi.config_flow.GoogleWifiAPI.async_update",
         side_effect=exception,
@@ -251,8 +281,12 @@ async def test_import_cannot_connect(
             data=IMPORT_DATA,
         )
 
-    assert result["type"] is expected_result_type
-    assert result.get("reason") == expected_reason
+    if error in RETRYABLE_IMPORT_ERRORS:
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result.get("reason") is None
+    else:
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == error
 
 
 async def test_reconfigure_success(
@@ -299,13 +333,7 @@ async def test_reconfigure_same_host(
     assert result["reason"] == "reconfigure_successful"
 
 
-@pytest.mark.parametrize(
-    ("exception", "expected_error"),
-    [
-        pytest.param(GoogleWifiClientError(), "cannot_connect", id="cannot_connect"),
-        pytest.param(GoogleWifiDataValidationError(), "unknown", id="invalid_data"),
-    ],
-)
+@pytest.mark.parametrize(("exception", "expected_error"), ROUTER_ERRORS)
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_error_recovery(
     hass: HomeAssistant,
