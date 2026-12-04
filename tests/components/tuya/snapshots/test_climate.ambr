@@ -1858,7 +1858,7 @@
   ReadOnlyDict({
     <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 86,
     <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 61,
-    <ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 'target_temp_step'>: 1,
+    <ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 'target_temp_step'>: 1.8,
   })
 # ---
 # name: test_us_customary_system[climate.air_conditioner]
@@ -1882,7 +1882,7 @@
     <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: None,
     <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 86,
     <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 61,
-    <ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 'target_temp_step'>: 1,
+    <ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 'target_temp_step'>: 1.8,
     <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 73,
   })
 # ---
@@ -1961,7 +1961,7 @@
     <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: None,
     <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 86,
     <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 61,
-    <ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 'target_temp_step'>: 1,
+    <ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 'target_temp_step'>: 1.8,
     <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 73,
   })
 # ---

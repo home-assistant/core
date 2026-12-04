@@ -425,10 +425,13 @@ class _TuyaInfraredAcExtraStoredData(ClimateExtraStoredData):
     """Extra data restored alongside the entity's visible state.
 
     Holds the mode to turn back on in, which the visible state no longer records
-    once the unit is off.
+    once the unit is off, as well as the HVAC and fan modes so they can be
+    restored independently of the visible state's availability.
     """
 
     last_on_hvac_mode: str
+    hvac_mode: str | None = None
+    fan_mode: str | None = None
 
     @classmethod
     @override
@@ -438,7 +441,18 @@ class _TuyaInfraredAcExtraStoredData(ClimateExtraStoredData):
             return None
         if not isinstance(last_on_hvac_mode := restored.get("last_on_hvac_mode"), str):
             return None
-        return cls(**climate_data.as_dict(), last_on_hvac_mode=last_on_hvac_mode)
+        hvac_mode = restored.get("hvac_mode")
+        if hvac_mode is not None and not isinstance(hvac_mode, str):
+            return None
+        fan_mode = restored.get("fan_mode")
+        if fan_mode is not None and not isinstance(fan_mode, str):
+            return None
+        return cls(
+            **climate_data.as_dict(),
+            last_on_hvac_mode=last_on_hvac_mode,
+            hvac_mode=hvac_mode,
+            fan_mode=fan_mode,
+        )
 
 
 class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
@@ -528,11 +542,42 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
 
     @property
     @override
+    def target_temperature_step(self) -> float | None:
+        """Return the temperature step in the display unit.
+
+        The step is converted from the native unit so that a single increment
+        advances the native setpoint instead of rounding back to the same value.
+        """
+        step = self._attr_target_temperature_step
+        if step is None:
+            return None
+        native_unit = self._attr_native_temperature_unit
+        display_unit = self.hass.config.units.temperature_unit
+        if native_unit == display_unit:
+            return step
+        if (
+            native_unit == UnitOfTemperature.CELSIUS
+            and display_unit == UnitOfTemperature.FAHRENHEIT
+        ):
+            return step * 9 / 5
+        if (
+            native_unit == UnitOfTemperature.FAHRENHEIT
+            and display_unit == UnitOfTemperature.CELSIUS
+        ):
+            return step * 5 / 9
+        return step
+
+    @property
+    @override
     def extra_restore_state_data(self) -> _TuyaInfraredAcExtraStoredData:
         """Return extra data to be restored alongside the entity's state."""
         return _TuyaInfraredAcExtraStoredData(
             **super().extra_restore_state_data.as_dict(),
             last_on_hvac_mode=self._last_on_hvac_mode.value,
+            hvac_mode=self._attr_hvac_mode.value
+            if self._attr_hvac_mode is not None
+            else None,
+            fan_mode=self._attr_fan_mode,
         )
 
     @override
@@ -565,25 +610,46 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
             if (temperature := last_climate_data.native_target_temperature) is not None:
                 self._attr_native_target_temperature = temperature
 
-        # Restore the last non-off HVAC mode when currently off (persisted
-        # separately, since the visible state no longer records it).
-        if (
-            self._attr_hvac_mode == HVACMode.OFF
-            and (last_extra_data := await self.async_get_last_extra_data()) is not None
-        ):
+        # Restore HVAC and fan modes independently of the visible state's
+        # availability, using the persisted extra data.
+        if (last_extra_data := await self.async_get_last_extra_data()) is not None:
             restored_extra = last_extra_data.as_dict()
-            last_on_hvac_mode: str | None
-            if (
-                data := _TuyaInfraredAcExtraStoredData.from_dict(restored_extra)
-            ) is not None:
-                last_on_hvac_mode = data.last_on_hvac_mode
-            else:
-                # Saved before the extra data included climate fields
-                last_on_hvac_mode = restored_extra.get("last_on_hvac_mode")
-            if isinstance(last_on_hvac_mode, str) and last_on_hvac_mode in (
-                mode.value for mode in self._attr_hvac_modes if mode != HVACMode.OFF
-            ):
-                self._last_on_hvac_mode = HVACMode(last_on_hvac_mode)
+            data = _TuyaInfraredAcExtraStoredData.from_dict(restored_extra)
+            if data is not None:
+                if (
+                    data.hvac_mode is not None
+                    and data.hvac_mode in self._attr_hvac_modes
+                    and (
+                        last_state is None
+                        or last_state.state not in self._attr_hvac_modes
+                    )
+                ):
+                    self._attr_hvac_mode = HVACMode(data.hvac_mode)
+                    if self._attr_hvac_mode != HVACMode.OFF:
+                        self._last_on_hvac_mode = self._attr_hvac_mode
+                if (
+                    data.fan_mode is not None
+                    and data.fan_mode in (self._attr_fan_modes or [])
+                    and (
+                        last_state is None
+                        or last_state.attributes.get(ATTR_FAN_MODE)
+                        not in (self._attr_fan_modes or [])
+                    )
+                ):
+                    self._attr_fan_mode = data.fan_mode
+            # Restore the last non-off HVAC mode when currently off (persisted
+            # separately, since the visible state no longer records it).
+            if self._attr_hvac_mode == HVACMode.OFF:
+                last_on_hvac_mode: str | None
+                if data is not None:
+                    last_on_hvac_mode = data.last_on_hvac_mode
+                else:
+                    # Saved before the extra data included climate fields
+                    last_on_hvac_mode = restored_extra.get("last_on_hvac_mode")
+                if isinstance(last_on_hvac_mode, str) and last_on_hvac_mode in (
+                    mode.value for mode in self._attr_hvac_modes if mode != HVACMode.OFF
+                ):
+                    self._last_on_hvac_mode = HVACMode(last_on_hvac_mode)
 
         # Track whether the restored state was off, so cached status does not
         # overwrite remembered settings in that case.
@@ -651,6 +717,12 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
             ):
                 self._attr_hvac_mode = ha_mode
                 self._last_on_hvac_mode = ha_mode
+            else:
+                # Fall back to the remembered mode when the reported status
+                # does not include a mode value.
+                self._attr_hvac_mode = self._last_on_hvac_mode
+        else:
+            self._attr_hvac_mode = self._last_on_hvac_mode
         if self._set_temperature is not None:
             temperature = self._set_temperature.read_device_status(self.device)
             if temperature is not None:
