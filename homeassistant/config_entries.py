@@ -3327,7 +3327,7 @@ class ConfigEntries:
         if not to_remove:
             return
 
-        timestamp = f"{utcnow():%Y%m%d%H%M%S}"
+        timestamp = f"{utcnow():%Y%m%d%H%M%S%f}"
         path = self.hass.config.path(
             storage.STORAGE_DIR, f"{STORAGE_KEY}.unserializable.{timestamp}.json"
         )
@@ -3355,11 +3355,14 @@ class ConfigEntries:
             backup_result = f"It could not be backed up to {path}: {backup_error}"
 
         for entry, bad_data in to_remove:
-            self._unserializable_entry_ids.discard(entry.entry_id)
             # The entry may have been removed while backing it up
             if self._entries.get(entry.entry_id) is not entry:
+                self._unserializable_entry_ids.discard(entry.entry_id)
                 continue
+            # require_restart is intentionally ignored
             await self.async_remove(entry.entry_id)
+            # Kept until removed, so saves during the unload don't queue it again
+            self._unserializable_entry_ids.discard(entry.entry_id)
             entry.logger.log(
                 log_level,
                 (

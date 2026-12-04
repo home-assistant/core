@@ -13291,7 +13291,9 @@ async def test_unserializable_entry_removed(
     ]
 
     backup_path = (
-        tmp_path / ".storage" / "core.config_entries.unserializable.20261103123456.json"
+        tmp_path
+        / ".storage"
+        / "core.config_entries.unserializable.20261103123456000000.json"
     )
     assert json_loads(backup_path.read_text()) == {
         "entries": [
@@ -13391,4 +13393,52 @@ async def test_unserializable_entry_removed_before_started(
     assert not list((tmp_path / ".storage").iterdir())
     assert "can't be serialized" not in caplog.text
     await flush_store(hass.config_entries._store)
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]
+
+
+async def test_unserializable_entry_saved_during_removal(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+) -> None:
+    """Test a save while the entry is being removed doesn't remove it again."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    unload_started = asyncio.Event()
+    finish_unload = asyncio.Event()
+
+    async def _async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        unload_started.set()
+        await finish_unload.wait()
+
+    mock_integration(
+        hass,
+        MockModule(
+            "test",
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=_async_unload_entry,
+        ),
+    )
+    mock_platform(hass, "test.config_flow", None)
+    _, bad_entry = _add_unserializable_entries(hass)
+    assert await hass.config_entries.async_setup(bad_entry.entry_id)
+
+    with patch.object(
+        hass.config_entries,
+        "_async_remove_unserializable_entries",
+        wraps=hass.config_entries._async_remove_unserializable_entries,
+    ) as remove_unserializable:
+        hass.config_entries._async_schedule_save()
+        await flush_store(hass.config_entries._store)
+        await unload_started.wait()
+
+        hass.config_entries._async_schedule_save()
+        await flush_store(hass.config_entries._store)
+        finish_unload.set()
+        await hass.async_block_till_done()
+
+    assert remove_unserializable.call_count == 1
+    assert hass.config_entries.async_get_entry("bad_entry_id") is None
+    assert caplog.text.count("was removed because") == 1
     assert _stored_entry_ids(hass_storage) == ["good_entry_id"]
