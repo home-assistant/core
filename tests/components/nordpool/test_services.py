@@ -1,5 +1,6 @@
 """Test services in Nord Pool."""
 
+from dataclasses import replace
 from typing import Any
 from unittest.mock import patch
 
@@ -12,6 +13,11 @@ from pynordpool import (
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.nordpool.cheapest_window import (
+    ATTR_DURATION,
+    ATTR_HORIZON,
+    SERVICE_GET_CHEAPEST_WINDOW,
+)
 from homeassistant.components.nordpool.const import DOMAIN
 from homeassistant.components.nordpool.services import (
     ATTR_AREAS,
@@ -21,7 +27,7 @@ from homeassistant.components.nordpool.services import (
     SERVICE_GET_PRICE_INDICES_FOR_DATE,
     SERVICE_GET_PRICES_FOR_DATE,
 )
-from homeassistant.const import ATTR_DATE
+from homeassistant.const import ATTR_DATE, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
@@ -279,3 +285,103 @@ async def test_service_call_for_price_indices(
     )
 
     assert response == snapshot(name="get_price_indices_for_date_15")
+
+
+@pytest.mark.usefixtures("load_int")
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+@pytest.mark.parametrize(
+    ("entry_id", "expected_error"),
+    [
+        pytest.param(
+            "missing_entry",
+            "service_config_entry_not_found",
+            id="unknown-entry",
+        ),
+        pytest.param(
+            "other_entry",
+            "service_config_entry_wrong_domain",
+            id="wrong-domain",
+        ),
+    ],
+)
+async def test_cheapest_window_invalid_config_entry(
+    hass: HomeAssistant,
+    entry_id: str,
+    expected_error: str,
+) -> None:
+    """Test cheapest window rejects missing entries and other integrations."""
+    other_entry = MockConfigEntry(domain="demo", entry_id="other_entry")
+    other_entry.add_to_hass(hass)
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_GET_CHEAPEST_WINDOW,
+            {
+                ATTR_CONFIG_ENTRY: entry_id,
+                ATTR_DURATION: 3,
+                ATTR_HORIZON: 12,
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+    assert err.value.translation_key == expected_error
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_cheapest_window_missing_area_prices(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """Test missing prices affect only the corresponding area."""
+    coordinator = load_int.runtime_data
+    coordinator.async_set_updated_data(
+        replace(
+            coordinator.data,
+            entries={
+                day: replace(
+                    period,
+                    entries=[
+                        replace(
+                            price,
+                            entry={
+                                area: value
+                                for area, value in price.entry.items()
+                                if area != "SE3"
+                            },
+                        )
+                        for price in period.entries
+                    ],
+                )
+                for day, period in coordinator.data.entries.items()
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    response = await hass.services.async_call(
+        DOMAIN,
+        SERVICE_GET_CHEAPEST_WINDOW,
+        {
+            ATTR_CONFIG_ENTRY: load_int.entry_id,
+            ATTR_DURATION: 3,
+            ATTR_HORIZON: 12,
+        },
+        blocking=True,
+        return_response=True,
+    )
+    await hass.async_block_till_done()
+
+    assert response is not None
+    assert response["SE3"] is None
+    assert response["SE4"] is not None
+    assert response["SE4"]["average_price"] == pytest.approx(0.8224366666666667)
+
+    state_se3 = hass.states.get("sensor.nord_pool_se3_cheapest_window")
+    assert state_se3 is not None
+    assert state_se3.state == STATE_UNAVAILABLE
+
+    state_se4 = hass.states.get("sensor.nord_pool_se4_cheapest_window")
+    assert state_se4 is not None
+    assert float(state_se4.state) == pytest.approx(response["SE4"]["average_price"])

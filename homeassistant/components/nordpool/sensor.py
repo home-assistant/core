@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import override
+from typing import Any, override
 
 from homeassistant.components.sensor import (
     EntityCategory,
@@ -13,11 +13,18 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util, slugify
 
 from . import NordPoolConfigEntry
-from .cheapest_window import NordpoolCheapestWindowSensor
+from .cheapest_window import (
+    CHEAPEST_WINDOW_ENTITY,
+    SIGNAL_REQUEST_UPDATED,
+    PriceWindow,
+    async_get_request,
+    find_cheapest_window,
+)
 from .const import LOGGER
 from .coordinator import NordPoolDataUpdateCoordinator
 from .entity import NordpoolBaseEntity
@@ -413,3 +420,84 @@ class NordpoolDailyAveragePriceSensor(NordpoolBaseEntity, SensorEntity):
         """Return value of sensor."""
         data = self.coordinator.get_data_current_day()
         return data.area_average[self.area] / 1000
+
+
+class NordpoolCheapestWindowSensor(NordpoolBaseEntity, SensorEntity):
+    """Sensor for the cheapest window of the current request."""
+
+    entity_description: SensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: NordPoolDataUpdateCoordinator,
+        area: str,
+        currency: str,
+    ) -> None:
+        """Initialize the cheapest window sensor."""
+        super().__init__(coordinator, CHEAPEST_WINDOW_ENTITY, area)
+        self._attr_native_unit_of_measurement = f"{currency}/kWh"
+
+    @property
+    def _entry_id(self) -> str:
+        """Return the config entry id of the coordinator."""
+        return self.coordinator.config_entry.entry_id
+
+    @property
+    def _window(self) -> PriceWindow | None:
+        """Return the cheapest window of the current request."""
+        if (request := async_get_request(self.hass, self._entry_id)) is None:
+            return None
+        return find_cheapest_window(
+            self.coordinator.merge_price_entries(),
+            self.area,
+            request.search_start,
+            request.search_end,
+            request.duration,
+        )
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to new requests."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_REQUEST_UPDATED.format(self._entry_id),
+                self.async_write_ha_state,
+            )
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether prices cover the current request."""
+        if not super().available:
+            return False
+
+        if async_get_request(self.hass, self._entry_id) is None:
+            return True
+
+        return self._window is not None
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return the average price of the cheapest window."""
+        if (window := self._window) is None:
+            return None
+        return window.average_price
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the period and search interval of the current request."""
+        if (window := self._window) is None:
+            return None
+        if (request := async_get_request(self.hass, self._entry_id)) is None:
+            return None
+        return {
+            "start": window.start.isoformat(),
+            "end": window.end.isoformat(),
+            "search_start": request.search_start.isoformat(),
+            "search_end": request.search_end.isoformat(),
+        }
