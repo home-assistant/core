@@ -87,9 +87,13 @@ async def test_turn_off(
     matter_node: MatterNode,
 ) -> None:
     """Test turning off a switch."""
+    # Set the switch to on state before turning it off.
+    set_node_attribute(matter_node, 1, 6, 0, True)
+    await trigger_subscription_callback(hass, matter_client)
+
     state = hass.states.get("switch.mock_onoffpluginunit")
     assert state
-    assert state.state == "off"
+    assert state.state == "on"
 
     await hass.services.async_call(
         "switch",
@@ -106,6 +110,27 @@ async def test_turn_off(
         endpoint_id=1,
         command=clusters.OnOff.Commands.Off(),
     )
+    matter_client.send_device_command.reset_mock()
+
+    # Test turning off from the off state.
+    set_node_attribute(matter_node, 1, 6, 0, False)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("switch.mock_onoffpluginunit")
+    assert state
+    assert state.state == "off"
+
+    await hass.services.async_call(
+        "switch",
+        "turn_off",
+        {
+            "entity_id": "switch.mock_onoffpluginunit",
+        },
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 0
+    assert matter_client.send_device_command.call_args is None
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_switch_unit"])

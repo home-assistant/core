@@ -103,7 +103,10 @@ async def test_light_turn_on_off(
     )
     matter_client.send_device_command.reset_mock()
 
-    # Turn the light on
+    # Turn the light on when it is off.
+    set_node_attribute(matter_node, 1, 6, 0, False)
+    await trigger_subscription_callback(hass, matter_client)
+
     await hass.services.async_call(
         "light",
         "turn_on",
@@ -119,6 +122,23 @@ async def test_light_turn_on_off(
         endpoint_id=1,
         command=clusters.OnOff.Commands.On(),
     )
+    matter_client.send_device_command.reset_mock()
+
+    # Turn the light on when it is on.
+    set_node_attribute(matter_node, 1, 6, 0, True)
+    await trigger_subscription_callback(hass, matter_client)
+
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {
+            "entity_id": entity_id,
+        },
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 0
+    assert matter_client.send_device_command.call_args is None
     matter_client.send_device_command.reset_mock()
 
 
@@ -224,7 +244,10 @@ async def test_color_temperature_light(
     assert state.attributes["color_mode"] == ColorMode.COLOR_TEMP
     assert state.attributes["color_temp_kelvin"] == 333
 
-    # Change color temperature
+    # Change color temperature when light is off
+    set_node_attribute(matter_node, 1, 6, 0, False)
+    await trigger_subscription_callback(hass, matter_client)
+
     await hass.services.async_call(
         "light",
         "turn_on",
@@ -256,10 +279,46 @@ async def test_color_temperature_light(
         ]
     )
     matter_client.send_device_command.reset_mock()
+
+    # Change color temperature when light is on
+    set_node_attribute(matter_node, 1, 6, 0, True)
+    await trigger_subscription_callback(hass, matter_client)
+
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {
+            "entity_id": entity_id,
+            "color_temp_kelvin": 3333,
+        },
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 1
+    matter_client.send_device_command.assert_has_calls(
+        [
+            call(
+                node_id=matter_node.node_id,
+                endpoint_id=1,
+                command=clusters.ColorControl.Commands.MoveToColorTemperature(
+                    colorTemperatureMireds=300,
+                    transitionTime=0,
+                    optionsMask=1,
+                    optionsOverride=1,
+                ),
+            ),
+        ]
+    )
+    matter_client.send_device_command.reset_mock()
     # Change color temperature with 15 Kelvin to test capping of mireds at 65279
     # 15 Kelvin is 66666 Mireds which is above the maximum of
     # 65279 Mireds permitted by Matter, so it should be capped at
     # 65279 mireds which is 15.3 Kelvin
+
+    # Start with light off to test that the light is turned on when changing color temperature
+    set_node_attribute(matter_node, 1, 6, 0, False)
+    await trigger_subscription_callback(hass, matter_client)
+
     await hass.services.async_call(
         "light",
         "turn_on",
@@ -361,7 +420,10 @@ async def test_extended_color_light(
     assert state.attributes["color_mode"] == ColorMode.HS
     assert state.attributes["hs_color"] == (141.732, 19.685)
 
-    # Turn the light on with XY color
+    # Turn the light on with XY color starting from the Off state
+    set_node_attribute(matter_node, 1, 6, 0, False)
+    await trigger_subscription_callback(hass, matter_client)
+
     await hass.services.async_call(
         "light",
         "turn_on",
