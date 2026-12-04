@@ -13,10 +13,10 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
 )
-from homeassistant.components.tts import ATTR_MESSAGE, DOMAIN, Provider
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.components.tts import DOMAIN, Provider, TextToSpeechServiceArgument
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.discovery import async_load_platform
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -143,7 +143,7 @@ async def test_service_without_cache_config(
     hass: HomeAssistant, mock_tts_cache_dir: Path, mock_tts
 ) -> None:
     """Set up a TTS platform without cache."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     config = {DOMAIN: {"platform": "test", "cache": False}}
 
@@ -155,8 +155,8 @@ async def test_service_without_cache_config(
         DOMAIN,
         "test_say",
         {
-            ATTR_ENTITY_ID: "media_player.something",
-            ATTR_MESSAGE: "There is someone at the door.",
+            CommonServiceArgument.ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
         },
         blocking=True,
     )

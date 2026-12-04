@@ -9,8 +9,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -18,7 +18,6 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.ephember.const import DOMAIN
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
     CONF_PASSWORD,
     CONF_USERNAME,
     STATE_UNAVAILABLE,
@@ -46,13 +45,15 @@ async def test_climate_entities(hass: HomeAssistant) -> None:
     state = hass.states.get("climate.radiators")
     assert state.state == HVACMode.HEAT
     assert state.attributes["current_temperature"] == 20.0
-    assert state.attributes[ATTR_TEMPERATURE] == 20.5
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.HEATING
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20.5
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.HEATING
+    )
 
     state = hass.states.get("climate.hot_water")
     assert state.state == HVACMode.OFF
     assert state.attributes["current_temperature"] == 25.0
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -194,3 +195,27 @@ async def test_yaml_import_keeps_existing_entities(
     entity = entity_registry.async_get("climate.my_radiators")
     assert entity.config_entry_id == entry.entry_id
     assert hass.states.get("climate.my_radiators").state == HVACMode.HEAT
+
+
+async def test_live_update(
+    hass: HomeAssistant, mock_ember: MagicMock, init_integration: MockConfigEntry
+) -> None:
+    """Test a live update from the cloud is shown straight away."""
+    zone_updated = mock_ember.start_listening.call_args.args[0]
+
+    radiators = mock_ember.get_zone("zone1")
+    radiators["pointDataList"] = [
+        {"pointIndex": 5, "value": "188"},
+        {"pointIndex": 6, "value": "220"},
+        {"pointIndex": 7, "value": "3"},
+        {"pointIndex": 10, "value": "1"},
+    ]
+    # the library calls back from its listener thread
+    await hass.async_add_executor_job(zone_updated, radiators)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("climate.radiators")
+    assert state.state == HVACMode.OFF
+    assert state.attributes["current_temperature"] == 18.8
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.0
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE

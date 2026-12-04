@@ -62,8 +62,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_SUPPORTED_FEATURES,
     ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
@@ -326,8 +324,8 @@ async def test_turn_on_off(
     assert hvac_mode_state_while_turned_on not in (HVACMode.OFF, STATE_UNKNOWN)
 
     for service, expected_setting_value, expected_state, call_count in (
-        (SERVICE_TURN_OFF, BSH_POWER_STANDBY, HVACMode.OFF, 1),
-        (SERVICE_TURN_ON, BSH_POWER_ON, hvac_mode_state_while_turned_on, 2),
+        (ClimateService.TURN_OFF, BSH_POWER_STANDBY, HVACMode.OFF, 1),
+        (ClimateService.TURN_ON, BSH_POWER_ON, hvac_mode_state_while_turned_on, 2),
     ):
         await hass.services.async_call(
             CLIMATE_DOMAIN, service, {"entity_id": entity_id}, True
@@ -347,8 +345,8 @@ async def test_turn_on_off(
 @pytest.mark.parametrize(
     ("service", "expected_error"),
     [
-        (SERVICE_TURN_ON, r"Error.*turn.*on.*"),
-        (SERVICE_TURN_OFF, r"Error.*turn.*off.*"),
+        (ClimateService.TURN_ON, r"Error.*turn.*on.*"),
+        (ClimateService.TURN_OFF, r"Error.*turn.*off.*"),
     ],
 )
 async def test_turn_on_off_exception(

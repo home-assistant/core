@@ -22,14 +22,8 @@ from zwave_js_server.model.node import Node
 from zwave_js_server.model.node.firmware import NodeFirmwareUpdateStatus
 
 from homeassistant.components.update import (
-    ATTR_AUTO_UPDATE,
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_RELEASE_URL,
-    ATTR_SKIPPED_VERSION,
-    ATTR_UPDATE_PERCENTAGE,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.components.zwave_js.const import DOMAIN, ZWaveJSService
@@ -196,7 +190,7 @@ async def test_update_entity_states(
         }
     )
     result = await ws_client.receive_json()
-    assert result["result"]["release_notes"] is None
+    assert result["result"] == {"release_notes": None, "messages": []}
 
     client.async_send_command.return_value = FIRMWARE_UPDATES
 
@@ -207,12 +201,12 @@ async def test_update_entity_states(
     assert state
     assert state.state == STATE_ON
     attrs = state.attributes
-    assert not attrs[ATTR_AUTO_UPDATE]
-    assert attrs[ATTR_INSTALLED_VERSION] == installed_version
-    assert attrs[ATTR_IN_PROGRESS] is False
-    assert attrs[ATTR_LATEST_VERSION] == "11.2.4"
-    assert attrs[ATTR_RELEASE_URL] is None
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
+    assert not attrs[UpdateEntityStateAttribute.AUTO_UPDATE]
+    assert attrs[UpdateEntityStateAttribute.INSTALLED_VERSION] == installed_version
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert attrs[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
+    assert attrs[UpdateEntityStateAttribute.RELEASE_URL] is None
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     await ws_client.send_json(
         {
@@ -222,7 +216,7 @@ async def test_update_entity_states(
         }
     )
     result = await ws_client.receive_json()
-    assert result["result"]["release_notes"] == "blah 2"
+    assert result["result"] == {"release_notes": "blah 2", "messages": []}
 
     # Refresh value should not be supported by this entity
     await hass.services.async_call(
@@ -289,8 +283,20 @@ async def test_update_entity_release_notes_sleeping_device(
     hass_ws_client: WebSocketGenerator,
     expected_message: str,
 ) -> None:
-    """Test release notes of a sleeping device start with a wake-up alert."""
+    """Test release notes of a sleeping device come with a wake-up message."""
     ws_client = await hass_ws_client(hass)
+
+    # No messages while no update is available
+    await ws_client.send_json(
+        {
+            "id": 1,
+            "type": "update/release_notes",
+            "entity_id": SLEEPING_NODE_UPDATE_ENTITY,
+        }
+    )
+    result = await ws_client.receive_json()
+    assert result["result"] == {"release_notes": None, "messages": []}
+
     client.async_send_command.return_value = FIRMWARE_UPDATES
 
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=15, days=1))
@@ -302,15 +308,16 @@ async def test_update_entity_release_notes_sleeping_device(
 
     await ws_client.send_json(
         {
-            "id": 1,
+            "id": 2,
             "type": "update/release_notes",
             "entity_id": SLEEPING_NODE_UPDATE_ENTITY,
         }
     )
     result = await ws_client.receive_json()
-    assert result["result"]["release_notes"] == (
-        f"<ha-alert alert-type='info'>\n\n{expected_message}\n\n</ha-alert>\n\nblah 2"
-    )
+    assert result["result"] == {
+        "release_notes": "blah 2",
+        "messages": [{"severity": "info", "message": expected_message}],
+    }
 
 
 @pytest.mark.parametrize(
@@ -581,8 +588,8 @@ async def test_update_entity_progress(
     assert state
     assert state.state == STATE_ON
     attrs = state.attributes
-    assert attrs[ATTR_INSTALLED_VERSION] == installed_version
-    assert attrs[ATTR_LATEST_VERSION] == "11.2.4"
+    assert attrs[UpdateEntityStateAttribute.INSTALLED_VERSION] == installed_version
+    assert attrs[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
 
     client.async_send_command.reset_mock()
     install_started = _mock_install_command(client, install_result)
@@ -604,8 +611,8 @@ async def test_update_entity_progress(
     state = hass.states.get(entity_id)
     assert state
     attrs = state.attributes
-    assert attrs[ATTR_IN_PROGRESS] is True
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     driver.receive_event(progress_event)
 
@@ -613,8 +620,8 @@ async def test_update_entity_progress(
     state = hass.states.get(entity_id)
     assert state
     attrs = state.attributes
-    assert attrs[ATTR_IN_PROGRESS] is True
-    assert attrs[ATTR_UPDATE_PERCENTAGE] == 5
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 5
 
     driver.receive_event(finished_event)
     await hass.async_block_till_done()
@@ -623,10 +630,10 @@ async def test_update_entity_progress(
     state = hass.states.get(entity_id)
     assert state
     attrs = state.attributes
-    assert attrs[ATTR_IN_PROGRESS] is False
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
-    assert attrs[ATTR_INSTALLED_VERSION] == "11.2.4"
-    assert attrs[ATTR_LATEST_VERSION] == "11.2.4"
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert attrs[UpdateEntityStateAttribute.INSTALLED_VERSION] == "11.2.4"
+    assert attrs[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
     assert state.state == STATE_OFF
 
     await install_task
@@ -684,7 +691,7 @@ async def test_update_entity_install_multiple_nodes_in_parallel(
     for entity_id in entity_ids:
         state = hass.states.get(entity_id)
         assert state
-        assert state.attributes[ATTR_IN_PROGRESS] is True
+        assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
     def finished_event(node: Node) -> Event:
         return Event(
@@ -710,12 +717,12 @@ async def test_update_entity_install_multiple_nodes_in_parallel(
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "11.2.4"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "11.2.4"
 
     state = hass.states.get(SLEEPING_NODE_UPDATE_ENTITY)
     assert state
-    assert state.attributes[ATTR_IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
     client.driver.receive_event(finished_event(zooz_zse43))
     await install_task
@@ -723,8 +730,8 @@ async def test_update_entity_install_multiple_nodes_in_parallel(
     state = hass.states.get(SLEEPING_NODE_UPDATE_ENTITY)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "11.2.4"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "11.2.4"
 
 
 CONTROLLER_UPDATE_FINISHED_EVENT = Event(
@@ -787,7 +794,7 @@ async def test_update_entity_controller_install_waits_for_node_installs(
     for entity_id in (CONTROLLER_UPDATE_ENTITY, NODE_UPDATE_ENTITY):
         state = hass.states.get(entity_id)
         assert state
-        assert state.attributes[ATTR_IN_PROGRESS] is True
+        assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
     command_sent.clear()
     client.driver.receive_event(
@@ -820,8 +827,10 @@ async def test_update_entity_controller_install_waits_for_node_installs(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == STATE_OFF
-        assert state.attributes[ATTR_IN_PROGRESS] is False
-        assert state.attributes[ATTR_INSTALLED_VERSION] == "11.2.4"
+        assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+        assert (
+            state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "11.2.4"
+        )
 
 
 async def test_update_entity_node_install_during_controller_install_raises(
@@ -864,7 +873,7 @@ async def test_update_entity_node_install_during_controller_install_raises(
 
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
     client.driver.receive_event(CONTROLLER_UPDATE_FINISHED_EVENT)
     await install_task
@@ -872,7 +881,7 @@ async def test_update_entity_node_install_during_controller_install_raises(
     state = hass.states.get(CONTROLLER_UPDATE_ENTITY)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "11.2.4"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "11.2.4"
 
 
 @pytest.mark.parametrize(
@@ -970,8 +979,8 @@ async def test_update_entity_install_failed(
     assert state
     assert state.state == STATE_ON
     attrs = state.attributes
-    assert attrs[ATTR_INSTALLED_VERSION] == installed_version
-    assert attrs[ATTR_LATEST_VERSION] == "11.2.4"
+    assert attrs[UpdateEntityStateAttribute.INSTALLED_VERSION] == installed_version
+    assert attrs[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
 
     client.async_send_command.reset_mock()
     install_started = _mock_install_command(client, install_result)
@@ -996,8 +1005,8 @@ async def test_update_entity_install_failed(
     state = hass.states.get(entity_id)
     assert state
     attrs = state.attributes
-    assert attrs[ATTR_IN_PROGRESS] is True
-    assert attrs[ATTR_UPDATE_PERCENTAGE] == 5
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 5
 
     driver.receive_event(finished_event)
     await hass.async_block_till_done()
@@ -1006,10 +1015,10 @@ async def test_update_entity_install_failed(
     state = hass.states.get(entity_id)
     assert state
     attrs = state.attributes
-    assert attrs[ATTR_IN_PROGRESS] is False
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
-    assert attrs[ATTR_INSTALLED_VERSION] == installed_version
-    assert attrs[ATTR_LATEST_VERSION] == "11.2.4"
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert attrs[UpdateEntityStateAttribute.INSTALLED_VERSION] == installed_version
+    assert attrs[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
     assert state.state == STATE_ON
 
     # validate that the install task failed
@@ -1053,12 +1062,12 @@ async def test_update_entity_reload(
     assert state
     assert state.state == STATE_ON
     attrs = state.attributes
-    assert not attrs[ATTR_AUTO_UPDATE]
-    assert attrs[ATTR_INSTALLED_VERSION] == installed_version
-    assert attrs[ATTR_IN_PROGRESS] is False
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
-    assert attrs[ATTR_LATEST_VERSION] == "11.2.4"
-    assert attrs[ATTR_RELEASE_URL] is None
+    assert not attrs[UpdateEntityStateAttribute.AUTO_UPDATE]
+    assert attrs[UpdateEntityStateAttribute.INSTALLED_VERSION] == installed_version
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert attrs[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
+    assert attrs[UpdateEntityStateAttribute.RELEASE_URL] is None
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
@@ -1072,7 +1081,7 @@ async def test_update_entity_reload(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_SKIPPED_VERSION] == "11.2.4"
+    assert state.attributes[UpdateEntityStateAttribute.SKIPPED_VERSION] == "11.2.4"
 
     await hass.config_entries.async_reload(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -1084,7 +1093,7 @@ async def test_update_entity_reload(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_SKIPPED_VERSION] == "11.2.4"
+    assert state.attributes[UpdateEntityStateAttribute.SKIPPED_VERSION] == "11.2.4"
 
 
 async def test_update_entity_delay(
@@ -1167,9 +1176,9 @@ async def test_update_entity_partial_restore_data(
                 entity_id,
                 STATE_OFF,
                 {
-                    ATTR_INSTALLED_VERSION: installed_version,
-                    ATTR_LATEST_VERSION: "11.2.4",
-                    ATTR_SKIPPED_VERSION: "11.2.4",
+                    UpdateEntityStateAttribute.INSTALLED_VERSION: installed_version,
+                    UpdateEntityStateAttribute.LATEST_VERSION: "11.2.4",
+                    UpdateEntityStateAttribute.SKIPPED_VERSION: "11.2.4",
                 },
             )
         ],
@@ -1205,9 +1214,9 @@ async def test_update_entity_partial_restore_data_2(
                     entity_id,
                     STATE_ON,
                     {
-                        ATTR_INSTALLED_VERSION: installed_version,
-                        ATTR_LATEST_VERSION: "10.8",
-                        ATTR_SKIPPED_VERSION: None,
+                        UpdateEntityStateAttribute.INSTALLED_VERSION: installed_version,
+                        UpdateEntityStateAttribute.LATEST_VERSION: "10.8",
+                        UpdateEntityStateAttribute.SKIPPED_VERSION: None,
                     },
                 ),
                 {"latest_version_firmware": None},
@@ -1222,8 +1231,8 @@ async def test_update_entity_partial_restore_data_2(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_SKIPPED_VERSION] is None
-    assert state.attributes[ATTR_LATEST_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.SKIPPED_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] is None
 
 
 @pytest.mark.parametrize(
@@ -1247,9 +1256,9 @@ async def test_update_entity_full_restore_data_skipped_version(
                     entity_id,
                     STATE_OFF,
                     {
-                        ATTR_INSTALLED_VERSION: installed_version,
-                        ATTR_LATEST_VERSION: "11.2.4",
-                        ATTR_SKIPPED_VERSION: "11.2.4",
+                        UpdateEntityStateAttribute.INSTALLED_VERSION: installed_version,
+                        UpdateEntityStateAttribute.LATEST_VERSION: "11.2.4",
+                        UpdateEntityStateAttribute.SKIPPED_VERSION: "11.2.4",
                     },
                 ),
                 {"latest_version_firmware": LATEST_VERSION_FIRMWARE},
@@ -1264,8 +1273,8 @@ async def test_update_entity_full_restore_data_skipped_version(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_SKIPPED_VERSION] == "11.2.4"
-    assert state.attributes[ATTR_LATEST_VERSION] == "11.2.4"
+    assert state.attributes[UpdateEntityStateAttribute.SKIPPED_VERSION] == "11.2.4"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
 
 
 @pytest.mark.parametrize(
@@ -1309,9 +1318,9 @@ async def test_update_entity_full_restore_data_update_available(
                     entity_id,
                     STATE_OFF,
                     {
-                        ATTR_INSTALLED_VERSION: installed_version,
-                        ATTR_LATEST_VERSION: "11.2.4",
-                        ATTR_SKIPPED_VERSION: None,
+                        UpdateEntityStateAttribute.INSTALLED_VERSION: installed_version,
+                        UpdateEntityStateAttribute.LATEST_VERSION: "11.2.4",
+                        UpdateEntityStateAttribute.SKIPPED_VERSION: None,
                     },
                 ),
                 {"latest_version_firmware": LATEST_VERSION_FIRMWARE},
@@ -1326,8 +1335,8 @@ async def test_update_entity_full_restore_data_update_available(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SKIPPED_VERSION] is None
-    assert state.attributes[ATTR_LATEST_VERSION] == "11.2.4"
+    assert state.attributes[UpdateEntityStateAttribute.SKIPPED_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
 
     client.async_send_command.reset_mock()
     install_started = _mock_install_command(client, install_result)
@@ -1349,8 +1358,8 @@ async def test_update_entity_full_restore_data_update_available(
     state = hass.states.get(entity_id)
     assert state
     attrs = state.attributes
-    assert attrs[ATTR_IN_PROGRESS] is True
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     assert client.async_send_command.call_count == 1
     assert client.async_send_command.call_args[0][0] == {
@@ -1399,9 +1408,9 @@ async def test_update_entity_full_restore_data_no_update_available(
                     entity_id,
                     STATE_OFF,
                     {
-                        ATTR_INSTALLED_VERSION: installed_version,
-                        ATTR_LATEST_VERSION: latest_version,
-                        ATTR_SKIPPED_VERSION: None,
+                        UpdateEntityStateAttribute.INSTALLED_VERSION: installed_version,
+                        UpdateEntityStateAttribute.LATEST_VERSION: latest_version,
+                        UpdateEntityStateAttribute.SKIPPED_VERSION: None,
                     },
                 ),
                 {"latest_version_firmware": None},
@@ -1416,8 +1425,8 @@ async def test_update_entity_full_restore_data_no_update_available(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_SKIPPED_VERSION] is None
-    assert state.attributes[ATTR_LATEST_VERSION] == latest_version
+    assert state.attributes[UpdateEntityStateAttribute.SKIPPED_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == latest_version
 
 
 @pytest.mark.parametrize(
@@ -1442,9 +1451,9 @@ async def test_update_entity_no_latest_version(
                     entity_id,
                     STATE_OFF,
                     {
-                        ATTR_INSTALLED_VERSION: installed_version,
-                        ATTR_LATEST_VERSION: None,
-                        ATTR_SKIPPED_VERSION: None,
+                        UpdateEntityStateAttribute.INSTALLED_VERSION: installed_version,
+                        UpdateEntityStateAttribute.LATEST_VERSION: None,
+                        UpdateEntityStateAttribute.SKIPPED_VERSION: None,
                     },
                 ),
                 {"latest_version_firmware": None},
@@ -1459,5 +1468,5 @@ async def test_update_entity_no_latest_version(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_SKIPPED_VERSION] is None
-    assert state.attributes[ATTR_LATEST_VERSION] == latest_version
+    assert state.attributes[UpdateEntityStateAttribute.SKIPPED_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == latest_version
