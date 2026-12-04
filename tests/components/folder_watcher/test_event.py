@@ -1,11 +1,17 @@
 """The event entity tests for Folder Watcher."""
 
 import asyncio
+import os
 from pathlib import Path
+import sys
+import threading
+from unittest.mock import patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.folder_watcher.const import DOMAIN
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
@@ -70,3 +76,74 @@ async def test_event_entity(
         assert state == snapshot(
             name=f"{entity_entry.unique_id}-state", exclude=limit_attrs
         )
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Requires Linux inotify")
+async def test_renamed_samba_directory_remains_watched(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+    tmp_path: Path,
+) -> None:
+    """Watch a directory renamed before its queued create event is handled.
+
+    Samba creates directories using temporary names and renames them almost
+    immediately. If the inotify reader handles the create after that rename,
+    watchdog must still register a watch for the final directory.
+    """
+    await hass.async_block_till_done()
+    temp_dir = tmp_path / ".::TMPNAME:D:recordings"
+    day_dir = tmp_path / "20261102"
+    initial_file = day_dir / "initial.mp4"
+    later_file = day_dir / "later.mp4"
+    initial_seen = asyncio.Event()
+    later_seen = asyncio.Event()
+
+    @callback
+    def on_folder_event(event: Event) -> None:
+        if event.data["path"] == str(initial_file):
+            initial_seen.set()
+        elif event.data["path"] == str(later_file):
+            later_seen.set()
+
+    hass.bus.async_listen(DOMAIN, on_folder_event)
+
+    # Pause the actual inotify FD read, not the HA event handler. All three
+    # kernel events (create, move-from, move-to) must be queued before watchdog
+    # processes the create event. This makes the Samba race reproducible.
+    original_read = os.read
+    read_blocked = threading.Event()
+    allow_read = threading.Event()
+
+    def paused_read(fd: int, size: int) -> bytes:
+        try:
+            is_inotify = os.readlink(f"/proc/self/fd/{fd}") == "anon_inode:inotify"
+        except OSError:
+            is_inotify = False
+        if is_inotify and not allow_read.is_set():
+            read_blocked.set()
+            if not allow_read.wait(10):
+                raise TimeoutError("Timed out waiting to release inotify")
+        return original_read(fd, size)
+
+    with patch("watchdog.observers.inotify_c.os.read", side_effect=paused_read):
+        try:
+            (tmp_path / "wake-reader.txt").touch()
+            assert await asyncio.to_thread(read_blocked.wait, 5), (
+                "The inotify reader did not reach the test barrier"
+            )
+
+            temp_dir.mkdir()
+            temp_dir.rename(day_dir)
+            initial_file.write_bytes(b"recording")
+
+            allow_read.set()
+            async with asyncio.timeout(5):
+                await initial_seen.wait()
+
+            # The repaired recursive watch must continue delivering new files,
+            # not just synthesize events for files found during reconciliation.
+            later_file.write_bytes(b"another recording")
+            async with asyncio.timeout(5):
+                await later_seen.wait()
+        finally:
+            allow_read.set()
