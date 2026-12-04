@@ -1,6 +1,6 @@
 """Tests config_flow."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from unittest.mock import patch
@@ -32,8 +32,8 @@ type ComponentSetup = Callable[[], Awaitable[None]]
 
 
 @pytest.fixture
-def mock_process_uploaded_file(hass: HomeAssistant):
-    """Mocks ability to process uploaded private key."""
+def mock_process_uploaded_file(hass: HomeAssistant) -> Generator[str]:
+    """Mock processing an uploaded private key and return the saved key path."""
     # Ensure .storage directory exists, as it would in a real HA instance
     Path(hass.config.path(STORAGE_DIR)).mkdir(parents=True, exist_ok=True)
     with (
@@ -48,7 +48,7 @@ def mock_process_uploaded_file(hass: HomeAssistant):
         f.flush()
         mock_process_uploaded_file.return_value.__enter__.return_value = f.name
         mock_shutil_move.return_value = f.name
-        yield
+        yield f.name
 
 
 @pytest.mark.usefixtures("current_request_with_host")
@@ -295,11 +295,11 @@ async def test_reconfigure_new_private_key(
 
 
 @pytest.mark.usefixtures("current_request_with_host")
-@pytest.mark.usefixtures("mock_process_uploaded_file")
 async def test_reconfigure_error_keeps_current_key(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     mock_ssh_connection: SSHClientConnectionMock,
+    mock_process_uploaded_file: str,
 ) -> None:
     """Test that a failed reconfigure keeps the entry and its key file."""
     config_entry.add_to_hass(hass)
@@ -318,6 +318,8 @@ async def test_reconfigure_error_keeps_current_key(
     assert Path(old_data[CONF_PRIVATE_KEY_FILE]).exists()
 
     # A new key that fails is removed again, the current one stays
+    new_key_file = Path(mock_process_uploaded_file)
+    assert new_key_file.exists()
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {
@@ -328,6 +330,7 @@ async def test_reconfigure_error_keeps_current_key(
     assert result["errors"] == {"base": "permission_denied"}
     assert config_entry.data == old_data
     assert Path(old_data[CONF_PRIVATE_KEY_FILE]).exists()
+    assert not new_key_file.exists()
 
     mock_ssh_connection._sftp._mock_chdir.side_effect = None
     result = await hass.config_entries.flow.async_configure(
