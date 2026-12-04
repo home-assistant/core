@@ -778,3 +778,37 @@ async def test_infrared_ac_push_update_partial(
     assert state.state == HVACMode.COOL
     assert state.attributes[ATTR_TEMPERATURE] == 28
     assert state.attributes[ATTR_FAN_MODE] == "auto"
+
+
+@pytest.mark.parametrize("mock_device_code", [IR_AC_DEVICE_CODE])
+async def test_infrared_ac_push_update_empty(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+) -> None:
+    """Test that an empty push update does not change the entity state."""
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: IR_AC_ENTITY_ID},
+        blocking=True,
+    )
+    mock_manager.send_commands.reset_mock()
+
+    state_before = hass.states.get(IR_AC_ENTITY_ID)
+    assert state_before is not None
+
+    # Simulate a push with no changed properties
+    await notification_helper.async_send_device_update(mock_device, {})
+
+    state_after = hass.states.get(IR_AC_ENTITY_ID)
+    assert state_after is not None
+    assert state_after.state == state_before.state
+    assert (
+        state_after.attributes[ATTR_TEMPERATURE]
+        == state_before.attributes[ATTR_TEMPERATURE]
+    )
