@@ -15,7 +15,7 @@ from music_assistant_models.enums import (
 )
 from music_assistant_models.errors import UserNotFoundError
 from music_assistant_models.media_items import SearchResults, Track
-from music_assistant_models.player import PlayerMedia
+from music_assistant_models.player import PlayerMedia, PlayerSource
 import probatio
 import pytest
 from pytest_homeassistant.common import (
@@ -32,7 +32,9 @@ from homeassistant.components.media_player import (
     ATTR_MEDIA_ENQUEUE,
     ATTR_MEDIA_SHUFFLE,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
@@ -1952,6 +1954,59 @@ async def test_media_player_select_source_action(
     assert music_assistant_client.send_command.call_count == 1
     assert music_assistant_client.send_command.call_args == call(
         "players/cmd/select_source", player_id=mass_player_id, source="linein"
+    )
+
+
+@pytest.mark.parametrize(
+    ("owner_player_id", "source_name"),
+    [
+        pytest.param(
+            "00:00:00:00:00:02", "Line-In (My Super Test Player 2)", id="known_owner"
+        ),
+        pytest.param("unknown_player", "Line-In (unknown_player)", id="unknown_owner"),
+    ],
+)
+async def test_media_player_same_named_sources(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    owner_player_id: str,
+    source_name: str,
+) -> None:
+    """Test another player's source named like one of the player's own sources."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    entity_id = "media_player.test_player_1"
+    mass_player_id = "00:00:00:00:00:01"
+    source_id = f"linein@{owner_player_id}"
+    player = music_assistant_client.players._players[mass_player_id]
+    player.source_list.append(
+        PlayerSource(id=source_id, name="Line-In", owner_player_id=owner_player_id)
+    )
+    player.active_source = source_id
+    player.powered = True
+
+    await trigger_subscription_callback(
+        hass, music_assistant_client, EventType.PLAYER_UPDATED, mass_player_id
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "Music Assistant Queue",
+        "Line-In",
+        source_name,
+    ]
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == source_name
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.SELECT_SOURCE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.SOURCE: source_name,
+        },
+        blocking=True,
+    )
+    assert music_assistant_client.send_command.call_args == call(
+        "players/cmd/select_source", player_id=mass_player_id, source=source_id
     )
 
 
