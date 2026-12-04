@@ -769,12 +769,15 @@ class StatisticsSensor(SensorEntity):
 
     @callback
     def _async_write_state_unless_only_ratios_changed(self) -> None:
-        """Write the state, unless only the buffer and age ratios changed.
+        """Write the state, keeping the published ratios if only they changed.
 
         The ratios move on almost every source update and every purge, so
         writing them alone would add a recorder row each time while the
-        state itself stays the same. They are written with the next change
-        of the state or of any other attribute.
+        state itself stays the same. In that case the published ratios are
+        written again, which only reports the state (updating last_reported
+        for listeners such as a chained statistics sensor) without a new
+        recorder row. The latest ratios are written with the next change of
+        the state or of any other attribute.
         """
         if (current := self.hass.states.get(self.entity_id)) is not None and (
             calculated := self._async_calculate_state()
@@ -787,6 +790,19 @@ class StatisticsSensor(SensorEntity):
             ):
                 attributes = {**attributes, **custom}
             if _without_ratios(attributes) == _without_ratios(current.attributes):
+                latest = self._attr_extra_state_attributes
+                self._attr_extra_state_attributes = {
+                    **latest,
+                    **{
+                        key: current.attributes[key]
+                        for key in _RATIO_ATTRIBUTES
+                        if key in current.attributes
+                    },
+                }
+                try:
+                    self.async_write_ha_state()
+                finally:
+                    self._attr_extra_state_attributes = latest
                 return
         self.async_write_ha_state()
 

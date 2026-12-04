@@ -2144,6 +2144,63 @@ async def test_ratio_only_change_does_not_write_state(
     assert state.attributes["age_coverage_ratio"] == round(25 / 60, 2)
 
 
+async def test_ratio_only_change_keeps_chained_sensor_fed(hass: HomeAssistant) -> None:
+    """Test a chained statistics sensor keeps samples while only ratios change.
+
+    A ratio only change still reports the state, so a statistics sensor with
+    max_age that follows another statistics sensor does not run out of samples
+    while the source keeps updating with a constant value.
+    """
+    current_time = dt_util.utcnow()
+    with freeze_time(current_time) as freezer:
+        assert await async_setup_component(
+            hass,
+            "sensor",
+            {
+                "sensor": [
+                    {
+                        "platform": "statistics",
+                        "name": "first",
+                        "entity_id": "sensor.test_monitored",
+                        "state_characteristic": "mean",
+                        "sampling_size": 20,
+                        "max_age": {"seconds": 60},
+                    },
+                    {
+                        "platform": "statistics",
+                        "name": "second",
+                        "entity_id": "sensor.first",
+                        "state_characteristic": "count",
+                        "max_age": {"seconds": 20},
+                    },
+                ]
+            },
+        )
+        await hass.async_block_till_done()
+
+        for _ in range(12):
+            hass.states.async_set(
+                "sensor.test_monitored",
+                "10.0",
+                {ATTR_UNIT_OF_MEASUREMENT: DEGREE},
+            )
+            await hass.async_block_till_done()
+            current_time += timedelta(seconds=5)
+            freezer.move_to(current_time)
+            async_fire_time_changed(hass, current_time)
+            await hass.async_block_till_done()
+
+    first = hass.states.get("sensor.first")
+    assert first is not None
+    assert first.state == "10.0"
+    # The published ratios are kept, so no new state was written
+    assert first.attributes["buffer_usage_ratio"] == round(1 / 20, 2)
+    second = hass.states.get("sensor.second")
+    assert second is not None
+    # The samples of the last 20 s, one every 5 s, are still in the buffer
+    assert int(second.state) >= 4
+
+
 @pytest.mark.parametrize(
     ("source_entity_id", "source_values", "state_characteristic", "expected_state"),
     [
