@@ -23,31 +23,23 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.arcam_fmj.media_player import ArcamFmj
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
     ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
-    ATTR_SOUND_MODE,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_BROWSE_MEDIA,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_SELECT_SOUND_MODE,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
+from homeassistant.const import (
+    STATE_UNAVAILABLE,
+    CommonServiceArgument,
+    Platform,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant, State as CoreState
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -82,8 +74,8 @@ async def test_browse_media_without_presets(
     state_1.get_preset_details.return_value = None
     response = await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_BROWSE_MEDIA,
-        service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID},
+        MediaPlayerService.BROWSE_MEDIA,
+        service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
         blocking=True,
         return_response=True,
     )
@@ -155,8 +147,8 @@ async def test_turn_on(hass: HomeAssistant, state_1: State) -> None:
     state_1.get_power.return_value = None
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_TURN_ON,
-        service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID},
+        MediaPlayerService.TURN_ON,
+        service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
         blocking=True,
     )
     state_1.set_power.assert_not_called()
@@ -164,8 +156,8 @@ async def test_turn_on(hass: HomeAssistant, state_1: State) -> None:
     state_1.get_power.return_value = False
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_TURN_ON,
-        service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID},
+        MediaPlayerService.TURN_ON,
+        service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
         blocking=True,
     )
     state_1.set_power.assert_called_with(True)
@@ -176,8 +168,8 @@ async def test_turn_off(hass: HomeAssistant, state_1: State) -> None:
     """Test command to turn off."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_TURN_OFF,
-        service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID},
+        MediaPlayerService.TURN_OFF,
+        service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
         blocking=True,
     )
     state_1.set_power.assert_called_with(False)
@@ -189,8 +181,11 @@ async def test_mute_volume(hass: HomeAssistant, state_1: State, mute: bool) -> N
     """Test mute functionality."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: mute},
+        MediaPlayerService.VOLUME_MUTE,
+        service_data={
+            TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: mute,
+        },
         blocking=True,
     )
     state_1.set_mute.assert_called_with(mute)
@@ -201,8 +196,8 @@ async def test_update(hass: HomeAssistant, state_1: State) -> None:
     """Test update."""
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        service_data={CommonServiceArgument.ENTITY_ID: MOCK_ENTITY_ID},
         blocking=True,
     )
     state_1.update.assert_called_with()
@@ -227,8 +222,8 @@ async def test_update_unreachable(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        service_data={CommonServiceArgument.ENTITY_ID: MOCK_ENTITY_ID},
         blocking=True,
     )
 
@@ -254,8 +249,11 @@ async def test_select_valid_source(
     """Test selection of source."""
     await hass.services.async_call(
         "media_player",
-        SERVICE_SELECT_SOURCE,
-        service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID, ATTR_INPUT_SOURCE: source},
+        MediaPlayerService.SELECT_SOURCE,
+        service_data={
+            TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+            MediaPlayerServiceArgument.SOURCE: source,
+        },
         blocking=True,
     )
 
@@ -277,8 +275,11 @@ async def test_select_invalid_source(
     ):
         await hass.services.async_call(
             "media_player",
-            SERVICE_SELECT_SOURCE,
-            service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID, ATTR_INPUT_SOURCE: "INVALID"},
+            MediaPlayerService.SELECT_SOURCE,
+            service_data={
+                TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+                MediaPlayerServiceArgument.SOURCE: "INVALID",
+            },
             blocking=True,
         )
     state_1.set_source.assert_not_called()
@@ -306,8 +307,11 @@ async def test_select_sound_mode(
     """Test selection sound mode."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOUND_MODE,
-        service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID, ATTR_SOUND_MODE: mode},
+        MediaPlayerService.SELECT_SOUND_MODE,
+        service_data={
+            TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+            MediaPlayerServiceArgument.SOUND_MODE: mode,
+        },
         blocking=True,
     )
     state_1.set_decode_mode.assert_called_with(mode)
@@ -329,8 +333,11 @@ async def test_select_invalid_sound_mode(
     ):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_SELECT_SOUND_MODE,
-            service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID, ATTR_SOUND_MODE: "INVALID"},
+            MediaPlayerService.SELECT_SOUND_MODE,
+            service_data={
+                TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+                MediaPlayerServiceArgument.SOUND_MODE: "INVALID",
+            },
             blocking=True,
         )
 
@@ -340,8 +347,8 @@ async def test_volume_up(hass: HomeAssistant, state_1: State) -> None:
     """Test mute functionality."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_UP,
-        service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID},
+        MediaPlayerService.VOLUME_UP,
+        service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
         blocking=True,
     )
     state_1.inc_volume.assert_called_with()
@@ -352,8 +359,8 @@ async def test_volume_down(hass: HomeAssistant, state_1: State) -> None:
     """Test mute functionality."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_DOWN,
-        service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID},
+        MediaPlayerService.VOLUME_DOWN,
+        service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
         blocking=True,
     )
     state_1.dec_volume.assert_called_with()
@@ -364,11 +371,11 @@ async def test_play_media(hass: HomeAssistant, state_1: State) -> None:
     """Test mute functionality."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         service_data={
-            ATTR_ENTITY_ID: MOCK_ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            ATTR_MEDIA_CONTENT_ID: "preset:1",
+            TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "preset:1",
         },
         blocking=True,
     )
@@ -387,11 +394,11 @@ async def test_play_media_invalid(hass: HomeAssistant, state_1: State) -> None:
     ):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             service_data={
-                ATTR_ENTITY_ID: MOCK_ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-                ATTR_MEDIA_CONTENT_ID: "invalid",
+                TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "invalid",
             },
             blocking=True,
         )
@@ -503,8 +510,11 @@ async def test_set_volume_level(
     """Test setting volume."""
     await hass.services.async_call(
         "media_player",
-        SERVICE_VOLUME_SET,
-        service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID, ATTR_MEDIA_VOLUME_LEVEL: volume},
+        MediaPlayerService.VOLUME_SET,
+        service_data={
+            TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+            MediaPlayerServiceArgument.VOLUME_LEVEL: volume,
+        },
         blocking=True,
     )
 
@@ -549,8 +559,11 @@ async def test_set_volume_level_error(
     ):
         await hass.services.async_call(
             "media_player",
-            SERVICE_VOLUME_SET,
-            service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID, ATTR_MEDIA_VOLUME_LEVEL: 0.0},
+            MediaPlayerService.VOLUME_SET,
+            service_data={
+                TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+                MediaPlayerServiceArgument.VOLUME_LEVEL: 0.0,
+            },
             blocking=True,
         )
 

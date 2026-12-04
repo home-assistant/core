@@ -21,19 +21,13 @@ from homeassistant.components.light import (
     ATTR_MAX_COLOR_TEMP_KELVIN,
     ATTR_MIN_COLOR_TEMP_KELVIN,
     ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightService,
+    LightServiceArgument,
 )
 from homeassistant.components.tradfri.const import DOMAIN
-from homeassistant.const import (
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 
 from .common import CommandStore, setup_integration
@@ -304,7 +298,7 @@ async def test_turn_on(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {"entity_id": entity_id, **service_data, **transition},
         blocking=True,
     )
@@ -348,7 +342,7 @@ async def test_turn_off(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
+        LightService.TURN_OFF,
         {"entity_id": entity_id, **transition},
         blocking=True,
     )
@@ -367,10 +361,18 @@ async def test_turn_off(
     ("transition", "transition_payload"),
     [
         pytest.param({}, {}, id="no_transition"),
-        pytest.param({ATTR_TRANSITION: 0}, {"5712": 0}, id="transition_0"),
-        pytest.param({ATTR_TRANSITION: 0.5}, {"5712": 5}, id="transition_0.5"),
-        pytest.param({ATTR_TRANSITION: 1}, {"5712": 10}, id="transition_1"),
-        pytest.param({ATTR_TRANSITION: 1.5}, {"5712": 15}, id="transition_1.5"),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 0}, {"5712": 0}, id="transition_0"
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 0.5}, {"5712": 5}, id="transition_0.5"
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 1}, {"5712": 10}, id="transition_1"
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 1.5}, {"5712": 15}, id="transition_1.5"
+        ),
     ],
 )
 @pytest.mark.parametrize(
@@ -379,7 +381,7 @@ async def test_turn_off(
         pytest.param(
             "bulb_ws",
             "light.test_ws",
-            {ATTR_COLOR_TEMP_KELVIN: 4000},
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 4000},
             [{"3311": [{"5711": 250}]}],
             {"5851": 200},
             id="ikea_white_spectrum",
@@ -387,7 +389,7 @@ async def test_turn_off(
         pytest.param(
             "bulb_ws_philips",
             "light.test_ws",
-            {ATTR_COLOR_TEMP_KELVIN: 4000},
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 4000},
             [],
             {"5851": 200, "5711": 250},
             id="philips_white_spectrum",
@@ -395,7 +397,7 @@ async def test_turn_off(
         pytest.param(
             "bulb_cws",
             "light.test_cws",
-            {ATTR_HS_COLOR: [0, 100]},
+            {LightServiceArgument.HS_COLOR: [0, 100]},
             [],
             {"5851": 200, "5707": 0, "5708": 65279},
             id="ikea_color",
@@ -420,10 +422,10 @@ async def test_turn_on_commands(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
             "entity_id": entity_id,
-            ATTR_BRIGHTNESS: 200,
+            LightServiceArgument.BRIGHTNESS: 200,
             **service_data,
             **transition,
         },
@@ -445,13 +447,25 @@ async def test_turn_on_commands(
     ("transition", "light_payload"),
     [
         pytest.param({}, {"5850": 0}, id="no_transition"),
-        pytest.param({ATTR_TRANSITION: 0}, {"5851": 0, "5712": 0}, id="transition_0"),
         pytest.param(
-            {ATTR_TRANSITION: 0.5}, {"5851": 0, "5712": 5}, id="transition_0.5"
+            {LightServiceArgument.TRANSITION: 0},
+            {"5851": 0, "5712": 0},
+            id="transition_0",
         ),
-        pytest.param({ATTR_TRANSITION: 1}, {"5851": 0, "5712": 10}, id="transition_1"),
         pytest.param(
-            {ATTR_TRANSITION: 1.5}, {"5851": 0, "5712": 15}, id="transition_1.5"
+            {LightServiceArgument.TRANSITION: 0.5},
+            {"5851": 0, "5712": 5},
+            id="transition_0.5",
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 1},
+            {"5851": 0, "5712": 10},
+            id="transition_1",
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 1.5},
+            {"5851": 0, "5712": 15},
+            id="transition_1.5",
         ),
     ],
 )
@@ -468,7 +482,7 @@ async def test_turn_off_commands(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
+        LightService.TURN_OFF,
         {"entity_id": "light.test_w", **transition},
         blocking=True,
     )

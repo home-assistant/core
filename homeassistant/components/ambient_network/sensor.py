@@ -57,7 +57,6 @@ TYPE_WINDGUSTMPH = "windgustmph"
 TYPE_WINDSPEEDMPH = "windspeedmph"
 TYPE_YEARLYRAININ = "yearlyrainin"
 
-
 SENSOR_DESCRIPTIONS = (
     SensorEntityDescription(
         key=TYPE_AQI_PM25,

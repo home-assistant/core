@@ -7,7 +7,6 @@ import logging
 import probatio
 import pyrepetierng as pyrepetier
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntityDescription
 from homeassistant.const import (
     CONF_API_KEY,
     CONF_HOST,
@@ -15,8 +14,6 @@ from homeassistant.const import (
     CONF_NAME,
     CONF_PORT,
     CONF_SENSORS,
-    PERCENTAGE,
-    UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
@@ -123,74 +120,11 @@ def has_all_unique_names(value):
     return value
 
 
-@dataclass(frozen=True)
-class RepetierRequiredKeysMixin:
-    """Mixin for required keys."""
-
-    type: str
-
-
-@dataclass(frozen=True)
-# pylint: disable-next=home-assistant-enforce-class-module
-class RepetierSensorEntityDescription(
-    SensorEntityDescription, RepetierRequiredKeysMixin
-):
-    """Describes Repetier sensor entity."""
-
-
-SENSOR_TYPES: dict[str, RepetierSensorEntityDescription] = {
-    "bed_temperature": RepetierSensorEntityDescription(
-        key="bed_temperature",
-        type="temperature",
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        name="_bed_",
-        device_class=SensorDeviceClass.TEMPERATURE,
-    ),
-    "extruder_temperature": RepetierSensorEntityDescription(
-        key="extruder_temperature",
-        type="temperature",
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        name="_extruder_",
-        device_class=SensorDeviceClass.TEMPERATURE,
-    ),
-    "chamber_temperature": RepetierSensorEntityDescription(
-        key="chamber_temperature",
-        type="temperature",
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        name="_chamber_",
-        device_class=SensorDeviceClass.TEMPERATURE,
-    ),
-    "current_state": RepetierSensorEntityDescription(
-        key="current_state",
-        type="state",
-        icon="mdi:printer-3d",
-    ),
-    "current_job": RepetierSensorEntityDescription(
-        key="current_job",
-        type="progress",
-        native_unit_of_measurement=PERCENTAGE,
-        icon="mdi:file-percent",
-        name="_current_job",
-    ),
-    "job_end": RepetierSensorEntityDescription(
-        key="job_end",
-        type="progress",
-        icon="mdi:clock-end",
-        name="_job_end",
-    ),
-    "job_start": RepetierSensorEntityDescription(
-        key="job_start",
-        type="progress",
-        icon="mdi:clock-start",
-        name="_job_start",
-    ),
-}
-
 SENSOR_SCHEMA = probatio.Schema(
     {
         probatio.Optional(
-            CONF_MONITORED_CONDITIONS, default=list(SENSOR_TYPES)
-        ): probatio.All(probatio.EnsureList(), [probatio.In(SENSOR_TYPES)]),
+            CONF_MONITORED_CONDITIONS, default=list(API_PRINTER_METHODS)
+        ): probatio.All(probatio.EnsureList(), [probatio.In(API_PRINTER_METHODS)]),
         probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
     }
 )

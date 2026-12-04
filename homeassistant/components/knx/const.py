@@ -157,8 +157,8 @@ class KNXConfigEntryData(TypedDict, total=False):
     user_id: int | None  # not required
     user_password: str | None  # not required
     device_authentication: str | None  # not required
-    knxkeys_filename: str  # not required
-    knxkeys_password: str  # not required
+    knxkeys_filename: str | None  # not required
+    knxkeys_password: str | None  # not required
     backbone_key: str | None  # not required
     sync_latency_tolerance: int | None  # not required
 
@@ -264,6 +264,7 @@ class CoverConf:
     INVERT_UPDOWN: Final = "invert_updown"
     INVERT_POSITION: Final = "invert_position"
     INVERT_ANGLE: Final = "invert_angle"
+    OPEN_TILT_POSITION: Final = "open_tilt_position"
 
 
 class ClimateConf:

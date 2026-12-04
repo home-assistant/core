@@ -21,16 +21,12 @@ from homeassistant.components.media_player import (
     ATTR_INPUT_SOURCE_LIST,
     ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_UP,
     MediaPlayerEntityFeature,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -96,12 +92,20 @@ async def test_select_source_feature_matches_model(
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_code"),
     [
-        (SERVICE_TURN_ON, {}, MarantzAudioCode.POWER_ON),
-        (SERVICE_TURN_OFF, {}, MarantzAudioCode.POWER_OFF),
-        (SERVICE_VOLUME_UP, {}, MarantzAudioCode.VOLUME_UP),
-        (SERVICE_VOLUME_DOWN, {}, MarantzAudioCode.VOLUME_DOWN),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": True}, MarantzAudioCode.MUTE_ON),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": False}, MarantzAudioCode.MUTE_OFF),
+        (MediaPlayerService.TURN_ON, {}, MarantzAudioCode.POWER_ON),
+        (MediaPlayerService.TURN_OFF, {}, MarantzAudioCode.POWER_OFF),
+        (MediaPlayerService.VOLUME_UP, {}, MarantzAudioCode.VOLUME_UP),
+        (MediaPlayerService.VOLUME_DOWN, {}, MarantzAudioCode.VOLUME_DOWN),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {"is_volume_muted": True},
+            MarantzAudioCode.MUTE_ON,
+        ),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {"is_volume_muted": False},
+            MarantzAudioCode.MUTE_OFF,
+        ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -116,7 +120,7 @@ async def test_media_player_action_sends_correct_code(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -146,8 +150,11 @@ async def test_media_player_select_source(
     """Test selecting a source sends the correct IR code and updates state."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, ATTR_INPUT_SOURCE: source},
+        MediaPlayerService.SELECT_SOURCE,
+        {
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.SOURCE: source,
+        },
         blocking=True,
     )
 
@@ -175,8 +182,8 @@ async def test_turn_on_off_update_assumed_state(
     """Turn-on sends POWER_ON and turn-off sends POWER_OFF."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        MediaPlayerService.TURN_OFF,
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
@@ -185,8 +192,8 @@ async def test_turn_on_off_update_assumed_state(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
@@ -252,8 +259,8 @@ async def test_restores_state_source_and_mute(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
@@ -282,8 +289,8 @@ async def test_toggle_flips_between_commands(
     for _ in range(4):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_VOLUME_UP,
-            {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+            MediaPlayerService.VOLUME_UP,
+            {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
             blocking=True,
         )
 
@@ -299,8 +306,8 @@ async def test_power_on_sends_repeat_count(
     """Power-on sends repeat_count=5 so the receiver reliably wakes up."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
 

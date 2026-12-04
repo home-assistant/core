@@ -33,20 +33,15 @@ from homeassistant.components.climate import (
     PRESET_COMFORT,
     PRESET_ECO,
     PRESET_NONE,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_SWING_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     SWING_BOTH,
     SWING_ON,
     SWING_VERTICAL,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.midea.climate import FAN_FULL_SPEED, FAN_SILENT
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -69,7 +64,7 @@ async def _assert_service_calls(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id, **service_data},
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
         blocking=True,
     )
     assert device.calls == expected_calls
@@ -126,7 +121,7 @@ async def test_midea_ac_climate_setup_and_services(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_OFF,
+        ClimateService.TURN_OFF,
         {},
         [("set_attribute", ACAttributes.power, False)],
         device,
@@ -134,7 +129,7 @@ async def test_midea_ac_climate_setup_and_services(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
+        ClimateService.TURN_ON,
         {},
         [("set_attribute", ACAttributes.power, True)],
         device,
@@ -142,8 +137,8 @@ async def test_midea_ac_climate_setup_and_services(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_TEMPERATURE: 23.1, "hvac_mode": HVACMode.COOL},
+        ClimateService.SET_TEMPERATURE,
+        {ClimateServiceArgument.TEMPERATURE: 23.1, "hvac_mode": HVACMode.COOL},
         [
             (
                 "set_raw_target_temperature",
@@ -159,7 +154,7 @@ async def test_midea_ac_climate_setup_and_services(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_HVAC_MODE,
+        ClimateService.SET_HVAC_MODE,
         {"hvac_mode": HVACMode.HEAT},
         [("set_attribute", ACAttributes.mode, 4)],
         device,
@@ -167,24 +162,24 @@ async def test_midea_ac_climate_setup_and_services(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_FAN_MODE,
-        {ATTR_FAN_MODE: FAN_LOW},
+        ClimateService.SET_FAN_MODE,
+        {ClimateServiceArgument.FAN_MODE: FAN_LOW},
         [("set_attribute", ACAttributes.fan_speed, 40)],
         device,
     )
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_SWING_MODE,
-        {ATTR_SWING_MODE: SWING_VERTICAL},
+        ClimateService.SET_SWING_MODE,
+        {ClimateServiceArgument.SWING_MODE: SWING_VERTICAL},
         [("set_raw_swing_mode", SWING_VERTICAL)],
         device,
     )
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_PRESET_MODE: PRESET_COMFORT},
+        ClimateService.SET_PRESET_MODE,
+        {ClimateServiceArgument.PRESET_MODE: PRESET_COMFORT},
         [("set_attribute", ACAttributes.comfort_mode, True)],
         device,
     )
@@ -200,8 +195,8 @@ async def test_midea_ac_climate_setup_and_services(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_PRESET_MODE: PRESET_ECO},
+        ClimateService.SET_PRESET_MODE,
+        {ClimateServiceArgument.PRESET_MODE: PRESET_ECO},
         [("set_attribute", ACAttributes.eco_mode, True)],
         device,
     )
@@ -217,8 +212,8 @@ async def test_midea_ac_climate_setup_and_services(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_PRESET_MODE: PRESET_NONE},
+        ClimateService.SET_PRESET_MODE,
+        {ClimateServiceArgument.PRESET_MODE: PRESET_NONE},
         [("set_attribute", ACAttributes.comfort_mode, False)],
         device,
     )
@@ -290,16 +285,16 @@ async def test_midea_cc_climate_setup_and_services(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_FAN_MODE,
-        {ATTR_FAN_MODE: "low"},
+        ClimateService.SET_FAN_MODE,
+        {ClimateServiceArgument.FAN_MODE: "low"},
         [("set_raw_fan_mode", "low")],
         device,
     )
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_SWING_MODE,
-        {ATTR_SWING_MODE: SWING_ON},
+        ClimateService.SET_SWING_MODE,
+        {ClimateServiceArgument.SWING_MODE: SWING_ON},
         [("set_attribute", CCAttributes.swing, True)],
         device,
     )
@@ -342,15 +337,15 @@ async def test_midea_cf_climate_setup_and_services(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_TEMPERATURE: 24.2, "hvac_mode": HVACMode.OFF},
+        ClimateService.SET_TEMPERATURE,
+        {ClimateServiceArgument.TEMPERATURE: 24.2, "hvac_mode": HVACMode.OFF},
         [("set_attribute", CFAttributes.power, False)],
         device,
     )
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_HVAC_MODE,
+        ClimateService.SET_HVAC_MODE,
         {"hvac_mode": HVACMode.HEAT},
         [
             (
@@ -406,8 +401,8 @@ async def test_midea_c3_climate_setup_and_services(
     await _assert_service_calls(
         hass,
         zone1.entity_id,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_TEMPERATURE: 21.4, "hvac_mode": HVACMode.COOL},
+        ClimateService.SET_TEMPERATURE,
+        {ClimateServiceArgument.TEMPERATURE: 21.4, "hvac_mode": HVACMode.COOL},
         [
             (
                 "set_raw_target_temperature",
@@ -423,7 +418,7 @@ async def test_midea_c3_climate_setup_and_services(
     await _assert_service_calls(
         hass,
         zone1.entity_id,
-        SERVICE_SET_HVAC_MODE,
+        ClimateService.SET_HVAC_MODE,
         {"hvac_mode": HVACMode.OFF},
         [("set_attribute", C3Attributes.zone1_power, False)],
         device,
@@ -431,7 +426,7 @@ async def test_midea_c3_climate_setup_and_services(
     await _assert_service_calls(
         hass,
         zone1.entity_id,
-        SERVICE_SET_HVAC_MODE,
+        ClimateService.SET_HVAC_MODE,
         {"hvac_mode": HVACMode.HEAT},
         [("set_raw_hvac_mode", HVACMode.HEAT, 0)],
         device,
@@ -468,15 +463,15 @@ async def test_midea_fb_climate_setup_and_services(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_TEMPERATURE: 24.2, "hvac_mode": HVACMode.OFF},
+        ClimateService.SET_TEMPERATURE,
+        {ClimateServiceArgument.TEMPERATURE: 24.2, "hvac_mode": HVACMode.OFF},
         [("set_attribute", FBAttributes.power, False)],
         device,
     )
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_HVAC_MODE,
+        ClimateService.SET_HVAC_MODE,
         {"hvac_mode": HVACMode.HEAT},
         [("set_attribute", FBAttributes.power, True)],
         device,
@@ -484,8 +479,8 @@ async def test_midea_fb_climate_setup_and_services(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_PRESET_MODE: "ECO"},
+        ClimateService.SET_PRESET_MODE,
+        {ClimateServiceArgument.PRESET_MODE: "ECO"},
         [("set_attribute", FBAttributes.mode, "ECO")],
         device,
     )
@@ -568,8 +563,8 @@ async def test_ac_fan_mode_write_speeds(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_FAN_MODE,
-        {ATTR_FAN_MODE: fan_mode},
+        ClimateService.SET_FAN_MODE,
+        {ClimateServiceArgument.FAN_MODE: fan_mode},
         [("set_attribute", ACAttributes.fan_speed, expected_speed)],
         device,
     )
@@ -599,8 +594,8 @@ async def test_ac_set_temperature_without_hvac_mode(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_TEMPERATURE: 23.0},
+        ClimateService.SET_TEMPERATURE,
+        {ClimateServiceArgument.TEMPERATURE: 23.0},
         [
             (
                 "set_raw_target_temperature",
@@ -703,8 +698,8 @@ async def test_set_preset_mode_none_when_already_none_is_noop(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_PRESET_MODE: PRESET_NONE},
+        ClimateService.SET_PRESET_MODE,
+        {ClimateServiceArgument.PRESET_MODE: PRESET_NONE},
         [],
         device,
     )
@@ -734,7 +729,7 @@ async def test_ac_set_hvac_mode_off_calls_power_off(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_HVAC_MODE,
+        ClimateService.SET_HVAC_MODE,
         {"hvac_mode": HVACMode.OFF},
         [("set_attribute", ACAttributes.power, False)],
         device,
@@ -903,10 +898,10 @@ async def test_set_temperature_unsupported_hvac_mode_raises(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: entity_entry.entity_id,
-                ATTR_TEMPERATURE: 23.0,
+                TargetKey.ENTITY_ID: entity_entry.entity_id,
+                ClimateServiceArgument.TEMPERATURE: 23.0,
                 "hvac_mode": HVACMode.DRY,
             },
             blocking=True,
@@ -943,7 +938,7 @@ async def test_c3_temperature_fallback_and_turn_on(
     await _assert_service_calls(
         hass,
         zone1.entity_id,
-        SERVICE_TURN_ON,
+        ClimateService.TURN_ON,
         {},
         [("set_attribute", C3Attributes.zone1_power, True)],
         device,
@@ -1134,7 +1129,7 @@ async def test_cf_set_hvac_mode_falls_back_to_min_temp(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_HVAC_MODE,
+        ClimateService.SET_HVAC_MODE,
         {"hvac_mode": HVACMode.HEAT},
         [
             (
@@ -1166,7 +1161,7 @@ async def test_fb_set_hvac_off_calls_turn_off(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_HVAC_MODE,
+        ClimateService.SET_HVAC_MODE,
         {"hvac_mode": HVACMode.OFF},
         [("set_attribute", FBAttributes.power, False)],
         device,
@@ -1193,8 +1188,8 @@ async def test_fb_set_temperature_with_heat_mode_turns_on_when_off(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_TEMPERATURE: 25.0, "hvac_mode": HVACMode.HEAT},
+        ClimateService.SET_TEMPERATURE,
+        {ClimateServiceArgument.TEMPERATURE: 25.0, "hvac_mode": HVACMode.HEAT},
         [
             ("set_attribute", FBAttributes.power, True),
             (
@@ -1232,7 +1227,7 @@ async def test_cf_set_hvac_mode_off_calls_turn_off(
     await _assert_service_calls(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_HVAC_MODE,
+        ClimateService.SET_HVAC_MODE,
         {"hvac_mode": HVACMode.OFF},
         [("set_attribute", CFAttributes.power, False)],
         device,
@@ -1307,8 +1302,8 @@ async def test_c3_zone2_service_calls_address_zone_two(
     await _assert_service_calls(
         hass,
         zone2.entity_id,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_TEMPERATURE: 24.0, "hvac_mode": HVACMode.COOL},
+        ClimateService.SET_TEMPERATURE,
+        {ClimateServiceArgument.TEMPERATURE: 24.0, "hvac_mode": HVACMode.COOL},
         [
             (
                 "set_raw_target_temperature",
@@ -1324,7 +1319,7 @@ async def test_c3_zone2_service_calls_address_zone_two(
     await _assert_service_calls(
         hass,
         zone2.entity_id,
-        SERVICE_SET_HVAC_MODE,
+        ClimateService.SET_HVAC_MODE,
         {"hvac_mode": HVACMode.HEAT},
         [("set_raw_hvac_mode", HVACMode.HEAT, 1)],
         device,
@@ -1332,7 +1327,7 @@ async def test_c3_zone2_service_calls_address_zone_two(
     await _assert_service_calls(
         hass,
         zone2.entity_id,
-        SERVICE_TURN_OFF,
+        ClimateService.TURN_OFF,
         {},
         [("set_attribute", C3Attributes.zone2_power, False)],
         device,

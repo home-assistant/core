@@ -15,20 +15,12 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
     ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_MODE,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_UNAVAILABLE,
-    Platform,
-)
+from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -106,18 +98,18 @@ async def test_climate_unavailable_not_connected(
 @pytest.mark.parametrize(
     ("service", "service_data", "method", "is_on", "expected_state"),
     [
-        (SERVICE_TURN_OFF, {}, "turn_off", False, HVACMode.OFF),
-        (SERVICE_TURN_ON, {}, "turn_on", True, HVACMode.HEAT),
+        (ClimateService.TURN_OFF, {}, "turn_off", False, HVACMode.OFF),
+        (ClimateService.TURN_ON, {}, "turn_on", True, HVACMode.HEAT),
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.OFF},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
             "turn_off",
             False,
             HVACMode.OFF,
         ),
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             "turn_on",
             True,
             HVACMode.HEAT,
@@ -147,7 +139,7 @@ async def test_climate_turn_on_off(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "climate.my_pv_ac_elwa_2", **service_data},
+        {TargetKey.ENTITY_ID: "climate.my_pv_ac_elwa_2", **service_data},
         blocking=True,
     )
     getattr(mock_my_pv_client, method).assert_awaited_once_with()
@@ -159,8 +151,8 @@ async def test_climate_turn_on_off(
 @pytest.mark.parametrize(
     ("service", "method", "is_on"),
     [
-        (SERVICE_TURN_OFF, "turn_off", True),
-        (SERVICE_TURN_ON, "turn_on", False),
+        (ClimateService.TURN_OFF, "turn_off", True),
+        (ClimateService.TURN_ON, "turn_on", False),
     ],
 )
 async def test_climate_turn_on_off_returns_false(
@@ -182,7 +174,7 @@ async def test_climate_turn_on_off_returns_false(
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: "climate.my_pv_ac_elwa_2"},
+            {TargetKey.ENTITY_ID: "climate.my_pv_ac_elwa_2"},
             blocking=True,
         )
     getattr(mock_my_pv_client, method).assert_awaited_once_with()
@@ -207,8 +199,11 @@ async def test_climate_set_temperature(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: "climate.my_pv_ac_elwa_2", ATTR_TEMPERATURE: 22.5},
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: "climate.my_pv_ac_elwa_2",
+            ClimateServiceArgument.TEMPERATURE: 22.5,
+        },
         blocking=True,
     )
     mock_my_pv_client.set_target_temperature.assert_awaited_once_with(22.5)
@@ -230,8 +225,11 @@ async def test_climate_set_temperature_returns_false(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: "climate.my_pv_ac_elwa_2", ATTR_TEMPERATURE: 22.5},
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: "climate.my_pv_ac_elwa_2",
+                ClimateServiceArgument.TEMPERATURE: 22.5,
+            },
             blocking=True,
         )
     mock_my_pv_client.set_target_temperature.assert_awaited_once_with(22.5)
@@ -263,8 +261,11 @@ async def test_climate_set_temperature_raises_error(
     with pytest.raises(expected_ha_error):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: "climate.my_pv_ac_elwa_2", ATTR_TEMPERATURE: 22.5},
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: "climate.my_pv_ac_elwa_2",
+                ClimateServiceArgument.TEMPERATURE: 22.5,
+            },
             blocking=True,
         )
     mock_my_pv_client.set_target_temperature.assert_awaited_once_with(22.5)

@@ -15,7 +15,6 @@ from homeassistant.components.group import DOMAIN, SERVICE_RELOAD, light as grou
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_MODE,
-    ATTR_COLOR_NAME,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_EFFECT,
     ATTR_EFFECT_LIST,
@@ -26,14 +25,11 @@ from homeassistant.components.light import (
     ATTR_RGBW_COLOR,
     ATTR_RGBWW_COLOR,
     ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
-    ATTR_WHITE,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ColorMode,
+    LightService,
+    LightServiceArgument,
 )
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
@@ -44,6 +40,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -313,7 +310,7 @@ async def test_brightness(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": [entity1.entity_id], ATTR_BRIGHTNESS: 100},
+        {"entity_id": [entity1.entity_id], LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -385,7 +382,7 @@ async def test_color_hs(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": [entity1.entity_id], ATTR_HS_COLOR: (0, 50)},
+        {"entity_id": [entity1.entity_id], LightServiceArgument.HS_COLOR: (0, 50)},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -411,7 +408,7 @@ async def test_color_hs(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": [entity0.entity_id], ATTR_HS_COLOR: (355, 100)},
+        {"entity_id": [entity0.entity_id], LightServiceArgument.HS_COLOR: (355, 100)},
         blocking=True,
     )
 
@@ -425,7 +422,7 @@ async def test_color_hs(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": [entity1.entity_id], ATTR_HS_COLOR: (5, 90)},
+        {"entity_id": [entity1.entity_id], LightServiceArgument.HS_COLOR: (5, 90)},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -697,7 +694,7 @@ async def test_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": ["light.light_group"], ATTR_WHITE: 128},
+        {"entity_id": ["light.light_group"], LightServiceArgument.WHITE: 128},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -754,7 +751,10 @@ async def test_color_temp(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": [entity1.entity_id], ATTR_COLOR_TEMP_KELVIN: 1000},
+        {
+            "entity_id": [entity1.entity_id],
+            LightServiceArgument.COLOR_TEMP_KELVIN: 1000,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -821,8 +821,11 @@ async def test_emulated_color_temp_group(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "light.light_group", ATTR_COLOR_TEMP_KELVIN: 5000},
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: "light.light_group",
+            LightServiceArgument.COLOR_TEMP_KELVIN: 5000,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -1359,8 +1362,8 @@ async def test_service_calls(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TOGGLE,
-        {ATTR_ENTITY_ID: "light.light_group"},
+        LightService.TOGGLE,
+        {TargetKey.ENTITY_ID: "light.light_group"},
         blocking=True,
     )
     assert hass.states.get("light.bed_light").state == STATE_OFF
@@ -1369,8 +1372,8 @@ async def test_service_calls(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "light.light_group"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.light_group"},
         blocking=True,
     )
 
@@ -1380,8 +1383,8 @@ async def test_service_calls(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "light.light_group"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.light_group"},
         blocking=True,
     )
 
@@ -1391,11 +1394,11 @@ async def test_service_calls(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: "light.light_group",
-            ATTR_BRIGHTNESS: 128,
-            ATTR_RGB_COLOR: (42, 255, 255),
+            TargetKey.ENTITY_ID: "light.light_group",
+            LightServiceArgument.BRIGHTNESS: 128,
+            LightServiceArgument.RGB_COLOR: (42, 255, 255),
         },
         blocking=True,
     )
@@ -1417,11 +1420,11 @@ async def test_service_calls(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: "light.light_group",
-            ATTR_BRIGHTNESS: 128,
-            ATTR_COLOR_NAME: "red",
+            TargetKey.ENTITY_ID: "light.light_group",
+            LightServiceArgument.BRIGHTNESS: 128,
+            LightServiceArgument.COLOR_NAME: "red",
         },
         blocking=True,
     )
@@ -1470,12 +1473,12 @@ async def test_service_call_effect(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: "light.light_group",
-            ATTR_BRIGHTNESS: 128,
-            ATTR_EFFECT: "Random",
-            ATTR_RGB_COLOR: (42, 255, 255),
+            TargetKey.ENTITY_ID: "light.light_group",
+            LightServiceArgument.BRIGHTNESS: 128,
+            LightServiceArgument.EFFECT: "Random",
+            LightServiceArgument.RGB_COLOR: (42, 255, 255),
         },
         blocking=True,
     )
@@ -1515,33 +1518,39 @@ async def test_invalid_service_calls(hass: HomeAssistant) -> None:
     service_call_events = async_capture_events(hass, EVENT_CALL_SERVICE)
 
     await grouped_light.async_turn_on(brightness=150, four_oh_four="404")
-    data = {ATTR_ENTITY_ID: ["light.test1", "light.test2"], ATTR_BRIGHTNESS: 150}
+    data = {
+        TargetKey.ENTITY_ID: ["light.test1", "light.test2"],
+        LightServiceArgument.BRIGHTNESS: 150,
+    }
     assert len(service_call_events) == 1
     service_event_call: Event = service_call_events[0]
     assert service_event_call.data["domain"] == LIGHT_DOMAIN
-    assert service_event_call.data["service"] == SERVICE_TURN_ON
+    assert service_event_call.data["service"] == LightService.TURN_ON
     assert service_event_call.data["service_data"] == data
     service_call_events.clear()
 
     await grouped_light.async_turn_off(transition=4, four_oh_four="404")
-    data = {ATTR_ENTITY_ID: ["light.test1", "light.test2"], ATTR_TRANSITION: 4}
+    data = {
+        TargetKey.ENTITY_ID: ["light.test1", "light.test2"],
+        LightServiceArgument.TRANSITION: 4,
+    }
     assert len(service_call_events) == 1
     service_event_call: Event = service_call_events[0]
     assert service_event_call.data["domain"] == LIGHT_DOMAIN
-    assert service_event_call.data["service"] == SERVICE_TURN_OFF
+    assert service_event_call.data["service"] == LightService.TURN_OFF
     assert service_event_call.data["service_data"] == data
     service_call_events.clear()
 
     data = {
-        ATTR_BRIGHTNESS: 150,
-        ATTR_COLOR_TEMP_KELVIN: 1234,
-        ATTR_TRANSITION: 4,
+        LightServiceArgument.BRIGHTNESS: 150,
+        LightServiceArgument.COLOR_TEMP_KELVIN: 1234,
+        LightServiceArgument.TRANSITION: 4,
     }
     await grouped_light.async_turn_on(**data)
-    data[ATTR_ENTITY_ID] = ["light.test1", "light.test2"]
+    data[TargetKey.ENTITY_ID] = ["light.test1", "light.test2"]
     service_event_call: Event = service_call_events[0]
     assert service_event_call.data["domain"] == LIGHT_DOMAIN
-    assert service_event_call.data["service"] == SERVICE_TURN_ON
+    assert service_event_call.data["service"] == LightService.TURN_ON
     assert service_event_call.data["service_data"] == data
     service_call_events.clear()
 
@@ -1708,8 +1717,8 @@ async def test_nested_group(hass: HomeAssistant) -> None:
     async with asyncio.timeout(0.5):
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TOGGLE,
-            {ATTR_ENTITY_ID: "light.nested_group"},
+            LightService.TOGGLE,
+            {TargetKey.ENTITY_ID: "light.nested_group"},
             blocking=True,
         )
     assert hass.states.get("light.bed_light").state == STATE_OFF

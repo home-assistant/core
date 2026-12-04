@@ -22,30 +22,23 @@ from homeassistant.components.media_player import (
     ATTR_MEDIA_CONTENT_ID,
     ATTR_MEDIA_CONTENT_TYPE,
     ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_ENQUEUE,
     ATTR_MEDIA_POSITION,
     ATTR_MEDIA_POSITION_UPDATED_AT,
     ATTR_MEDIA_SERIES_TITLE,
     ATTR_MEDIA_TITLE,
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
     MediaPlayerDeviceClass,
     MediaPlayerEntityFeature,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_PAUSED,
     STATE_PLAYING,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -70,48 +63,50 @@ def mock_now() -> datetime:
 
 async def async_turn_on(hass: HomeAssistant, entity_id: str | None = None) -> None:
     """Turn on specified media player or all."""
-    data = {ATTR_ENTITY_ID: entity_id} if entity_id else {}
-    await hass.services.async_call(MP_DOMAIN, SERVICE_TURN_ON, data)
+    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else {}
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.TURN_ON, data)
 
 
 async def async_turn_off(hass: HomeAssistant, entity_id: str | None = None) -> None:
     """Turn off specified media player or all."""
-    data = {ATTR_ENTITY_ID: entity_id} if entity_id else {}
-    await hass.services.async_call(MP_DOMAIN, SERVICE_TURN_OFF, data)
+    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else {}
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.TURN_OFF, data)
 
 
 async def async_media_pause(hass: HomeAssistant, entity_id: str | None = None) -> None:
     """Send the media player the command for pause."""
-    data = {ATTR_ENTITY_ID: entity_id} if entity_id else {}
-    await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_PAUSE, data)
+    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else {}
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.MEDIA_PAUSE, data)
 
 
 async def async_media_play(hass: HomeAssistant, entity_id: str | None = None) -> None:
     """Send the media player the command for play/pause."""
-    data = {ATTR_ENTITY_ID: entity_id} if entity_id else {}
-    await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_PLAY, data)
+    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else {}
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.MEDIA_PLAY, data)
 
 
 async def async_media_stop(hass: HomeAssistant, entity_id: str | None = None) -> None:
     """Send the media player the command for stop."""
-    data = {ATTR_ENTITY_ID: entity_id} if entity_id else {}
-    await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_STOP, data)
+    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else {}
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.MEDIA_STOP, data)
 
 
 async def async_media_next_track(
     hass: HomeAssistant, entity_id: str | None = None
 ) -> None:
     """Send the media player the command for next track."""
-    data = {ATTR_ENTITY_ID: entity_id} if entity_id else {}
-    await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_NEXT_TRACK, data)
+    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else {}
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.MEDIA_NEXT_TRACK, data)
 
 
 async def async_media_previous_track(
     hass: HomeAssistant, entity_id: str | None = None
 ) -> None:
     """Send the media player the command for prev track."""
-    data = {ATTR_ENTITY_ID: entity_id} if entity_id else {}
-    await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_PREVIOUS_TRACK, data)
+    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else {}
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.MEDIA_PREVIOUS_TRACK, data
+    )
 
 
 async def async_play_media(
@@ -122,15 +117,18 @@ async def async_play_media(
     enqueue: str | None = None,
 ) -> None:
     """Send the media player the command for playing media."""
-    data = {ATTR_MEDIA_CONTENT_TYPE: media_type, ATTR_MEDIA_CONTENT_ID: media_id}
+    data = {
+        MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: media_type,
+        MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_id,
+    }
 
     if entity_id:
-        data[ATTR_ENTITY_ID] = entity_id
+        data[TargetKey.ENTITY_ID] = entity_id
 
     if enqueue:
-        data[ATTR_MEDIA_ENQUEUE] = enqueue
+        data[MediaPlayerServiceArgument.ENQUEUE] = enqueue
 
-    await hass.services.async_call(MP_DOMAIN, SERVICE_PLAY_MEDIA, data)
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.PLAY_MEDIA, data)
 
 
 async def test_setup(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:

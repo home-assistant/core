@@ -13,26 +13,16 @@ from tuya_sharing import CustomerDevice, Manager
 from homeassistant.components.climate import (
     ATTR_CURRENT_TEMPERATURE,
     ATTR_FAN_MODE,
-    ATTR_HUMIDITY,
-    ATTR_HVAC_MODE,
     ATTR_MAX_TEMP,
     ATTR_MIN_TEMP,
-    ATTR_PRESET_MODE,
-    ATTR_SWING_MODE,
     ATTR_TARGET_TEMP_STEP,
     ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HUMIDITY,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_SWING_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceNotSupported
 from homeassistant.helpers import entity_registry as er
@@ -100,50 +90,50 @@ async def test_us_customary_system(
         (
             "kt_5wnlzekkstwcdsvm",
             "climate.air_conditioner",
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 22.7},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 22.7},
             [{"code": "temp_set", "value": 23}],
         ),
         (
             "kt_5wnlzekkstwcdsvm",
             "climate.air_conditioner",
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: 2},
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: 2},
             [{"code": "windspeed", "value": "2"}],
         ),
         (
             "kt_5wnlzekkstwcdsvm",
             "climate.air_conditioner",
-            SERVICE_TURN_ON,
+            ClimateService.TURN_ON,
             {},
             [{"code": "switch", "value": True}],
         ),
         (
             "kt_5wnlzekkstwcdsvm",
             "climate.air_conditioner",
-            SERVICE_TURN_OFF,
+            ClimateService.TURN_OFF,
             {},
             [{"code": "switch", "value": False}],
         ),
         (
             "kt_ibmmirhhq62mmf1g",
             "climate.master_bedroom_ac",
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.COOL},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
             [{"code": "switch", "value": True}, {"code": "mode", "value": "cold"}],
         ),
         (
             "wk_gc1bxoq2hafxpa35",
             "climate.polotentsosushitel",
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: "holiday"},
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: "holiday"},
             [{"code": "mode", "value": "holiday"}],
         ),
         (
             "kt_wxqdp6ecfkd78zzz",
             "climate.mini_split",
-            SERVICE_SET_SWING_MODE,
-            {ATTR_SWING_MODE: "horizontal"},
+            ClimateService.SET_SWING_MODE,
+            {ClimateServiceArgument.SWING_MODE: "horizontal"},
             [{"code": "switch_horizontal", "value": True}],
         ),
     ],
@@ -167,7 +157,7 @@ async def test_action(
         CLIMATE_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             **service_data,
         },
         blocking=True,
@@ -262,8 +252,11 @@ async def test_set_switch_only_hvac_mode_with_preset(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.HEAT_COOL},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT_COOL,
+        },
         blocking=True,
     )
     mock_manager.send_commands.assert_called_once_with(
@@ -279,12 +272,12 @@ async def test_set_switch_only_hvac_mode_with_preset(
     ("service", "service_data"),
     [
         (
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: 2},
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: 2},
         ),
         (
-            SERVICE_SET_HUMIDITY,
-            {ATTR_HUMIDITY: 50},
+            ClimateService.SET_HUMIDITY,
+            {ClimateServiceArgument.HUMIDITY: 50},
         ),
     ],
 )
@@ -313,7 +306,7 @@ async def test_action_not_supported(
             CLIMATE_DOMAIN,
             service,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 **service_data,
             },
             blocking=True,
@@ -436,10 +429,10 @@ async def test_temperature_unit_conversion(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: "climate.air_conditioner",
-            ATTR_TEMPERATURE: service_temperature,
+            TargetKey.ENTITY_ID: "climate.air_conditioner",
+            ClimateServiceArgument.TEMPERATURE: service_temperature,
         },
         blocking=True,
     )

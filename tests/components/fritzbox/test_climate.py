@@ -11,7 +11,6 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
     ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_MODE,
     ATTR_HVAC_MODES,
     ATTR_MAX_TEMP,
     ATTR_MIN_TEMP,
@@ -21,9 +20,8 @@ from homeassistant.components.climate import (
     PRESET_BOOST,
     PRESET_COMFORT,
     PRESET_ECO,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.fritzbox.climate import (
@@ -34,7 +32,7 @@ from homeassistant.components.fritzbox.climate import (
 )
 from homeassistant.components.fritzbox.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, CONF_DEVICES, Platform
+from homeassistant.const import ATTR_TEMPERATURE, CONF_DEVICES, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -178,19 +176,19 @@ async def test_update_error(hass: HomeAssistant, fritz: Mock) -> None:
         "expected_set_hkr_state_call_args",
     ),
     [
-        ({ATTR_TEMPERATURE: 23}, [call(23, True)], []),
+        ({ClimateServiceArgument.TEMPERATURE: 23}, [call(23, True)], []),
         (
             {
-                ATTR_HVAC_MODE: HVACMode.OFF,
-                ATTR_TEMPERATURE: 23,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+                ClimateServiceArgument.TEMPERATURE: 23,
             },
             [],
             [call("off", True)],
         ),
         (
             {
-                ATTR_HVAC_MODE: HVACMode.HEAT,
-                ATTR_TEMPERATURE: 23,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+                ClimateServiceArgument.TEMPERATURE: 23,
             },
             [call(23, True)],
             [],
@@ -214,8 +212,8 @@ async def test_set_temperature(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         True,
     )
     assert device.set_target_temperature.call_count == len(
@@ -239,39 +237,57 @@ async def test_set_temperature(
     ),
     [
         # mode off always sets hkr state off
-        ({ATTR_HVAC_MODE: HVACMode.OFF}, 22, PRESET_COMFORT, [], [call("off", True)]),
-        ({ATTR_HVAC_MODE: HVACMode.OFF}, 16, PRESET_ECO, [], [call("off", True)]),
-        ({ATTR_HVAC_MODE: HVACMode.OFF}, 16, None, [], [call("off", True)]),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            22,
+            PRESET_COMFORT,
+            [],
+            [call("off", True)],
+        ),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            16,
+            PRESET_ECO,
+            [],
+            [call("off", True)],
+        ),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            16,
+            None,
+            [],
+            [call("off", True)],
+        ),
         # mode heat sets target temperature based on current scheduled preset,
         # when not already in mode heat
         (
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             OFF_API_TEMPERATURE,
             PRESET_COMFORT,
             [call(22, True)],
             [],
         ),
         (
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             OFF_API_TEMPERATURE,
             PRESET_ECO,
             [call(16, True)],
             [],
         ),
         (
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             OFF_API_TEMPERATURE,
             None,
             [call(22, True)],
             [],
         ),
         # mode heat does not set target temperature, when already in mode heat
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 16, PRESET_COMFORT, [], []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 16, PRESET_ECO, [], []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 16, None, [], []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 22, PRESET_COMFORT, [], []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 22, PRESET_ECO, [], []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 22, None, [], []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 16, PRESET_COMFORT, [], []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 16, PRESET_ECO, [], []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 16, None, [], []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 22, PRESET_COMFORT, [], []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 22, PRESET_ECO, [], []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 22, None, [], []),
     ],
 )
 async def test_set_hvac_mode(
@@ -302,8 +318,8 @@ async def test_set_hvac_mode(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         True,
     )
 
@@ -343,8 +359,11 @@ async def test_set_preset_mode_comfort(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PRESET_MODE: PRESET_COMFORT},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: PRESET_COMFORT,
+        },
         True,
     )
     assert device.set_hkr_state.call_count == len(expected_call_args)
@@ -376,8 +395,11 @@ async def test_set_preset_mode_eco(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PRESET_MODE: PRESET_ECO},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: PRESET_ECO,
+        },
         True,
     )
     assert device.set_hkr_state.call_count == len(expected_call_args)
@@ -398,8 +420,11 @@ async def test_set_preset_mode_boost(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PRESET_MODE: PRESET_BOOST},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: PRESET_BOOST,
+        },
         True,
     )
     assert device.set_hkr_state.call_count == 1
@@ -491,10 +516,10 @@ async def test_discover_new_device(hass: HomeAssistant, fritz: Mock) -> None:
 @pytest.mark.parametrize(
     "service_data",
     [
-        {ATTR_TEMPERATURE: 23},
+        {ClimateServiceArgument.TEMPERATURE: 23},
         {
-            ATTR_HVAC_MODE: HVACMode.HEAT,
-            ATTR_TEMPERATURE: 25,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+            ClimateServiceArgument.TEMPERATURE: 25,
         },
     ],
 )
@@ -521,8 +546,8 @@ async def test_set_temperature_lock(
     ):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
             True,
         )
 
@@ -531,21 +556,46 @@ async def test_set_temperature_lock(
     ("service_data", "target_temperature", "current_preset", "expected_call_args"),
     [
         # mode off always sets target temperature to 0
-        ({ATTR_HVAC_MODE: HVACMode.OFF}, 22, PRESET_COMFORT, [call(0, True)]),
-        ({ATTR_HVAC_MODE: HVACMode.OFF}, 16, PRESET_ECO, [call(0, True)]),
-        ({ATTR_HVAC_MODE: HVACMode.OFF}, 16, None, [call(0, True)]),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            22,
+            PRESET_COMFORT,
+            [call(0, True)],
+        ),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            16,
+            PRESET_ECO,
+            [call(0, True)],
+        ),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.OFF}, 16, None, [call(0, True)]),
         # mode heat sets target temperature based on current scheduled preset,
         # when not already in mode heat
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 0.0, PRESET_COMFORT, [call(22, True)]),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 0.0, PRESET_ECO, [call(16, True)]),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 0.0, None, [call(22, True)]),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+            0.0,
+            PRESET_COMFORT,
+            [call(22, True)],
+        ),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+            0.0,
+            PRESET_ECO,
+            [call(16, True)],
+        ),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+            0.0,
+            None,
+            [call(22, True)],
+        ),
         # mode heat does not set target temperature, when already in mode heat
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 16, PRESET_COMFORT, []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 16, PRESET_ECO, []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 16, None, []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 22, PRESET_COMFORT, []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 22, PRESET_ECO, []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 22, None, []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 16, PRESET_COMFORT, []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 16, PRESET_ECO, []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 16, None, []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 22, PRESET_COMFORT, []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 22, PRESET_ECO, []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 22, None, []),
     ],
 )
 async def test_set_hvac_mode_lock(
@@ -583,8 +633,8 @@ async def test_set_hvac_mode_lock(
     ):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+            ClimateService.SET_HVAC_MODE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
             True,
         )
 
@@ -632,8 +682,8 @@ async def test_holidy_summer_mode(
     ):
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_HVAC_MODE,
-            {"entity_id": ENTITY_ID, ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {"entity_id": ENTITY_ID, ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             blocking=True,
         )
     with pytest.raises(
@@ -644,8 +694,11 @@ async def test_holidy_summer_mode(
     ):
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_PRESET_MODE,
-            {"entity_id": ENTITY_ID, ATTR_PRESET_MODE: PRESET_HOLIDAY},
+            ClimateService.SET_PRESET_MODE,
+            {
+                "entity_id": ENTITY_ID,
+                ClimateServiceArgument.PRESET_MODE: PRESET_HOLIDAY,
+            },
             blocking=True,
         )
 
@@ -670,8 +723,8 @@ async def test_holidy_summer_mode(
     ):
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_HVAC_MODE,
-            {"entity_id": ENTITY_ID, ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {"entity_id": ENTITY_ID, ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             blocking=True,
         )
     with pytest.raises(
@@ -682,8 +735,8 @@ async def test_holidy_summer_mode(
     ):
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_PRESET_MODE,
-            {"entity_id": ENTITY_ID, ATTR_PRESET_MODE: PRESET_SUMMER},
+            ClimateService.SET_PRESET_MODE,
+            {"entity_id": ENTITY_ID, ClimateServiceArgument.PRESET_MODE: PRESET_SUMMER},
             blocking=True,
         )
 

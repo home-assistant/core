@@ -25,7 +25,6 @@ from music_assistant_models.player_queue import PlayerQueue
 
 from homeassistant.components import media_source, tts
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_EXTRA,
     BrowseError,
     BrowseMedia,
     MediaClass,
@@ -33,6 +32,7 @@ from homeassistant.components.media_player import (
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType as HAMediaType,
     RepeatMode,
@@ -47,7 +47,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.dt import utc_from_timestamp
 
-from . import MusicAssistantConfigEntry
+from . import MusicAssistantConfigEntry, PlatformHandlers
 from .const import (
     ATTR_ACTIVE,
     ATTR_ACTIVE_QUEUE,
@@ -58,6 +58,7 @@ from .const import (
     ATTR_MASS_PLAYER_TYPE,
     ATTR_NEXT_ITEM,
     ATTR_QUEUE_ID,
+    ATTR_QUEUE_ITEMS,
     ATTR_RADIO_MODE,
     ATTR_REPEAT_MODE,
     ATTR_SHUFFLE_ENABLED,
@@ -100,6 +101,9 @@ SUPPORTED_FEATURES_BASE = (
     # background info: https://github.com/home-assistant/core/issues/140118
     | MediaPlayerEntityFeature.PAUSE
 )
+
+# Schema version where play_media takes the picked player and routes it to the right queue
+PLAY_MEDIA_ROUTING_SCHEMA_VERSION = 107
 
 QUEUE_OPTION_MAP = {
     # map from HA enqueue options to MA enqueue options
@@ -183,7 +187,9 @@ async def async_setup_entry(
         async_add_entities([MusicAssistantPlayer(mass, player_id)])
 
     # register callback to add players when they are discovered
-    entry.runtime_data.platform_handlers.setdefault(Platform.MEDIA_PLAYER, add_player)
+    entry.runtime_data.platform_handlers.setdefault(
+        Platform.MEDIA_PLAYER, PlatformHandlers(add_player=add_player)
+    )
 
     # known_dashboard_ids is scoped to this setup call, so a reload starts
     # fresh and re-adds whatever is in the dashboard cache.
@@ -398,7 +404,7 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
     @override
     async def async_set_volume_level(self, volume: float) -> None:
         """Send new volume_level to device."""
-        volume = int(volume * 100)
+        volume = round(volume * 100)
         await self.mass.players.player_command_volume_set(self.player_id, volume)
 
     @catch_musicassistant_error
@@ -476,9 +482,15 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         if announce:
             await self._async_handle_play_announcement(
                 media_id,
-                use_pre_announce=kwargs[ATTR_MEDIA_EXTRA].get("use_pre_announce"),
-                pre_announce_url=kwargs[ATTR_MEDIA_EXTRA].get("pre_announce_url"),
-                announce_volume=kwargs[ATTR_MEDIA_EXTRA].get("announce_volume"),
+                use_pre_announce=kwargs[MediaPlayerServiceArgument.EXTRA].get(
+                    "use_pre_announce"
+                ),
+                pre_announce_url=kwargs[MediaPlayerServiceArgument.EXTRA].get(
+                    "pre_announce_url"
+                ),
+                announce_volume=kwargs[MediaPlayerServiceArgument.EXTRA].get(
+                    "announce_volume"
+                ),
             )
             return
 
@@ -487,7 +499,7 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             media_id=[media_id],
             enqueue=enqueue,
             media_type=media_type,
-            radio_mode=kwargs[ATTR_MEDIA_EXTRA].get(ATTR_RADIO_MODE),
+            radio_mode=kwargs[MediaPlayerServiceArgument.EXTRA].get(ATTR_RADIO_MODE),
         )
 
     @catch_musicassistant_error
@@ -614,10 +626,13 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
                     f"Could not resolve {media_id} to playable media item"
                 )
 
-            # determine active queue to send the play request to
+            # only newer servers route the picked player's request to the right queue
             if TYPE_CHECKING:
-                assert self.player.active_source is not None
-            if queue := self.mass.player_queues.get(self.player.active_source):
+                assert self.mass.server_info is not None
+            if (
+                self.mass.server_info.schema_version < PLAY_MEDIA_ROUTING_SCHEMA_VERSION
+                and (queue := self.active_queue)
+            ):
                 queue_id = queue.queue_id
             else:
                 queue_id = self.player_id
@@ -696,13 +711,39 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         )
 
     @catch_musicassistant_error
-    async def _async_handle_get_queue(self) -> ServiceResponse:
+    async def _async_handle_get_queue(
+        self, limit: int, offset: int, username: str | None = None
+    ) -> ServiceResponse:
         """Handle get_queue action."""
+        if offset and not limit:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="offset_needs_limit"
+            )
         if not self.active_queue:
-            raise HomeAssistantError("No active queue found")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="no_active_queue"
+            )
         active_queue = self.active_queue
+        details: dict[str, Any] = {}
+        # the items are opt-in, so a call without a limit stays a cache-only read
+        if limit:
+            with catch_user_not_found(username):
+                queue_items = await self.mass.player_queues.get_queue_items(
+                    active_queue.queue_id,
+                    limit,
+                    offset,
+                    user=(
+                        username
+                        if username is not None
+                        else user_from_context(self._context)
+                    ),
+                )
+            details[ATTR_QUEUE_ITEMS] = [
+                queue_item_dict_from_mass_item(self.mass, item) for item in queue_items
+            ]
         response: ServiceResponse = QUEUE_DETAILS_SCHEMA(
             {
+                **details,
                 ATTR_QUEUE_ID: active_queue.queue_id,
                 ATTR_ACTIVE: active_queue.active,
                 ATTR_NAME: active_queue.display_name,
@@ -720,6 +761,26 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             }
         )
         return response
+
+    @catch_musicassistant_error
+    async def _async_handle_play_queue_item(
+        self, queue_item_id: str, username: str | None = None
+    ) -> None:
+        """Play an item of the active queue."""
+        if not self.active_queue:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="no_active_queue"
+            )
+        with catch_user_not_found(username):
+            await self.mass.player_queues.play_index(
+                self.active_queue.queue_id,
+                queue_item_id,
+                user=(
+                    username
+                    if username is not None
+                    else user_from_context(self._context)
+                ),
+            )
 
     @override
     async def async_browse_media(
@@ -1157,6 +1218,7 @@ class MusicAssistantDashboardPlayer(MusicAssistantDashboardEntity, MediaPlayerEn
                     media_content_id=DashboardType.NOW_PLAYING.value,
                     media_content_type=MEDIA_CONTENT_TYPE_DASHBOARD,
                     title="Now playing",
+                    thumbnail="/api/brands/integration/music_assistant/logo.png",
                     can_play=False,
                     can_expand=True,
                     children_media_class=MediaClass.APP,

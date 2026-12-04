@@ -74,6 +74,7 @@ from homeassistant.components.water_heater import (
     ATTR_OPERATION_LIST,
     DOMAIN as WATER_HEATER_DOMAIN,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -83,6 +84,7 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_START,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
@@ -1299,6 +1301,91 @@ async def test_thermostat_hvac_modes_with_auto_only(
     assert call_set_hvac_mode[0].data[ATTR_HVAC_MODE] == HVACMode.AUTO
 
 
+@pytest.mark.parametrize(
+    ("initial_mode", "requested_mode", "expected_mode", "expected_notifications"),
+    [
+        pytest.param(
+            HVACMode.OFF,
+            1,
+            HVACMode.AUTO,
+            [(1, "mock_addr"), (3, None)],
+            id="heat-from-off",
+        ),
+        pytest.param(
+            HVACMode.AUTO,
+            1,
+            HVACMode.AUTO,
+            [(1, "mock_addr"), (3, None)],
+            id="heat-from-auto",
+        ),
+        pytest.param(
+            HVACMode.OFF,
+            2,
+            HVACMode.AUTO,
+            [(2, "mock_addr"), (3, None)],
+            id="cool-from-off",
+        ),
+        pytest.param(
+            HVACMode.AUTO,
+            2,
+            HVACMode.AUTO,
+            [(2, "mock_addr"), (3, None)],
+            id="cool-from-auto",
+        ),
+        pytest.param(
+            HVACMode.OFF, 3, HVACMode.AUTO, [(3, "mock_addr")], id="supported-auto"
+        ),
+        pytest.param(
+            HVACMode.AUTO, 0, HVACMode.OFF, [(0, "mock_addr")], id="supported-off"
+        ),
+    ],
+)
+async def test_thermostat_target_mode_correction_notifies_clients(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    initial_mode: HVACMode,
+    requested_mode: int,
+    expected_mode: HVACMode,
+    expected_notifications: list[tuple[int, str | None]],
+) -> None:
+    """Notify the writing client when an unsupported mode is normalized."""
+    entity_id = "climate.test"
+    hass.states.async_set(
+        entity_id, initial_mode, {ATTR_HVAC_MODES: [HVACMode.OFF, HVACMode.AUTO]}
+    )
+    call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
+    await hass.async_block_till_done()
+    acc = Thermostat(hass, hk_driver, "Climate", entity_id, 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+
+    with patch.object(hk_driver, "publish") as publish:
+        hk_driver.set_characteristics(
+            {
+                HAP_REPR_CHARS: [
+                    {
+                        HAP_REPR_AID: acc.aid,
+                        HAP_REPR_IID: acc.char_target_heat_cool.to_HAP()[HAP_REPR_IID],
+                        HAP_REPR_VALUE: requested_mode,
+                    }
+                ]
+            },
+            "mock_addr",
+        )
+        await hass.async_block_till_done()
+
+    assert len(call_set_hvac_mode) == 1
+    assert call_set_hvac_mode[0].data == {
+        ATTR_ENTITY_ID: entity_id,
+        ATTR_HVAC_MODE: expected_mode,
+    }
+    assert [
+        (notification.args[0][HAP_REPR_VALUE], notification.args[1])
+        for notification in publish.call_args_list
+    ] == expected_notifications
+
+
 async def test_thermostat_hvac_modes_with_heat_only(
     hass: HomeAssistant, hk_driver
 ) -> None:
@@ -1786,8 +1873,8 @@ async def test_water_heater(
     acc.char_target_temp.client_update_value(52.0)
     await hass.async_block_till_done()
     assert call_set_temperature
-    assert call_set_temperature[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_temperature[0].data[ATTR_TEMPERATURE] == 52.0
+    assert call_set_temperature[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_temperature[0].data[WaterHeaterServiceArgument.TEMPERATURE] == 52.0
     assert acc.char_target_temp.value == 52.0
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == f"52.0{UnitOfTemperature.CELSIUS}"
@@ -1828,7 +1915,7 @@ async def test_water_heater_off_mode_on_off(
     acc.char_target_heat_cool.client_update_value(0)
     await hass.async_block_till_done()
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "off"
 
@@ -1838,7 +1925,7 @@ async def test_water_heater_off_mode_on_off(
     acc.char_target_heat_cool.client_update_value(1)
     await hass.async_block_till_done()
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "on"
 
@@ -1892,7 +1979,7 @@ async def test_water_heater_off_mode_operation_mode(
     acc.char_target_heat_cool.client_update_value(0)
     await hass.async_block_till_done()
     assert call_set_op
-    assert call_set_op[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_op[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_op[0].data["operation_mode"] == "off"
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "off"
@@ -1903,7 +1990,7 @@ async def test_water_heater_off_mode_operation_mode(
     acc.char_target_heat_cool.client_update_value(1)
     await hass.async_block_till_done()
     assert call_set_op
-    assert call_set_op[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_op[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_op[0].data["operation_mode"] == "electric"
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "electric"
@@ -1953,8 +2040,8 @@ async def test_water_heater_fahrenheit(
     acc.char_target_temp.client_update_value(60)
     await hass.async_block_till_done()
     assert call_set_temperature
-    assert call_set_temperature[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_temperature[0].data[ATTR_TEMPERATURE] == 140.0
+    assert call_set_temperature[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_temperature[0].data[WaterHeaterServiceArgument.TEMPERATURE] == 140.0
     assert acc.char_target_temp.value == 60.0
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "140.0°F"
