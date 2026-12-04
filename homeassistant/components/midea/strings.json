@@ -603,6 +603,9 @@
       "energy_consumption_24h": {
         "name": "24h window energy consumption"
       },
+      "error_code": {
+        "name": "Error code"
+      },
       "evaporator_temperature": {
         "name": "Evaporator temperature"
       },
