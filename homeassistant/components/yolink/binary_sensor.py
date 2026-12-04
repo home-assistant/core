@@ -52,18 +52,16 @@ def parse_data_leak_sensor_state(device: YoLinkDevice, data: dict) -> bool | Non
 
 def is_leak_sensor_state_available(device: YoLinkDevice, data: dict) -> bool:
     """Check leak sensor state availability."""
-    if device.type == ATTR_DEVICE_MULTI_CAPS_LEAK_SENSOR:
-        if (
-            (alarms := data.get("alarm")) is not None
-            and isinstance(alarms, list)
-            and "Alert.DetectorError" in alarms
-        ):
-            return False
-    if (alarms := data.get("alarmState")) is not None and alarms.get(
-        "detectorError"
-    ) is True:
+    if device.type == ATTR_DEVICE_MULTI_CAPS_LEAK_SENSOR and (
+        (alarms := data.get("alarm")) is not None
+        and isinstance(alarms, list)
+        and "Alert.DetectorError" in alarms
+    ):
         return False
-    return True
+    return not (
+        (alarms := data.get("alarmState")) is not None
+        and alarms.get("detectorError") is True
+    )
 
 
 SENSOR_DESCRIPTIONS: tuple[YoLinkBinarySensorEntityDescription, ...] = (

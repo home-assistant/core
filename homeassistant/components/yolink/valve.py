@@ -52,9 +52,10 @@ def sprinkler_valve_available(device: YoLinkDevice, data: dict[str, Any]) -> boo
     """Check if sprinkler valve is available."""
     if device.type == ATTR_DEVICE_SPRINKLER_V2:
         return True
-    if (state := data.get("state")) is not None:
-        if (mode := state.get("mode")) is not None:
-            return mode == "manual"
+    if (state := data.get("state")) is not None and (
+        mode := state.get("mode")
+    ) is not None:
+        return mode == "manual"
     return False
 
 
