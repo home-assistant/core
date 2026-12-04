@@ -6,12 +6,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -20,12 +18,11 @@ from homeassistant.components.climate import (
 from homeassistant.components.daikin.const import DOMAIN, KEY_MAC
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
     CONF_HOST,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -168,7 +165,7 @@ async def test_zone_climate_sets_temperature_for_active_mode(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == HVACMode.OFF
-    assert state.attributes[ATTR_TEMPERATURE] == 22.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.0
 
     await _async_set_zone_temperature(hass, entity_id, 23)
 
@@ -353,12 +350,15 @@ async def test_zone_climate_properties(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == expected_state
-    assert state.attributes[ATTR_HVAC_ACTION] == expected_action
-    assert state.attributes[ATTR_TEMPERATURE] == 18.0
-    assert state.attributes[ATTR_MIN_TEMP] == 22.0
-    assert state.attributes[ATTR_MAX_TEMP] == 26.0
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.COOL, HVACMode.OFF]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == expected_action
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 18.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 22.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 26.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.COOL,
+        HVACMode.OFF,
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.TURN_ON
@@ -561,8 +561,10 @@ async def test_zone_climate_target_temperature_inactive_mode(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == expected_state
-    assert state.attributes[ATTR_HVAC_MODES] == expected_modes
-    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert (
+        state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == expected_modes
+    )
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
 
 
 async def test_zone_climate_set_zone_failed(
