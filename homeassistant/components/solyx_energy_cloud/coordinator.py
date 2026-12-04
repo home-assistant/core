@@ -16,7 +16,7 @@ from solyx_energy_api.exceptions import (
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -88,8 +88,7 @@ class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
             _LOGGER.debug("Retrieving data from Solyx Energy API")
             assets = await self.api_client.async_get_assets()
         except SolyxEnergyAuthError as err:
-            self.config_entry.async_start_reauth_if_available(self.hass)
-            raise HomeAssistantError(f"Auth error: {err}") from err
+            raise ConfigEntryAuthFailed(f"Auth error: {err}") from err
         except (SolyxEnergyTokenError, SolyxEnergyDataError) as err:
             raise UpdateFailed(f"API error: {err}") from err
 
@@ -140,7 +139,9 @@ class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
             )
         except SolyxEnergyAuthError as err:
             self.config_entry.async_start_reauth_if_available(self.hass)
-            raise HomeAssistantError(f"Auth error: {err}") from err
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="authentication_failed"
+            ) from err
         except (SolyxEnergyTokenError, SolyxEnergyWriteError) as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="write_failed"

@@ -10,7 +10,11 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     snapshot_platform,
 )
-from solyx_energy_api.exceptions import SolyxEnergyAuthError, SolyxEnergyWriteError
+from solyx_energy_api.exceptions import (
+    SolyxEnergyAuthError,
+    SolyxEnergyTokenError,
+    SolyxEnergyWriteError,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.select import (
@@ -23,7 +27,7 @@ from homeassistant.components.solyx_energy_cloud.const import (
     DATA_SETTLE_SECONDS,
     DOMAIN,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -69,13 +73,15 @@ async def test_select_option(
     await hass.services.async_call(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
-        {ATTR_ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "muted"},
+        {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "muted"},
         blocking=True,
     )
     mock_solyx_api_client.async_set_asset_attribute.assert_awaited_once_with(
         NYMO_DEVICE_ID, ATTRIBUTE_OPERATING_MODE, "MUTED"
     )
     # The new mode shows directly, without waiting for the settle refresh.
+    state = hass.states.get(entity_id)
+    assert state is not None
     assert state.state == "muted"
 
     # After the write settles, the actual data is retrieved through the API client.
@@ -88,14 +94,32 @@ async def test_select_option(
     await hass.async_block_till_done()
 
     assert mock_solyx_api_client.async_get_assets.await_count == 2
+    state = hass.states.get(entity_id)
+    assert state is not None
     assert state.state == settled_mode.lower()
 
 
 @pytest.mark.parametrize(
-    ("side_effect", "starts_reauth"),
+    ("side_effect", "translation_key", "starts_reauth"),
     [
-        pytest.param(SolyxEnergyWriteError("write failed"), False, id="write_error"),
-        pytest.param(SolyxEnergyAuthError("unauthorized"), True, id="auth_error"),
+        pytest.param(
+            SolyxEnergyWriteError("write failed"),
+            "write_failed",
+            False,
+            id="write_error",
+        ),
+        pytest.param(
+            SolyxEnergyTokenError("token failed"),
+            "write_failed",
+            False,
+            id="token_error",
+        ),
+        pytest.param(
+            SolyxEnergyAuthError("unauthorized"),
+            "authentication_failed",
+            True,
+            id="auth_error",
+        ),
     ],
 )
 async def test_select_option_error(
@@ -104,6 +128,7 @@ async def test_select_option_error(
     init_integration: MockConfigEntry,
     mock_solyx_api_client: AsyncMock,
     side_effect: Exception,
+    translation_key: str,
     starts_reauth: bool,
 ) -> None:
     """A failed write surfaces as an error; auth failures also start reauthentication."""
@@ -114,13 +139,14 @@ async def test_select_option_error(
 
     mock_solyx_api_client.async_set_asset_attribute.side_effect = side_effect
 
-    with pytest.raises(HomeAssistantError, match="API error|Auth error"):
+    with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
-            {ATTR_ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "muted"},
+            {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "muted"},
             blocking=True,
         )
+    assert exc_info.value.translation_key == translation_key
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "direct"
