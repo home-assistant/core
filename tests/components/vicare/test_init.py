@@ -7,6 +7,7 @@ from aiohttp import ClientError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.typing import WebSocketGenerator
 from PyViCare.PyViCareUtils import (
     PyViCareDeviceCommunicationError,
     PyViCareInternalServerError,
@@ -37,6 +38,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.setup import async_setup_component
 
 from . import MODULE, setup_integration
 from .conftest import Fixture, MockPyViCare
@@ -1245,3 +1247,53 @@ async def test_coordinator_backs_off_on_gateway_offline(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert service.fetch_all_features.call_count == calls + 1
+
+
+@pytest.mark.parametrize(
+    ("identifier", "removable"),
+    [
+        ("gateway0_deviceId0", False),
+        ("gateway0_deviceId0_room_0", False),
+        ("gateway0_deviceId0_room_9", True),
+        ("gateway0_deviceId1", True),
+        ("gateway1_deviceSerialVitodens300W_circuit_1", False),
+        ("gateway1_deviceSerialVitodens300W_circuit_9", True),
+    ],
+)
+async def test_remove_stale_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    identifier: str,
+    removable: bool,
+) -> None:
+    """Test only devices, rooms and circuits ViCare no longer reports can be removed."""
+    assert await async_setup_component(hass, "config", {})
+    fixtures: list[Fixture] = [
+        Fixture({"type:virtual;smartRoomControl"}, "vicare/RoomControl.json"),
+        Fixture({"type:boiler"}, "vicare/Vitodens300W.json"),
+    ]
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=MockPyViCare(fixtures)),
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    device = (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, identifier), mock_config_entry.entry_id
+        )
+        or device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, identifier), mock_config_entry.entry_id
+        )
+        or device_registry.async_get_or_create(
+            config_entry_id=mock_config_entry.entry_id,
+            identifiers={(DOMAIN, identifier)},
+        )
+    )
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(device.id)
+    assert response["success"] is removable

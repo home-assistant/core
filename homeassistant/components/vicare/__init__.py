@@ -294,6 +294,31 @@ async def _async_register_parent_devices(
         )
 
 
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ViCareConfigEntry, device_entry: dr.AnyDeviceEntry
+) -> bool:
+    """Allow removing a device or room that ViCare no longer reports."""
+    return not device_entry.identifiers & await hass.async_add_executor_job(
+        _current_device_identifiers, entry.runtime_data.devices
+    )
+
+
+def _current_device_identifiers(devices: list[ViCareDevice]) -> set[tuple[str, str]]:
+    """Return the registry identifiers of everything ViCare reports."""
+    identifiers: set[tuple[str, str]] = set()
+    for device in devices:
+        identifier = get_device_identifier(device.config, device.serial)
+        identifiers.add((DOMAIN, identifier))
+        identifiers.update(
+            (DOMAIN, f"{identifier}_room_{room.id}") for room in get_rooms(device.api)
+        )
+        identifiers.update(
+            (DOMAIN, f"{identifier}_circuit_{circuit.id}")
+            for circuit in get_circuits(device.api)
+        )
+    return identifiers
+
+
 def _remove_token_file(token_path: str) -> None:
     """Remove legacy token file if it exists."""
     with suppress(FileNotFoundError):
