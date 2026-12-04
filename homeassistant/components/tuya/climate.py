@@ -646,10 +646,16 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
     ) -> None:
         """Route hub notifications through the IR status handler.
 
-        ``TuyaEntity._handle_state_update`` short-circuits when
-        ``updated_status_properties`` is ``None``, which would skip the IR
-        reconciliation step. Always run it so cached status changes are applied.
+        When ``updated_status_properties`` is ``None`` (availability-only
+        update, e.g. online/offline), skip IR status reconciliation to
+        preserve settings remembered while off (such as a locally requested
+        27°C/high). Only reconcile when actual property changes are reported.
         """
+        if updated_status_properties is None:
+            # Availability-only update: write state without overwriting
+            # remembered settings.
+            self.async_write_ha_state()
+            return
         if await self._process_device_update(updated_status_properties, dp_timestamps):
             self.async_write_ha_state()
 
