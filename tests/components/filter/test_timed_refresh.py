@@ -450,3 +450,57 @@ async def test_unload_stops_refresh(
 
     assert hass.states.get(FILTERED) is unloaded_state
     assert unloaded_state.state == STATE_UNAVAILABLE
+
+
+async def test_issue_scenario_time_sma_reaches_steady_value(
+    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the 1 hour average reaches a value the source has kept."""
+    await _setup(
+        hass,
+        [
+            {
+                "filter": "time_simple_moving_average",
+                "window_size": "01:00",
+                "precision": 2,
+                "max_sub_interval": "00:05",
+            }
+        ],
+    )
+
+    await _set_source(hass, "20")
+    await _wait(hass, freezer, 10 * 60)
+    await _set_source(hass, "25")
+
+    # Half the window is 20 and half is 25; without refreshes it stays at 20
+    await _wait(hass, freezer, 30 * 60)
+    assert hass.states.get(FILTERED).state == "22.5"
+
+    for _ in range(12):
+        await _wait(hass, freezer, 5 * 60)
+    assert hass.states.get(FILTERED).state == "25.0"
+
+
+async def test_refresh_after_outlier_filter_reaches_steady_value(
+    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a refreshed time SMA after an outlier filter reaches the new value."""
+    await _setup(
+        hass,
+        [
+            {"filter": "outlier", "window_size": 3, "radius": 10.0},
+            {
+                "filter": "time_simple_moving_average",
+                "window_size": "00:01",
+                "precision": 2,
+                "max_sub_interval": "00:00:30",
+            },
+        ],
+    )
+
+    for value in ("20", "21", "25"):
+        await _set_source(hass, value)
+
+    for _ in range(4):
+        await _wait(hass, freezer, 30)
+    assert hass.states.get(FILTERED).state == "25.0"

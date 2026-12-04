@@ -1,6 +1,6 @@
 """The test for the data filter sensor platform."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -890,3 +890,41 @@ async def test_reload(recorder_mock: Recorder, hass: HomeAssistant) -> None:
 
     assert hass.states.get("sensor.test") is None
     assert hass.states.get("sensor.filtered_realistic_humidity")
+
+
+def _state_at(value: float, start: datetime, minutes: float) -> State:
+    """Return a source state with the given value at start + minutes."""
+    return State(
+        "sensor.test_monitored",
+        str(value),
+        last_updated=start + timedelta(minutes=minutes),
+    )
+
+
+def test_time_sma_repeated_value_reaches_steady_value() -> None:
+    """Test repeating an unchanged value later lets the time SMA converge."""
+    filt = TimeSMAFilter(
+        window_size=timedelta(hours=1), precision=2, entity=None, type="last"
+    )
+    start = dt_util.utcnow()
+
+    assert filt.filter_state(_state_at(20, start, 0)).state == 20
+    assert filt.filter_state(_state_at(25, start, 10)).state == 20
+    # Half the window is 20 and half is 25
+    assert filt.filter_state(_state_at(25, start, 40)).state == 22.5
+    assert filt.filter_state(_state_at(25, start, 70)).state == 25
+
+
+def test_lowpass_repeated_value_moves_toward_steady_value() -> None:
+    """Test repeating an unchanged value moves the lowpass toward it."""
+    filt = LowPassFilter(window_size=10, precision=2, entity=None, time_constant=10)
+    start = dt_util.utcnow()
+
+    filt.filter_state(_state_at(20, start, 0))
+    previous = 20.0
+    for refresh in range(1, 50):
+        current = filt.filter_state(_state_at(25, start, refresh * 5)).state
+        assert previous <= current <= 25
+        previous = current
+    # The rounded value is fed back, so it settles just below 25
+    assert previous >= 24.9
