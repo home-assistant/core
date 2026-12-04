@@ -22,8 +22,6 @@ from homeassistant.components.html5.http import ATTR_ACTION
 from homeassistant.components.html5.notify import ATTR_DISMISS, DEFAULT_TTL
 from homeassistant.components.html5.services import HTML5Service, HTML5ServiceArgument
 from homeassistant.components.notify import (
-    ATTR_MESSAGE,
-    ATTR_TITLE,
     DOMAIN as NOTIFY_DOMAIN,
     NotifyService,
     NotifyServiceArgument,
@@ -569,10 +567,26 @@ async def test_send_message(
     ],
 )
 @pytest.mark.parametrize(
-    ("domain", "service"),
+    ("domain", "service", "service_data"),
     [
-        pytest.param(NOTIFY_DOMAIN, NotifyService.SEND_MESSAGE, id="notify"),
-        pytest.param(DOMAIN, HTML5Service.SEND_MESSAGE, id="html5"),
+        pytest.param(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {
+                NotifyServiceArgument.MESSAGE: "World",
+                NotifyServiceArgument.TITLE: "Hello",
+            },
+            id="notify",
+        ),
+        pytest.param(
+            DOMAIN,
+            HTML5Service.SEND_MESSAGE,
+            {
+                HTML5ServiceArgument.MESSAGE: "World",
+                HTML5ServiceArgument.TITLE: "Hello",
+            },
+            id="html5",
+        ),
     ],
 )
 @pytest.mark.usefixtures("mock_jwt", "mock_uuid", "mock_save")
@@ -586,6 +600,7 @@ async def test_send_message_exceptions(
     translation_key: str,
     domain: str,
     service: str,
+    service_data: dict[str, str],
 ) -> None:
     """Test sending a message with exceptions."""
     load_config.return_value = {"my-desktop": SUBSCRIPTION_1}
@@ -602,11 +617,7 @@ async def test_send_message_exceptions(
         await hass.services.async_call(
             domain,
             service,
-            {
-                TargetKey.ENTITY_ID: "notify.my_desktop",
-                ATTR_MESSAGE: "World",
-                ATTR_TITLE: "Hello",
-            },
+            {TargetKey.ENTITY_ID: "notify.my_desktop", **service_data},
             blocking=True,
         )
     assert e.value.translation_key == translation_key
