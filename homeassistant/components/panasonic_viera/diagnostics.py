@@ -9,6 +9,10 @@ from homeassistant.core import HomeAssistant
 from . import PanasonicVieraConfigEntry
 from .const import ATTR_UDN, CONF_APP_ID, CONF_ENCRYPTION_KEY
 
+# The turn-on action shown by the repair issue may carry credentials, such as
+# a SecureOn password
+ISSUE_KEYS_TO_REDACT = {"config"}
+
 # The UPnP identifiers of a TV all embed its MAC address
 TO_REDACT = {
     CONF_HOST,

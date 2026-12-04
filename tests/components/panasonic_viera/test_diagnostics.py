@@ -1,5 +1,7 @@
 """Tests for the diagnostics data provided by Panasonic Viera."""
 
+from http import HTTPStatus
+import json
 from unittest.mock import Mock, patch
 from urllib.error import URLError
 
@@ -10,6 +12,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
 
+from homeassistant.components.diagnostics import DOMAIN as DIAGNOSTICS_DOMAIN, REDACTED
 from homeassistant.components.panasonic_viera.const import (
     ATTR_DEVICE_INFO,
     ATTR_UDN,
@@ -120,3 +123,40 @@ async def test_diagnostics(
         hass, hass_client, mock_entry
     ) == snapshot(exclude=props("created_at", "modified_at", "entry_id"))
     assert remote.state == state_before
+
+
+@pytest.mark.usefixtures("mock_remote")
+async def test_diagnostics_turn_on_action_issue(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
+) -> None:
+    """Test the turn-on action shown by the repair issue is redacted."""
+    mock_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MOCK_DEVICE_INFO[ATTR_UDN],
+        minor_version=1,
+        data={
+            **MOCK_CONFIG_DATA,
+            ATTR_DEVICE_INFO: MOCK_DEVICE_INFO,
+            CONF_ON_ACTION: MOCK_ON_ACTION,
+        },
+    )
+    mock_entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    assert await async_setup_component(hass, DIAGNOSTICS_DOMAIN, {})
+    await hass.async_block_till_done()
+
+    client = await hass_client()
+    response = await client.get(f"/api/diagnostics/config_entry/{mock_entry.entry_id}")
+    assert response.status == HTTPStatus.OK
+    diagnostics = await response.json()
+
+    assert "00:11:22:33:44:55" not in json.dumps(diagnostics)
+    issues = diagnostics["issues"]
+    assert [issue["issue_id"] for issue in issues] == [
+        f"turn_on_action_removed_{mock_entry.entry_id}"
+    ]
+    assert issues[0]["is_persistent"]
+    assert issues[0]["translation_placeholders"] == {
+        "name": mock_entry.title,
+        "config": REDACTED,
+    }
