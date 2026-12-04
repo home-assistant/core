@@ -102,6 +102,12 @@ _HASS_LOADER = "template.hass_loader"
 # Match "simple" ints and floats. -1.0, 1, +5, 5.0
 _IS_NUMERIC = re.compile(r"^[+-]?(?!0\d)\d*(?:\.\d*)?$", re.ASCII)
 
+# Only exponent forms that cannot be a hex string: a decimal point or a
+# signed exponent, which is what Python's str(float) emits (see #43147).
+_IS_SCIENTIFIC_NUMERIC = re.compile(
+    r"^[+-]?(?!0\d)(?:\d+\.\d+[eE][+-]?\d+|\d+[eE][+-]\d+)$", re.ASCII
+)
+
 # One key of a value_json path: .name, ['name'] or ["name"]. Quoted keys
 # with a backslash or carriage return are left to jinja, which unescapes
 # them and normalizes line endings.
@@ -285,6 +291,11 @@ def _parse_result(render_result: str) -> Any:
                 return int(render_result)
             except ValueError:
                 pass
+    elif _IS_SCIENTIFIC_NUMERIC.match(render_result):
+        try:
+            return float(render_result)
+        except ValueError:
+            pass
     result = _cached_parse_result(render_result)
     # The cached result is shared, so hand out containers the caller can mutate
     if (wrapper := RESULT_WRAPPERS.get(type(result))) is not None:
@@ -326,7 +337,7 @@ def _cached_parse_result(render_result: str) -> Any:
     # render, by not returning right here. The evaluation of strings
     # resulting in strings impacts quotes, to avoid unexpected
     # output; use the original render instead of the evaluated one.
-    # Complex and scientific values are also unexpected. Filter them out.
+    # Keep hex strings such as "1685E6" as strings (see #43147).
     if (
         # Filter out string and complex numbers
         not isinstance(result, (str, complex))
@@ -335,8 +346,9 @@ def _cached_parse_result(render_result: str) -> Any:
             not isinstance(result, (int, float))
             # Or it's a boolean (inherit from int)
             or isinstance(result, bool)
-            # Or if it's a digit
+            # Or if it's a plain or unambiguous scientific number
             or _IS_NUMERIC.match(render_result) is not None
+            or _IS_SCIENTIFIC_NUMERIC.match(render_result) is not None
         )
     ):
         return result
