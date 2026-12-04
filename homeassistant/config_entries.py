@@ -156,6 +156,7 @@ SETUP_RETRY_AFTER_MAX_WAIT = 86400  # 1 day
 
 ISSUE_UNIQUE_ID_COLLISION = "config_entry_unique_id_collision"
 ISSUE_UNIQUE_ID_COLLISIONS_REMOVED = "config_entry_unique_id_collisions_removed"
+ISSUE_UNSERIALIZABLE_ENTRIES_REMOVED = "config_entry_unserializable_removed"
 UNIQUE_ID_COLLISION_TITLE_LIMIT = 5
 
 
@@ -3306,56 +3307,84 @@ class ConfigEntries:
                     unserializable_entries.append(entry)
 
         if unserializable_entries:
-            # Remove once started, when the registries have loaded
-            async def _async_remove_unserializable(hass: HomeAssistant) -> None:
-                await self._async_remove_unserializable_entries(unserializable_entries)
-
-            async_at_started(self.hass, _async_remove_unserializable)
+            self._async_handle_unserializable_entries(unserializable_entries)
 
         return {"entries": entries}
 
-    async def _async_remove_unserializable_entries(
-        self, entries: list[ConfigEntry]
-    ) -> None:
-        """Back up and remove entries which can't be serialized."""
-        to_remove: list[tuple[ConfigEntry, str]] = []
-        for entry in entries:
-            if self._entries.get(entry.entry_id) is entry:
-                to_remove.append((entry, self._format_unserializable_data(entry)))
-            else:
-                self._unserializable_entry_ids.discard(entry.entry_id)
-        if not to_remove:
-            return
-
+    @callback
+    def _async_handle_unserializable_entries(self, entries: list[ConfigEntry]) -> None:
+        """Log and back up entries which can't be serialized, and remove them."""
         timestamp = f"{utcnow():%Y%m%d%H%M%S%f}"
         path = self.hass.config.path(
             storage.STORAGE_DIR, f"{STORAGE_KEY}.unserializable.{timestamp}.json"
         )
-        backup_error: Exception | None = None
+        for entry in entries:
+            entry.logger.warning(
+                (
+                    "Config entry '%s' (%s) of integration %s contains data which"
+                    " can't be serialized to JSON: %s. It is not saved, it is backed"
+                    " up to %s and will be removed when Home Assistant has started,"
+                    " please %s"
+                ),
+                entry.title,
+                entry.entry_id,
+                entry.domain,
+                self._format_unserializable_data(entry),
+                path,
+                async_suggest_report_issue(self.hass, integration_domain=entry.domain),
+            )
+        # The backup doesn't need the registries, so it's written right away
+        backup_task = self.hass.async_create_background_task(
+            self._async_back_up_unserializable_entries(entries, path),
+            "config entries unserializable backup",
+        )
+
+        # Remove once started, when the registries have loaded
+        async def _async_remove_unserializable(hass: HomeAssistant) -> None:
+            await self._async_remove_unserializable_entries(
+                entries, timestamp, path, await backup_task
+            )
+
+        async_at_started(self.hass, _async_remove_unserializable)
+
+    async def _async_back_up_unserializable_entries(
+        self, entries: list[ConfigEntry], path: str
+    ) -> bool:
+        """Back up entries which can't be serialized, return if successful."""
         try:
             backup = orjson.dumps(
-                {"entries": [entry.as_dict() for entry, _ in to_remove]},
+                {"entries": [entry.as_dict() for entry in entries]},
                 option=orjson.OPT_INDENT_2 | orjson.OPT_NON_STR_KEYS,
                 default=_json_default_repr,
             )
-        except TypeError as err:
-            backup_error = err
-        else:
-            try:
-                await self.hass.async_add_executor_job(
-                    write_utf8_file_atomic, path, backup, True, "wb"
+            await self.hass.async_add_executor_job(
+                write_utf8_file_atomic, path, backup, True, "wb"
+            )
+        except (TypeError, HomeAssistantError) as err:
+            for entry in entries:
+                entry.logger.error(
+                    "Config entry '%s' (%s) of integration %s could not be backed up"
+                    " to %s: %s",
+                    entry.title,
+                    entry.entry_id,
+                    entry.domain,
+                    path,
+                    err,
                 )
-            except HomeAssistantError as err:
-                backup_error = err
-        if backup_error is None:
-            log_level = logging.WARNING
-            backup_result = f"It was backed up to {path}"
-        else:
-            log_level = logging.ERROR
-            backup_result = f"It could not be backed up to {path}: {backup_error}"
+            return False
+        return True
 
-        for entry, bad_data in to_remove:
-            # The entry may have been removed while backing it up
+    async def _async_remove_unserializable_entries(
+        self,
+        entries: list[ConfigEntry],
+        timestamp: str,
+        path: str,
+        backed_up: bool,
+    ) -> None:
+        """Remove entries which can't be serialized."""
+        removed: list[ConfigEntry] = []
+        for entry in entries:
+            # The entry may have been removed in the meantime
             if self._entries.get(entry.entry_id) is not entry:
                 self._unserializable_entry_ids.discard(entry.entry_id)
                 continue
@@ -3363,20 +3392,25 @@ class ConfigEntries:
             await self.async_remove(entry.entry_id)
             # Kept until removed, so saves during the unload don't queue it again
             self._unserializable_entry_ids.discard(entry.entry_id)
-            entry.logger.log(
-                log_level,
-                (
-                    "Config entry '%s' (%s) of integration %s was removed because it"
-                    " contains data which can't be serialized to JSON: %s. %s,"
-                    " please %s"
+            removed.append(entry)
+        if not removed or not backed_up:
+            return
+
+        ir.async_create_issue(
+            self.hass,
+            HOMEASSISTANT_DOMAIN,
+            f"{ISSUE_UNSERIALIZABLE_ENTRIES_REMOVED}_{timestamp}",
+            is_fixable=True,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_UNSERIALIZABLE_ENTRIES_REMOVED,
+            translation_placeholders={
+                "backup_path": path,
+                "entries": "\n".join(
+                    f"- '{entry.title}' ({entry.domain})" for entry in removed
                 ),
-                entry.title,
-                entry.entry_id,
-                entry.domain,
-                bad_data,
-                backup_result,
-                async_suggest_report_issue(self.hass, integration_domain=entry.domain),
-            )
+            },
+        )
 
     @staticmethod
     def _format_unserializable_data(entry: ConfigEntry) -> str:
