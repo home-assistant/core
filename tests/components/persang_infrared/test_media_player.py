@@ -16,8 +16,8 @@ from pytest_homeassistant.components.infrared.common import MockInfraredEmitterE
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -146,7 +146,7 @@ async def test_mute(
     assert mock_infrared_emitter_entity.send_command_calls == [PersangSpeakerCode.MUTE]
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is mute
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is mute
 
 
 @pytest.mark.usefixtures("init_integration")
