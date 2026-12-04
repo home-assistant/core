@@ -116,9 +116,14 @@ async def test_wallbox_added_and_gone(
     await hass.async_block_till_done()
     assert hass.states.get(WALLBOX_CHARGING) is None
 
-    for control_word, state in ((0b1, STATE_OFF), (0, STATE_UNAVAILABLE)):
-        seed(mock_unit, {40088: control_word})
-        freezer.tick(timedelta(seconds=SCAN_INTERVAL))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-        assert hass.states.get(WALLBOX_CHARGING).state == state
+    seed(mock_unit, {40088: 0b1})  # Wallbox 0 available
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(WALLBOX_CHARGING).state == STATE_OFF
+
+    seed(mock_unit, {40088: 0})  # No wallbox available
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(WALLBOX_CHARGING).state == STATE_UNAVAILABLE
