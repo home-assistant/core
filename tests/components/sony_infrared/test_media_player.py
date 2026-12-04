@@ -166,8 +166,8 @@ async def test_bluray_state_change(
         blocking=True,
     )
 
-    assert (states := hass.states.get(BLURAY_ENTITY_ID))
-    assert states.state == expected_state
+    assert (state := hass.states.get(BLURAY_ENTITY_ID))
+    assert state.state == expected_state
 
 
 @pytest.mark.parametrize(
