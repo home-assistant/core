@@ -16,7 +16,7 @@ from solyx_energy_api.exceptions import (
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -61,6 +61,8 @@ class SolyxEnergyData:
 class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
     """Coordinator that fetches data over HTTPS using the SolyxEnergyApiClient class."""
 
+    config_entry: SolyxEnergyConfigEntry
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -86,7 +88,8 @@ class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
             _LOGGER.debug("Retrieving data from Solyx Energy API")
             assets = await self.api_client.async_get_assets()
         except SolyxEnergyAuthError as err:
-            raise ConfigEntryAuthFailed(f"Auth error: {err}") from err
+            self.config_entry.async_start_reauth_if_available(self.hass)
+            raise HomeAssistantError(f"Auth error: {err}") from err
         except (SolyxEnergyTokenError, SolyxEnergyDataError) as err:
             raise UpdateFailed(f"API error: {err}") from err
 
@@ -136,9 +139,12 @@ class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
                 device_id, attribute_name, value
             )
         except SolyxEnergyAuthError as err:
-            raise ConfigEntryAuthFailed(f"Auth error: {err}") from err
+            self.config_entry.async_start_reauth_if_available(self.hass)
+            raise HomeAssistantError(f"Auth error: {err}") from err
         except (SolyxEnergyTokenError, SolyxEnergyWriteError) as err:
-            raise HomeAssistantError(f"API error: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="write_failed"
+            ) from err
 
         # Assume the data from the control is correct.
         if (data := self.data.get(device_id)) is not None:

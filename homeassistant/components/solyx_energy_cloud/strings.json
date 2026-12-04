@@ -71,5 +71,13 @@
         "name": "Saved today"
       }
     }
+  },
+  "exceptions": {
+    "authentication_failed": {
+      "message": "Authentication with the Solyx Energy Cloud failed."
+    },
+    "write_failed": {
+      "message": "Failed to write the value to the Solyx Energy Cloud."
+    }
   }
 }

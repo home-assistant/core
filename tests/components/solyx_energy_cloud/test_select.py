@@ -1,7 +1,6 @@
 """Tests for the Solyx Energy Cloud select platform."""
 
 from datetime import timedelta
-from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -26,13 +25,10 @@ from homeassistant.components.solyx_energy_cloud.const import (
 )
 from homeassistant.const import ATTR_ENTITY_ID, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from .const import NYMO_DEVICE_ID
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 
 @pytest.mark.parametrize(
@@ -50,19 +46,25 @@ async def test_all_entities(
     await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
 
+@pytest.mark.parametrize(
+    "settled_mode", ["MUTED", "DIRECT"], ids=["confirmed", "corrected"]
+)
 async def test_select_option(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     entity_registry: er.EntityRegistry,
     init_integration: MockConfigEntry,
     mock_solyx_api_client: AsyncMock,
+    settled_mode: str,
 ) -> None:
-    """Selecting an operating mode writes it to the cloud, which the settle refresh confirms."""
+    """Selecting an operating mode writes it to the cloud and applies optimistically; the settle refresh replaces the state with whatever the cloud actually reports."""
     entity_id = entity_registry.async_get_entity_id(
         SELECT_DOMAIN, DOMAIN, f"{NYMO_DEVICE_ID}-operating_mode"
     )
     assert entity_id is not None
-    assert hass.states.get(entity_id).state == "direct"
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "direct"
 
     await hass.services.async_call(
         SELECT_DOMAIN,
@@ -74,34 +76,26 @@ async def test_select_option(
         NYMO_DEVICE_ID, ATTRIBUTE_OPERATING_MODE, "MUTED"
     )
     # The new mode shows directly, without waiting for the settle refresh.
-    assert hass.states.get(entity_id).state == "muted"
+    assert state.state == "muted"
 
     # After the write settles, the actual data is retrieved through the API client.
     assets = mock_solyx_api_client.async_get_assets.return_value
     next(asset for asset in assets if asset["id"] == NYMO_DEVICE_ID)["attributes"][
         "operatingMode"
-    ] = {"value": "MUTED"}
+    ] = {"value": settled_mode}
     freezer.tick(timedelta(seconds=DATA_SETTLE_SECONDS + 1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert mock_solyx_api_client.async_get_assets.await_count == 2
-    assert hass.states.get(entity_id).state == "muted"
+    assert state.state == settled_mode.lower()
 
 
 @pytest.mark.parametrize(
-    ("side_effect", "expected_error"),
+    ("side_effect", "starts_reauth"),
     [
-        pytest.param(
-            SolyxEnergyWriteError("write failed"),
-            HomeAssistantError,
-            id="write_error",
-        ),
-        pytest.param(
-            SolyxEnergyAuthError("unauthorized"),
-            ConfigEntryAuthFailed,
-            id="auth_error",
-        ),
+        pytest.param(SolyxEnergyWriteError("write failed"), False, id="write_error"),
+        pytest.param(SolyxEnergyAuthError("unauthorized"), True, id="auth_error"),
     ],
 )
 async def test_select_option_error(
@@ -110,9 +104,9 @@ async def test_select_option_error(
     init_integration: MockConfigEntry,
     mock_solyx_api_client: AsyncMock,
     side_effect: Exception,
-    expected_error: Callable[..., Exception],
+    starts_reauth: bool,
 ) -> None:
-    """A failed write surfaces as an error to the caller and keeps the previous state."""
+    """A failed write surfaces as an error; auth failures also start reauthentication."""
     entity_id = entity_registry.async_get_entity_id(
         SELECT_DOMAIN, DOMAIN, f"{NYMO_DEVICE_ID}-operating_mode"
     )
@@ -120,11 +114,19 @@ async def test_select_option_error(
 
     mock_solyx_api_client.async_set_asset_attribute.side_effect = side_effect
 
-    with pytest.raises(expected_error, match="API error|Auth error"):
+    with pytest.raises(HomeAssistantError, match="API error|Auth error"):
         await hass.services.async_call(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {ATTR_ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "muted"},
             blocking=True,
         )
-    assert hass.states.get(entity_id).state == "direct"
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "direct"
+
+    await hass.async_block_till_done()
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+    # Auth failures start a reauth flow; other write errors do not.
+    assert [flow["context"]["source"] for flow in flows] == ["reauth"] * starts_reauth
