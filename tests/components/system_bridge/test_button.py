@@ -30,7 +30,7 @@ from systembridgeconnector.models.settings import (
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.system_bridge.const import DOMAIN
-from homeassistant.const import ATTR_FRIENDLY_NAME, Platform, TargetKey
+from homeassistant.const import EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -238,7 +238,10 @@ async def test_command_buttons_follow_settings(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(COMMAND_ENTITY_ID))
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "hostname Nightly backup"
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "hostname Nightly backup"
+    )
     assert hass.states.get("button.hostname_lock_screen")
 
     await settings_callback(

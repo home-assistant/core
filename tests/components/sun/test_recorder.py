@@ -9,7 +9,7 @@ from homeassistant.components.recorder import Recorder
 from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.components.sun import DOMAIN
 from homeassistant.components.sun.const import SunEntityStateAttribute
-from homeassistant.const import ATTR_FRIENDLY_NAME
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -39,4 +39,4 @@ async def test_exclude_attributes(recorder_mock: Recorder, hass: HomeAssistant) 
             assert SunEntityStateAttribute.NEXT_RISING not in state.attributes
             assert SunEntityStateAttribute.NEXT_SETTING not in state.attributes
             assert SunEntityStateAttribute.RISING not in state.attributes
-            assert ATTR_FRIENDLY_NAME in state.attributes
+            assert EntityStateAttribute.FRIENDLY_NAME in state.attributes
