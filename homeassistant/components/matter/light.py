@@ -330,16 +330,18 @@ class MatterLight(MatterEntity, LightEntity):
             await self._set_brightness(brightness, transition)
             return
 
-        await self.send_device_command(
-            clusters.OnOff.Commands.On(),
-        )
+        if not self._attr_is_on:
+            await self.send_device_command(
+                clusters.OnOff.Commands.On(),
+            )
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn light off."""
-        await self.send_device_command(
-            clusters.OnOff.Commands.Off(),
-        )
+        if self._attr_is_on:
+            await self.send_device_command(
+                clusters.OnOff.Commands.Off(),
+            )
 
     @callback
     @override

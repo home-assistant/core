@@ -96,12 +96,14 @@ class MatterSwitch(MatterEntity, SwitchEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn switch on."""
-        await self.send_device_command(self._get_command_for_value(True))
+        if not self._attr_is_on:
+            await self.send_device_command(self._get_command_for_value(True))
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn switch off."""
-        await self.send_device_command(self._get_command_for_value(False))
+        if self._attr_is_on:
+            await self.send_device_command(self._get_command_for_value(False))
 
     @callback
     @override
