@@ -144,6 +144,7 @@ DEFAULT_MAX_HUMIDITY = 99
 
 
 INTENT_SET_FAN_MODE = "HassClimateSetFanMode"
+INTENT_SET_HVAC_MODE = "HassClimateSetHvacMode"
 INTENT_SET_TEMPERATURE = "HassClimateSetTemperature"
 
 SERVICE_SET_FAN_MODE = "set_fan_mode"
