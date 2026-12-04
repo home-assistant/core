@@ -248,6 +248,10 @@ class CoverExtraStoredData(ExtraStoredData):
     current_cover_tilt_position: int | None
     is_opening: bool | None
     is_closing: bool | None
+    open_tilt_position: int | None
+    closed_tilt_positions: list[int] | None
+    tilt_start_angle: int | None
+    tilt_end_angle: int | None
 
     @override
     def as_dict(self) -> dict[str, Any]:
@@ -263,6 +267,10 @@ class CoverExtraStoredData(ExtraStoredData):
                 current_cover_tilt_position=restored["current_cover_tilt_position"],
                 is_opening=restored["is_opening"],
                 is_closing=restored["is_closing"],
+                open_tilt_position=restored.get("open_tilt_position"),
+                closed_tilt_positions=restored.get("closed_tilt_positions"),
+                tilt_start_angle=restored.get("tilt_start_angle"),
+                tilt_end_angle=restored.get("tilt_end_angle"),
             )
         except KeyError:
             return None
@@ -531,6 +539,10 @@ class AbstractTemplateCover(AbstractTemplateEntity, CoverEntity, RestoreEntity):
             current_cover_tilt_position=self._attr_current_cover_tilt_position,
             is_opening=self._attr_is_opening,
             is_closing=self._attr_is_closing,
+            open_tilt_position=self._attr_open_tilt_position,
+            closed_tilt_positions=self._attr_closed_tilt_positions,
+            tilt_start_angle=self._attr_tilt_start_angle,
+            tilt_end_angle=self._attr_tilt_end_angle,
         )
 
     @override
@@ -540,6 +552,21 @@ class AbstractTemplateCover(AbstractTemplateEntity, CoverEntity, RestoreEntity):
         self._attr_current_cover_tilt_position = extra_data.current_cover_tilt_position
         self._attr_is_opening = extra_data.is_opening
         self._attr_is_closing = extra_data.is_closing
+        # Removed options would otherwise keep their saved values forever
+        if CONF_OPEN_TILT_POSITION in self._templates:
+            self.check_tilt_capabilities(
+                CONF_OPEN_TILT_POSITION, extra_data.open_tilt_position
+            )
+        if CONF_CLOSED_TILT_POSITIONS in self._templates:
+            self.check_tilt_capabilities(
+                CONF_CLOSED_TILT_POSITIONS, extra_data.closed_tilt_positions
+            )
+        if CONF_TILT_START_ANGLE in self._templates:
+            self.check_tilt_capabilities(
+                CONF_TILT_START_ANGLE, extra_data.tilt_start_angle
+            )
+        if CONF_TILT_END_ANGLE in self._templates:
+            self.check_tilt_capabilities(CONF_TILT_END_ANGLE, extra_data.tilt_end_angle)
 
 
 class StateCoverEntity(TemplateEntity, AbstractTemplateCover):
