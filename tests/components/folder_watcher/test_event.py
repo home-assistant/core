@@ -186,10 +186,10 @@ async def test_renamed_samba_directory_remains_watched(
         ("c:*.mp4", "/watched/day/c:recording.mp4", False),
     ],
 )
-async def test_patterns_preserve_legacy_matching(
+async def test_patterns_match_path_suffixes(
     hass: HomeAssistant, pattern: str, path: str, matches: bool
 ) -> None:
-    """Match paths exactly as the previous watchdog release did."""
+    """Match path suffixes without broadening anchored or globstar patterns."""
     seen_paths: list[str] = []
 
     @callback
@@ -198,6 +198,28 @@ async def test_patterns_preserve_legacy_matching(
 
     hass.bus.async_listen(DOMAIN, on_event)
     create_event_handler([pattern], hass, "test").dispatch(FileCreatedEvent(path))
+    await hass.async_block_till_done()
+
+    assert (path in seen_paths) is matches
+
+
+@pytest.mark.parametrize(
+    ("patterns", "matches"),
+    [([], False), (["*"], True)],
+)
+async def test_empty_patterns_match_no_files(
+    hass: HomeAssistant, patterns: list[str], matches: bool
+) -> None:
+    """An empty pattern selection must not match every file."""
+    path = "/watched/day/recording.mp4"
+    seen_paths: list[str] = []
+
+    @callback
+    def on_event(event: Event) -> None:
+        seen_paths.append(event.data["path"])
+
+    hass.bus.async_listen(DOMAIN, on_event)
+    create_event_handler(patterns, hass, "test").dispatch(FileCreatedEvent(path))
     await hass.async_block_till_done()
 
     assert (path in seen_paths) is matches

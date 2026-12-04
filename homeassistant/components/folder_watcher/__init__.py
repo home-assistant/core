@@ -83,9 +83,10 @@ class EventHandler(PatternMatchingEventHandler):
 
     @override
     def is_included(self, path: str, *, base_path: str | None = None) -> bool:
-        """Preserve watchdog 6's suffix-based glob matching semantics."""
+        """Match relative patterns against path suffixes, preserving anchors."""
         path_cls = PurePosixPath if self.case_sensitive else PureWindowsPath
-        return any(path_cls(path).match(pattern) for pattern in self.patterns or ["*"])
+        patterns = ["*"] if self.patterns is None else self.patterns
+        return any(path_cls(path).match(pattern) for pattern in patterns)
 
     def process(self, event: FileSystemEvent, moved: bool = False) -> None:
         """On Watcher event, fire HA event."""
