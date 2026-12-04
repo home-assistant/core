@@ -93,7 +93,13 @@ class RepositoryEntity(
 
     @override
     async def async_update(self) -> None:
-        """Update the entity.
+        """Refresh the repository from GitHub.
 
-        Only used by the generic entity update service.
+        Only used by the generic entity update service, so an automation can
+        check for a new version on its own schedule. The coordinator hands
+        the result to every entity of the repository.
         """
+        if not self.available:
+            return
+        await self.repository.update_repository(ignore_issues=True, force=True)
+        await self.marketplace.data.async_write()

@@ -15,6 +15,10 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.auth.models import User
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.marketplace.base import MarketplaceManager
 from homeassistant.components.marketplace.const import CONF_WARNING_ACCEPTED, DOMAIN
 from homeassistant.components.marketplace.enums import (
@@ -38,6 +42,7 @@ from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.setup import async_setup_component
 
 from . import (
     CategoryTestData,
@@ -252,6 +257,101 @@ async def test_update_entity_follows_the_repository_page(
     state = hass.states.get(integration_update_entity)
     assert state.state == "on"
     assert state.attributes["latest_version"] == "2.0.0"
+
+
+async def test_update_entity_service_refreshes_the_repository(
+    hass: HomeAssistant,
+    response_mocker: MarketplaceResponses,
+    integration_update_entity: str,
+) -> None:
+    """Test homeassistant.update_entity fetches new releases from GitHub."""
+    assert await async_setup_component(hass, HA_DOMAIN, {})
+    assert hass.states.get(integration_update_entity).state == "off"
+    url = f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}/releases"
+    response_mocker.add(
+        url,
+        mocked_response(
+            url,
+            json_content=[
+                {
+                    "tag_name": version,
+                    "name": version,
+                    "body": "",
+                    "prerelease": False,
+                    "draft": False,
+                    "assets": [],
+                }
+                for version in ("2.0.0", "1.0.0")
+            ],
+        ),
+    )
+
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {TargetKey.ENTITY_ID: integration_update_entity},
+        blocking=True,
+    )
+
+    state = hass.states.get(integration_update_entity)
+    assert state.state == "on"
+    assert state.attributes["latest_version"] == "2.0.0"
+
+
+@pytest.mark.parametrize("github_token", [None])
+async def test_update_entity_service_rate_limited_without_github(
+    hass: HomeAssistant,
+    response_mocker: MarketplaceResponses,
+    integration_update_entity: str,
+) -> None:
+    """Test running out of anonymous requests fails the refresh clearly."""
+    assert await async_setup_component(hass, HA_DOMAIN, {})
+    url = f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}"
+    response_mocker.add(
+        url,
+        mocked_response(
+            url,
+            status=HTTPStatus.FORBIDDEN,
+            json_content={"message": "API rate limit exceeded for 127.0.0.1."},
+        ),
+        keep=True,
+    )
+
+    with pytest.raises(
+        HomeAssistantError,
+        match=(
+            "GitHub limits how often the Marketplace can reach it without a "
+            "GitHub connection"
+        ),
+    ):
+        await hass.services.async_call(
+            HA_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {TargetKey.ENTITY_ID: integration_update_entity},
+            blocking=True,
+        )
+
+
+async def test_update_entity_service_skips_a_removed_repository(
+    hass: HomeAssistant, integration_update_entity: str
+) -> None:
+    """Test an update entity whose repository is gone does not reach GitHub."""
+    assert await async_setup_component(hass, HA_DOMAIN, {})
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.installed = False
+    marketplace.coordinators[repository.data.category].async_update_listeners()
+    await hass.async_block_till_done()
+
+    with patch.object(repository, "update_repository") as update_repository:
+        await hass.services.async_call(
+            HA_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {TargetKey.ENTITY_ID: integration_update_entity},
+            blocking=True,
+        )
+
+    update_repository.assert_not_called()
 
 
 @pytest.mark.usefixtures("stored_repositories")
