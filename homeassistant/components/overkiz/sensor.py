@@ -556,6 +556,14 @@ ENERGY_CONSUMPTION_SUB_TYPE_NAMES: dict[str, str] = {
     "heating": "Heating energy consumption",
 }
 
+# Generic OGP devices of one appliance, like the room zone and the hot water tank
+# of a Daikin Altherma, all report core:TemperatureState under the label of the
+# appliance. Name the temperature after what the device measures.
+TEMPERATURE_NAMES_BY_WIDGET: dict[UIWidget, str] = {
+    UIWidget.DYNAMIC_DOMESTIC_HOT_WATER_PRODUCTION: "Domestic hot water temperature",
+    UIWidget.DYNAMIC_HVAC_ZONE: "Room temperature",
+}
+
 END_TIME_DESCRIPTION = OverkizSensorDescription(
     key=OverkizState.CORE_REMAINING_TIME,
     name="End time",
@@ -621,6 +629,10 @@ def _device_sensor_description(
         name := ENERGY_CONSUMPTION_SUB_TYPE_NAMES.get(
             cast(str, device.attributes.get_value(CORE_SUB_TYPE))
         )
+    ):
+        return replace(description, name=name)
+    if description.key == OverkizState.CORE_TEMPERATURE and (
+        name := TEMPERATURE_NAMES_BY_WIDGET.get(device.widget)
     ):
         return replace(description, name=name)
     return description

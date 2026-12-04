@@ -88,7 +88,8 @@ OVEN = FixtureDevice(
     "ogp://1234-5678-9123/16000211",
     "sensor.oven_end_time",
 )
-# Daikin Altherma via DaikinCloud, with energy sensors per core:SubType
+# Daikin Altherma via DaikinCloud, with energy sensors per core:SubType,
+# a room zone and a hot water tank
 DAIKIN_ALTHERMA = FixtureDevice(
     "setup/cloud_somfy_tahoma_switch_daikin_europe.json",
     "ogcp://OGCP-S-DAIKIN-1234567890abcdef12345678/00000000-0000-0000-0000-000000000001_climateControl_eh",
@@ -558,3 +559,23 @@ async def test_energy_consumption_named_after_sub_type(
         "Altherma Domestic hot water energy consumption",
         "Altherma Heating energy consumption",
     }
+
+
+async def test_temperature_named_after_ogp_device(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test temperatures of one appliance are named after what they measure."""
+    await setup_overkiz_integration(fixture=DAIKIN_ALTHERMA.fixture)
+
+    names = sorted(
+        state.attributes["friendly_name"]
+        for state in hass.states.async_all("sensor")
+        if state.attributes.get("device_class") == SensorDeviceClass.TEMPERATURE
+        and state.attributes["friendly_name"].startswith("Altherma")
+    )
+    assert names == [
+        "Altherma Domestic hot water temperature",
+        "Altherma Room temperature",
+        "Altherma Temperature",
+    ]
