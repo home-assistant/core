@@ -1,6 +1,6 @@
 """Test the Picnic config flow."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -482,6 +482,12 @@ async def test_form_exception(hass: HomeAssistant, picnic_api: MagicMock) -> Non
             },
         )
         assert result3["type"] is FlowResultType.CREATE_ENTRY
+
+    # The retry reuses the device ID generated for the first attempt
+    assert picnic_api.call_args_list == [
+        call(country_code="NL", device_id=None),
+        call(country_code="NL", device_id=GENERATED_DEVICE_ID),
+    ]
 
 
 async def test_form_already_configured(hass: HomeAssistant, picnic_api) -> None:
