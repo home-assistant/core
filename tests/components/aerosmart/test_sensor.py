@@ -68,3 +68,15 @@ async def test_heat_pump_status_end(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+    mock_modbus_unit_heat_pump.holding[1316] = [0, 3600]
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "2026-01-05T13:03:00+00:00"
+
+    mock_modbus_unit_heat_pump.holding[1316] = [0, 3601]
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN
