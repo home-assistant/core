@@ -819,6 +819,10 @@
               "description": "Default is UP (0) to open a cover and DOWN (1) to close a cover. Enable this to invert the open/close commands from/to your KNX actuator.",
               "label": "Invert open/close"
             },
+            "open_tilt_position": {
+              "description": "Tilt position in Home Assistant at which the slats are open. Use 50% for venetian blinds that are open in the middle; the slats are then closed at 0% and 100%. Without 'Invert angle', 100% in Home Assistant is 0% in KNX.",
+              "label": "Open tilt position"
+            },
             "section_position_control": {
               "description": "Control cover position.",
               "title": "Position"
