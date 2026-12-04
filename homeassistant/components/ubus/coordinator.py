@@ -638,6 +638,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         )
         # The routers polled on the last tick, keyed by subentry id.
         self._outcome_by_subentry: dict[str, _UbusHostOutcome] = {}
+        # The subentry signatures the last drain polled under: a
+        # same-host reconfigure which lands mid-drain is polled under
+        # the signature the drain read, and the difference shows only
+        # here, as the drain's final reconcile re-hosts the outcome
+        # with the new signature, retaining its result.
+        self._polled_signatures: dict[str, tuple] = {}
         # The signature last published to the trackers; the first
         # signal always dispatches.
         self._last_signature: tuple | None = None
@@ -705,10 +711,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
     async def _async_followup_refresh(self) -> None:
         """Run the follow-up refresh, clearing the pending flag on exit.
 
-        A change the refresh missed is recorded as unpolled by the
-        final reconcile, and the next tick polls it — which only
-        exists while polling is enabled, so with polling disabled the
-        missed change is chased with another follow-up instead.
+        A change the refresh missed is chased with another follow-up
+        when polling is disabled, as no interval tick exists to poll
+        it: the final reconcile records a new or rehosted router as
+        unpolled, and a same-host reconfigure keeps its retained
+        result under the new host, where it differs only from the
+        signature the refresh polled under.
         """
         try:
             await self.async_refresh()
@@ -717,12 +725,25 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             if (
                 self.config_entry.state is ConfigEntryState.LOADED
                 and self.config_entry.pref_disable_polling
-                and any(
-                    isinstance(outcome, _UbusHostUnpolled)
-                    for outcome in self._outcome_by_subentry.values()
-                )
+                and self._async_missed_change()
             ):
                 self.async_schedule_subentry_refresh(self.hass, self.config_entry)
+
+    def _async_missed_change(self) -> bool:
+        """Return whether the last refresh missed a subentry change.
+
+        A change landing after the refresh read the subentries either
+        leaves an unpolled outcome behind, or, for a same-host
+        reconfigure, keeps the retained result under the new host,
+        where it differs only from the signature the refresh polled
+        under; a subentry absent from both maps fails safe, as its
+        last poll is unknown.
+        """
+        return any(
+            isinstance(self._outcome_by_subentry.get(subentry_id), _UbusHostUnpolled)
+            or subentry_signature(subentry) != self._polled_signatures.get(subentry_id)
+            for subentry_id, subentry in self.config_entry.subentries.items()
+        )
 
     def _compute_presence(
         self, outcomes: dict[str, _UbusHostOutcome]
@@ -793,6 +814,10 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # margin ends the round before the next tick's nominal start.
         deadline = dt_util.utcnow() + UPDATE_INTERVAL - timedelta(seconds=2)
         outcomes = self._reconcile_outcomes(dict(self._outcome_by_subentry))
+        self._polled_signatures = {
+            outcome.host.subentry_id: outcome.host.signature
+            for outcome in outcomes.values()
+        }
         if not outcomes:
             # No routers configured; nothing to fetch, and the clients
             # lose every stamp, as no router monitors them anymore.
