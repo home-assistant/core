@@ -5,6 +5,7 @@ import subprocess as sp
 from typing import Any, override
 
 import probatio
+from probatio.humanize import humanize_error
 import wakeonlan
 
 from homeassistant.components.switch import (
@@ -19,9 +20,10 @@ from homeassistant.const import (
     CONF_NAME,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.script import Script
+from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from .const import CONF_OFF_ACTION, DEFAULT_NAME, DEFAULT_PING_TIMEOUT, DOMAIN
@@ -53,6 +55,20 @@ async def async_setup_platform(
     mac_address: str = config[CONF_MAC]
     name: str = config[CONF_NAME]
     off_action: list[Any] | None = config.get(CONF_OFF_ACTION)
+
+    if off_action:
+        try:
+            off_action = await async_validate_actions_config(hass, off_action)
+        except (probatio.Invalid, HomeAssistantError) as err:
+            _LOGGER.error(
+                "Invalid %s for %s: %s",
+                CONF_OFF_ACTION,
+                name,
+                humanize_error(off_action, err)
+                if isinstance(err, probatio.Invalid)
+                else err,
+            )
+            return
 
     async_add_entities(
         [

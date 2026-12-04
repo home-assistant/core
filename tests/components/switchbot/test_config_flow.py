@@ -51,6 +51,7 @@ from homeassistant.helpers import config_entry_oauth2_flow
 from . import (
     CIRCULATOR_FAN_PRO_SERVICE_INFO,
     HUB4_SERVICE_INFO,
+    KEYPAD_SERVICE_INFO,
     LOCK_ULTRA_MAX_SERVICE_INFO,
     NOT_SWITCHBOT_INFO,
     PLUG_MINI_IT_SERVICE_INFO,
@@ -116,6 +117,7 @@ def test_oauth_production_configuration() -> None:
     [
         pytest.param(WOHAND_SERVICE_INFO, "Bot EEFF", "bot", id="bot"),
         pytest.param(HUB4_SERVICE_INFO, "Hub4 EEFF", "hub4", id="hub4"),
+        pytest.param(KEYPAD_SERVICE_INFO, "Keypad EEFF", "keypad", id="keypad"),
     ],
 )
 async def test_bluetooth_discovery(
@@ -1808,7 +1810,7 @@ async def test_options_flow_lock_pro(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_LOCK_NIGHTLATCH] is False
 
-    assert len(mock_setup_entry.mock_calls) == 1
+    assert len(mock_setup_entry.mock_calls) == 2
 
     # Test Set force night_latch to be enabled.
 
@@ -1829,7 +1831,7 @@ async def test_options_flow_lock_pro(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_LOCK_NIGHTLATCH] is True
 
-    assert len(mock_setup_entry.mock_calls) == 0
+    assert len(mock_setup_entry.mock_calls) == 1
 
     assert entry.options[CONF_LOCK_NIGHTLATCH] is True
 
@@ -1877,7 +1879,7 @@ async def test_options_flow_curtain_speed(
     assert result["data"][CONF_RETRY_COUNT] == 4
     assert result["data"][CONF_CURTAIN_SPEED] == 100
     assert entry.options[CONF_CURTAIN_SPEED] == 100
-    assert len(mock_setup_entry.mock_calls) == 1
+    assert len(mock_setup_entry.mock_calls) == 2
 
 
 @pytest.mark.usefixtures("mock_scanners_all_passive")
@@ -2712,7 +2714,7 @@ async def test_options_flow_lock_with_night_latch(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_LOCK_NIGHTLATCH] is False
 
-    assert len(mock_setup_entry.mock_calls) == 1
+    assert len(mock_setup_entry.mock_calls) == 2
 
     # Test Set force night_latch to be enabled.
     with patch_async_setup_entry() as mock_setup_entry:
@@ -2732,6 +2734,6 @@ async def test_options_flow_lock_with_night_latch(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_LOCK_NIGHTLATCH] is True
 
-    assert len(mock_setup_entry.mock_calls) == 0
+    assert len(mock_setup_entry.mock_calls) == 1
 
     assert entry.options[CONF_LOCK_NIGHTLATCH] is True

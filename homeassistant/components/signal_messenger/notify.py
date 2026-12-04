@@ -8,10 +8,9 @@ from pysignalclirestapi import SignalCliRestApi, SignalCliRestApiError
 import requests
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
@@ -122,9 +121,11 @@ class SignalNotificationService(BaseNotificationService):
 
         _LOGGER.debug("Sending signal message")
 
-        recipients: list[str] = kwargs.get(ATTR_TARGET) or self._recp_nrs
+        recipients: list[str] = (
+            kwargs.get(NotifyServiceArgument.TARGET) or self._recp_nrs
+        )
 
-        data = kwargs.get(ATTR_DATA)
+        data = kwargs.get(NotifyServiceArgument.DATA)
 
         try:
             data = DATA_SCHEMA(data)

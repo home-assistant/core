@@ -34,31 +34,14 @@ from homeassistant.components.lifx.const import (
 from homeassistant.components.lifx.light import LIFX_MIN_COLOR_RAMP
 from homeassistant.components.lifx.util import THEME_OPTIONS
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_PCT,
-    ATTR_BRIGHTNESS_STEP,
-    ATTR_BRIGHTNESS_STEP_PCT,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_NAME,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
     DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_AREA_ID,
-    ATTR_ENTITY_ID,
-    ATTR_MODE,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -150,14 +133,14 @@ async def test_color_light_state_and_modes(hass: HomeAssistant) -> None:
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 191
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.HS
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 191
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.HS
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.COLOR_TEMP,
         ColorMode.HS,
     ]
-    assert state.attributes[ATTR_HS_COLOR] == (20.0, 25.0)
-    assert state.attributes[ATTR_EFFECT] is None
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] == (20.0, 25.0)
+    assert state.attributes[LightEntityStateAttribute.EFFECT] is None
 
 
 @pytest.mark.parametrize(
@@ -181,9 +164,11 @@ async def test_white_light_modes(
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_COLOR_MODE] == expected_mode
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [expected_mode]
-    assert state.attributes[ATTR_EFFECT_LIST] == [
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == expected_mode
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        expected_mode
+    ]
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] == [
         LIFXService.EFFECT_PULSE,
         LIFXService.EFFECT_STOP,
     ]
@@ -272,8 +257,8 @@ async def test_zoned_effect_names_and_firmware_state(
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_EFFECT_LIST] == effect_list
-    assert state.attributes[ATTR_EFFECT] == "effect_move"
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] == effect_list
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "effect_move"
     expected_entries = [entity_registry.async_get(ENTITY_ID)] + [
         entity_registry.async_get(f"{ENTITY_ID}_{key}") for key in component_keys
     ]
@@ -312,7 +297,7 @@ async def test_running_software_effect_is_reported(
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_EFFECT] == expected_effect
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == expected_effect
 
 
 async def test_effect_pulse_uses_public_effect(
@@ -328,11 +313,11 @@ async def test_effect_pulse_uses_public_effect(
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
             LIFXServiceArgument.POWER_ON: False,
-            ATTR_MODE: "breathe",
+            LIFXServiceArgument.MODE: "breathe",
             LIFXServiceArgument.PERIOD: 2.5,
             LIFXServiceArgument.CYCLES: 4,
-            ATTR_HS_COLOR: (120.0, 50.0),
-            ATTR_BRIGHTNESS: 128,
+            LIFXServiceArgument.HS_COLOR: (120.0, 50.0),
+            LIFXServiceArgument.BRIGHTNESS: 128,
         },
         blocking=True,
     )
@@ -394,7 +379,7 @@ async def test_effect_pulse_reads_color_before_merging(
     await hass.services.async_call(
         DOMAIN,
         LIFXService.EFFECT_PULSE,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_BRIGHTNESS: 128},
+        {TargetKey.ENTITY_ID: ENTITY_ID, LIFXServiceArgument.BRIGHTNESS: 128},
         blocking=True,
     )
 
@@ -406,8 +391,10 @@ async def test_effect_pulse_reads_color_before_merging(
 @pytest.mark.parametrize(
     ("brightness", "expected"),
     [
-        pytest.param({ATTR_BRIGHTNESS: 0}, 1 / 255, id="brightness"),
-        pytest.param({ATTR_BRIGHTNESS_PCT: 0}, 0.01, id="brightness_pct"),
+        pytest.param({LIFXServiceArgument.BRIGHTNESS: 0}, 1 / 255, id="brightness"),
+        pytest.param(
+            {LIFXServiceArgument.BRIGHTNESS_PCT: 0}, 0.01, id="brightness_pct"
+        ),
     ],
 )
 async def test_effect_pulse_clamps_brightness_above_zero(
@@ -422,7 +409,11 @@ async def test_effect_pulse_clamps_brightness_above_zero(
     await hass.services.async_call(
         DOMAIN,
         LIFXService.EFFECT_PULSE,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_HS_COLOR: (120.0, 50.0), **brightness},
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            LIFXServiceArgument.HS_COLOR: (120.0, 50.0),
+            **brightness,
+        },
         blocking=True,
     )
 
@@ -442,7 +433,7 @@ async def test_effect_colorloop_uses_public_effect_defaults(
         LIFXService.EFFECT_COLORLOOP,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
-            ATTR_BRIGHTNESS_PCT: 50,
+            LIFXServiceArgument.BRIGHTNESS_PCT: 50,
             LIFXServiceArgument.SATURATION_MIN: 90,
         },
         blocking=True,
@@ -538,7 +529,7 @@ async def test_effect_colorloop_accepts_absolute_brightness(
     await hass.services.async_call(
         DOMAIN,
         LIFXService.EFFECT_COLORLOOP,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_BRIGHTNESS: 128},
+        {TargetKey.ENTITY_ID: ENTITY_ID, LIFXServiceArgument.BRIGHTNESS: 128},
         blocking=True,
     )
 
@@ -588,8 +579,11 @@ async def test_running_color_sweep_is_reported_by_its_action_name(
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_EFFECT] == "effect_colorsweep"
-    assert "effect_colorsweep" in state.attributes[ATTR_EFFECT_LIST]
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "effect_colorsweep"
+    assert (
+        "effect_colorsweep"
+        in state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]
+    )
 
 
 async def test_undocumented_firmware_effect_is_not_reported(
@@ -602,7 +596,7 @@ async def test_undocumented_firmware_effect_is_not_reported(
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_EFFECT] is None
+    assert state.attributes[LightEntityStateAttribute.EFFECT] is None
 
 
 @pytest.mark.parametrize(
@@ -632,7 +626,7 @@ async def test_matrix_effects_use_public_firmware_api(
     await hass.services.async_call(
         DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -1115,7 +1109,7 @@ async def test_running_sky_effect_is_reported_by_sky_type(
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_EFFECT] == expected_effect
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == expected_effect
 
 
 async def test_sky_effect_not_read_back_is_not_reported(hass: HomeAssistant) -> None:
@@ -1126,7 +1120,7 @@ async def test_sky_effect_not_read_back_is_not_reported(hass: HomeAssistant) -> 
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_EFFECT] is None
+    assert state.attributes[LightEntityStateAttribute.EFFECT] is None
 
 
 @pytest.mark.parametrize(
@@ -1309,18 +1303,21 @@ async def test_effect_stop_uses_compatible_public_firmware_api(
     ("domain", "service", "data"),
     [
         pytest.param(
-            LIGHT_DOMAIN, SERVICE_TURN_ON, {ATTR_BRIGHTNESS: 178}, id="brightness"
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 178},
+            id="brightness",
         ),
         pytest.param(
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_COLOR_TEMP_KELVIN: 3500},
+            LightService.TURN_ON,
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 3500},
             id="kelvin",
         ),
         pytest.param(
             DOMAIN,
             LIFXService.SET_STATE,
-            {ATTR_HS_COLOR: (120, 100)},
+            {LightServiceArgument.HS_COLOR: (120, 100)},
             id="set_state",
         ),
     ],
@@ -1341,7 +1338,7 @@ async def test_color_change_stops_a_firmware_effect(
     await async_setup_lifx_entry(hass, device)
 
     await hass.services.async_call(
-        domain, service, {ATTR_ENTITY_ID: ENTITY_ID, **data}, blocking=True
+        domain, service, {TargetKey.ENTITY_ID: ENTITY_ID, **data}, blocking=True
     )
 
     getattr(device, method).assert_awaited_once_with(*args)
@@ -1350,18 +1347,18 @@ async def test_color_change_stops_a_firmware_effect(
 @pytest.mark.parametrize(
     ("running_effect", "service", "data"),
     [
-        pytest.param(FirmwareEffect.MORPH, SERVICE_TURN_ON, {}, id="turn_on"),
-        pytest.param(FirmwareEffect.MORPH, SERVICE_TURN_OFF, {}, id="turn_off"),
+        pytest.param(FirmwareEffect.MORPH, LightService.TURN_ON, {}, id="turn_on"),
+        pytest.param(FirmwareEffect.MORPH, LightService.TURN_OFF, {}, id="turn_off"),
         pytest.param(
             FirmwareEffect.MORPH,
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: LIFXService.EFFECT_PULSE},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: LIFXService.EFFECT_PULSE},
             id="new_effect",
         ),
         pytest.param(
             FirmwareEffect.OFF,
-            SERVICE_TURN_ON,
-            {ATTR_BRIGHTNESS: 178},
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 178},
             id="no_effect_running",
         ),
     ],
@@ -1378,7 +1375,7 @@ async def test_firmware_effect_not_stopped(
     await async_setup_lifx_entry(hass, device)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID, **data}, blocking=True
+        LIGHT_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID, **data}, blocking=True
     )
 
     device.set_effect.assert_not_awaited()
@@ -1436,7 +1433,7 @@ async def test_paint_theme_uses_public_device_api(
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
             LIFXServiceArgument.POWER_ON: False,
-            ATTR_TRANSITION: 4,
+            LIFXServiceArgument.TRANSITION: 4,
             **service_data,
         },
         blocking=True,
@@ -1474,31 +1471,31 @@ async def test_typed_light_sets_public_hsbk(hass: HomeAssistant) -> None:
     ("service_data", "expected", "written"),
     [
         pytest.param(
-            {ATTR_COLOR_TEMP_KELVIN: 2700},
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 2700},
             HSBK(20.0, 0.0, 0.75, 2700),
             {"hue": False, "brightness": False},
             id="color_temp",
         ),
         pytest.param(
-            {ATTR_BRIGHTNESS_PCT: 50},
+            {LightServiceArgument.BRIGHTNESS_PCT: 50},
             HSBK(20.0, 0.25, 0.5, 4000),
             {"hue": False, "saturation": False, "kelvin": False},
             id="brightness_pct",
         ),
         pytest.param(
-            {ATTR_COLOR_NAME: "red"},
+            {LightServiceArgument.COLOR_NAME: "red"},
             HSBK(0.0, 1.0, 0.75, 3500),
             {"brightness": False},
             id="color_name",
         ),
         pytest.param(
-            {ATTR_RGB_COLOR: (255, 0, 0)},
+            {LightServiceArgument.RGB_COLOR: (255, 0, 0)},
             HSBK(0.0, 1.0, 0.75, 3500),
             {"brightness": False},
             id="rgb_color",
         ),
         pytest.param(
-            {ATTR_XY_COLOR: (0.3, 0.6)},
+            {LightServiceArgument.XY_COLOR: (0.3, 0.6)},
             HSBK(91.915, 0.73725, 0.75, 3500),
             {"brightness": False},
             id="xy_color",
@@ -1518,8 +1515,8 @@ async def test_public_color_inputs(
 
     await hass.services.async_call(
         DOMAIN,
-        "set_state",
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        LIFXService.SET_STATE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -1536,8 +1533,11 @@ async def test_kelvin_outside_the_protocol_range_is_rejected(
     with pytest.raises(ServiceValidationError, match="not valid"):
         await hass.services.async_call(
             DOMAIN,
-            "set_state",
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_COLOR_TEMP_KELVIN: 500},
+            LIFXService.SET_STATE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 500,
+            },
             blocking=True,
         )
 
@@ -1554,8 +1554,11 @@ async def test_unknown_color_name_falls_back_to_neutral_white(
 
     await hass.services.async_call(
         DOMAIN,
-        "set_state",
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_COLOR_NAME: "burnt sienna"},
+        LIFXService.SET_STATE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            LightServiceArgument.COLOR_NAME: "burnt sienna",
+        },
         blocking=True,
     )
 
@@ -1566,8 +1569,8 @@ async def test_unknown_color_name_falls_back_to_neutral_white(
 @pytest.mark.parametrize(
     ("step", "expected_brightness"),
     [
-        ({ATTR_BRIGHTNESS_STEP: 64}, 192 / 255),
-        ({ATTR_BRIGHTNESS_STEP_PCT: 25}, 191 / 255),
+        ({LightServiceArgument.BRIGHTNESS_STEP: 64}, 192 / 255),
+        ({LightServiceArgument.BRIGHTNESS_STEP_PCT: 25}, 191 / 255),
     ],
 )
 async def test_brightness_steps(
@@ -1582,8 +1585,8 @@ async def test_brightness_steps(
 
     await hass.services.async_call(
         DOMAIN,
-        "set_state",
-        {ATTR_ENTITY_ID: ENTITY_ID, **step},
+        LIFXService.SET_STATE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **step},
         blocking=True,
     )
 
@@ -1599,9 +1602,14 @@ async def test_brightness_steps(
 @pytest.mark.parametrize(
     ("initial_power", "service", "data", "expected"),
     [
-        (65535, SERVICE_TURN_OFF, {ATTR_TRANSITION: 5}, (False, 5.0)),
-        (0, SERVICE_TURN_OFF, {ATTR_TRANSITION: 5}, (False, 0.0)),
-        (0, SERVICE_TURN_ON, {ATTR_TRANSITION: 5}, (True, 5.0)),
+        (
+            65535,
+            LightService.TURN_OFF,
+            {LightServiceArgument.TRANSITION: 5},
+            (False, 5.0),
+        ),
+        (0, LightService.TURN_OFF, {LightServiceArgument.TRANSITION: 5}, (False, 0.0)),
+        (0, LightService.TURN_ON, {LightServiceArgument.TRANSITION: 5}, (True, 5.0)),
     ],
 )
 async def test_power_transitions_use_seconds(
@@ -1619,7 +1627,7 @@ async def test_power_transitions_use_seconds(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **data},
         blocking=True,
     )
 
@@ -1710,12 +1718,12 @@ async def test_multizone_selection(hass: HomeAssistant, extended: bool) -> None:
 
     await hass.services.async_call(
         DOMAIN,
-        "set_state",
+        LIFXService.SET_STATE,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
             LIFXServiceArgument.ZONES: [0],
-            ATTR_BRIGHTNESS: 128,
-            ATTR_TRANSITION: 2,
+            LightServiceArgument.BRIGHTNESS: 128,
+            LightServiceArgument.TRANSITION: 2,
         },
         blocking=True,
     )
@@ -1757,12 +1765,18 @@ async def test_multizone_brightness_preserves_zone_colors(
     ("service_data", "expected"),
     [
         pytest.param(
-            {ATTR_HS_COLOR: (120.0, 50.0), ATTR_BRIGHTNESS: 128},
+            {
+                LightServiceArgument.HS_COLOR: (120.0, 50.0),
+                LightServiceArgument.BRIGHTNESS: 128,
+            },
             HSBK(120.0, 0.5, 128 / 255, 3500),
             id="color_and_brightness",
         ),
         pytest.param(
-            {ATTR_COLOR_TEMP_KELVIN: 2700, ATTR_BRIGHTNESS: 128},
+            {
+                LightServiceArgument.COLOR_TEMP_KELVIN: 2700,
+                LightServiceArgument.BRIGHTNESS: 128,
+            },
             HSBK(0.0, 0.0, 128 / 255, 2700),
             id="color_temp_and_brightness",
         ),
@@ -1811,11 +1825,11 @@ async def test_multizone_selection_writes_only_the_requested_window(
 
     await hass.services.async_call(
         DOMAIN,
-        "set_state",
+        LIFXService.SET_STATE,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
             LIFXServiceArgument.ZONES: [1],
-            ATTR_HS_COLOR: (120.0, 50.0),
+            LightServiceArgument.HS_COLOR: (120.0, 50.0),
         },
         blocking=True,
     )
@@ -1838,11 +1852,11 @@ async def test_multizone_selection_outside_the_strip_writes_nothing(
 
     await hass.services.async_call(
         DOMAIN,
-        "set_state",
+        LIFXService.SET_STATE,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
             LIFXServiceArgument.ZONES: [99],
-            ATTR_BRIGHTNESS: 128,
+            LightServiceArgument.BRIGHTNESS: 128,
         },
         blocking=True,
     )
@@ -1854,9 +1868,14 @@ async def test_multizone_selection_outside_the_strip_writes_nothing(
 @pytest.mark.parametrize(
     ("service_data", "reads_expected"),
     [
-        pytest.param({ATTR_HS_COLOR: (120.0, 50.0)}, 1, id="partial_change_reads"),
         pytest.param(
-            {ATTR_HS_COLOR: (120.0, 50.0), ATTR_BRIGHTNESS: 128},
+            {LightServiceArgument.HS_COLOR: (120.0, 50.0)}, 1, id="partial_change_reads"
+        ),
+        pytest.param(
+            {
+                LightServiceArgument.HS_COLOR: (120.0, 50.0),
+                LightServiceArgument.BRIGHTNESS: 128,
+            },
             0,
             id="full_overwrite_skips_read",
         ),
@@ -2179,8 +2198,8 @@ async def test_deprecated_infrared_uses_public_level(hass: HomeAssistant) -> Non
 
     await hass.services.async_call(
         DOMAIN,
-        "set_state",
-        {ATTR_ENTITY_ID: ENTITY_ID, LIFXServiceArgument.INFRARED: 100},
+        LIFXService.SET_STATE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, LIFXServiceArgument.INFRARED: 100},
         blocking=True,
     )
 
@@ -2194,9 +2213,9 @@ async def test_hev_cycle_service(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         DOMAIN,
-        "set_hev_cycle_state",
+        LIFXService.SET_HEV_CYCLE_STATE,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
             LIFXServiceArgument.POWER: True,
             LIFXServiceArgument.DURATION: 12,
         },
@@ -2217,8 +2236,8 @@ async def test_hev_cycle_library_error_becomes_home_assistant_error(
     with pytest.raises(HomeAssistantError, match="device unreachable"):
         await hass.services.async_call(
             DOMAIN,
-            "set_hev_cycle_state",
-            {ATTR_ENTITY_ID: ENTITY_ID, LIFXServiceArgument.POWER: True},
+            LIFXService.SET_HEV_CYCLE_STATE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, LIFXServiceArgument.POWER: True},
             blocking=True,
         )
 
@@ -2232,8 +2251,8 @@ async def test_hev_cycle_rejected_for_regular_light(hass: HomeAssistant) -> None
     with pytest.raises(ServiceValidationError, match="does not have HEV LEDs"):
         await hass.services.async_call(
             DOMAIN,
-            "set_hev_cycle_state",
-            {ATTR_ENTITY_ID: OTHER_ENTITY_ID, LIFXServiceArgument.POWER: True},
+            LIFXService.SET_HEV_CYCLE_STATE,
+            {TargetKey.ENTITY_ID: OTHER_ENTITY_ID, LIFXServiceArgument.POWER: True},
             blocking=True,
         )
 
@@ -2245,12 +2264,12 @@ async def test_hev_cycle_action_rejects_target_without_a_clean_bulb(
     await async_setup_lifx_entry(hass, create_mock_light())
 
     assert hass.states.get(ENTITY_ID) is not None
-    assert hass.services.has_service(DOMAIN, "set_hev_cycle_state")
+    assert hass.services.has_service(DOMAIN, LIFXService.SET_HEV_CYCLE_STATE)
     with pytest.raises(ServiceValidationError, match="does not have HEV LEDs"):
         await hass.services.async_call(
             DOMAIN,
-            "set_hev_cycle_state",
-            {ATTR_ENTITY_ID: ENTITY_ID, LIFXServiceArgument.POWER: True},
+            LIFXService.SET_HEV_CYCLE_STATE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, LIFXServiceArgument.POWER: True},
             blocking=True,
         )
 
@@ -2264,8 +2283,8 @@ async def test_infrared_rejected_for_light_without_infrared(
     with pytest.raises(ServiceValidationError, match="does not have infrared LEDs"):
         await hass.services.async_call(
             DOMAIN,
-            "set_state",
-            {ATTR_ENTITY_ID: ENTITY_ID, LIFXServiceArgument.INFRARED: 128},
+            LIFXService.SET_STATE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, LIFXServiceArgument.INFRARED: 128},
             blocking=True,
         )
 
@@ -2315,7 +2334,7 @@ async def test_firmware_effect_named_on_an_incapable_light_is_rejected(
 
     with pytest.raises(ServiceValidationError, match=message):
         await hass.services.async_call(
-            DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
         )
 
     device.set_power.assert_not_called()
@@ -2341,7 +2360,7 @@ async def test_firmware_effect_on_an_area_without_a_capable_light_is_a_no_op(
     device_registry.async_update_device(registered.id, area_id=area.id)
 
     await hass.services.async_call(
-        DOMAIN, LIFXService.EFFECT_FLAME, {ATTR_AREA_ID: area.id}, blocking=True
+        DOMAIN, LIFXService.EFFECT_FLAME, {TargetKey.AREA_ID: area.id}, blocking=True
     )
 
     device.set_power.assert_not_called()
@@ -2359,7 +2378,7 @@ async def test_effect_on_an_area_without_a_lifx_light_is_a_no_op(
     await hass.services.async_call(
         DOMAIN,
         LIFXService.EFFECT_PULSE,
-        {ATTR_AREA_ID: area.id},
+        {TargetKey.AREA_ID: area.id},
         blocking=True,
     )
 
@@ -2373,29 +2392,29 @@ async def test_effect_on_an_area_without_a_lifx_light_is_a_no_op(
             create_mock_light,
             "set_waveform_optional",
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_HS_COLOR: (120.0, 50.0)},
+            LightService.TURN_ON,
+            {LightServiceArgument.HS_COLOR: (120.0, 50.0)},
         ),
-        (create_mock_light, "set_power", LIGHT_DOMAIN, SERVICE_TURN_OFF, {}),
+        (create_mock_light, "set_power", LIGHT_DOMAIN, LightService.TURN_OFF, {}),
         (
             create_mock_multizone_light,
             "set_all_color_zones",
             DOMAIN,
-            "set_state",
-            {LIFXServiceArgument.ZONES: [0], ATTR_BRIGHTNESS: 128},
+            LIFXService.SET_STATE,
+            {LIFXServiceArgument.ZONES: [0], LightServiceArgument.BRIGHTNESS: 128},
         ),
         (
             create_mock_matrix_light,
             "set_matrix_colors",
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_HS_COLOR: (120.0, 50.0)},
+            LightService.TURN_ON,
+            {LightServiceArgument.HS_COLOR: (120.0, 50.0)},
         ),
         (
             create_mock_infrared_light,
             "set_infrared",
             DOMAIN,
-            "set_state",
+            LIFXService.SET_STATE,
             {LIFXServiceArgument.INFRARED: 100},
         ),
     ],
@@ -2417,7 +2436,7 @@ async def test_library_errors_become_home_assistant_errors(
         await hass.services.async_call(
             domain,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID, **data},
+            {TargetKey.ENTITY_ID: ENTITY_ID, **data},
             blocking=True,
         )
 
@@ -2522,8 +2541,8 @@ async def test_set_state_schema_rejects_invalid_values(
     with pytest.raises((HomeAssistantError, probatio.Invalid)):
         await hass.services.async_call(
             DOMAIN,
-            "set_state",
-            {ATTR_ENTITY_ID: ENTITY_ID, **data},
+            LIFXService.SET_STATE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, **data},
             blocking=True,
         )
 
@@ -2694,7 +2713,7 @@ async def test_palette_bounds_match_the_documented_action(
         await hass.services.async_call(
             DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID, LIFXServiceArgument.PALETTE: palette},
+            {TargetKey.ENTITY_ID: ENTITY_ID, LIFXServiceArgument.PALETTE: palette},
             blocking=True,
         )
 
@@ -2729,7 +2748,7 @@ async def test_renamed_theme_paints_its_successor(
         DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
             LIFXServiceArgument.THEME: "forest",
             **service_data,
         },
@@ -2885,7 +2904,7 @@ async def test_set_mood_on_an_area_applies_each_whole_light_once(
     await hass.services.async_call(
         DOMAIN,
         LIFXService.SET_MOOD,
-        {ATTR_AREA_ID: area.id, LIFXServiceArgument.MOOD: "dream"},
+        {TargetKey.AREA_ID: area.id, LIFXServiceArgument.MOOD: "dream"},
         blocking=True,
     )
 

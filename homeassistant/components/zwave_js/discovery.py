@@ -16,17 +16,8 @@ from zwave_js_server.const.command_class.barrier_operator import (
     SIGNALING_STATE_PROPERTY,
 )
 from zwave_js_server.const.command_class.color_switch import CURRENT_COLOR_PROPERTY
-from zwave_js_server.const.command_class.humidity_control import (
-    HUMIDITY_CONTROL_MODE_PROPERTY,
-)
-from zwave_js_server.const.command_class.lock import (
-    CURRENT_MODE_PROPERTY,
-    DOOR_STATUS_PROPERTY,
-    LOCKED_PROPERTY,
-)
 from zwave_js_server.const.command_class.meter import (
     RESET_PROPERTY as RESET_METER_PROPERTY,
-    VALUE_PROPERTY,
 )
 from zwave_js_server.const.command_class.protection import LOCAL_PROPERTY, RF_PROPERTY
 from zwave_js_server.const.command_class.sound_switch import (
@@ -64,6 +55,8 @@ from .discovery_data_template import (
 )
 from .entity import NewZwaveDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
+from .humidifier import DISCOVERY_SCHEMAS as HUMIDIFIER_SCHEMAS
+from .lock import DISCOVERY_SCHEMAS as LOCK_SCHEMAS
 from .models import (
     BaseDiscoverySchemaDataTemplate,
     FirmwareVersionRange,
@@ -73,11 +66,19 @@ from .models import (
     ZWaveValueDiscoverySchema,
     ZwaveValueID,
 )
+from .select import DISCOVERY_SCHEMAS as SELECT_SCHEMAS
 from .sensor import DISCOVERY_SCHEMAS as SENSOR_SCHEMAS
 
+# The order is significant, since new schemas are tried in this order.
+# LOCK must come before SELECT: the Door Lock CC lock schema has allow_multi,
+# so the current lock mode select also discovers the value, but the select
+# schema consumes it.
 NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.BINARY_SENSOR: BINARY_SENSOR_SCHEMAS,
     Platform.EVENT: EVENT_SCHEMAS,
+    Platform.HUMIDIFIER: HUMIDIFIER_SCHEMAS,
+    Platform.LOCK: LOCK_SCHEMAS,
+    Platform.SELECT: SELECT_SCHEMAS,
     Platform.SENSOR: SENSOR_SCHEMAS,
 }
 SUPPORTED_PLATFORMS = tuple(NEW_DISCOVERY_SCHEMAS)
@@ -134,12 +135,6 @@ class ZWaveDiscoverySchema:
     # entity (used to suppress redundant endpoint values while blocking fallthrough)
     discovery_suppressed: bool = False
 
-
-DOOR_LOCK_CURRENT_MODE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.DOOR_LOCK},
-    property={CURRENT_MODE_PROPERTY},
-    type={ValueType.NUMBER},
-)
 
 SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_MULTILEVEL},
@@ -866,41 +861,6 @@ DISCOVERY_SCHEMAS = [
         entity_category=EntityCategory.CONFIG,
     ),
     # ====== START OF GENERIC MAPPING SCHEMAS =======
-    # locks
-    # Door Lock CC
-    ZWaveDiscoverySchema(
-        platform=Platform.LOCK,
-        primary_value=DOOR_LOCK_CURRENT_MODE_SCHEMA,
-        allow_multi=True,
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SELECT,
-        primary_value=DOOR_LOCK_CURRENT_MODE_SCHEMA,
-        hint="door_lock",
-    ),
-    # Only discover the Lock CC if the Door Lock CC isn't also present on the node
-    ZWaveDiscoverySchema(
-        platform=Platform.LOCK,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.LOCK},
-            property={LOCKED_PROPERTY},
-            type={ValueType.BOOLEAN},
-        ),
-        absent_values=[DOOR_LOCK_CURRENT_MODE_SCHEMA],
-    ),
-    # door lock door status
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="property",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.LOCK,
-                CommandClass.DOOR_LOCK,
-            },
-            property={DOOR_STATUS_PROPERTY},
-            type={ValueType.ANY},
-        ),
-    ),
     # thermostat fan
     ZWaveDiscoverySchema(
         platform=Platform.FAN,
@@ -911,16 +871,6 @@ DISCOVERY_SCHEMAS = [
             type={ValueType.NUMBER},
         ),
         entity_registry_enabled_default=False,
-    ),
-    # humidifier
-    # hygrostats supporting mode (and optional setpoint)
-    ZWaveDiscoverySchema(
-        platform=Platform.HUMIDIFIER,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.HUMIDITY_CONTROL_MODE},
-            property={HUMIDITY_CONTROL_MODE_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
     ),
     # climate
     # thermostats supporting mode (and optional setpoint)
@@ -948,53 +898,6 @@ DISCOVERY_SCHEMAS = [
             ),
         ],
     ),
-    # binary sensors
-    # When CC is Sensor Binary and device class generic is Binary Sensor, entity should
-    # be enabled by default
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        device_class_generic={"Binary Sensor"},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SENSOR_BINARY},
-            type={ValueType.BOOLEAN},
-        ),
-    ),
-    # Legacy binary sensors are phased out (replaced by notification sensors)
-    # Disable by default to not confuse users
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SENSOR_BINARY},
-            type={ValueType.BOOLEAN},
-        ),
-        entity_registry_enabled_default=False,
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.BATTERY,
-                CommandClass.SENSOR_ALARM,
-            },
-            type={ValueType.BOOLEAN},
-        ),
-    ),
-    # binary sensor for Indicator CC
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.INDICATOR},
-            type={ValueType.BOOLEAN},
-            readable=True,
-            writeable=False,
-        ),
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
     # generic text sensors
     ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
@@ -1010,7 +913,6 @@ DISCOVERY_SCHEMAS = [
         hint="numeric_sensor",
         primary_value=ZWaveValueDiscoverySchema(
             command_class={
-                CommandClass.ENERGY_PRODUCTION,
                 CommandClass.SENSOR_ALARM,
                 CommandClass.SENSOR_MULTILEVEL,
             },
@@ -1060,19 +962,6 @@ DISCOVERY_SCHEMAS = [
         data_template=NumericSensorDataTemplate(),
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
-    ),
-    # Meter sensors for Meter CC
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="meter",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.METER,
-            },
-            type={ValueType.NUMBER},
-            property={VALUE_PROPERTY},
-        ),
-        data_template=NumericSensorDataTemplate(),
     ),
     # number for Indicator CC (exclude property keys 3-5)
     ZWaveDiscoverySchema(
@@ -1329,19 +1218,6 @@ DISCOVERY_SCHEMAS = [
             type={ValueType.BOOLEAN},
         ),
         entity_category=EntityCategory.CONFIG,
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="notification",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.NOTIFICATION,
-            },
-            type={ValueType.NUMBER},
-        ),
-        # set allow-multi to true because some of the notification sensors
-        # can not be mapped to a binary sensor and must be handled as a regular sensor
-        allow_multi=True,
     ),
     # alarmType, alarmLevel (Notification CC)
     ZWaveDiscoverySchema(
@@ -1758,6 +1634,15 @@ def check_value(
         or not any(
             key in value.metadata.cc_specific and value.metadata.cc_specific[key] == val
             for key, val in schema.any_available_cc_specific
+        )
+    ):
+        return False
+    if (
+        schema.not_any_available_cc_specific is not None
+        and value.metadata.cc_specific is not None
+        and any(
+            key in value.metadata.cc_specific and value.metadata.cc_specific[key] == val
+            for key, val in schema.not_any_available_cc_specific
         )
     ):
         return False

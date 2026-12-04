@@ -39,11 +39,11 @@ from homeassistant.components.number import (
     ATTR_MAX,
     ATTR_MIN,
     ATTR_STEP,
-    ATTR_VALUE as SERVICE_ATTR_VALUE,
     DEFAULT_MAX_VALUE,
     DEFAULT_MIN_VALUE,
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_RESTORED, STATE_UNAVAILABLE, Platform, TargetKey
@@ -389,7 +389,7 @@ async def test_number_entity_functionality(
         NumberService.SET_VALUE,
         {
             TargetKey.ENTITY_ID: entity_id,
-            SERVICE_ATTR_VALUE: value,
+            NumberServiceArgument.VALUE: value,
         },
     )
     await hass.async_block_till_done()
@@ -538,7 +538,7 @@ async def test_number_entity_error(
             NumberService.SET_VALUE,
             {
                 TargetKey.ENTITY_ID: entity_id,
-                SERVICE_ATTR_VALUE: DEFAULT_MIN_VALUE,
+                NumberServiceArgument.VALUE: DEFAULT_MIN_VALUE,
             },
             blocking=True,
         )
@@ -662,7 +662,7 @@ async def test_options_functionality(
     await hass.services.async_call(
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
-        {TargetKey.ENTITY_ID: entity_id, SERVICE_ATTR_VALUE: 80},
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 80},
     )
     await hass.async_block_till_done()
 

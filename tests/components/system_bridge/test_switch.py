@@ -24,15 +24,7 @@ from systembridgeconnector.models.response import Response
 from systembridgeconnector.models.system_control import KeepAwakeRequest
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_UNAVAILABLE,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -144,8 +136,8 @@ async def test_display_power_removed_on_reconnect(
 @pytest.mark.parametrize(
     ("service", "power_state"),
     [
-        pytest.param(SERVICE_TURN_ON, DisplayPowerState.ON, id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, DisplayPowerState.OFF, id="turn_off"),
+        pytest.param(SwitchService.TURN_ON, DisplayPowerState.ON, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, DisplayPowerState.OFF, id="turn_off"),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -159,7 +151,7 @@ async def test_display_power(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -171,8 +163,8 @@ async def test_display_power(
 @pytest.mark.parametrize(
     ("service", "muted"),
     [
-        pytest.param(SERVICE_TURN_ON, True, id="mute"),
-        pytest.param(SERVICE_TURN_OFF, False, id="unmute"),
+        pytest.param(SwitchService.TURN_ON, True, id="mute"),
+        pytest.param(SwitchService.TURN_OFF, False, id="unmute"),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -186,7 +178,7 @@ async def test_input_mute(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.hostname_microphone_input_mute"},
+        {TargetKey.ENTITY_ID: "switch.hostname_microphone_input_mute"},
         blocking=True,
     )
 
@@ -223,8 +215,8 @@ async def test_display_power_error(
 @pytest.mark.parametrize(
     ("service", "enabled"),
     [
-        pytest.param(SERVICE_TURN_ON, True, id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, False, id="turn_off"),
+        pytest.param(SwitchService.TURN_ON, True, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, False, id="turn_off"),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -238,7 +230,7 @@ async def test_keep_awake(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: KEEP_AWAKE_ENTITY_ID},
+        {TargetKey.ENTITY_ID: KEEP_AWAKE_ENTITY_ID},
         blocking=True,
     )
 

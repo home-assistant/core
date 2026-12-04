@@ -107,6 +107,9 @@ async def async_validate_device_automation_config(
             f"Unknown device '{validated_config[CONF_DEVICE_ID]}'"
         )
     if entity_id := validated_config.get(CONF_ENTITY_ID):
+        # The base schemas don't validate the entity ID
+        if not isinstance(entity_id, str):
+            raise probatio.TypeInvalid("expected str", path=[CONF_ENTITY_ID])
         try:
             er.async_validate_entity_id(er.async_get(hass), entity_id)
         except probatio.Invalid as err:

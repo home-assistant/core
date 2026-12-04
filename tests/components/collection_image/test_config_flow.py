@@ -8,6 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant import config_entries
 from homeassistant.components.collection_image.config_flow import IMAGE_MEDIA_URI
 from homeassistant.components.collection_image.const import CONF_MEDIA, DOMAIN
+from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.util import slugify
@@ -22,21 +23,20 @@ from .helpers import data_from_uri
 
 TEST_TIME = "2026-09-12T07:12:00+00:00"
 TEST_TIME_NEXT = "2026-09-12T07:30:00+00:00"
+TEST_NAME = "My collection"
 
 
 @pytest.mark.parametrize(
-    ("uris", "expected_title"),
+    "uris",
     [
-        ([MOCK_MEDIA_DIR_URI_1], "My pictures collection"),
-        ([MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_DIR_URI_2], "My pictures collection"),
-        ([MOCK_MEDIA_DIR_URI_2, MOCK_MEDIA_DIR_URI_1], "Three pictures collection"),
+        [MOCK_MEDIA_DIR_URI_1],
+        [MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_DIR_URI_2],
+        [MOCK_MEDIA_DIR_URI_2, MOCK_MEDIA_DIR_URI_1],
     ],
 )
 @pytest.mark.usefixtures("mock_media_source")
 @freeze_time(TEST_TIME)
-async def test_config_flow(
-    hass: HomeAssistant, uris: list[str], expected_title: str
-) -> None:
+async def test_config_flow(hass: HomeAssistant, uris: list[str]) -> None:
     """Test the config flow."""
 
     result = await hass.config_entries.flow.async_init(
@@ -47,15 +47,18 @@ async def test_config_flow(
 
     data = data_from_uri(uris)
 
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], data)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: TEST_NAME, **data}
+    )
 
     assert result.get("type") is FlowResultType.CREATE_ENTRY
-    assert result.get("title") == expected_title
-    assert result.get("data") == data
+    assert result.get("title") == TEST_NAME
+    assert result.get("data") == {}
+    assert result.get("options") == data
 
     await hass.async_block_till_done()
 
-    state = hass.states.get(f"image.{slugify(expected_title)}")
+    state = hass.states.get(f"image.{slugify(TEST_NAME)}")
     assert state and state.state == TEST_TIME
 
 
@@ -87,6 +90,11 @@ async def test_config_flow(
             {"error": "Mock directory failed to browse"},
         ),
         (
+            ["media-source://collection_image/family"],
+            "invalid_selection",
+            {"error": "media-source://collection_image/family"},
+        ),
+        (
             [MOCK_MEDIA_DIR_URI_1, IMAGE_MEDIA_URI],
             "invalid_selection",
             {"error": IMAGE_MEDIA_URI},
@@ -110,7 +118,9 @@ async def test_config_flow_error(
     assert result.get("errors") == {}
 
     data = data_from_uri(uris)
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], data)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: TEST_NAME, **data}
+    )
     await hass.async_block_till_done()
 
     assert result.get("type") is FlowResultType.FORM
@@ -134,17 +144,19 @@ async def test_config_flow_error(
 
     # Try again successfully to ensure we can recover from errors
     data = data_from_uri([MOCK_MEDIA_DIR_URI_1])
-    expected_title = "My pictures collection"
 
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], data)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: TEST_NAME, **data}
+    )
 
     assert result.get("type") is FlowResultType.CREATE_ENTRY
-    assert result.get("title") == expected_title
-    assert result.get("data") == data
+    assert result.get("title") == TEST_NAME
+    assert result.get("data") == {}
+    assert result.get("options") == data
 
     await hass.async_block_till_done()
 
-    state = hass.states.get(f"image.{slugify(expected_title)}")
+    state = hass.states.get(f"image.{slugify(TEST_NAME)}")
     assert state and state.state == TEST_TIME
 
 
@@ -164,13 +176,13 @@ async def test_config_flow_error(
     ],
 )
 @pytest.mark.usefixtures("mock_media_source")
-async def test_reconfigure_flow(
+async def test_options_flow_migrated_entry(
     hass: HomeAssistant,
     entry_data: dict,
     expected_uri: str,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test reconfigure flow loads the original data and can update media."""
+    """Test migration and editing the media selection for an existing entry."""
     freezer.move_to(TEST_TIME)
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -184,11 +196,16 @@ async def test_reconfigure_flow(
     state = hass.states.get("image.test_collection")
     assert state and state.state == TEST_TIME
 
+    assert entry.version == 2
+    assert entry.data == {}
+    assert entry.options == data_from_uri([expected_uri])
+    assert entry.supports_options
+
     freezer.move_to(TEST_TIME_NEXT)
-    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
 
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
+    assert result["step_id"] == "init"
     assert result["errors"] == {}
 
     media_key = next(
@@ -203,7 +220,7 @@ async def test_reconfigure_flow(
     # First try new data with error
     new_data = data_from_uri([MOCK_MEDIA_DIR_URI_EMPTY])
 
-    result = await hass.config_entries.flow.async_configure(
+    result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         new_data,
     )
@@ -215,17 +232,13 @@ async def test_reconfigure_flow(
     # Now update again with a valid option, to recover
     new_data = data_from_uri([MOCK_MEDIA_DIR_URI_2])
 
-    result = await hass.config_entries.flow.async_configure(
+    result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         new_data,
     )
 
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
-
-    updated_entry = hass.config_entries.async_get_entry(entry.entry_id)
-    assert updated_entry is not None
-    assert updated_entry.data == new_data
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == new_data
 
     await hass.async_block_till_done()
 

@@ -20,9 +20,9 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
     ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
     ATTR_HVAC_ACTION,
     ATTR_PRESET_MODE,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
@@ -246,7 +246,10 @@ async def test_electrical_heater_adjustable_target_temperature(
     await hass.services.async_call(
         "climate",
         "set_temperature",
-        {"entity_id": ELECTRICAL_HEATER_ADJUSTABLE.entity_id, ATTR_TEMPERATURE: 19.0},
+        {
+            "entity_id": ELECTRICAL_HEATER_ADJUSTABLE.entity_id,
+            ClimateServiceArgument.TEMPERATURE: 19.0,
+        },
         blocking=True,
     )
     assert_command_call(
@@ -307,7 +310,10 @@ async def test_electrical_heater_adjustable_target_temperature(
     await hass.services.async_call(
         "climate",
         "set_temperature",
-        {"entity_id": ELECTRICAL_HEATER_ADJUSTABLE.entity_id, ATTR_TEMPERATURE: 21.0},
+        {
+            "entity_id": ELECTRICAL_HEATER_ADJUSTABLE.entity_id,
+            ClimateServiceArgument.TEMPERATURE: 21.0,
+        },
         blocking=True,
     )
     assert_command_call(
@@ -460,7 +466,10 @@ async def test_thermostat_heating_set_temperature(
     await hass.services.async_call(
         "climate",
         "set_temperature",
-        {"entity_id": THERMOSTAT_HEATING.entity_id, ATTR_TEMPERATURE: 20.0},
+        {
+            "entity_id": THERMOSTAT_HEATING.entity_id,
+            ClimateServiceArgument.TEMPERATURE: 20.0,
+        },
         blocking=True,
     )
 
@@ -495,7 +504,10 @@ async def test_thermostat_heating_set_preset_mode(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": THERMOSTAT_HEATING.entity_id, ATTR_PRESET_MODE: preset_mode},
+        {
+            "entity_id": THERMOSTAT_HEATING.entity_id,
+            ClimateServiceArgument.PRESET_MODE: preset_mode,
+        },
         blocking=True,
     )
 
@@ -510,8 +522,16 @@ async def test_thermostat_heating_set_preset_mode(
 @pytest.mark.parametrize(
     ("service", "service_data"),
     [
-        pytest.param("set_fan_mode", {ATTR_FAN_MODE: "bypass_boost"}, id="fan_mode"),
-        pytest.param("set_preset_mode", {ATTR_PRESET_MODE: "prog"}, id="preset_mode"),
+        pytest.param(
+            "set_fan_mode",
+            {ClimateServiceArgument.FAN_MODE: "bypass_boost"},
+            id="fan_mode",
+        ),
+        pytest.param(
+            "set_preset_mode",
+            {ClimateServiceArgument.PRESET_MODE: "prog"},
+            id="preset_mode",
+        ),
     ],
 )
 async def test_heat_recovery_ventilation_without_ventilation_mode(
@@ -551,11 +571,14 @@ def sent_commands(mock_client: MockOverkizClient) -> list[tuple[str, list[Any]]]
             "set_hvac_mode", {"hvac_mode": HVACMode.HEAT}, "comfort", id="heat"
         ),
         pytest.param(
-            "set_preset_mode", {ATTR_PRESET_MODE: "comfort-1"}, "comfort-1", id="c-1"
+            "set_preset_mode",
+            {ClimateServiceArgument.PRESET_MODE: "comfort-1"},
+            "comfort-1",
+            id="c-1",
         ),
         pytest.param(
             "set_preset_mode",
-            {ATTR_PRESET_MODE: "frost_protection"},
+            {ClimateServiceArgument.PRESET_MODE: "frost_protection"},
             "frostprotection",
             id="frost_protection",
         ),
@@ -598,7 +621,10 @@ async def test_towel_dryer_heating_level_set_temperature(
     await hass.services.async_call(
         "climate",
         "set_temperature",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_TEMPERATURE: 22.0},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.TEMPERATURE: 22.0,
+        },
         blocking=True,
     )
 
@@ -622,7 +648,10 @@ async def test_towel_dryer_heating_level_boost(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "boost"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "boost",
+        },
         blocking=True,
     )
     assert_command_call(
@@ -652,7 +681,10 @@ async def test_towel_dryer_heating_level_boost(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "eco"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "eco",
+        },
         blocking=True,
     )
 
@@ -678,7 +710,10 @@ async def test_towel_dryer_heating_level_boost_ends(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "boost"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "boost",
+        },
         blocking=True,
     )
     await async_deliver_events(
@@ -990,7 +1025,10 @@ async def test_towel_dryer_heating_level_boost_cancelled_elsewhere(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "boost"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "boost",
+        },
         blocking=True,
     )
     await async_deliver_events(
@@ -1021,7 +1059,10 @@ async def test_towel_dryer_heating_level_cancel_after_boost_ran_out(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "boost"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "boost",
+        },
         blocking=True,
     )
     freezer.tick(timedelta(minutes=61))
@@ -1032,7 +1073,10 @@ async def test_towel_dryer_heating_level_cancel_after_boost_ran_out(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "eco"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "eco",
+        },
         blocking=True,
     )
 
@@ -1053,7 +1097,10 @@ async def test_towel_dryer_heating_level_set_level_fails(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "boost"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "boost",
+        },
         blocking=True,
     )
 
@@ -1086,7 +1133,10 @@ async def test_towel_dryer_heating_level_boost_after_pending_level(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "comfort"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "comfort",
+        },
         blocking=True,
     )
     # The gateway still reports eco
@@ -1100,7 +1150,10 @@ async def test_towel_dryer_heating_level_boost_after_pending_level(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "boost"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "boost",
+        },
         blocking=True,
     )
     await async_deliver_events(
@@ -1126,7 +1179,10 @@ async def test_towel_dryer_heating_level_confirmed_level(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "comfort"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "comfort",
+        },
         blocking=True,
     )
     await async_deliver_events(
@@ -1155,7 +1211,7 @@ async def test_towel_dryer_heating_level_set_temperature_and_hvac_mode(
         "set_temperature",
         {
             "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
-            ATTR_TEMPERATURE: 22.0,
+            ClimateServiceArgument.TEMPERATURE: 22.0,
             "hvac_mode": HVACMode.OFF,
         },
         blocking=True,
@@ -1178,7 +1234,10 @@ async def test_towel_dryer_heating_level_boost_cancelled_timer(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "comfort"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "comfort",
+        },
         blocking=True,
     )
     # Left by a previous cancel, before the gateway reports the level set after it
@@ -1188,7 +1247,10 @@ async def test_towel_dryer_heating_level_boost_cancelled_timer(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "boost"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "boost",
+        },
         blocking=True,
     )
     await async_deliver_events(
@@ -1256,7 +1318,10 @@ async def test_towel_dryer_heating_level_boost_before_level_reported(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "boost"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "boost",
+        },
         blocking=True,
     )
     freezer.tick(timedelta(minutes=61))
@@ -1287,7 +1352,10 @@ async def test_towel_dryer_heating_level_boost_after_expired_level(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "boost"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "boost",
+        },
         blocking=True,
     )
     await async_deliver_events(
@@ -1314,7 +1382,10 @@ async def test_towel_dryer_heating_level_set_level_fails_after_cancel(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id, ATTR_PRESET_MODE: "boost"},
+        {
+            "entity_id": TOWEL_DRYER_HEATING_LEVEL.entity_id,
+            ClimateServiceArgument.PRESET_MODE: "boost",
+        },
         blocking=True,
     )
 

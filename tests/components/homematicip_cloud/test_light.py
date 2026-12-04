@@ -20,6 +20,7 @@ from homeassistant.components.light import (
     ATTR_SUPPORTED_COLOR_MODES,
     ColorMode,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant
@@ -201,7 +202,11 @@ async def test_hmip_notification_light_2(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_HS_COLOR: [240.0, 100.0], ATTR_BRIGHTNESS: 128},
+        {
+            "entity_id": entity_id,
+            LightServiceArgument.HS_COLOR: [240.0, 100.0],
+            LightServiceArgument.BRIGHTNESS: 128,
+        },
         blocking=True,
     )
     assert functional_channel.mock_calls[-1][0] == "async_set_optical_signal"
@@ -234,7 +239,10 @@ async def test_hmip_notification_light_2_without_brightness_and_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_EFFECT: OpticalSignalBehaviour.FLASH_MIDDLE},
+        {
+            "entity_id": entity_id,
+            LightServiceArgument.EFFECT: OpticalSignalBehaviour.FLASH_MIDDLE,
+        },
         blocking=True,
     )
     assert functional_channel.mock_calls[-1][0] == "async_set_optical_signal"
@@ -674,7 +682,7 @@ async def test_hmip_light_hs(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_HS_COLOR: [240.0, 100.0]},
+        {"entity_id": entity_id, LightServiceArgument.HS_COLOR: [240.0, 100.0]},
         blocking=True,
     )
     assert len(hmip_device.functionalChannels[1].mock_calls) == service_call_counter + 1
@@ -692,7 +700,11 @@ async def test_hmip_light_hs(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_HS_COLOR: [220.0, 80.0], ATTR_BRIGHTNESS: 123},
+        {
+            "entity_id": entity_id,
+            LightServiceArgument.HS_COLOR: [220.0, 80.0],
+            LightServiceArgument.BRIGHTNESS: 123,
+        },
         blocking=True,
     )
     assert len(hmip_device.functionalChannels[1].mock_calls) == service_call_counter + 2
@@ -710,7 +722,7 @@ async def test_hmip_light_hs(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_BRIGHTNESS: 40},
+        {"entity_id": entity_id, LightServiceArgument.BRIGHTNESS: 40},
         blocking=True,
     )
     assert len(hmip_device.functionalChannels[1].mock_calls) == service_call_counter + 3
@@ -758,7 +770,7 @@ async def test_hmip_light_hs_monochrome(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_BRIGHTNESS: 200},
+        {"entity_id": entity_id, LightServiceArgument.BRIGHTNESS: 200},
         blocking=True,
     )
     assert len(hmip_device.functionalChannels[1].mock_calls) == service_call_counter + 1
@@ -798,7 +810,11 @@ async def test_hmip_light_color_temp(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_COLOR_TEMP_KELVIN: 3000, ATTR_BRIGHTNESS: 128},
+        {
+            "entity_id": entity_id,
+            LightServiceArgument.COLOR_TEMP_KELVIN: 3000,
+            LightServiceArgument.BRIGHTNESS: 128,
+        },
         blocking=True,
     )
     assert len(hmip_device.functionalChannels[1].mock_calls) == service_call_counter + 1
@@ -814,7 +830,7 @@ async def test_hmip_light_color_temp(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_BRIGHTNESS: 255},
+        {"entity_id": entity_id, LightServiceArgument.BRIGHTNESS: 255},
         blocking=True,
     )
     assert hmip_device.functionalChannels[1].mock_calls[-1][0] == "set_dim_level_async"
@@ -823,7 +839,7 @@ async def test_hmip_light_color_temp(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_HS_COLOR: [120, 80]},
+        {"entity_id": entity_id, LightServiceArgument.HS_COLOR: [120, 80]},
         blocking=True,
     )
     assert (
@@ -880,7 +896,11 @@ async def test_hmip_wired_push_button_led(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_HS_COLOR: [240.0, 100.0], ATTR_BRIGHTNESS: 128},
+        {
+            "entity_id": entity_id,
+            LightServiceArgument.HS_COLOR: [240.0, 100.0],
+            LightServiceArgument.BRIGHTNESS: 128,
+        },
         blocking=True,
     )
     assert functional_channel.mock_calls[-1][0] == "async_set_optical_signal"
@@ -895,7 +915,7 @@ async def test_hmip_wired_push_button_led(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_EFFECT: "blinking"},
+        {"entity_id": entity_id, LightServiceArgument.EFFECT: "blinking"},
         blocking=True,
     )
     assert functional_channel.mock_calls[-1][0] == "async_set_optical_signal"
@@ -1020,7 +1040,11 @@ async def test_hmip_combination_signalling_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_HS_COLOR: [240.0, 100.0], ATTR_BRIGHTNESS: 255},
+        {
+            "entity_id": entity_id,
+            LightServiceArgument.HS_COLOR: [240.0, 100.0],
+            LightServiceArgument.BRIGHTNESS: 255,
+        },
         blocking=True,
     )
     assert functional_channel.mock_calls[-1][0] == "set_rgb_dim_level_async"

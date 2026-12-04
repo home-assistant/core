@@ -27,6 +27,9 @@
     "close_door_failed": {
       "message": "Failed to close the garage door"
     },
+    "oauth_token_missing": {
+      "message": "The stored credentials are no longer supported, reauthentication is required"
+    },
     "open_door_failed": {
       "message": "Failed to open the garage door"
     }
