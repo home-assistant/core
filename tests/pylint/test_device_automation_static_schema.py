@@ -245,6 +245,16 @@ async def async_attach_trigger(hass, config, action, trigger_info):
 """,
             id="attach_config_name_rebound",
         ),
+        pytest.param(
+            "homeassistant.components.pylint_test.device_trigger",
+            """
+TRIGGER_SCHEMA = BASE.extend({})
+
+async def async_attach_trigger(hass, config, /, action, trigger_info):
+    return await attach(hass, TRIGGER_SCHEMA(trigger_info), action)
+""",
+            id="attach_positional_only_other_argument",
+        ),
     ],
 )
 def test_no_message(
@@ -316,6 +326,18 @@ async def async_validate_action_config(hass, config):
     return config
 """,
             id="other_argument",
+        ),
+        pytest.param(
+            "homeassistant.components.pylint_test.device_trigger",
+            "TRIGGER_SCHEMA",
+            "async_validate_trigger_config",
+            """
+TRIGGER_SCHEMA = BASE.extend({})
+
+async def async_validate_trigger_config(hass, config, /):
+    return config
+""",
+            id="positional_only",
         ),
     ],
 )
@@ -559,6 +581,19 @@ async def async_attach_trigger(hass, config, action, trigger_info):
     return await attach(hass, conf[CONF_DEVICE_ID], action, trigger_info)
 """,
             id="attach_alias_of_config",
+        ),
+        pytest.param(
+            "homeassistant.components.pylint_test.device_trigger",
+            "TRIGGER_SCHEMA",
+            "async_attach_trigger",
+            """
+TRIGGER_SCHEMA = BASE.extend({})
+
+async def async_attach_trigger(hass, config, /, action, trigger_info):
+    config = TRIGGER_SCHEMA(config)
+    return await attach(hass, config[CONF_DEVICE_ID], action, trigger_info)
+""",
+            id="attach_positional_only",
         ),
     ],
 )

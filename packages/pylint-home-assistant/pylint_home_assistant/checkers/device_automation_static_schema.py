@@ -134,11 +134,16 @@ def _validates(
     return isinstance(func, (nodes.Call, nodes.Subscript))
 
 
+def _positional(func: nodes.FunctionDef) -> list[nodes.AssignName]:
+    """Return the positional parameters of ``func``."""
+    return [*func.args.posonlyargs, *func.args.args]
+
+
 def _module_function(node: nodes.Module, name: str) -> nodes.FunctionDef | None:
     """Return the module level function ``name``, if it takes (hass, config)."""
     for item in node.body:
         if isinstance(item, nodes.FunctionDef) and item.name == name:
-            return item if len(item.args.args) >= 2 else None
+            return item if len(_positional(item)) >= 2 else None
     return None
 
 
@@ -205,7 +210,7 @@ class HassDeviceAutomationStaticSchemaChecker(BaseChecker):
 
     def _check_consumer(self, consumer: nodes.FunctionDef, schema: str) -> None:
         """Check that the consumer does not validate its config."""
-        config_arg = consumer.args.args[1].name
+        config_arg = _positional(consumer)[1].name
         for call in consumer.nodes_of_class(nodes.Call):
             if _is_schema_call(call, schema, config_arg, consumer):
                 self.add_message(
@@ -216,7 +221,7 @@ class HassDeviceAutomationStaticSchemaChecker(BaseChecker):
 
     def _check_validator(self, validator: nodes.FunctionDef, schema: str) -> None:
         """Check that the validator applies the static schema first, and once."""
-        config_arg = validator.args.args[1].name
+        config_arg = _positional(validator)[1].name
         # astroid keeps the docstring out of body
         first = validator.body[0] if validator.body else None
         value: nodes.NodeNG | None = None
