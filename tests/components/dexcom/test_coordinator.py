@@ -140,6 +140,27 @@ async def test_early_refresh_keeps_schedule(
     assert mock_reading.call_count == 3
 
 
+async def test_refresh_just_before_expected_reading(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, mock_reading: MagicMock
+) -> None:
+    """Test a poll firing a fraction of a second early counts as the aligned poll."""
+    freezer.move_to(READING_TIME + timedelta(seconds=60.6))
+    mock_reading.return_value = _reading(READING_TIME)
+    await _setup(hass)
+
+    # The aligned poll fires 0.4 s before the expected time (+5 min 20 s)
+    await _advance(hass, freezer, 259)
+    assert mock_reading.call_count == 2
+
+    # The unchanged reading gets a single 30 s retry, then the default 180 s
+    await _advance(hass, freezer, 30)
+    assert mock_reading.call_count == 3
+    await _advance(hass, freezer, 179)
+    assert mock_reading.call_count == 3
+    await _advance(hass, freezer, 1)
+    assert mock_reading.call_count == 4
+
+
 async def test_default_interval_after_failure(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, mock_reading: MagicMock
 ) -> None:

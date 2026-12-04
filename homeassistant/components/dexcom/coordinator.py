@@ -20,6 +20,8 @@ _SCAN_INTERVAL = timedelta(seconds=180)
 _READING_INTERVAL = timedelta(minutes=5)
 _UPLOAD_MARGIN = timedelta(seconds=20)
 _MIN_INTERVAL = timedelta(seconds=30)
+# The coordinator timer can fire up to a second early, see update_coordinator
+_CLOCK_TOLERANCE = timedelta(seconds=1)
 
 type DexcomConfigEntry = ConfigEntry[DexcomCoordinator]
 
@@ -66,7 +68,7 @@ class DexcomCoordinator(DataUpdateCoordinator[GlucoseReading | None]):
         if (
             self.data is not None
             and reading.datetime == self.data.datetime
-            and now >= expected
+            and now >= expected - _CLOCK_TOLERANCE
         ):
             # The next reading is late: retry once soon, then fall back
             self._unchanged_polls += 1
