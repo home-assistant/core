@@ -10,24 +10,18 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.kulersky.const import DOMAIN
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_XY_COLOR,
     SCAN_INTERVAL,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
     CONF_ADDRESS,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -85,15 +79,15 @@ async def test_init(hass: HomeAssistant, mock_light: AsyncMock) -> None:
     state = hass.states.get("light.bedroom")
     assert state.state == STATE_OFF
     assert dict(state.attributes) == {
-        ATTR_FRIENDLY_NAME: "Bedroom",
-        ATTR_SUPPORTED_COLOR_MODES: [ColorMode.RGBW],
-        ATTR_SUPPORTED_FEATURES: 0,
-        ATTR_COLOR_MODE: None,
-        ATTR_BRIGHTNESS: None,
-        ATTR_HS_COLOR: None,
-        ATTR_RGB_COLOR: None,
-        ATTR_XY_COLOR: None,
-        ATTR_RGBW_COLOR: None,
+        EntityStateAttribute.FRIENDLY_NAME: "Bedroom",
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBW],
+        EntityStateAttribute.SUPPORTED_FEATURES: 0,
+        LightEntityStateAttribute.COLOR_MODE: None,
+        LightEntityStateAttribute.BRIGHTNESS: None,
+        LightEntityStateAttribute.HS_COLOR: None,
+        LightEntityStateAttribute.RGB_COLOR: None,
+        LightEntityStateAttribute.XY_COLOR: None,
+        LightEntityStateAttribute.RGBW_COLOR: None,
     }
 
 
@@ -209,15 +203,15 @@ async def test_light_update(hass: HomeAssistant, mock_light: MagicMock) -> None:
     state = hass.states.get("light.bedroom")
     assert state.state == STATE_OFF
     assert dict(state.attributes) == {
-        ATTR_FRIENDLY_NAME: "Bedroom",
-        ATTR_SUPPORTED_COLOR_MODES: [ColorMode.RGBW],
-        ATTR_SUPPORTED_FEATURES: 0,
-        ATTR_COLOR_MODE: None,
-        ATTR_BRIGHTNESS: None,
-        ATTR_HS_COLOR: None,
-        ATTR_RGB_COLOR: None,
-        ATTR_RGBW_COLOR: None,
-        ATTR_XY_COLOR: None,
+        EntityStateAttribute.FRIENDLY_NAME: "Bedroom",
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBW],
+        EntityStateAttribute.SUPPORTED_FEATURES: 0,
+        LightEntityStateAttribute.COLOR_MODE: None,
+        LightEntityStateAttribute.BRIGHTNESS: None,
+        LightEntityStateAttribute.HS_COLOR: None,
+        LightEntityStateAttribute.RGB_COLOR: None,
+        LightEntityStateAttribute.RGBW_COLOR: None,
+        LightEntityStateAttribute.XY_COLOR: None,
     }
 
     # Test an exception during discovery
@@ -229,9 +223,9 @@ async def test_light_update(hass: HomeAssistant, mock_light: MagicMock) -> None:
     state = hass.states.get("light.bedroom")
     assert state.state == STATE_UNAVAILABLE
     assert dict(state.attributes) == {
-        ATTR_FRIENDLY_NAME: "Bedroom",
-        ATTR_SUPPORTED_COLOR_MODES: [ColorMode.RGBW],
-        ATTR_SUPPORTED_FEATURES: 0,
+        EntityStateAttribute.FRIENDLY_NAME: "Bedroom",
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBW],
+        EntityStateAttribute.SUPPORTED_FEATURES: 0,
     }
 
     mock_light.get_color.side_effect = None
@@ -243,15 +237,18 @@ async def test_light_update(hass: HomeAssistant, mock_light: MagicMock) -> None:
     state = hass.states.get("light.bedroom")
     assert state.state == STATE_ON
     assert dict(state.attributes) == {
-        ATTR_FRIENDLY_NAME: "Bedroom",
-        ATTR_SUPPORTED_COLOR_MODES: [ColorMode.RGBW],
-        ATTR_SUPPORTED_FEATURES: 0,
-        ATTR_COLOR_MODE: ColorMode.RGBW,
-        ATTR_BRIGHTNESS: 255,
-        ATTR_HS_COLOR: (pytest.approx(212.571), pytest.approx(68.627)),
-        ATTR_RGB_COLOR: (80, 160, 255),
-        ATTR_RGBW_COLOR: (80, 160, 255, 0),
-        ATTR_XY_COLOR: (pytest.approx(0.17), pytest.approx(0.193)),
+        EntityStateAttribute.FRIENDLY_NAME: "Bedroom",
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBW],
+        EntityStateAttribute.SUPPORTED_FEATURES: 0,
+        LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBW,
+        LightEntityStateAttribute.BRIGHTNESS: 255,
+        LightEntityStateAttribute.HS_COLOR: (
+            pytest.approx(212.571),
+            pytest.approx(68.627),
+        ),
+        LightEntityStateAttribute.RGB_COLOR: (80, 160, 255),
+        LightEntityStateAttribute.RGBW_COLOR: (80, 160, 255, 0),
+        LightEntityStateAttribute.XY_COLOR: (pytest.approx(0.17), pytest.approx(0.193)),
     }
 
     mock_light.get_color.side_effect = None
@@ -263,15 +260,21 @@ async def test_light_update(hass: HomeAssistant, mock_light: MagicMock) -> None:
     state = hass.states.get("light.bedroom")
     assert state.state == STATE_ON
     assert dict(state.attributes) == {
-        ATTR_FRIENDLY_NAME: "Bedroom",
-        ATTR_SUPPORTED_COLOR_MODES: [ColorMode.RGBW],
-        ATTR_SUPPORTED_FEATURES: 0,
-        ATTR_COLOR_MODE: ColorMode.RGBW,
-        ATTR_BRIGHTNESS: 255,
-        ATTR_HS_COLOR: (pytest.approx(199.701), pytest.approx(26.275)),
-        ATTR_RGB_COLOR: (188, 233, 255),
-        ATTR_RGBW_COLOR: (80, 160, 200, 255),
-        ATTR_XY_COLOR: (pytest.approx(0.259), pytest.approx(0.306)),
+        EntityStateAttribute.FRIENDLY_NAME: "Bedroom",
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBW],
+        EntityStateAttribute.SUPPORTED_FEATURES: 0,
+        LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBW,
+        LightEntityStateAttribute.BRIGHTNESS: 255,
+        LightEntityStateAttribute.HS_COLOR: (
+            pytest.approx(199.701),
+            pytest.approx(26.275),
+        ),
+        LightEntityStateAttribute.RGB_COLOR: (188, 233, 255),
+        LightEntityStateAttribute.RGBW_COLOR: (80, 160, 200, 255),
+        LightEntityStateAttribute.XY_COLOR: (
+            pytest.approx(0.259),
+            pytest.approx(0.306),
+        ),
     }
 
     mock_light.get_color.side_effect = None
@@ -283,13 +286,19 @@ async def test_light_update(hass: HomeAssistant, mock_light: MagicMock) -> None:
     state = hass.states.get("light.bedroom")
     assert state.state == STATE_ON
     assert dict(state.attributes) == {
-        ATTR_FRIENDLY_NAME: "Bedroom",
-        ATTR_SUPPORTED_COLOR_MODES: [ColorMode.RGBW],
-        ATTR_SUPPORTED_FEATURES: 0,
-        ATTR_COLOR_MODE: ColorMode.RGBW,
-        ATTR_BRIGHTNESS: 240,
-        ATTR_HS_COLOR: (pytest.approx(200.0), pytest.approx(27.059)),
-        ATTR_RGB_COLOR: (186, 232, 255),
-        ATTR_RGBW_COLOR: (85, 170, 212, 255),
-        ATTR_XY_COLOR: (pytest.approx(0.257), pytest.approx(0.305)),
+        EntityStateAttribute.FRIENDLY_NAME: "Bedroom",
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBW],
+        EntityStateAttribute.SUPPORTED_FEATURES: 0,
+        LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBW,
+        LightEntityStateAttribute.BRIGHTNESS: 240,
+        LightEntityStateAttribute.HS_COLOR: (
+            pytest.approx(200.0),
+            pytest.approx(27.059),
+        ),
+        LightEntityStateAttribute.RGB_COLOR: (186, 232, 255),
+        LightEntityStateAttribute.RGBW_COLOR: (85, 170, 212, 255),
+        LightEntityStateAttribute.XY_COLOR: (
+            pytest.approx(0.257),
+            pytest.approx(0.305),
+        ),
     }

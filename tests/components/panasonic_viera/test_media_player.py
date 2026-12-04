@@ -9,20 +9,19 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
 from homeassistant.components.panasonic_viera.const import ATTR_UDN, DOMAIN
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -75,10 +74,16 @@ async def test_media_player_select_source(
     """Test the input sources are exposed and can be selected."""
 
     state_tv = hass.states.get(ENTITY_ID)
-    assert state_tv.attributes[ATTR_INPUT_SOURCE_LIST] == MOCK_INPUTS
-    assert state_tv.attributes[ATTR_INPUT_SOURCE] == MOCK_INPUTS[0]
     assert (
-        state_tv.attributes[ATTR_SUPPORTED_FEATURES]
+        state_tv.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+        == MOCK_INPUTS
+    )
+    assert (
+        state_tv.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE]
+        == MOCK_INPUTS[0]
+    )
+    assert (
+        state_tv.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         & MediaPlayerEntityFeature.SELECT_SOURCE
     )
 
@@ -91,7 +96,7 @@ async def test_media_player_select_source(
 
     mock_remote.set_input.assert_called_once_with("HDMI2")
     state_tv = hass.states.get(ENTITY_ID)
-    assert state_tv.attributes[ATTR_INPUT_SOURCE] == "HDMI2"
+    assert state_tv.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "HDMI2"
 
 
 @pytest.mark.parametrize(
@@ -119,9 +124,12 @@ async def test_media_player_select_source_unsupported(
 
     state_tv = hass.states.get(ENTITY_ID)
     assert state_tv.state == STATE_ON
-    assert ATTR_INPUT_SOURCE_LIST not in state_tv.attributes
+    assert (
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+        not in state_tv.attributes
+    )
     assert not (
-        state_tv.attributes[ATTR_SUPPORTED_FEATURES]
+        state_tv.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         & MediaPlayerEntityFeature.SELECT_SOURCE
     )
     # The PAC service is only probed once
@@ -138,7 +146,9 @@ async def test_media_player_volume_set(
     """Test the volume can be set."""
 
     state_tv = hass.states.get(ENTITY_ID)
-    assert state_tv.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 1.0
+    assert (
+        state_tv.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 1.0
+    )
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,

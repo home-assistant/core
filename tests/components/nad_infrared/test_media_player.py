@@ -17,11 +17,9 @@ from pytest_homeassistant.components.infrared.common import MockInfraredEmitterE
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_SOUND_MODE,
-    ATTR_SOUND_MODE_LIST,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -132,8 +130,8 @@ async def test_media_player_select_source(
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == source
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == [
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == source
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
         "input_1",
         "input_2",
         "input_3",
@@ -229,8 +227,8 @@ async def test_restores_state_source_and_sound_mode(
     )
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == "input_3"
-    assert state.attributes[ATTR_SOUND_MODE] == "neo6_cinema"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "input_3"
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "neo6_cinema"
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -239,7 +237,7 @@ async def test_initial_state_unknown_when_no_restore(hass: HomeAssistant) -> Non
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) is None
 
 
 @pytest.mark.parametrize("device_type", [NADDeviceType.AMPLIFIER], indirect=True)
@@ -320,8 +318,8 @@ async def test_select_sound_mode(
     assert mock_infrared_emitter_entity.send_command_calls == [expected_code]
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SOUND_MODE] == sound_mode
-    assert state.attributes[ATTR_SOUND_MODE_LIST] == [
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == sound_mode
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST] == [
         "pliix_movie",
         "pliix_music",
         "dolby_surround_ex",

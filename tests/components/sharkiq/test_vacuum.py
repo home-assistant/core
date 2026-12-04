@@ -30,17 +30,17 @@ from homeassistant.components.sharkiq.vacuum import (
     FAN_SPEEDS_MAP,
 )
 from homeassistant.components.vacuum import (
-    ATTR_FAN_SPEED,
-    ATTR_FAN_SPEED_LIST,
     VacuumActivity,
+    VacuumEntityCapabilityAttribute,
     VacuumEntityFeature,
+    VacuumEntityStateAttribute,
     VacuumService,
     VacuumServiceArgument,
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -165,9 +165,9 @@ async def test_simple_properties(
 @pytest.mark.parametrize(
     ("attribute", "target_value"),
     [
-        (ATTR_SUPPORTED_FEATURES, EXPECTED_FEATURES),
-        (ATTR_FAN_SPEED, "Eco"),
-        (ATTR_FAN_SPEED_LIST, list(FAN_SPEEDS_MAP)),
+        (EntityStateAttribute.SUPPORTED_FEATURES, EXPECTED_FEATURES),
+        (VacuumEntityStateAttribute.FAN_SPEED, "Eco"),
+        (VacuumEntityCapabilityAttribute.FAN_SPEED_LIST, list(FAN_SPEEDS_MAP)),
         (ATTR_ERROR_CODE, 7),
         (ATTR_ERROR_MSG, "Cliff sensor is blocked"),
         (ATTR_LOW_LIGHT, False),
@@ -213,7 +213,7 @@ async def test_fan_speed(hass: HomeAssistant, fan_speed: str) -> None:
         "vacuum", VacuumService.SET_FAN_SPEED, service_data, blocking=True
     )
     state = hass.states.get(VAC_ENTITY_ID)
-    assert state.attributes.get(ATTR_FAN_SPEED) == fan_speed
+    assert state.attributes.get(VacuumEntityStateAttribute.FAN_SPEED) == fan_speed
 
 
 @pytest.mark.parametrize(

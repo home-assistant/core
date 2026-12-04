@@ -12,10 +12,8 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -634,7 +632,10 @@ async def test_turn_on_with_color_temperature(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == color_temp_kelvin
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN]
+        == color_temp_kelvin
+    )
 
 
 @pytest.mark.parametrize(
@@ -677,7 +678,7 @@ async def test_turn_on_with_rgb_color(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_RGB_COLOR] == rgb_color
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == rgb_color
 
 
 @pytest.mark.parametrize(
@@ -721,4 +722,4 @@ async def test_turn_on_with_rgbw_color(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_RGBW_COLOR] == rgbw_color
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == rgbw_color

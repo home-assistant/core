@@ -10,7 +10,7 @@ from homeassistant.components import group
 from homeassistant.components.group.const import GroupEntityStateAttribute
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.recorder.history import get_significant_states
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME, STATE_ON
+from homeassistant.const import ATTR_ENTITY_ID, STATE_ON, EntityStateAttribute
 from homeassistant.core import HomeAssistant, split_entity_id
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -53,4 +53,4 @@ async def test_exclude_attributes(recorder_mock: Recorder, hass: HomeAssistant) 
                 assert GroupEntityStateAttribute.AUTO not in state.attributes
                 assert ATTR_ENTITY_ID not in state.attributes
                 assert GroupEntityStateAttribute.ORDER not in state.attributes
-                assert ATTR_FRIENDLY_NAME in state.attributes
+                assert EntityStateAttribute.FRIENDLY_NAME in state.attributes

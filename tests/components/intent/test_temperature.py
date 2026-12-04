@@ -26,7 +26,7 @@ from homeassistant.components.homeassistant.exposed_entities import async_expose
 from homeassistant.components.intent import DOMAIN
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntry, ConfigFlow
-from homeassistant.const import ATTR_DEVICE_CLASS, Platform, UnitOfTemperature
+from homeassistant.const import EntityStateAttribute, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -212,7 +212,7 @@ async def test_get_temperature(
             "10.0",
             {
                 ATTR_TEMPERATURE: "Temperature",
-                ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
             },
         )
         entity_registry.async_update_entity(
@@ -227,7 +227,7 @@ async def test_get_temperature(
         "15.5",
         {
             ATTR_TEMPERATURE: "Temperature",
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
         },
     )
     office_area = area_registry.async_update(
@@ -239,7 +239,7 @@ async def test_get_temperature(
         "18.1",
         {
             ATTR_TEMPERATURE: "Temperature",
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
         },
     )
     attic_area = area_registry.async_update(

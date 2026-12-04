@@ -8,7 +8,7 @@ from pytest_homeassistant.common import async_mock_service, get_fixture_path
 from homeassistant import config as hass_config
 from homeassistant.components.intent_script.const import DOMAIN
 from homeassistant.components.intent_script.services import IntentScriptService
-from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_ACTION
+from homeassistant.const import CONF_ACTION, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -252,7 +252,9 @@ async def test_intent_script_targets(
     )
     entity_registry.async_update_entity("light.kitchen", area_id=kitchen.id)
     hass.states.async_set(
-        "light.kitchen", "off", attributes={ATTR_FRIENDLY_NAME: "overhead light"}
+        "light.kitchen",
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "overhead light"},
     )
     entity_registry.async_get_or_create(
         "light",
@@ -263,7 +265,9 @@ async def test_intent_script_targets(
     )
     entity_registry.async_update_entity("light.bathroom", area_id=bathroom.id)
     hass.states.async_set(
-        "light.bathroom", "off", attributes={ATTR_FRIENDLY_NAME: "overhead light"}
+        "light.bathroom",
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "overhead light"},
     )
 
     response = await intent.async_handle(

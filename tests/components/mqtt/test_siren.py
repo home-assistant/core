@@ -47,11 +47,11 @@ from homeassistant.components.siren import (
     SirenServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
     ENTITY_MATCH_ALL,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -108,7 +108,7 @@ async def test_controlling_state_via_topic(
 
     state = hass.states.get("siren.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "1")
 
@@ -146,7 +146,7 @@ async def test_sending_mqtt_commands_and_optimistic(
 
     state = hass.states.get("siren.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_turn_on(hass, entity_id="siren.test", parameters={})
 
@@ -575,7 +575,7 @@ async def test_custom_state_payload(
 
     state = hass.states.get("siren.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "HIGH")
 
@@ -790,11 +790,11 @@ async def test_command_templates(
 
     state1 = hass.states.get("siren.beer")
     assert state1.state == STATE_OFF
-    assert state1.attributes.get(ATTR_ASSUMED_STATE)
+    assert state1.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     state2 = hass.states.get("siren.milk")
     assert state2.state == STATE_OFF
-    assert state1.attributes.get(ATTR_ASSUMED_STATE)
+    assert state2.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_turn_on(
         hass,

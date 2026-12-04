@@ -4,8 +4,8 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -59,7 +59,7 @@ async def test_previous_brightness(
 
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 25
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 25
 
     # 2. Turn off
     await hass.services.async_call(
@@ -85,7 +85,7 @@ async def test_previous_brightness(
     state = hass.states.get(caseta_entity_id)
 
     assert state is not None
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 25
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 25
 
 
 async def test_previous_brightness_physical_switch(
@@ -124,7 +124,7 @@ async def test_previous_brightness_physical_switch(
     state = hass.states.get(caseta_entity_id)
     assert state is not None
     # to_hass_level(72) == (72 * 255) // 100 == 183
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 183
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 183
 
 
 async def test_previous_brightness_zero_not_remembered(
@@ -168,7 +168,7 @@ async def test_previous_brightness_zero_not_remembered(
     state = hass.states.get(caseta_entity_id)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 25
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 25
 
 
 async def test_color_only_turn_on_preserves_brightness(
@@ -244,7 +244,7 @@ async def test_white_mode_turn_on_sends_level(
     state = hass.states.get(entity_id)
     assert state is not None
     # to_hass_level(39) == (39 * 255) // 100 == 99
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 99
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 99
 
 
 async def test_white_mode_turn_on_with_transition(
@@ -306,4 +306,4 @@ async def test_async_update_syncs_previous_brightness(
     state = hass.states.get(entity_id)
     assert state is not None
     # to_hass_level(60) == (60 * 255) // 100 == 153
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 153
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 153

@@ -14,24 +14,18 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_HVAC_ACTION,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_SWING_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.components.mitsubishi_comfort.const import DEFAULT_SCAN_INTERVAL
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -144,7 +138,10 @@ async def test_hvac_action(
     setup_climate.status = _make_device_status(mode=device_mode, standby=standby)
     await _refresh(hass, freezer)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_HVAC_ACTION] is expected_action
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.HVAC_ACTION]
+        is expected_action
+    )
 
 
 async def test_hvac_action_unknown_when_no_mode(
@@ -156,7 +153,12 @@ async def test_hvac_action_unknown_when_no_mode(
     setup_climate.status = _make_device_status(mode=None)
     await _refresh(hass, freezer)
 
-    assert hass.states.get(ENTITY_ID).attributes.get(ATTR_HVAC_ACTION) is None
+    assert (
+        hass.states.get(ENTITY_ID).attributes.get(
+            ClimateEntityStateAttribute.HVAC_ACTION
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -178,7 +180,12 @@ async def test_target_temperature(
     setup_climate.status = _make_device_status(mode=device_mode)
     await _refresh(hass, freezer)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_TEMPERATURE] == expected_temp
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == expected_temp
+    )
 
 
 async def test_target_temperature_none_in_dry_mode(
@@ -190,7 +197,12 @@ async def test_target_temperature_none_in_dry_mode(
     setup_climate.status = _make_device_status(mode="dry")
     await _refresh(hass, freezer)
 
-    assert hass.states.get(ENTITY_ID).attributes.get(ATTR_TEMPERATURE) is None
+    assert (
+        hass.states.get(ENTITY_ID).attributes.get(
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        )
+        is None
+    )
 
 
 async def test_target_temperature_high_low_auto(
@@ -203,8 +215,8 @@ async def test_target_temperature_high_low_auto(
     await _refresh(hass, freezer)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] == 24.0
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] == 21.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] == 24.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] == 21.0
 
 
 # -- Min/max temperature behavior --
@@ -230,8 +242,8 @@ async def test_min_max_temp(
     await _refresh(hass, freezer)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MIN_TEMP] == expected_min
-    assert state.attributes[ATTR_MAX_TEMP] == expected_max
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == expected_min
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == expected_max
 
 
 async def test_min_max_temp_fallback_when_none(
@@ -249,8 +261,8 @@ async def test_min_max_temp_fallback_when_none(
     await _refresh(hass, freezer)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MIN_TEMP] == 7
-    assert state.attributes[ATTR_MAX_TEMP] == 35
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 7
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 35
 
 
 async def test_min_max_temp_heat_falls_back_to_cool(
@@ -267,8 +279,8 @@ async def test_min_max_temp_heat_falls_back_to_cool(
     await _refresh(hass, freezer)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MIN_TEMP] == 18.0
-    assert state.attributes[ATTR_MAX_TEMP] == 30.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 18.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 30.0
 
 
 # -- Supported features --
@@ -283,7 +295,9 @@ async def test_supported_features_no_auto(
     setup_climate.supported_modes = [Mode.OFF, Mode.COOL, Mode.HEAT]
     await _refresh(hass, freezer)
 
-    features = hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+    features = hass.states.get(ENTITY_ID).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert features & ClimateEntityFeature.TARGET_TEMPERATURE
     assert not (features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE)
 
@@ -297,7 +311,9 @@ async def test_supported_features_no_vane(
     setup_climate.supported_vane_directions = []
     await _refresh(hass, freezer)
 
-    features = hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+    features = hass.states.get(ENTITY_ID).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert not (features & ClimateEntityFeature.SWING_MODE)
 
 
@@ -392,7 +408,12 @@ async def test_set_temperature_cool_mode(
     )
 
     device.set_cool_setpoint.assert_awaited_once_with(22.0)
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_TEMPERATURE] == 22.0
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 22.0
+    )
 
 
 async def test_set_temperature_heat_mode(
@@ -416,7 +437,12 @@ async def test_set_temperature_heat_mode(
     )
 
     device.set_heat_setpoint.assert_awaited_once_with(20.0)
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_TEMPERATURE] == 20.0
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 20.0
+    )
 
 
 async def test_set_temperature_high_low(
@@ -449,8 +475,8 @@ async def test_set_temperature_high_low(
     device.set_cool_setpoint.assert_awaited_once_with(25.0)
     device.set_heat_setpoint.assert_awaited_once_with(19.0)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] == 25.0
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] == 19.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] == 25.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] == 19.0
 
 
 @pytest.mark.parametrize(
@@ -483,7 +509,12 @@ async def test_set_temperature_failed_raises_and_keeps_state(
         )
 
     assert err.value.translation_key == "set_temperature_failed"
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_TEMPERATURE] == kept_temperature
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == kept_temperature
+    )
 
 
 async def test_set_temperature_range_failed_raises(
@@ -591,7 +622,10 @@ async def test_set_fan_mode(
     )
 
     device.set_fan_speed.assert_awaited_once_with(FanSpeed.QUIET)
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_FAN_MODE] == "quiet"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.FAN_MODE]
+        == "quiet"
+    )
 
 
 async def test_set_fan_mode_unknown(
@@ -647,7 +681,10 @@ async def test_set_fan_mode_failed_raises_and_keeps_state(
         )
 
     assert err.value.translation_key == "set_fan_mode_failed"
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_FAN_MODE] == "auto"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.FAN_MODE]
+        == "auto"
+    )
 
 
 async def test_set_swing_mode(
@@ -668,7 +705,10 @@ async def test_set_swing_mode(
     )
 
     device.set_vane_direction.assert_awaited_once_with(VaneDirection.SWING)
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_SWING_MODE] == "swing"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.SWING_MODE]
+        == "swing"
+    )
 
 
 async def test_set_swing_mode_unknown(
@@ -733,7 +773,10 @@ async def test_set_swing_mode_failed_raises_and_keeps_state(
         )
 
     assert err.value.translation_key == "set_swing_mode_failed"
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_SWING_MODE] == "auto"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.SWING_MODE]
+        == "auto"
+    )
 
 
 async def test_turn_off(
@@ -818,10 +861,20 @@ async def test_optimistic_setpoint_cleared_on_refresh(
         {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 22.0},
         blocking=True,
     )
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_TEMPERATURE] == 22.0
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 22.0
+    )
 
     await _refresh(hass, freezer)
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_TEMPERATURE] == 24.0
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 24.0
+    )
 
 
 async def test_optimistic_fan_speed_cleared_on_refresh(
@@ -841,10 +894,16 @@ async def test_optimistic_fan_speed_cleared_on_refresh(
         {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.FAN_MODE: "quiet"},
         blocking=True,
     )
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_FAN_MODE] == "quiet"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.FAN_MODE]
+        == "quiet"
+    )
 
     await _refresh(hass, freezer)
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_FAN_MODE] == "auto"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.FAN_MODE]
+        == "auto"
+    )
 
 
 async def test_optimistic_swing_cleared_on_refresh(
@@ -864,10 +923,16 @@ async def test_optimistic_swing_cleared_on_refresh(
         {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.SWING_MODE: "swing"},
         blocking=True,
     )
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_SWING_MODE] == "swing"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.SWING_MODE]
+        == "swing"
+    )
 
     await _refresh(hass, freezer)
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_SWING_MODE] == "auto"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.SWING_MODE]
+        == "auto"
+    )
 
 
 async def test_optimistic_temp_high_low_in_auto(
@@ -898,8 +963,8 @@ async def test_optimistic_temp_high_low_in_auto(
     )
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] == 26.0
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] == 18.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] == 26.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] == 18.0
 
 
 # -- Coordinator availability --
