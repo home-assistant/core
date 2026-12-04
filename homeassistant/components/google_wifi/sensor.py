@@ -141,6 +141,21 @@ async def async_setup_platform(
         result.get("type") is FlowResultType.ABORT
         and result["reason"] != "already_configured"
     ):
+        reason = result["reason"]
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"deprecated_yaml_import_issue_{reason}",
+            breaks_in_ha_version="2027.6.0",
+            is_fixable=False,
+            issue_domain=DOMAIN,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=f"deprecated_yaml_import_issue_{reason}",
+            translation_placeholders={
+                "domain": DOMAIN,
+                "integration_title": "Google Wifi",
+            },
+        )
         return
 
     ir.async_create_issue(
