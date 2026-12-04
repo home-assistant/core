@@ -4,13 +4,18 @@ from collections.abc import Callable
 import logging
 from typing import Any
 
+import probatio
 import pytest
 
 from homeassistant.components import automation
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.knx import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers.trigger import async_get_all_descriptions
+from homeassistant.helpers.trigger import (
+    async_get_all_descriptions,
+    async_validate_trigger_config,
+)
 from homeassistant.setup import async_setup_component
 
 from .conftest import KNXTestKit
@@ -349,8 +354,8 @@ async def test_remove_telegram_trigger(
 
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: f"automation.{automation_name}"},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: f"automation.{automation_name}"},
         blocking=True,
     )
     assert len(service_calls) == 1
@@ -393,3 +398,43 @@ async def test_invalid_trigger(
             "not a valid option at 'trigger.invalid'. Got True"
             in caplog.records[0].message
         )
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "knx.telegram", "incoming": "bad"},
+            [([0, "incoming"], "invalid boolean value bad at '[0].incoming'")],
+            id="top_level",
+        ),
+        pytest.param(
+            {"platform": "knx.telegram", "incoming": "bad", "outgoing": "bad"},
+            [
+                ([0, "incoming"], "invalid boolean value bad at '[0].incoming'"),
+                ([0, "outgoing"], "invalid boolean value bad at '[0].outgoing'"),
+            ],
+            id="top_level_multiple",
+        ),
+        pytest.param(
+            {"platform": "knx.telegram", "options": {"incoming": "bad"}},
+            [
+                (
+                    [0, "options", "incoming"],
+                    "invalid boolean value bad at '[0].options.incoming'",
+                )
+            ],
+            id="options",
+        ),
+    ],
+)
+async def test_telegram_trigger_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors

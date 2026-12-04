@@ -60,7 +60,10 @@ class CollectionMediaSource(MediaSource):
         for entry in entries:
             if entry.entry_id == item.identifier:
                 folder = _collection_folder(entry)
-                folder.children = await async_collection_images(item.hass, entry)
+                folder.children = [
+                    child
+                    for _, child in await async_collection_images(item.hass, entry)
+                ]
                 return folder
         raise BrowseError(
             translation_domain=DOMAIN, translation_key="collection_not_found"

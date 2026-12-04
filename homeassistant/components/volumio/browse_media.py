@@ -87,6 +87,7 @@ def _item_to_media_class(item, parent_item=None):
 def _list_payload(item, children=None):
     return BrowseMedia(
         title=item["name"],
+        thumbnail="/api/brands/integration/volumio/logo.png",
         media_class=MediaClass.DIRECTORY,
         children_media_class=_item_to_children_media_class(item),
         media_content_type=MediaType.MUSIC,

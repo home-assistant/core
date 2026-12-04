@@ -39,8 +39,7 @@ def write_utf8_file_atomic(
                 os.fchmod(fdesc.fileno(), 0o644)
             fdesc.write(utf8_data)
     except OSError as error:
-        _LOGGER.exception("Saving file failed: %s", filename)
-        raise WriteError(error) from error
+        raise WriteError(f"Saving file {filename} failed: {error}") from error
 
 
 def write_utf8_file(
@@ -63,8 +62,7 @@ def write_utf8_file(
                 os.fchmod(fdesc.fileno(), 0o644)
         os.replace(tmp_filename, filename)
     except OSError as error:
-        _LOGGER.exception("Saving file failed: %s", filename)
-        raise WriteError(error) from error
+        raise WriteError(f"Saving file {filename} failed: {error}") from error
     finally:
         if os.path.exists(tmp_filename):
             try:

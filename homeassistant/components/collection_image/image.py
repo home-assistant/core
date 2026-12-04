@@ -45,6 +45,10 @@ class CollectionImageImageEntity(ImageEntity):
 
     path: Path | None
     _current_image_id: str | None = None
+    # The same image can come from more than one configured media item, so
+    # navigation also tracks the index of the media item it comes from. After
+    # select_image, the source is unknown.
+    _current_source: int | None = None
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialize the entity."""
@@ -67,33 +71,31 @@ class CollectionImageImageEntity(ImageEntity):
             translation_placeholders={"entity": self.entity_id},
         )
 
-    async def get_valid_images(self) -> list[BrowseMedia]:
-        """Given the configured media directory for the entity, get a list of all child images."""
+    async def get_valid_images(self) -> list[tuple[int, BrowseMedia]]:
+        """Get all images with the index of the configured media item they come from."""
 
-        images = await async_collection_images(self.hass, self._entry)
-        if not images:
-            self.set_unavailable()
-
-        return images
+        return await async_collection_images(self.hass, self._entry)
 
     async def get_random_image(self) -> None:
         """Update the image entity with a random image from the source media."""
 
         filtered = await self.get_valid_images()
+        if not filtered:
+            self.set_unavailable()
 
         # Don't allow random shuffle to return the same image we are currently viewing.
         if self._current_image_id:
             filtered_new = [
-                item
-                for item in filtered
+                (source, item)
+                for source, item in filtered
                 if item.media_content_id != self._current_image_id
             ]
             if filtered_new:
                 filtered = filtered_new
 
-        child = random.choice(filtered)
+        source, child = random.choice(filtered)
         self._attr_available = True
-        await self.update_image(child.media_content_id)
+        await self.update_image(child.media_content_id, source)
 
     async def get_first_image(self) -> None:
         """Get the first image."""
@@ -113,16 +115,20 @@ class CollectionImageImageEntity(ImageEntity):
 
     async def select_image(self, image: dict[str, Any]) -> None:
         """Select a specific image."""
-        await self.update_image(image["media_content_id"])
+        # The selected image overrides the list, so it does not have to be in
+        # the list.
+        await self.update_image(image["media_content_id"], None)
 
     async def _get_image_at_position(self, position: Literal[0, -1]) -> None:
         """Get the first or last image."""
 
         filtered = await self.get_valid_images()
+        if not filtered:
+            self.set_unavailable()
 
-        child = filtered[position]
+        source, child = filtered[position]
         self._attr_available = True
-        await self.update_image(child.media_content_id)
+        await self.update_image(child.media_content_id, source)
 
     async def _get_next_sequential_image(
         self, reverse: bool = False, wrap: bool = False
@@ -130,12 +136,15 @@ class CollectionImageImageEntity(ImageEntity):
         """Get the next or previous image."""
 
         filtered = await self.get_valid_images()
+        if not filtered:
+            self.set_unavailable()
 
         current_index = next(
             (
                 i
-                for i, item in enumerate(filtered)
+                for i, (source, item) in enumerate(filtered)
                 if item.media_content_id == self._current_image_id
+                and self._current_source in (None, source)
             ),
             None,
         )
@@ -148,9 +157,9 @@ class CollectionImageImageEntity(ImageEntity):
             elif new_index >= len(filtered):
                 new_index = 0 if wrap else (len(filtered) - 1)
 
-        child = filtered[new_index]
+        source, child = filtered[new_index]
         self._attr_available = True
-        await self.update_image(child.media_content_id)
+        await self.update_image(child.media_content_id, source)
 
     def _clear_image(self) -> None:
         """Clear the displayed image."""
@@ -160,14 +169,17 @@ class CollectionImageImageEntity(ImageEntity):
         self._attr_content_type = DEFAULT_CONTENT_TYPE
         self.async_write_ha_state()
 
-    async def update_image(self, image_id: str) -> None:
-        """Update the entity from the image_id."""
+    async def update_image(self, image_id: str, source: int | None) -> None:
+        """Update the entity from the image_id of the configured media at source."""
 
         self._cached_image = None
         try:
             resolved = await async_resolve_media(self.hass, image_id, self.entity_id)
         except Unresolvable as err:
+            # Store the source together with the ID after the await, so
+            # overlapping actions cannot mix up the two.
             self._current_image_id = image_id
+            self._current_source = source
             self._clear_image()
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -178,6 +190,7 @@ class CollectionImageImageEntity(ImageEntity):
                 },
             ) from err
         self._current_image_id = image_id
+        self._current_source = source
 
         try:
             valid_image_content_type(resolved.mime_type)

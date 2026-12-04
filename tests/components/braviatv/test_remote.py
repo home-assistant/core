@@ -9,19 +9,11 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.remote import (
-    ATTR_NUM_REPEATS,
     DOMAIN as REMOTE_DOMAIN,
     RemoteService,
     RemoteServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -62,7 +54,7 @@ async def test_remote_off(
 
 @pytest.mark.parametrize(
     ("service", "method"),
-    [(SERVICE_TURN_ON, "turn_on"), (SERVICE_TURN_OFF, "turn_off")],
+    [(RemoteService.TURN_ON, "turn_on"), (RemoteService.TURN_OFF, "turn_off")],
 )
 async def test_turn_on_off(
     hass: HomeAssistant,
@@ -75,7 +67,7 @@ async def test_turn_on_off(
     await init_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
-        REMOTE_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        REMOTE_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
 
     getattr(mock_braviatv_client, method).assert_called_once()
@@ -86,7 +78,7 @@ async def test_turn_on_off(
     [
         ({}, [call("Power"), call("Num1")]),
         (
-            {ATTR_NUM_REPEATS: 2},
+            {RemoteServiceArgument.NUM_REPEATS: 2},
             [call("Power"), call("Num1"), call("Power"), call("Num1")],
         ),
     ],
