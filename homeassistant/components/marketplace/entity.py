@@ -103,6 +103,10 @@ class RepositoryEntity(
         # Not available can also mean unreachable, which a refresh can recover
         if not self.marketplace.repositories.is_installed(self.repository.data.id):
             return
+        # An install refreshes the repository itself, a refresh next to it
+        # could change the version it is installing
+        if self.repository.installing:
+            return
         try:
             await self.repository.update_repository(ignore_issues=True, force=True)
         except MarketplaceError as exception:

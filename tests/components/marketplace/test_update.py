@@ -1,5 +1,6 @@
 """Tests for the Marketplace update entities."""
 
+import asyncio
 from http import HTTPStatus
 import json
 import logging
@@ -361,6 +362,37 @@ async def test_update_entity_service_refreshes_an_unreachable_repository(
             )
 
     update_repository.assert_awaited_once_with(ignore_issues=True, force=True)
+
+
+async def test_update_entity_service_skips_a_repository_being_installed(
+    hass: HomeAssistant, integration_update_entity: str
+) -> None:
+    """Test a refresh does not run next to an install of the same repository."""
+    assert await async_setup_component(hass, HA_DOMAIN, {})
+    repository = get_marketplace(hass).repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_install(*args: Any, **kwargs: Any) -> None:
+        started.set()
+        await release.wait()
+
+    with patch.object(repository, "_async_install_catalog_version", slow_install):
+        installing = hass.async_create_task(repository.async_install_repository())
+        await started.wait()
+
+        with patch.object(repository, "update_repository") as update_repository:
+            await hass.services.async_call(
+                HA_DOMAIN,
+                HomeAssistantService.UPDATE_ENTITY,
+                {TargetKey.ENTITY_ID: integration_update_entity},
+                blocking=True,
+            )
+
+        release.set()
+        await installing
+
+    update_repository.assert_not_called()
 
 
 async def test_update_entity_service_skips_a_removed_repository(
