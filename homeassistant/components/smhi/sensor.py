@@ -409,6 +409,10 @@ class SmhiFire(SmhiFireEntity, SensorEntity):
         """Initialize the fire risk entity."""
         super().__init__(latitude, longitude, coordinator)
         self._attr_unique_id = f"{latitude}, {longitude}-fire-risk"
+        self._location = {
+            "latitude": float(latitude),
+            "longitude": float(longitude),
+        }
 
     @override
     def update_entity_data(self) -> None:
@@ -420,12 +424,13 @@ class SmhiFire(SmhiFireEntity, SensorEntity):
 
     @property
     @override
-    def extra_state_attributes(self) -> Mapping[str, Any] | None:
-        """Return the current fire metrics and the fire risk forecasts."""
+    def extra_state_attributes(self) -> Mapping[str, Any]:
+        """Return the location, current fire metrics and fire risk forecasts."""
         if not (fire_daily := self.coordinator.data.fire_daily):
-            return None
+            return self._location
 
         return {
+            **self._location,
             **get_fire_metrics(fire_daily[0]),
             "forecast": get_fire_forecast(fire_daily, daily=True),
             "hourly_forecast": get_fire_forecast(
