@@ -1234,7 +1234,7 @@ google-photos-library-api==0.12.1
 google_air_quality_api==3.0.1
 
 # homeassistant.components.google_wifi
-googlewifiapi==0.1.3
+googlewifiapi==0.1.4
 
 # homeassistant.components.slide
 # homeassistant.components.slide_local
@@ -1736,7 +1736,7 @@ monzopy==1.8.0
 mopeka-iot-ble==1.0.0
 
 # homeassistant.components.motion_blinds
-motionblinds==0.6.31
+motionblinds==0.6.32
 
 # homeassistant.components.motionblinds_ble
 motionblindsble==0.1.4
@@ -2109,7 +2109,7 @@ pyControl4==2.0.2
 pyDuotecno==2024.10.1
 
 # homeassistant.components.electrasmart
-pyElectra==1.2.15
+pyElectra==1.2.16
 
 # homeassistant.components.emby
 pyEmby==1.10
@@ -2833,7 +2833,7 @@ python-homeassistant-analytics==0.9.0
 python-homewizard-energy==10.4.1
 
 # homeassistant.components.hotspring
-python-hotspring==5.0.1
+python-hotspring==5.0.2
 
 # homeassistant.components.hp_ilo
 python-hpilo==4.4.3
