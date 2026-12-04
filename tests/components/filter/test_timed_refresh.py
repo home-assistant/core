@@ -1,6 +1,7 @@
 """Test the timed refresh of filter sensors that set max_sub_interval."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 from unittest.mock import patch
 
@@ -21,7 +22,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
-from homeassistant.core import CoreState, HomeAssistant, State
+from homeassistant.core import CALLBACK_TYPE, CoreState, HassJob, HomeAssistant, State
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -377,6 +378,57 @@ async def test_chain_is_refreshed_once(
         states.append(hass.states.get(FILTERED).state)
 
     assert states == ["10.0", "13.75"]
+
+
+class _ManualTimers:
+    """Stand-in for async_call_later whose timers a test fires itself."""
+
+    def __init__(self) -> None:
+        self.jobs: list[HassJob] = []
+        self._cancelled: set[int] = set()
+
+    def call_later(
+        self, hass: HomeAssistant, delay: timedelta, job: HassJob
+    ) -> CALLBACK_TYPE:
+        self.jobs.append(job)
+        return partial(self._cancelled.add, len(self.jobs) - 1)
+
+    def fire(self, numbers: list[int], now: datetime) -> None:
+        """Run the timers in the given order, skipping cancelled ones like the loop."""
+        for number in numbers:
+            if number not in self._cancelled:
+                self.jobs[number].target(now)
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        pytest.param([2, 3], id="chain_order"),
+        pytest.param([3, 2], id="reverse_order"),
+    ],
+)
+async def test_timers_due_together_refresh_chain_once(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    order: list[int],
+) -> None:
+    """Test filters due at the same time refresh once in whichever order they fire."""
+    timers = _ManualTimers()
+    with patch(
+        "homeassistant.components.filter.sensor.async_call_later", timers.call_later
+    ):
+        await _setup(hass, [LOWPASS_REFRESHED, LOWPASS_REFRESHED])
+        await _set_source(hass, "0")
+        await _set_source(hass, "20")
+        # Timers 2 and 3 are the ones the second reading armed
+        assert len(timers.jobs) == 4
+
+        freezer.tick(timedelta(seconds=30))
+        timers.fire(order, dt_util.utcnow())
+        await hass.async_block_till_done()
+
+    assert hass.states.get(FILTERED).state == "10.0"
 
 
 @pytest.mark.parametrize(

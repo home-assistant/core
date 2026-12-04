@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 import logging
+import math
 from numbers import Number
 import statistics
 from typing import TYPE_CHECKING, Any, cast, override
@@ -282,9 +283,10 @@ class SensorFilter(SensorEntity):
         self._attr_extra_state_attributes = {
             FilterEntityStateAttribute.ENTITY_ID: entity_id
         }
-        # Both are keyed by the position of the filter in the chain
+        # All are keyed by the position of the filter in the chain
         self._refresh_inputs: dict[int, _State] = {}
         self._refresh_timers: dict[int, CALLBACK_TYPE] = {}
+        self._refresh_due: dict[int, float] = {}
 
     @callback
     def _update_filter_sensor_state_event(
@@ -392,6 +394,9 @@ class SensorFilter(SensorEntity):
             assert max_sub_interval is not None
         if cancel := self._refresh_timers.pop(index, None):
             cancel()
+        self._refresh_due[index] = (
+            self.hass.loop.time() + max_sub_interval.total_seconds()
+        )
         self._refresh_timers[index] = async_call_later(
             self.hass,
             max_sub_interval,
@@ -404,16 +409,27 @@ class SensorFilter(SensorEntity):
 
     @callback
     def _async_refresh(self, index: int, now: datetime) -> None:
-        """Repeat the last input of a filter at the current time."""
-        _LOGGER.debug(
-            "%s: Refreshing filter %s as max_sub_interval has passed",
-            self.entity_id,
-            self._filters[index].name,
-        )
-        # Filters before this one got no new input, so they must not run again
-        if self._async_run_filters(
-            _State(now, self._refresh_inputs[index].state), index
+        """Repeat the last input of the filters that are due, in chain order."""
+        due = self._refresh_due[index]
+        updated = False
+        # Timers due together fire in any order, but an earlier filter's refresh
+        # already re-arms the later ones, so they must not also refresh on their own
+        for position in sorted(
+            position for position, when in self._refresh_due.items() if when <= due
         ):
+            # Re-armed by an earlier refresh in this loop, or stopped
+            if self._refresh_due.get(position, math.inf) > due:
+                continue
+            _LOGGER.debug(
+                "%s: Refreshing filter %s as max_sub_interval has passed",
+                self.entity_id,
+                self._filters[position].name,
+            )
+            # Filters before this one got no new input, so they must not run again
+            updated |= self._async_run_filters(
+                _State(now, self._refresh_inputs[position].state), position
+            )
+        if updated:
             self.async_write_ha_state()
 
     @callback
@@ -423,6 +439,7 @@ class SensorFilter(SensorEntity):
             cancel()
         self._refresh_timers.clear()
         self._refresh_inputs.clear()
+        self._refresh_due.clear()
 
     @override
     async def async_added_to_hass(self) -> None:
