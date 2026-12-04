@@ -43,10 +43,10 @@ from homeassistant.components.unifiprotect.event import (
     SENSOR_EVENT_DESCRIPTIONS,
 )
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
     EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import Event as HAEvent, HomeAssistant, callback
@@ -129,7 +129,7 @@ async def test_doorbell_ring(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_ring_event"
 
     # A non-ring event on the same camera must not fire the doorbell entity.
@@ -229,7 +229,7 @@ async def test_package_detected(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_package_event"
     assert state.attributes[ATTR_EVENT_SOURCE] == event_type.value
     assert state.attributes["event_type"] == EVENT_TYPE_PACKAGE_DETECTED
@@ -418,7 +418,7 @@ async def test_doorbell_nfc_scanned(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["nfc_id"] == "test_nfc_id"
     assert state.attributes["full_name"] == test_user_full_name
@@ -493,7 +493,7 @@ async def test_doorbell_nfc_scanned_ulpusr_deactivated(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["nfc_id"] == "test_nfc_id"
     assert state.attributes["full_name"] == "Test User"
@@ -562,7 +562,7 @@ async def test_doorbell_nfc_scanned_no_ulpusr(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["nfc_id"] == "test_nfc_id"
     assert state.attributes["full_name"] == ""
@@ -623,7 +623,7 @@ async def test_doorbell_nfc_scanned_no_keyring(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["nfc_id"] == "test_nfc_id"
     assert state.attributes["full_name"] == ""
@@ -691,7 +691,7 @@ async def test_doorbell_fingerprint_identified(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["ulp_id"] == ulp_id
     assert state.attributes["full_name"] == test_user_full_name
@@ -759,7 +759,7 @@ async def test_doorbell_fingerprint_identified_user_deactivated(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["ulp_id"] == ulp_id
     assert state.attributes["full_name"] == "Test User"
@@ -821,7 +821,7 @@ async def test_doorbell_fingerprint_identified_no_user(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["ulp_id"] == ulp_id
     assert state.attributes["full_name"] == ""
@@ -880,7 +880,7 @@ async def test_doorbell_fingerprint_not_identified(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["ulp_id"] == ""
 
@@ -954,7 +954,7 @@ async def test_vehicle_detection_basic(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_vehicle_event_id"
     assert state.attributes["confidence"] == 95
     assert "clock_best_wall" in state.attributes
