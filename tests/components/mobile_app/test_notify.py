@@ -475,7 +475,7 @@ async def test_notify_ws_not_confirming(
     setup_push_receiver,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
-    """Test we go via cloud when failed to confirm."""
+    """Test a missed confirm falls back to cloud without tearing down the channel."""
     client = await hass_ws_client(hass)
 
     await client.send_json_auto_id(
@@ -488,10 +488,25 @@ async def test_notify_ws_not_confirming(
 
     sub_result = await client.receive_json()
     assert sub_result["success"]
+    sub_id = sub_result["id"]
 
     await hass.services.async_call(
         "notify", "mobile_app_test", {"message": "Hello world 1"}, blocking=True
     )
+    msg_result = await client.receive_json()
+    confirm_id = msg_result["event"].pop("hass_confirm_id")
+    assert confirm_id is not None
+
+    # Confirm the first notification, so only the second one misses the window
+    await client.send_json_auto_id(
+        {
+            "type": "mobile_app/push_notification_confirm",
+            "webhook_id": "mock-webhook_id",
+            "confirm_id": confirm_id,
+        }
+    )
+    result = await client.receive_json()
+    assert result["success"]
 
     with patch(
         "homeassistant.components.mobile_app.push_notification.PUSH_CONFIRM_TIMEOUT", 0
@@ -499,18 +514,98 @@ async def test_notify_ws_not_confirming(
         await hass.services.async_call(
             "notify", "mobile_app_test", {"message": "Hello world 2"}, blocking=True
         )
-        await hass.async_block_till_done()
-        await hass.async_block_till_done()
 
-    # When we fail, all unconfirmed ones and failed one are sent via cloud
-    assert len(aioclient_mock.mock_calls) == 2
+    msg_result = await client.receive_json()
+    assert msg_result["event"].pop("hass_confirm_id") is not None
+    assert msg_result["event"] == {"message": "Hello world 2"}
 
-    # All future ones also go via cloud
+    await hass.async_block_till_done()
+    await hass.async_block_till_done()
+
+    # Only the unconfirmed notification is sent via cloud as a safety copy
+    assert len(aioclient_mock.mock_calls) == 1
+    call_json = aioclient_mock.mock_calls[0][2]
+    assert call_json["message"] == "Hello world 2"
+
+    # The local channel survives the missed confirmation, so the next
+    # notification is still delivered over the websocket
     await hass.services.async_call(
         "notify", "mobile_app_test", {"message": "Hello world 3"}, blocking=True
     )
 
-    assert len(aioclient_mock.mock_calls) == 3
+    msg_result = await client.receive_json()
+    assert msg_result["event"].pop("hass_confirm_id") is not None
+    assert msg_result["event"] == {"message": "Hello world 3"}
+    assert msg_result["id"] == sub_id
+    assert len(aioclient_mock.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("setup_websocket_channel_only_push")
+async def test_notify_ws_not_confirming_local_push_only(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a missed confirm on a local push only device keeps the channel."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "mobile_app/push_notification_channel",
+            "webhook_id": "websocket-push-webhook-id",
+            "support_confirm": True,
+        }
+    )
+
+    sub_result = await client.receive_json()
+    assert sub_result["success"]
+    sub_id = sub_result["id"]
+
+    await hass.services.async_call(
+        "notify",
+        "mobile_app_websocket_push_name",
+        {"message": "Hello world 1"},
+        blocking=True,
+    )
+    msg_result = await client.receive_json()
+    assert msg_result["event"].pop("hass_confirm_id") is not None
+    assert msg_result["event"] == {"message": "Hello world 1"}
+
+    # The confirmation never arrives and the device has no cloud path
+    with patch(
+        "homeassistant.components.mobile_app.push_notification.PUSH_CONFIRM_TIMEOUT", 0
+    ):
+        await hass.services.async_call(
+            "notify",
+            "mobile_app_websocket_push_name",
+            {"message": "Hello world 2"},
+            blocking=True,
+        )
+
+    msg_result = await client.receive_json()
+    assert msg_result["event"].pop("hass_confirm_id") is not None
+    assert msg_result["event"] == {"message": "Hello world 2"}
+
+    await hass.async_block_till_done()
+    await hass.async_block_till_done()
+
+    # No cloud fallback is possible or attempted for a local push only device
+    assert len(aioclient_mock.mock_calls) == 0
+
+    # The local channel survives the missed confirmation, so the next
+    # notification is still delivered over the websocket
+    await hass.services.async_call(
+        "notify",
+        "mobile_app_websocket_push_name",
+        {"message": "Hello world 3"},
+        blocking=True,
+    )
+
+    msg_result = await client.receive_json()
+    assert msg_result["event"].pop("hass_confirm_id") is not None
+    assert msg_result["event"] == {"message": "Hello world 3"}
+    assert msg_result["id"] == sub_id
+    assert len(aioclient_mock.mock_calls) == 0
 
 
 @pytest.mark.parametrize(

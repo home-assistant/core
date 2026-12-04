@@ -284,6 +284,16 @@ async def _send_message(
     data: dict[str, Any],
 ) -> None:
     """Shared internal helper to send messages via cloud push notification services."""
+    if ATTR_PUSH_URL not in registration[ATTR_APP_DATA]:
+        # The registration is local push only, so there is no cloud path
+        # for the safety copy of a notification whose local delivery was
+        # not confirmed in time
+        _LOGGER.warning(
+            "Unable to send notification to %s via cloud push: no push URL registered",
+            device_name,
+        )
+        return
+
     reg_info = {
         ATTR_APP_ID: registration[ATTR_APP_ID],
         ATTR_APP_VERSION: registration[ATTR_APP_VERSION],
