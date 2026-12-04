@@ -53,14 +53,12 @@ from homeassistant.components.intent import (
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.timer_list import DOMAIN as TIMER_LIST_DOMAIN
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
     STATE_CLOSED,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
 )
 from homeassistant.core import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
@@ -160,10 +158,14 @@ async def test_hidden_entities_skipped(
 async def test_exposed_domains(hass: HomeAssistant) -> None:
     """Test that we can't interact with entities that aren't exposed."""
     hass.states.async_set(
-        "lock.front_door", "off", attributes={ATTR_FRIENDLY_NAME: "Front Door"}
+        "lock.front_door",
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "Front Door"},
     )
     hass.states.async_set(
-        "script.my_script", "off", attributes={ATTR_FRIENDLY_NAME: "My Script"}
+        "script.my_script",
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "My Script"},
     )
 
     # These are match failures instead of handle failures because the domains
@@ -208,7 +210,9 @@ async def test_exposed_areas(
         kitchen_light.entity_id, device_id=kitchen_device.id
     )
     hass.states.async_set(
-        kitchen_light.entity_id, "on", attributes={ATTR_FRIENDLY_NAME: "kitchen light"}
+        kitchen_light.entity_id,
+        "on",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "kitchen light"},
     )
 
     bedroom_light = entity_registry.async_get_or_create("light", "demo", "5678")
@@ -216,7 +220,9 @@ async def test_exposed_areas(
         bedroom_light.entity_id, area_id=area_bedroom.id
     )
     hass.states.async_set(
-        bedroom_light.entity_id, "on", attributes={ATTR_FRIENDLY_NAME: "bedroom light"}
+        bedroom_light.entity_id,
+        "on",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "bedroom light"},
     )
 
     # Hide the bedroom light
@@ -273,7 +279,7 @@ async def test_punctuation(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "light.test_light",
         "off",
-        attributes={ATTR_FRIENDLY_NAME: "Test light"},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "Test light"},
     )
     expose_entity(hass, "light.test_light", True)
 
@@ -317,7 +323,7 @@ async def test_punctuation_in_alias(
     hass.states.async_set(
         "light.test_light",
         "on",
-        attributes={ATTR_FRIENDLY_NAME: "Test light"},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "Test light"},
     )
     expose_entity(hass, "light.test_light", True)
 
@@ -358,7 +364,7 @@ async def test_punctuation_in_area_alias(
     hass.states.async_set(
         "light.test_light",
         "off",
-        attributes={ATTR_FRIENDLY_NAME: "Test light"},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "Test light"},
     )
     expose_entity(hass, "light.test_light", True)
 
@@ -485,7 +491,7 @@ async def test_duplicated_names_resolved_with_device_area(
         hass.states.async_set(
             light.entity_id,
             "off",
-            attributes={ATTR_FRIENDLY_NAME: light.name},
+            attributes={EntityStateAttribute.FRIENDLY_NAME: light.name},
         )
     # Different areas
     kitchen_light = entity_registry.async_update_entity(
@@ -771,7 +777,9 @@ async def test_satellite_area_context(
             hass.states.async_set(
                 light_entity.entity_id,
                 "off",
-                attributes={ATTR_FRIENDLY_NAME: f"{area.name} light {i}"},
+                attributes={
+                    EntityStateAttribute.FRIENDLY_NAME: f"{area.name} light {i}"
+                },
             )
             area_lights[area.id].append(light_entity)
             all_lights.append(light_entity)
@@ -1028,7 +1036,7 @@ async def test_error_no_device_on_floor_exposed(
     hass.states.async_set(
         kitchen_light.entity_id,
         "off",
-        attributes={ATTR_FRIENDLY_NAME: kitchen_light.name},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: kitchen_light.name},
     )
     expose_entity(hass, kitchen_light.entity_id, False)
     await hass.async_block_till_done()
@@ -1085,7 +1093,9 @@ async def test_error_device_in_other_area(
         entry = entity_registry.async_update_entity(
             entry.entity_id, name=name, area_id=area.id
         )
-        hass.states.async_set(entry.entity_id, "off", {ATTR_FRIENDLY_NAME: name})
+        hass.states.async_set(
+            entry.entity_id, "off", {EntityStateAttribute.FRIENDLY_NAME: name}
+        )
         expose_entity(hass, entry.entity_id, True)
     await hass.async_block_till_done()
 
@@ -1229,9 +1239,9 @@ async def test_error_multiple_targets_without_name_is_spoken(
             entry.entity_id,
             "heat",
             {
-                ATTR_FRIENDLY_NAME: name,
+                EntityStateAttribute.FRIENDLY_NAME: name,
                 "current_temperature": 20,
-                ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
             },
         )
         expose_entity(hass, entry.entity_id, True)
@@ -1312,7 +1322,7 @@ async def test_error_no_device_in_area_exposed(
     hass.states.async_set(
         kitchen_light.entity_id,
         "off",
-        attributes={ATTR_FRIENDLY_NAME: kitchen_light.name},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: kitchen_light.name},
     )
     expose_entity(hass, kitchen_light.entity_id, False)
     await hass.async_block_till_done()
@@ -1431,7 +1441,7 @@ async def test_error_no_domain_in_area_exposed(
     hass.states.async_set(
         kitchen_light.entity_id,
         "off",
-        attributes={ATTR_FRIENDLY_NAME: kitchen_light.name},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: kitchen_light.name},
     )
     expose_entity(hass, kitchen_light.entity_id, False)
     await hass.async_block_till_done()
@@ -1512,7 +1522,7 @@ async def test_error_no_domain_on_floor_exposed(
     hass.states.async_set(
         kitchen_light.entity_id,
         "off",
-        attributes={ATTR_FRIENDLY_NAME: kitchen_light.name},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: kitchen_light.name},
     )
     expose_entity(hass, kitchen_light.entity_id, False)
     await hass.async_block_till_done()
@@ -1538,7 +1548,7 @@ async def test_error_no_device_class(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "cover.garage_door",
         STATE_CLOSED,
-        attributes={ATTR_DEVICE_CLASS: cover.CoverDeviceClass.GARAGE},
+        attributes={EntityStateAttribute.DEVICE_CLASS: cover.CoverDeviceClass.GARAGE},
     )
 
     # We don't have a sentence for opening all windows
@@ -1579,14 +1589,14 @@ async def test_error_no_device_class_exposed(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "cover.garage_door",
         STATE_CLOSED,
-        attributes={ATTR_DEVICE_CLASS: cover.CoverDeviceClass.GARAGE},
+        attributes={EntityStateAttribute.DEVICE_CLASS: cover.CoverDeviceClass.GARAGE},
     )
 
     # Create a window an ensure it's not exposed
     hass.states.async_set(
         "cover.test_window",
         STATE_CLOSED,
-        attributes={ATTR_DEVICE_CLASS: cover.CoverDeviceClass.WINDOW},
+        attributes={EntityStateAttribute.DEVICE_CLASS: cover.CoverDeviceClass.WINDOW},
     )
     expose_entity(hass, "cover.test_window", False)
 
@@ -1655,7 +1665,7 @@ async def test_error_no_device_class_in_area_exposed(
     hass.states.async_set(
         bedroom_window.entity_id,
         "off",
-        attributes={ATTR_DEVICE_CLASS: cover.CoverDeviceClass.WINDOW},
+        attributes={EntityStateAttribute.DEVICE_CLASS: cover.CoverDeviceClass.WINDOW},
     )
     expose_entity(hass, bedroom_window.entity_id, False)
     await hass.async_block_till_done()
@@ -1695,7 +1705,7 @@ async def test_error_no_device_class_on_floor_exposed(
     hass.states.async_set(
         bedroom_window.entity_id,
         "off",
-        attributes={ATTR_DEVICE_CLASS: cover.CoverDeviceClass.WINDOW},
+        attributes={EntityStateAttribute.DEVICE_CLASS: cover.CoverDeviceClass.WINDOW},
     )
     expose_entity(hass, bedroom_window.entity_id, False)
     await hass.async_block_till_done()
@@ -1769,7 +1779,7 @@ async def test_error_duplicate_names(
         hass.states.async_set(
             light.entity_id,
             "off",
-            attributes={ATTR_FRIENDLY_NAME: light.name},
+            attributes={EntityStateAttribute.FRIENDLY_NAME: light.name},
         )
 
     # Check name and alias
@@ -1821,7 +1831,7 @@ async def test_duplicate_names_but_one_is_exposed(
         hass.states.async_set(
             light.entity_id,
             "off",
-            attributes={ATTR_FRIENDLY_NAME: light.name},
+            attributes={EntityStateAttribute.FRIENDLY_NAME: light.name},
         )
 
     # Only expose one
@@ -1863,7 +1873,7 @@ async def test_error_duplicate_names_same_area(
         hass.states.async_set(
             light.entity_id,
             "off",
-            attributes={ATTR_FRIENDLY_NAME: light.name},
+            attributes={EntityStateAttribute.FRIENDLY_NAME: light.name},
         )
 
     # Check name and alias
@@ -1908,7 +1918,7 @@ async def test_duplicate_names_same_area_but_one_is_exposed(
         hass.states.async_set(
             light.entity_id,
             "off",
-            attributes={ATTR_FRIENDLY_NAME: light.name},
+            attributes={EntityStateAttribute.FRIENDLY_NAME: light.name},
         )
 
     # Only expose one
@@ -1959,7 +1969,7 @@ async def test_duplicate_names_different_areas(
         hass.states.async_set(
             light.entity_id,
             "off",
-            attributes={ATTR_FRIENDLY_NAME: light.name},
+            attributes={EntityStateAttribute.FRIENDLY_NAME: light.name},
         )
 
     # Add a satellite in the kitchen and bedroom
@@ -2014,7 +2024,7 @@ async def test_error_wrong_state(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "media_player.test_player",
         media_player.STATE_IDLE,
-        {ATTR_FRIENDLY_NAME: "test player"},
+        {EntityStateAttribute.FRIENDLY_NAME: "test player"},
     )
 
     result = await conversation.async_converse(
@@ -2035,7 +2045,7 @@ async def test_error_feature_not_supported(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "media_player.test_player",
         media_player.STATE_PLAYING,
-        {ATTR_FRIENDLY_NAME: "test player"},
+        {EntityStateAttribute.FRIENDLY_NAME: "test player"},
         # missing VOLUME_SET feature
     )
 
@@ -2221,7 +2231,7 @@ async def test_empty_aliases(
     hass.states.async_set(
         kitchen_light.entity_id,
         "on",
-        attributes={ATTR_FRIENDLY_NAME: kitchen_light.name},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: kitchen_light.name},
     )
 
     with patch(
@@ -2293,7 +2303,7 @@ async def test_same_named_entities_in_different_areas(
     hass.states.async_set(
         kitchen_light.entity_id,
         "off",
-        attributes={ATTR_FRIENDLY_NAME: kitchen_light.name},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: kitchen_light.name},
     )
 
     bedroom_light = entity_registry.async_get_or_create("light", "demo", "5678")
@@ -2305,7 +2315,7 @@ async def test_same_named_entities_in_different_areas(
     hass.states.async_set(
         bedroom_light.entity_id,
         "off",
-        attributes={ATTR_FRIENDLY_NAME: bedroom_light.name},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: bedroom_light.name},
     )
 
     # Target kitchen light
@@ -2391,7 +2401,7 @@ async def test_same_aliased_entities_in_different_areas(
     hass.states.async_set(
         kitchen_light.entity_id,
         "off",
-        attributes={ATTR_FRIENDLY_NAME: kitchen_light.name},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: kitchen_light.name},
     )
 
     bedroom_light = entity_registry.async_get_or_create("light", "demo", "5678")
@@ -2404,7 +2414,7 @@ async def test_same_aliased_entities_in_different_areas(
     hass.states.async_set(
         bedroom_light.entity_id,
         "off",
-        attributes={ATTR_FRIENDLY_NAME: bedroom_light.name},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: bedroom_light.name},
     )
 
     # Target kitchen light
@@ -3119,7 +3129,7 @@ async def test_light_area_same_name(
     hass.states.async_set(
         kitchen_light.entity_id,
         "off",
-        attributes={ATTR_FRIENDLY_NAME: "light in the kitchen"},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "light in the kitchen"},
     )
 
     ceiling_light = entity_registry.async_get_or_create(
@@ -3129,14 +3139,18 @@ async def test_light_area_same_name(
         ceiling_light.entity_id, area_id=kitchen_area.id
     )
     hass.states.async_set(
-        ceiling_light.entity_id, "off", attributes={ATTR_FRIENDLY_NAME: "ceiling light"}
+        ceiling_light.entity_id,
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "ceiling light"},
     )
 
     bathroom_light = entity_registry.async_get_or_create(
         "light", "demo", "9012", original_name="light"
     )
     hass.states.async_set(
-        bathroom_light.entity_id, "off", attributes={ATTR_FRIENDLY_NAME: "light"}
+        bathroom_light.entity_id,
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "light"},
     )
 
     calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
@@ -3297,7 +3311,9 @@ async def test_name_match_scope(
         entity_registry.async_update_entity(
             entry.entity_id, area_id=area_id, aliases=[name]
         )
-        hass.states.async_set(entry.entity_id, STATE_OFF, {ATTR_FRIENDLY_NAME: name})
+        hass.states.async_set(
+            entry.entity_id, STATE_OFF, {EntityStateAttribute.FRIENDLY_NAME: name}
+        )
 
     satellite = entity_registry.async_get_or_create("assist_satellite", "demo", "sat")
     entity_registry.async_update_entity(satellite.entity_id, area_id=area_bedroom.id)
@@ -3340,7 +3356,7 @@ async def test_name_match_scope(
             "cover",
             "garage door",
             "garage",
-            {ATTR_DEVICE_CLASS: cover.CoverDeviceClass.GARAGE},
+            {EntityStateAttribute.DEVICE_CLASS: cover.CoverDeviceClass.GARAGE},
             "open the garage door",
             CoverService.OPEN,
             id="device_class_name",
@@ -3373,7 +3389,9 @@ async def test_name_match_fallback(
     )
     entity_registry.async_update_entity(entry.entity_id, area_id=area_ids[area])
     hass.states.async_set(
-        entry.entity_id, STATE_OFF, {ATTR_FRIENDLY_NAME: name, **attributes}
+        entry.entity_id,
+        STATE_OFF,
+        {EntityStateAttribute.FRIENDLY_NAME: name, **attributes},
     )
 
     satellite = entity_registry.async_get_or_create("assist_satellite", "demo", "sat")
@@ -3413,7 +3431,9 @@ async def test_name_match_wildcard(
             original_name=name,
         )
         entity_registry.async_update_entity(entry.entity_id, area_id=area_id)
-        hass.states.async_set(entry.entity_id, STATE_OFF, {ATTR_FRIENDLY_NAME: name})
+        hass.states.async_set(
+            entry.entity_id, STATE_OFF, {EntityStateAttribute.FRIENDLY_NAME: name}
+        )
 
     satellite = entity_registry.async_get_or_create("assist_satellite", "demo", "sat")
     entity_registry.async_update_entity(satellite.entity_id, area_id=area_bedroom.id)
@@ -3448,7 +3468,9 @@ async def test_name_match_fallback_error(
         "light", "demo", "named", suggested_object_id="named", original_name="light"
     )
     entity_registry.async_update_entity(entry.entity_id, area_id=area_bedroom.id)
-    hass.states.async_set(entry.entity_id, STATE_OFF, {ATTR_FRIENDLY_NAME: "light"})
+    hass.states.async_set(
+        entry.entity_id, STATE_OFF, {EntityStateAttribute.FRIENDLY_NAME: "light"}
+    )
 
     result = await conversation.async_converse(
         hass, "turn on the light in the kitchen", None, Context(), None
@@ -3476,7 +3498,9 @@ async def test_name_match_fallback_empty_answer(
         "cover", "demo", "named", suggested_object_id="named", original_name="door"
     )
     entity_registry.async_update_entity(entry.entity_id, area_id=area_garage.id)
-    hass.states.async_set(entry.entity_id, STATE_CLOSED, {ATTR_FRIENDLY_NAME: "door"})
+    hass.states.async_set(
+        entry.entity_id, STATE_CLOSED, {EntityStateAttribute.FRIENDLY_NAME: "door"}
+    )
 
     area = MatchEntity(name="area", value="bedroom", text="bedroom")
     domain = MatchEntity(name="domain", value="cover", text="")
@@ -3614,7 +3638,9 @@ async def test_custom_sentence_name_outside_area(
             original_name=name,
         )
         entity_registry.async_update_entity(entry.entity_id, area_id=area_id)
-        hass.states.async_set(entry.entity_id, STATE_OFF, {ATTR_FRIENDLY_NAME: name})
+        hass.states.async_set(
+            entry.entity_id, STATE_OFF, {EntityStateAttribute.FRIENDLY_NAME: name}
+        )
 
     satellite = entity_registry.async_get_or_create("assist_satellite", "demo", "sat")
     entity_registry.async_update_entity(satellite.entity_id, area_id=area_bedroom.id)
@@ -3728,7 +3754,7 @@ async def test_query_same_name_different_areas(
     hass.states.async_set(
         kitchen_light.entity_id,
         "on",
-        attributes={ATTR_FRIENDLY_NAME: "overhead light"},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "overhead light"},
     )
 
     bedroom_area = area_registry.async_create("bedroom")
@@ -3744,7 +3770,7 @@ async def test_query_same_name_different_areas(
     hass.states.async_set(
         bedroom_light.entity_id,
         "off",
-        attributes={ATTR_FRIENDLY_NAME: "overhead light"},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "overhead light"},
     )
 
     # Should fail without a preferred area (duplicate name)
@@ -3844,7 +3870,9 @@ async def test_entities_names_are_not_templates(hass: HomeAssistant) -> None:
     """Test that entities names are not treated as hassil templates."""
     # Contains hassil template characters
     hass.states.async_set(
-        "light.test_light", "off", attributes={ATTR_FRIENDLY_NAME: "<test [light"}
+        "light.test_light",
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "<test [light"},
     )
 
     async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
@@ -3903,7 +3931,9 @@ async def test_turn_on_off(
     """Test turn on/off in multiple languages."""
     entity_id = "light.light1234"
     hass.states.async_set(
-        entity_id, STATE_OFF, attributes={ATTR_FRIENDLY_NAME: light_name}
+        entity_id,
+        STATE_OFF,
+        attributes={EntityStateAttribute.FRIENDLY_NAME: light_name},
     )
 
     on_calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
@@ -4279,7 +4309,9 @@ async def test_language_with_alternative_code(
             entity_id = f"light.test{i}"
             entity_ids[name] = entity_id
 
-        hass.states.async_set(entity_id, "off", attributes={ATTR_FRIENDLY_NAME: name})
+        hass.states.async_set(
+            entity_id, "off", attributes={EntityStateAttribute.FRIENDLY_NAME: name}
+        )
         calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
         await hass.services.async_call(
             "conversation",
@@ -4302,7 +4334,9 @@ async def test_language_with_alternative_code(
 async def test_intent_tool_call_in_chat_log(hass: HomeAssistant) -> None:
     """Test that intent tool calls are stored in the chat log."""
     hass.states.async_set(
-        "light.test_light", "off", attributes={ATTR_FRIENDLY_NAME: "Test Light"}
+        "light.test_light",
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "Test Light"},
     )
     async_mock_service(hass, "light", "turn_on")
 
@@ -4521,7 +4555,9 @@ async def test_intent_cache_is_per_device(
 async def test_prepare_builds_what_recognition_needs(hass: HomeAssistant) -> None:
     """Test recognition reuses everything prepare built."""
     hass.states.async_set(
-        "light.kitchen", "off", attributes={ATTR_FRIENDLY_NAME: "Kitchen light"}
+        "light.kitchen",
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "Kitchen light"},
     )
     get_agent_manager(hass).register_trigger(
         ["it is party time"], AsyncMock(return_value="Party")
@@ -4580,7 +4616,9 @@ async def test_prepare_builds_what_recognition_needs(hass: HomeAssistant) -> Non
 async def test_prepare_strict_intents_only(hass: HomeAssistant) -> None:
     """Test a strict prepare skips what only the fallbacks use."""
     hass.states.async_set(
-        "light.kitchen", "off", attributes={ATTR_FRIENDLY_NAME: "Kitchen light"}
+        "light.kitchen",
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "Kitchen light"},
     )
     get_agent_manager(hass).register_trigger(
         ["it is party time"], AsyncMock(return_value="Party")
