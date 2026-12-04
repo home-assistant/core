@@ -13,7 +13,7 @@ from propcache.api import cached_property
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -83,6 +83,14 @@ PART_SLOTS: dict[PartKind, Callable[[E3dcPowerStation], Iterable[int]]] = {
 
 type E3dcConfigEntry = ConfigEntry[E3dcDataUpdateCoordinator]
 
+# The setup errors the user has to fix, each with a repair issue
+SETUP_ISSUES = ("not_e3dc", "serial_mismatch")
+
+
+def issue_id(entry: E3dcConfigEntry, key: str) -> str:
+    """Return the ID of the entry's repair issue for a setup error."""
+    return f"{key}_{entry.entry_id}"
+
 
 class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
     """Poll the power station."""
@@ -129,14 +137,18 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
         # The first poll also reads the identity and probes which blocks the station serves
         await self._async_poll(HARDWARE_COMPONENTS)
         if self.device.serial_number != self.config_entry.unique_id:
+            placeholders = {
+                "expected": str(self.config_entry.unique_id),
+                "found": str(self.device.serial_number),
+            }
+            self._async_create_issue("serial_mismatch", placeholders)
             raise ConfigEntryError(
                 translation_domain=DOMAIN,
                 translation_key="serial_mismatch",
-                translation_placeholders={
-                    "expected": str(self.config_entry.unique_id),
-                    "found": str(self.device.serial_number),
-                },
+                translation_placeholders=placeholders,
             )
+        for key in SETUP_ISSUES:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id(self.config_entry, key))
         # Register the power station before its parts, which link to it
         station = dr.async_get(self.hass).async_get_or_create_from_info(
             config_entry_id=self.config_entry.entry_id, device_info=self.device_info
@@ -165,11 +177,27 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
             ) from err
         self._next_inverter_scan = dt_util.utcnow() + INVERTER_SCAN_INTERVAL
 
+    def _async_create_issue(
+        self, key: str, placeholders: dict[str, str] | None = None
+    ) -> None:
+        """Ask the user to fix a setup error."""
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id(self.config_entry, key),
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key=key,
+            translation_placeholders={"title": self.config_entry.title}
+            | (placeholders or {}),
+        )
+
     async def _async_poll(self, components: tuple[str, ...]) -> None:
         """Read the components from the power station, or raise."""
         try:
             report = await self.device.async_poll(components)
         except NotAnE3dcError as err:
+            self._async_create_issue("not_e3dc")
             raise ConfigEntryError(
                 translation_domain=DOMAIN,
                 translation_key="not_e3dc",

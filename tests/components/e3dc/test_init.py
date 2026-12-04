@@ -1,5 +1,6 @@
 """Tests for the E3/DC integration setup."""
 
+from collections.abc import Callable
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
@@ -21,11 +22,20 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
 from . import MOCK_SERIAL, seed, seed_identity
 
 PV_POWER = "sensor.e3_dc_s10_x_pv_power"
+
+
+def _switch_to_sunspec(unit: MockModbusUnit) -> None:
+    # SunSpec mode replaces the E3/DC marker in register 40001 with "Su"
+    seed(unit, {40001: 0x5375})
+
+
+def _swap_power_station(unit: MockModbusUnit) -> None:
+    seed_identity(unit, serial="S10-99999999999")
 
 
 async def _poll(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
@@ -85,8 +95,7 @@ async def test_setup_fails_when_not_e3dc(
     mock_unit: MockModbusUnit,
 ) -> None:
     """Test setup fails without retry after the power station is switched to SunSpec mode."""
-    # SunSpec mode replaces the E3/DC marker in register 40001 with "Su"
-    seed(mock_unit, {40001: 0x5375})
+    _switch_to_sunspec(mock_unit)
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
@@ -185,3 +194,59 @@ async def test_lost_connection_makes_sensors_unavailable(
     await _poll(hass, freezer)
 
     assert hass.states.get(PV_POWER).state == "5321"
+
+
+@pytest.mark.parametrize(
+    ("break_setup", "key"),
+    [
+        pytest.param(_switch_to_sunspec, "not_e3dc", id="not_e3dc"),
+        pytest.param(_swap_power_station, "serial_mismatch", id="serial_mismatch"),
+    ],
+)
+@pytest.mark.usefixtures("mock_get_unit")
+async def test_setup_error_raises_repair_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_unit: MockModbusUnit,
+    break_setup: Callable[[MockModbusUnit], None],
+    key: str,
+) -> None:
+    """Test a setup error the user has to fix raises a repair issue until it's fixed."""
+    issue_id = f"{key}_{mock_config_entry.entry_id}"
+    break_setup(mock_unit)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.translation_key == key
+    assert issue.severity is ir.IssueSeverity.ERROR
+    assert not issue.is_fixable
+
+    # The original power station answers again, in E3/DC protocol mode
+    seed_identity(mock_unit)
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.usefixtures("mock_get_unit")
+async def test_removing_the_entry_removes_its_repair_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_unit: MockModbusUnit,
+) -> None:
+    """Test removing the entry removes the repair issue its setup raised."""
+    issue_id = f"not_e3dc_{mock_config_entry.entry_id}"
+    _switch_to_sunspec(mock_unit)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
