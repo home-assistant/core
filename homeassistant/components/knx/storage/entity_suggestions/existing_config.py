@@ -13,6 +13,7 @@ UI configurations and writes the derived ones back into a copy of them.
 
 from collections import defaultdict
 from copy import deepcopy
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, TypedDict, override
 
@@ -252,6 +253,19 @@ def _disambiguate_names(suggestions: list[ProviderSuggestion]) -> None:
             )
 
 
+@dataclass(frozen=True)
+class _Candidate:
+    """The configuration of one platform suggested for a channel."""
+
+    # mapped and unresolved addresses - eg. a dimmable light describes a dimmer
+    # channel better than a switched one
+    coverage: tuple[int, int]
+    name: str
+    mapping: ChannelMapping
+    template_entity_id: str | None
+    suggestion: PlatformSuggestion
+
+
 def _build_suggestions(
     project: KNXProject,
     entities: KNXEntityStoreModel,
@@ -260,13 +274,14 @@ def _build_suggestions(
 ) -> list[ProviderSuggestion]:
     """Build suggestions for the channels wired like a configured entity.
 
-    A channel that already has an entity of the platform is not suggested - the
-    configuration would only repeat that entity.
+    A channel is suggested once, with every platform a configured entity offers
+    for it to choose from. A channel that already has an entity of a platform
+    is not suggested for that platform - the configuration would only repeat
+    that entity.
     """
     index = build_project_index(project)
-    # the best suggestion of each channel and platform with its coverage - eg.
-    # a dimmable light describes a dimmer channel better than a switched one
-    best: dict[tuple[str, str, str], tuple[tuple[int, int], ProviderSuggestion]] = {}
+    # channel -> platform -> the best configuration of that platform
+    best: dict[tuple[str, str], dict[str, _Candidate]] = {}
     for platform, configs in entities.items():
         if platform not in KNX_SCHEMA_FOR_PLATFORM:
             continue
@@ -276,9 +291,11 @@ def _build_suggestions(
                 continue
             entity_id = entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
             for mapping in derive_channel_mappings(index, addresses):
-                key = (mapping.target.device, mapping.target.channel, platform)
+                # channels are only unique within a device
+                key = (mapping.target.device, mapping.target.channel)
                 coverage = (len(mapping.addresses), -len(mapping.unmatched))
-                if key in best and best[key][0] >= coverage:
+                current = best.get(key, {}).get(platform)
+                if current is not None and current.coverage >= coverage:
                     continue
                 knx_config = _apply(template, mapping)
                 if _is_configured(platform, knx_config, template, platforms_by_address):
@@ -286,30 +303,45 @@ def _build_suggestions(
                 # the schema decides what a complete configuration needs
                 if not _validates(Platform(platform), knx_config):
                     continue
-                best[key] = (
-                    coverage,
-                    ProviderSuggestion(
-                        # channels are only unique within a device, and a
-                        # channel may be suggested for multiple platforms
-                        id="_".join(key),
-                        suggested_name=_suggested_name(project, mapping, knx_config),
-                        group_id=mapping.target.device,
-                        group_name=mapping.device_name,
-                        secondary_info=mapping.channel_name,
-                        platform_options=[platform],
-                        suggestions={
-                            platform: PlatformSuggestion(
-                                knx=knx_config,
-                                matched_group_addresses=_matched_group_addresses(
-                                    project, knx_config, template
-                                ),
-                                unmatched=sorted(mapping.unmatched),
-                            )
-                        },
-                        metadata={"template_entity_id": entity_id},
+                best.setdefault(key, {})[platform] = _Candidate(
+                    coverage=coverage,
+                    name=_suggested_name(project, mapping, knx_config),
+                    mapping=mapping,
+                    template_entity_id=entity_id,
+                    suggestion=PlatformSuggestion(
+                        knx=knx_config,
+                        matched_group_addresses=_matched_group_addresses(
+                            project, knx_config, template
+                        ),
+                        unmatched=sorted(mapping.unmatched),
                     ),
                 )
-    suggestions = [suggestion for _, suggestion in best.values()]
+    suggestions: list[ProviderSuggestion] = []
+    for (device, channel), candidates in best.items():
+        # the platform covering most of the channel is the default
+        platforms = sorted(
+            candidates, key=lambda platform: candidates[platform].coverage, reverse=True
+        )
+        default = candidates[platforms[0]]
+        suggestions.append(
+            ProviderSuggestion(
+                id=f"{device}_{channel}",
+                suggested_name=default.name,
+                group_id=device,
+                group_name=default.mapping.device_name,
+                secondary_info=default.mapping.channel_name,
+                platform_options=platforms,
+                suggestions={
+                    platform: candidates[platform].suggestion for platform in platforms
+                },
+                metadata={
+                    "template_entity_ids": {
+                        platform: candidates[platform].template_entity_id
+                        for platform in platforms
+                    }
+                },
+            )
+        )
     _disambiguate_names(suggestions)
     return suggestions
 
