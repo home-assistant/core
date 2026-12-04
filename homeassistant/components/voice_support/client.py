@@ -359,7 +359,7 @@ class VoiceSupportClient:
         # Only a wake word that is in the audio can be verified
         verifies_wake_word = (
             (request.wake_word_phrase is not None)
-            and (request.wake_word_audio_ms is not None)
+            and bool(request.wake_word_audio_ms)
             and self.supports_wake_word(request.wake_word_phrase)
         )
         if (not verifies_wake_word) and (request.silence_seconds is None):
@@ -383,7 +383,13 @@ class VoiceSupportClient:
                     {
                         "type": "run-start",
                         "satellite_id": request.satellite_id,
-                        "wake_word_phrase": request.wake_word_phrase,
+                        # A phrase the app is not to verify -- a button
+                        # press, a follow-up, a satellite that sends no wake
+                        # word audio -- is left out, or the app waits for
+                        # the run to end to verify it
+                        "wake_word_phrase": (
+                            request.wake_word_phrase if verifies_wake_word else None
+                        ),
                         "wake_word_audio_ms": request.wake_word_audio_ms or 0,
                         "silence_seconds": request.silence_seconds,
                     }
