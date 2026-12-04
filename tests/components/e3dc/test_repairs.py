@@ -56,6 +56,7 @@ async def test_serial_mismatch_opens_reconfigure(
     issue_id = f"serial_mismatch_{mismatched_entry.entry_id}"
     client = await hass_client()
 
+    # Open the repair, which shows both serial numbers
     result = await start_repair_fix_flow(client, DOMAIN, issue_id)
     assert result["type"] == FlowResultType.FORM
     assert result["step_id"] == "confirm"
@@ -65,6 +66,7 @@ async def test_serial_mismatch_opens_reconfigure(
         "found": OTHER_SERIAL,
     }
 
+    # Submit it, which hands off to the entry's reconfigure flow
     result = await process_repair_fix_flow(client, result["flow_id"], json={})
     assert result["type"] == FlowResultType.ABORT
     assert result["reason"] == "reconfigure"
@@ -76,7 +78,7 @@ async def test_serial_mismatch_opens_reconfigure(
     # Removed by the reload after a successful reconfigure instead
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
 
-    # The original power station answers at its new address
+    # Finish the reconfigure at the address the original power station answers at now
     seed_identity(mock_unit)
     with patch_temporary_unit(mock_connection):
         result = await hass.config_entries.flow.async_configure(
@@ -84,6 +86,7 @@ async def test_serial_mismatch_opens_reconfigure(
         )
         await hass.async_block_till_done()
 
+    # The reload loads the entry and removes the issue
     assert result["reason"] == "reconfigure_successful"
     assert mismatched_entry.state is ConfigEntryState.LOADED
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
@@ -95,13 +98,16 @@ async def test_serial_mismatch_reuses_open_reconfigure(
     mismatched_entry: MockConfigEntry,
 ) -> None:
     """Test the repair continues a reconfigure flow the user already opened."""
+    # Open a reconfigure flow before the repair
     reconfigure = await mismatched_entry.start_reconfigure_flow(hass)
     client = await hass_client()
 
+    # Open and submit the repair
     result = await start_repair_fix_flow(
         client, DOMAIN, f"serial_mismatch_{mismatched_entry.entry_id}"
     )
     result = await process_repair_fix_flow(client, result["flow_id"], json={})
 
+    # The repair hands off to the open flow without starting another
     assert result["next_flow"] == [FlowType.CONFIG_FLOW, reconfigure["flow_id"]]
     assert len(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) == 1

@@ -219,10 +219,12 @@ async def test_setup_error_raises_repair_issue(
 ) -> None:
     """Test a setup error the user has to fix raises a repair issue until it's fixed."""
     issue_id = f"{key}_{mock_config_entry.entry_id}"
+    # Set up the entry while the power station fails the check
     break_setup(mock_unit)
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
+    # The failed setup raises the issue, linked to the entry
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     issue = issue_registry.async_get_issue(DOMAIN, issue_id)
     assert issue is not None
@@ -235,6 +237,7 @@ async def test_setup_error_raises_repair_issue(
     seed_identity(mock_unit)
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
 
+    # The reload loads the entry and removes the issue
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
@@ -248,11 +251,13 @@ async def test_removing_the_entry_removes_its_repair_issue(
 ) -> None:
     """Test removing the entry removes the repair issue its setup raised."""
     issue_id = f"not_e3dc_{mock_config_entry.entry_id}"
+    # Fail the setup with the protocol issue
     _switch_to_sunspec(mock_unit)
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
 
+    # Removing the entry deletes the issue with it
     await hass.config_entries.async_remove(mock_config_entry.entry_id)
 
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
@@ -266,6 +271,7 @@ async def test_protocol_issue_cleared_when_another_station_answers(
     mock_unit: MockModbusUnit,
 ) -> None:
     """Test fixing the protocol removes its issue, even if the serial number then mismatches."""
+    # Fail the setup with the protocol issue
     _switch_to_sunspec(mock_unit)
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -277,6 +283,7 @@ async def test_protocol_issue_cleared_when_another_station_answers(
     _swap_power_station(mock_unit)
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
 
+    # Only the serial number issue remains
     assert (
         issue_registry.async_get_issue(DOMAIN, f"not_e3dc_{mock_config_entry.entry_id}")
         is None
