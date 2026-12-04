@@ -37,19 +37,21 @@ from homeassistant.components.calendar.trigger import (
     EVENT_START,
     OFFSET_TYPE_AFTER,
     OFFSET_TYPE_BEFORE,
+    RETRY_INTERVAL,
 )
 from homeassistant.const import (
     CONF_OFFSET,
     CONF_OPTIONS,
     CONF_PLATFORM,
     CONF_TARGET,
+    STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
     TargetKey,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
@@ -1706,6 +1708,63 @@ async def test_disable_calendar_trigger_during_initial_fetch(
     fetch_mock.assert_awaited_once()
 
 
+async def test_disable_legacy_calendar_trigger_during_initial_fetch(
+    hass: HomeAssistant,
+    test_entity: MockCalendarEntity,
+) -> None:
+    """Test that disabling cancels a first fetch for an already loaded calendar."""
+    hass.set_state(CoreState.running)
+    fetch_started = asyncio.Event()
+    finish_fetch = asyncio.Event()
+    fetch_cancelled = asyncio.Event()
+
+    async def blocked_fetch(*_: Any) -> list[calendar.CalendarEvent]:
+        fetch_started.set()
+        try:
+            await finish_fetch.wait()
+        except asyncio.CancelledError:
+            fetch_cancelled.set()
+            raise
+        return []
+
+    test_entity.async_get_events.side_effect = blocked_fetch
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "alias": "calendar_initial_fetch",
+                "initial_state": False,
+                "trigger": LegacyTriggerFormat().get_trigger_data(
+                    CALENDAR_ENTITY_ID, EVENT_START, None
+                ),
+                "action": TEST_AUTOMATION_ACTION,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    automation_id = "automation.calendar_initial_fetch"
+    target = {TargetKey.ENTITY_ID: automation_id}
+    enable = hass.async_create_task(
+        hass.services.async_call(
+            automation.DOMAIN, AutomationService.TURN_ON, target, blocking=True
+        )
+    )
+    try:
+        await asyncio.wait_for(fetch_started.wait(), timeout=1)
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.TURN_OFF, target, blocking=True
+        )
+        assert hass.states.is_state(automation_id, STATE_OFF)
+        await asyncio.sleep(0)
+        assert fetch_cancelled.is_set()
+    finally:
+        finish_fetch.set()
+        await enable
+        await hass.async_block_till_done()
+
+
 async def test_calendar_target_renamed(
     hass: HomeAssistant,
     calls_data: Callable[[], list[dict[str, Any]]],
@@ -1845,6 +1904,35 @@ async def test_calendar_retries_failed_initial_window(
     assert str(error) in caplog.text
 
 
+async def test_calendar_fetch_logs_one_error_per_outage(
+    hass: HomeAssistant,
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    trigger_format: TriggerFormat,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that only the first failed fetch in each outage logs an error."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.calendar.trigger")
+    error = HomeAssistantError("Calendar data not ready")
+    test_entity.async_get_events.side_effect = chain(
+        [error, TimeoutError("Calendar provider timed out"), DEFAULT, error],
+        repeat(DEFAULT),
+    )
+    start = dt_util.utcnow()
+    recovered = start + 2 * RETRY_INTERVAL
+    async with create_automation(hass, trigger_format, EVENT_START):
+        await fake_schedule.fire_time(start + RETRY_INTERVAL)
+        await fake_schedule.fire_time(recovered)
+        await fake_schedule.fire_time(recovered + TEST_UPDATE_INTERVAL)
+
+    message = f"Calendar trigger failed to fetch events for {CALENDAR_ENTITY_ID}"
+    assert [
+        record.levelno
+        for record in caplog.records
+        if record.message.startswith(message)
+    ] == [logging.ERROR, logging.DEBUG, logging.ERROR]
+
+
 async def test_calendar_retry_does_not_replay_events_after_clock_rollback(
     hass: HomeAssistant,
     calls_data: Callable[[], list[dict[str, Any]]],
@@ -1898,16 +1986,21 @@ async def test_config_entry_unload(
     trigger_format: TriggerFormat,
 ) -> None:
     """Test an automation that references a calendar entity that is unloaded."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.calendar.trigger")
     async with create_automation(hass, trigger_format, EVENT_START):
         assert len(calls_data()) == 0
 
         assert await hass.config_entries.async_unload(config_entry.entry_id)
 
-        await fake_schedule.fire_until(
-            dt.datetime.fromisoformat("2022-04-19 11:15:00+00:00"),
-        )
+        refresh = dt_util.utcnow() + TEST_UPDATE_INTERVAL
+        await fake_schedule.fire_time(refresh)
+        await fake_schedule.fire_time(refresh + RETRY_INTERVAL)
 
-    assert "Entity does not exist calendar.calendar_2" in caplog.text
+    assert [
+        record.levelno
+        for record in caplog.records
+        if record.message.startswith(f"Entity does not exist {CALENDAR_ENTITY_ID}")
+    ] == [logging.ERROR, logging.DEBUG]
 
 
 @pytest.mark.usefixtures("target_calendars")

@@ -194,6 +194,14 @@ def queued_event_fetcher(
     hass: HomeAssistant, entity_id: str, event_type: str, offset: dt.timedelta
 ) -> QueuedEventFetcher:
     """Build a fetcher that produces a schedule of upcoming trigger events."""
+    fetch_failed = False
+
+    def failure_log_level() -> int:
+        """Use error level for the first failure in an outage."""
+        nonlocal fetch_failed
+        level = logging.DEBUG if fetch_failed else logging.ERROR
+        fetch_failed = True
+        return level
 
     def get_trigger_time(event: CalendarEvent) -> dt.datetime:
         if event_type == EVENT_START:
@@ -202,10 +210,13 @@ def queued_event_fetcher(
 
     async def async_get_events(timespan: Timespan) -> list[QueuedCalendarEvent] | None:
         """Get calendar event triggers eligible to fire in the time span."""
+        nonlocal fetch_failed
         offset_timespan = timespan.with_offset(-1 * offset)
         if (entity := get_entity(hass, entity_id)) is None:
-            _LOGGER.error(
-                "Entity does not exist %s or is not a calendar entity", entity_id
+            _LOGGER.log(
+                failure_log_level(),
+                "Entity does not exist %s or is not a calendar entity",
+                entity_id,
             )
             return None
         try:
@@ -215,15 +226,22 @@ def queued_event_fetcher(
                 _add_elapsed_time(offset_timespan.end, dt.timedelta(seconds=1)),
             )
         except HomeAssistantError as err:
-            _LOGGER.error(
-                "Calendar trigger failed to fetch events for %s: %s", entity_id, err
+            _LOGGER.log(
+                failure_log_level(),
+                "Calendar trigger failed to fetch events for %s: %s",
+                entity_id,
+                err,
             )
             return None
         except Exception:
-            _LOGGER.exception(
-                "Calendar trigger failed to fetch events for %s", entity_id
+            _LOGGER.log(
+                failure_log_level(),
+                "Calendar trigger failed to fetch events for %s",
+                entity_id,
+                exc_info=True,
             )
             return None
+        fetch_failed = False
 
         # Determine the trigger eligibility of events during this time span.
         # Example: For an EVENT_END trigger the event may start during this
@@ -349,15 +367,14 @@ class CalendarEventListener:
         self._retry_fetch = False
 
     @callback
-    def async_attach(self) -> asyncio.Task[None] | None:
+    def async_attach(self) -> None:
         """Start listening now or when the calendar entity loads."""
         if get_entity(self._hass, self._entity_id) is not None:
             self._fetch_task = self._hass.async_create_task(self._async_start())
-            return self._fetch_task
+            return
         self._unsub_ready = async_track_state_change_event(
             self._hass, self._entity_id, self._handle_calendar_ready
         )
-        return None
 
     @callback
     def _handle_calendar_ready(self, event: Event[EventStateChangedData]) -> None:
@@ -538,8 +555,7 @@ class SingleEntityEventTrigger(Trigger):
             listener.async_detach()
             queue.async_clear()
 
-        if task := listener.async_attach():
-            await task
+        listener.async_attach()
         return detach
 
 
