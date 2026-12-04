@@ -8,9 +8,9 @@ from PyViCare.PyViCareUtils import PyViCareNotSupportedFeatureError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -110,11 +110,13 @@ async def test_hvac_action_compressor_phase(
     climate_states = [
         state
         for state in hass.states.async_all("climate")
-        if state.attributes.get(ATTR_HVAC_ACTION) is not None
+        if state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) is not None
     ]
     assert climate_states, "no climate entity exposed hvac_action"
     for state in climate_states:
-        assert state.attributes[ATTR_HVAC_ACTION] == expected_action
+        assert (
+            state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == expected_action
+        )
 
 
 async def test_hvac_action_multi_compressor_cooling_takes_precedence(
@@ -161,11 +163,14 @@ async def test_hvac_action_multi_compressor_cooling_takes_precedence(
     climate_states = [
         state
         for state in hass.states.async_all("climate")
-        if state.attributes.get(ATTR_HVAC_ACTION) is not None
+        if state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) is not None
     ]
     assert climate_states, "no climate entity exposed hvac_action"
     for state in climate_states:
-        assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.COOLING
+        assert (
+            state.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
+            == HVACAction.COOLING
+        )
 
 
 async def test_hvac_mode_cooling(
@@ -192,7 +197,9 @@ async def test_hvac_mode_cooling(
     state = hass.states.get("climate.model0_heating")
     assert state is not None
     assert state.state == HVACMode.COOL
-    assert HVACMode.COOL in state.attributes[ATTR_HVAC_MODES]
+    assert (
+        HVACMode.COOL in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
 
 
 async def test_set_hvac_mode_off_uses_standby(
