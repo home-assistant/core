@@ -78,6 +78,11 @@
         "name": "Charge limit"
       }
     },
+    "select": {
+      "max_charging_current": {
+        "name": "Maximum charging current"
+      }
+    },
     "sensor": {
       "aux_heating_duration": {
         "name": "Auxiliary heating remaining duration"
@@ -147,6 +152,9 @@
       },
       "charging": {
         "name": "Charging"
+      },
+      "reduced_charging_current": {
+        "name": "Reduced charging current"
       }
     }
   },
