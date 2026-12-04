@@ -98,6 +98,10 @@ async def test_request_updates_when_price_coverage_becomes_available(
             },
         )
     )
+    state = hass.states.get(CHEAPEST_WINDOW_SE3)
+
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
 
     response = await submit_request(hass, load_int, 3, 12)
     await hass.async_block_till_done()
