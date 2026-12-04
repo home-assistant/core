@@ -820,7 +820,7 @@
               "label": "Invert open/close"
             },
             "open_tilt_position": {
-              "description": "Tilt position in Home Assistant at which the slats are open. Unless 'Invert angle' is enabled, 100% in Home Assistant is a tilt angle of 0% in KNX, and 0% is 100% in KNX. Set this if the slats are open between the two ends, for example 50% for venetian blinds that are open in the middle. The slats are then closed at 0% and 100%.",
+              "description": "Tilt position in Home Assistant at which the slats are open. Use 50% for venetian blinds that are open in the middle; the slats are then closed at 0% and 100%. Without 'Invert angle', 100% in Home Assistant is 0% in KNX.",
               "label": "Open tilt position"
             },
             "section_position_control": {

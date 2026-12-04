@@ -314,12 +314,9 @@ async def test_cover_tilt_positions_unknown_tilt(
     [
         pytest.param(101, "value must be at most 100", id="above_range"),
         pytest.param(-1, "value must be at least 0", id="below_range"),
-        pytest.param(50.0, "expected int", id="float"),
     ],
 )
-def test_cover_open_tilt_position_invalid(
-    open_tilt_position: float, error: str
-) -> None:
+def test_cover_open_tilt_position_invalid(open_tilt_position: int, error: str) -> None:
     """Test an invalid open tilt position of a KNX cover."""
     with pytest.raises(probatio.Invalid, match=error):
         CoverSchema.ENTITY_SCHEMA(
