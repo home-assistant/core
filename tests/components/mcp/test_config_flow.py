@@ -452,7 +452,10 @@ async def perform_oauth_flow(
 
 
 @pytest.mark.usefixtures(
-    "credential", "current_request_with_host", "disable_mock_zeroconf_resolver"
+    "credential",
+    "current_request_with_host",
+    "disable_mock_zeroconf_resolver",
+    "mock_async_zeroconf",
 )
 @respx.mock
 async def test_oauth_token_requests_do_not_send_cookies(
