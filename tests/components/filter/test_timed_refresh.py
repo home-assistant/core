@@ -6,17 +6,24 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    get_fixture_path,
+)
 
+from homeassistant import config as hass_config
 from homeassistant.components.filter.const import DOMAIN
 from homeassistant.components.recorder import Recorder
 from homeassistant.const import (
     ATTR_UNIT_OF_MEASUREMENT,
+    SERVICE_RELOAD,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant, State
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 SOURCE = "sensor.test_monitored"
 FILTERED = "sensor.test"
@@ -182,11 +189,122 @@ async def test_removed_source_stops_refresh(
 
     await _set_source(hass, "0")
     await _set_source(hass, "20")
+    await _wait(hass, freezer, 10)
     hass.states.async_remove(SOURCE)
     await hass.async_block_till_done()
     await _wait(hass, freezer, 60)
-
     assert hass.states.get(FILTERED).state == STATE_UNKNOWN
+
+    # The source comes back and starts a new interval
+    await _set_source(hass, "20")
+    assert hass.states.get(FILTERED).state == "15.0"
+    await _wait(hass, freezer, 20)
+    assert hass.states.get(FILTERED).state == "15.0"
+    await _wait(hass, freezer, 10)
+    assert hass.states.get(FILTERED).state == "17.5"
+
+
+async def test_time_throttle_skipped_refresh_rearms(
+    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a refresh held back by the throttle still schedules the next one."""
+    await _setup(
+        hass,
+        [
+            {
+                "filter": "time_throttle",
+                "window_size": "00:02",
+                "max_sub_interval": "00:00:30",
+            }
+        ],
+    )
+
+    await _set_source(hass, "first")
+    freezer.tick(timedelta(seconds=10))
+    await _set_source(hass, "second")
+    assert hass.states.get(FILTERED).state == "first"
+
+    await _wait(hass, freezer, 31)
+    assert hass.states.get(FILTERED).state == "first"
+
+    await _wait(hass, freezer, 80)
+    assert hass.states.get(FILTERED).state == "second"
+
+
+async def test_yaml_reload_cancels_refresh(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Test reloading YAML cancels the timer of the removed filter sensor."""
+    await _setup(hass, [LOWPASS_REFRESHED])
+
+    with patch(
+        "homeassistant.components.filter.sensor.async_call_later", autospec=True
+    ) as schedule:
+        await _set_source(hass, "10")
+        schedule.assert_called_once()
+        cancel = schedule.return_value
+        cancel.assert_not_called()
+
+        yaml_path = get_fixture_path("configuration.yaml", DOMAIN)
+        with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
+            await hass.services.async_call(DOMAIN, SERVICE_RELOAD, {}, blocking=True)
+            await hass.async_block_till_done()
+
+    cancel.assert_called_once_with()
+    assert hass.states.get(FILTERED) is None
+    assert hass.states.get("sensor.filtered_realistic_humidity") is not None
+
+
+async def test_config_entry_reload_uses_new_interval(
+    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a reload replaces the timer and does not repeat a replayed reading."""
+    now = dt_util.utcnow()
+    hass.states.async_set(SOURCE, "20")
+    history = {
+        SOURCE: [
+            State(SOURCE, "10", last_updated=now - timedelta(minutes=1)),
+            hass.states.get(SOURCE),
+        ]
+    }
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        options={
+            "name": "test",
+            "entity_id": SOURCE,
+            "filter": "lowpass",
+            "window_size": 2,
+            "time_constant": 10,
+            "precision": 2,
+            "max_sub_interval": {"minutes": 1},
+        },
+    )
+    config_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.recorder.history.get_last_state_changes",
+        return_value=history,
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+        assert hass.states.get(FILTERED).state == "11.0"
+
+        freezer.tick(timedelta(seconds=30))
+        hass.config_entries.async_update_entry(
+            config_entry,
+            options={**config_entry.options, "max_sub_interval": {"minutes": 2}},
+        )
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert hass.states.get(FILTERED).state == "11.0"
+
+    # The old 1 minute timer is gone
+    await _wait(hass, freezer, 31)
+    assert hass.states.get(FILTERED).state == "11.0"
+
+    await _wait(hass, freezer, 90)
+    assert hass.states.get(FILTERED).state == "11.9"
 
 
 async def test_unit_change_stops_refresh(
