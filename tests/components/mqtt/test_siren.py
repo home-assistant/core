@@ -794,7 +794,7 @@ async def test_command_templates(
 
     state2 = hass.states.get("siren.milk")
     assert state2.state == STATE_OFF
-    assert state1.attributes.get(EntityStateAttribute.ASSUMED_STATE)
+    assert state2.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_turn_on(
         hass,
