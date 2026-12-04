@@ -1,6 +1,6 @@
 """Timer list for Wyoming satellites."""
 
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from homeassistant.components.timer_list import InMemoryTimerListEntity
 from homeassistant.core import HomeAssistant
@@ -21,7 +21,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up the timer list of a Wyoming satellite."""
     device = config_entry.runtime_data.device
-    assert device is not None
+    if TYPE_CHECKING:
+        assert device is not None
 
     async_add_entities([WyomingTimerList(device)])
 

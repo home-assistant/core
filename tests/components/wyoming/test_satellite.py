@@ -2040,32 +2040,40 @@ async def test_remove_timer(
             await mock_client.connect_event.wait()
             await mock_client.run_satellite_event.wait()
 
-        async def call(service: str, **fields: Any) -> dict[str, Any] | None:
+        async def create_timer(minutes: int) -> str:
             result = await hass.services.async_call(
                 TIMER_LIST_DOMAIN,
-                service,
-                fields,
+                "create_timer",
+                {"duration": {"minutes": minutes}},
                 target={TargetKey.ENTITY_ID: timer_list_entity_id},
                 blocking=True,
-                return_response=service == "create_timer",
+                return_response=True,
             )
-            return result[timer_list_entity_id] if result else None
+            assert result is not None
+            return result[timer_list_entity_id]["timer_id"]
 
-        created = await call("create_timer", duration={"minutes": 5})
-        assert created is not None
-        timer_id = created["timer_id"]
+        async def call(service: str, timer_id: str) -> None:
+            await hass.services.async_call(
+                TIMER_LIST_DOMAIN,
+                service,
+                {"timer_id": timer_id},
+                target={TargetKey.ENTITY_ID: timer_list_entity_id},
+                blocking=True,
+            )
+
+        timer_id = await create_timer(5)
         for service in setup_services:
-            await call(service, timer_id=timer_id)
+            await call(service, timer_id)
 
         async with asyncio.timeout(1):
             await mock_client.timer_started_event.wait()
         mock_client.timer_started_event.clear()
         mock_client.timer_cancelled_event.clear()
 
-        await call("remove_timer", timer_id=timer_id)
+        await call("remove_timer", timer_id)
 
         # A cancel event would be written before this timer's start event
-        await call("create_timer", duration={"minutes": 1})
+        await create_timer(1)
         async with asyncio.timeout(1):
             await mock_client.timer_started_event.wait()
 
