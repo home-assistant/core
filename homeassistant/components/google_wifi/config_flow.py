@@ -3,7 +3,14 @@
 from typing import Any, override
 
 from googlewifiapi import GoogleWifiAPI
-from googlewifiapi.exception import GoogleWifiClientError, GoogleWifiDataValidationError
+from googlewifiapi.exception import (
+    GoogleWifiClientError,
+    GoogleWifiException,
+    GoogleWifiInvalidHostError,
+    GoogleWifiResponseError,
+    GoogleWifiSessionError,
+    GoogleWifiTimeoutError,
+)
 import probatio
 
 from homeassistant import config_entries
@@ -16,14 +23,23 @@ from .const import DEFAULT_NAME, DOMAIN
 
 USER_SCHEMA = probatio.Schema({probatio.Required(CONF_HOST): str})
 
+# Connection and timeout failures can clear up on a later setup attempt.
+_RETRYABLE_IMPORT_ERRORS = {"cannot_connect", "timeout_connect"}
+
 
 async def _validate_host(hass: HomeAssistant, host: str) -> dict[str, str]:
     """Validate the host."""
     try:
         await GoogleWifiAPI(host, sess=async_get_clientsession(hass)).async_update()
+    except GoogleWifiInvalidHostError:
+        return {"base": "invalid_host"}
+    except GoogleWifiTimeoutError:
+        return {"base": "timeout_connect"}
+    except GoogleWifiResponseError, GoogleWifiSessionError:
+        return {"base": "unknown"}
     except GoogleWifiClientError:
         return {"base": "cannot_connect"}
-    except GoogleWifiDataValidationError:
+    except GoogleWifiException:
         return {"base": "unknown"}
     return {}
 
@@ -82,7 +98,7 @@ class GoogleWifiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         self._async_abort_entries_match({CONF_HOST: host})
         errors = await _validate_host(self.hass, host)
-        if errors and errors["base"] != "cannot_connect":
+        if errors and errors["base"] not in _RETRYABLE_IMPORT_ERRORS:
             return self.async_abort(reason=errors["base"])
         # YAML platforms are set up concurrently
         self._async_abort_entries_match({CONF_HOST: host})
