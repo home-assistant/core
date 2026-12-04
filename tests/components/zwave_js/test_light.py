@@ -1295,7 +1295,7 @@ async def test_basic_cc_light(
     state = hass.states.get(BASIC_LIGHT_ENTITY)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes["supported_features"] == 0
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     # Send value to 0
     event = Event(
