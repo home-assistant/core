@@ -23,12 +23,11 @@ from homeassistant.components.insteon import (
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_FRIENDLY_NAME,
     EVENT_HOMEASSISTANT_STOP,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -127,8 +126,8 @@ async def test_scene_entities(
 
     evening = hass.states.get(EVENING)
     assert evening.state == STATE_UNKNOWN
-    assert evening.attributes[ATTR_ASSUMED_STATE] is True
-    assert evening.attributes[ATTR_FRIENDLY_NAME] == "Evening"
+    assert evening.attributes[EntityStateAttribute.ASSUMED_STATE] is True
+    assert evening.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Evening"
 
 
 async def test_scenes_discovered_after_device_config(
@@ -242,7 +241,10 @@ async def test_scene_follows_changes(
 
     scenes.get(20).update("Late evening", [])
     await hass.async_block_till_done()
-    assert hass.states.get(EVENING).attributes[ATTR_FRIENDLY_NAME] == "Late evening"
+    assert (
+        hass.states.get(EVENING).attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Late evening"
+    )
 
 
 async def test_scene_follows_keypad_button(
@@ -250,7 +252,7 @@ async def test_scene_follows_keypad_button(
 ) -> None:
     """Test a keypad-controlled scene follows its button."""
     await _setup(hass)
-    assert ATTR_ASSUMED_STATE not in hass.states.get(MOVIE).attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in hass.states.get(MOVIE).attributes
 
     devices["33.33.33"].groups[3].value = True
     await hass.async_block_till_done()
