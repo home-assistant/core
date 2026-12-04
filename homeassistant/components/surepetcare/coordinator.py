@@ -106,10 +106,18 @@ class SurePetcareDataCoordinator(DataUpdateCoordinator[dict[int, SurepyEntity]])
 def _token_expires_soon(token: str) -> bool:
     """Return True if the token expired or expires within the refresh margin."""
     try:
-        expires = float(jwt.decode(token, options={"verify_signature": False})["exp"])
-    except jwt.InvalidTokenError, KeyError, TypeError, ValueError:
+        claims = jwt.decode(token, options={"verify_signature": False})
+        refresh_at = (
+            dt_util.utc_from_timestamp(float(claims["exp"])) - TOKEN_REFRESH_MARGIN
+        )
+    except (
+        jwt.InvalidTokenError,
+        KeyError,
+        TypeError,
+        ValueError,
+        OverflowError,
+        OSError,
+    ):
         # Without a readable expiry, keep the token; surepy logs in again on a 401
         return False
-    return (
-        dt_util.utc_from_timestamp(expires) - TOKEN_REFRESH_MARGIN <= dt_util.utcnow()
-    )
+    return refresh_at <= dt_util.utcnow()

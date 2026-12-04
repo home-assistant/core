@@ -68,6 +68,9 @@ async def test_expired_token_is_replaced(
     [
         pytest.param(_token(timedelta(days=30)), id="valid"),
         pytest.param("not-a-jwt", id="no_expiry"),
+        pytest.param(jwt.encode({"exp": "nan"}, "secret"), id="nan_expiry"),
+        pytest.param(jwt.encode({"exp": 1e100}, "secret"), id="huge_expiry"),
+        pytest.param(jwt.encode({"exp": -1e15}, "secret"), id="ancient_expiry"),
     ],
 )
 async def test_valid_token_is_kept(
