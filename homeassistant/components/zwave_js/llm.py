@@ -299,10 +299,7 @@ class GetNetworkStatusTool(Tool):
         self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
     ) -> ToolResult:
         """Return the status of the networks or of one node."""
-        try:
-            args = self.parameters(tool_input.tool_args)
-        except probatio.Invalid as err:
-            return _error_result(err.msg)
+        args = self.parameters(tool_input.tool_args)
         if "device_id" in args:
             return self._node_result(hass, args["device_id"])
         return ToolResult(

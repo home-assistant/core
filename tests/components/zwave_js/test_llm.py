@@ -3,6 +3,7 @@
 from typing import Any
 from unittest.mock import MagicMock
 
+import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from zwave_js_server.event import Event
@@ -760,11 +761,10 @@ async def test_invalid_input(
     hass_admin_user: MockUser,
     llm_context: llm.LLMContext,
 ) -> None:
-    """Test invalid arguments give an error result."""
+    """Test invalid arguments raise a validation error."""
     api = await _async_get_api(hass, hass_admin_user, llm_context)
 
-    result = await api.async_call_tool(
-        llm.ToolInput(TOOL_NAME, {"entity_id": "lock.touchscreen_deadbolt"})
-    )
-
-    assert result == llm.ToolResult(data={"error": "not a valid option"}, error=True)
+    with pytest.raises(probatio.Invalid, match="not a valid option at 'entity_id'"):
+        await api.async_call_tool(
+            llm.ToolInput(TOOL_NAME, {"entity_id": "lock.touchscreen_deadbolt"})
+        )
