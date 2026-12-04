@@ -23,13 +23,10 @@ from syrupy.filters import props
 
 from homeassistant.components import automation
 from homeassistant.components.media_player import (
-    ATTR_APP_ID,
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MP_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -49,7 +46,6 @@ from homeassistant.components.webostv.media_player import (
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     CONF_CLIENT_SECRET,
     ENTITY_MATCH_NONE,
     STATE_OFF,
@@ -401,21 +397,21 @@ async def test_entity_attributes(
     await client.mock_state_update()
     attrs = hass.states.get(ENTITY_ID).attributes
 
-    assert attrs.get(ATTR_MEDIA_VOLUME_LEVEL) is None
+    assert attrs.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) is None
 
     # Sound output without volume control reports volume -1
     client.tv_state.volume = -1
     await client.mock_state_update()
     attrs = hass.states.get(ENTITY_ID).attributes
 
-    assert attrs.get(ATTR_MEDIA_VOLUME_LEVEL) is None
+    assert attrs.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) is None
 
     # Channel change
     client.tv_state.current_channel = CHANNEL_2
     await client.mock_state_update()
     attrs = hass.states.get(ENTITY_ID).attributes
 
-    assert attrs[ATTR_MEDIA_TITLE] == "Channel Name 2"
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Channel Name 2"
 
     # Device Info
     device = device_registry.async_get_device_by_identifier(
@@ -519,7 +515,9 @@ async def test_update_sources_live_tv_find(hass: HomeAssistant, client) -> None:
     await client.mock_state_update()
 
     # Live TV found in app list
-    sources = hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE_LIST]
+    sources = hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
 
     assert "Live TV" in sources
     assert len(sources) == 3
@@ -533,7 +531,9 @@ async def test_update_sources_live_tv_find(hass: HomeAssistant, client) -> None:
     }
     client.tv_state.current_app_id = "some_id"
     await client.mock_state_update()
-    sources = hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE_LIST]
+    sources = hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
 
     assert "Live TV" in sources
     assert len(sources) == 3
@@ -547,7 +547,9 @@ async def test_update_sources_live_tv_find(hass: HomeAssistant, client) -> None:
         },
     }
     await client.mock_state_update()
-    sources = hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE_LIST]
+    sources = hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
 
     assert "Live TV" in sources
     assert len(sources) == 1
@@ -561,7 +563,9 @@ async def test_update_sources_live_tv_find(hass: HomeAssistant, client) -> None:
         },
     }
     await client.mock_state_update()
-    sources = hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE_LIST]
+    sources = hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
 
     assert "Live TV" in sources
     assert len(sources) == 1
@@ -569,7 +573,9 @@ async def test_update_sources_live_tv_find(hass: HomeAssistant, client) -> None:
     # Live TV not found
     client.tv_state.current_app_id = "other_id"
     await client.mock_state_update()
-    sources = hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE_LIST]
+    sources = hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
 
     assert "Live TV" in sources
     assert len(sources) == 1
@@ -578,7 +584,9 @@ async def test_update_sources_live_tv_find(hass: HomeAssistant, client) -> None:
     client.tv_state.apps = {}
     client.tv_state.current_app_id = LIVE_TV_APP_ID
     await client.mock_state_update()
-    sources = hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE_LIST]
+    sources = hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
 
     assert "Live TV" in sources
     assert len(sources) == 1
@@ -586,7 +594,9 @@ async def test_update_sources_live_tv_find(hass: HomeAssistant, client) -> None:
     # Bad update, keep old update
     client.tv_state.inputs = {}
     await client.mock_state_update()
-    sources = hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE_LIST]
+    sources = hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
 
     assert "Live TV" in sources
     assert len(sources) == 1
@@ -597,15 +607,24 @@ async def test_source_unlisted_current_app(hass: HomeAssistant, client) -> None:
     await setup_webostv(hass)
     await client.mock_state_update()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE] == "Live TV"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE
+        ]
+        == "Live TV"
+    )
 
     # home screen and screen saver are not in the apps or inputs lists
     client.tv_state.current_app_id = "com.webos.app.home"
     await client.mock_state_update()
 
     attributes = hass.states.get(ENTITY_ID).attributes
-    assert ATTR_INPUT_SOURCE not in attributes
-    assert attributes[ATTR_INPUT_SOURCE_LIST] == ["Input01", "Input02", "Live TV"]
+    assert MediaPlayerEntityStateAttribute.INPUT_SOURCE not in attributes
+    assert attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "Input01",
+        "Input02",
+        "Live TV",
+    ]
 
 
 async def test_source_cleared_with_filtered_out_sources(
@@ -616,12 +635,20 @@ async def test_source_cleared_with_filtered_out_sources(
     await setup_webostv(hass, options={CONF_SOURCES: ["Netflix"]})
     await client.mock_state_update()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE] == "Live TV"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE
+        ]
+        == "Live TV"
+    )
 
     client.tv_state.current_app_id = "com.webos.app.home"
     await client.mock_state_update()
 
-    assert ATTR_INPUT_SOURCE not in hass.states.get(ENTITY_ID).attributes
+    assert (
+        MediaPlayerEntityStateAttribute.INPUT_SOURCE
+        not in hass.states.get(ENTITY_ID).attributes
+    )
 
 
 async def test_app_id(hass: HomeAssistant, client) -> None:
@@ -629,13 +656,19 @@ async def test_app_id(hass: HomeAssistant, client) -> None:
     await setup_webostv(hass)
     await client.mock_state_update()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_APP_ID] == LIVE_TV_APP_ID
+    assert (
+        hass.states.get(ENTITY_ID).attributes[MediaPlayerEntityStateAttribute.APP_ID]
+        == LIVE_TV_APP_ID
+    )
 
     # apps outside the source list still get a usable app id
     client.tv_state.current_app_id = "com.webos.app.home"
     await client.mock_state_update()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_APP_ID] == "com.webos.app.home"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[MediaPlayerEntityStateAttribute.APP_ID]
+        == "com.webos.app.home"
+    )
 
 
 @pytest.mark.parametrize(
@@ -785,7 +818,7 @@ async def test_supported_features(hass: HomeAssistant, client: MagicMock) -> Non
     supported = SUPPORT_WEBOSTV
     attrs = hass.states.get(ENTITY_ID).attributes
 
-    assert attrs[ATTR_SUPPORTED_FEATURES] == supported
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == supported
 
     # Support volume mute, step
     client.tv_state.sound_output = "external_speaker"
@@ -793,7 +826,7 @@ async def test_supported_features(hass: HomeAssistant, client: MagicMock) -> Non
     supported = supported | SUPPORT_WEBOSTV_VOLUME
     attrs = hass.states.get(ENTITY_ID).attributes
 
-    assert attrs[ATTR_SUPPORTED_FEATURES] == supported
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == supported
 
     # Support volume mute, step, set
     client.tv_state.sound_output = "speaker"
@@ -801,7 +834,7 @@ async def test_supported_features(hass: HomeAssistant, client: MagicMock) -> Non
     supported = supported | SUPPORT_WEBOSTV_VOLUME | MediaPlayerEntityFeature.VOLUME_SET
     attrs = hass.states.get(ENTITY_ID).attributes
 
-    assert attrs[ATTR_SUPPORTED_FEATURES] == supported
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == supported
 
     # Support turn on
     assert await async_setup_component(
@@ -829,7 +862,7 @@ async def test_supported_features(hass: HomeAssistant, client: MagicMock) -> Non
     await client.mock_state_update()
     attrs = hass.states.get(ENTITY_ID).attributes
 
-    assert attrs[ATTR_SUPPORTED_FEATURES] == supported
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == supported
 
 
 WEBOS_24_ARC_NOT_SYNCABLE = {
@@ -1026,7 +1059,7 @@ async def test_supported_features_volume_status(
     await client.mock_state_update()
 
     attrs = hass.states.get(ENTITY_ID).attributes
-    assert attrs[ATTR_SUPPORTED_FEATURES] == expected
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == expected
 
 
 async def test_supported_features_volume_status_update(
@@ -1039,20 +1072,23 @@ async def test_supported_features_volume_status_update(
     await client.mock_state_update()
 
     attrs = hass.states.get(ENTITY_ID).attributes
-    assert attrs[ATTR_SUPPORTED_FEATURES] == SUPPORT_WEBOSTV_VOLUME_SET
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == SUPPORT_WEBOSTV_VOLUME_SET
 
     client.tv_state.volume_status = WEBOS_24_ARC_NOT_SYNCABLE
     await client.mock_state_update()
 
     attrs = hass.states.get(ENTITY_ID).attributes
-    assert attrs[ATTR_SUPPORTED_FEATURES] == SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME
+    assert (
+        attrs[EntityStateAttribute.SUPPORTED_FEATURES]
+        == SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME
+    )
 
     client.tv_state.sound_output = "tv_speaker"
     client.tv_state.volume_status = {}
     await client.mock_state_update()
 
     attrs = hass.states.get(ENTITY_ID).attributes
-    assert attrs[ATTR_SUPPORTED_FEATURES] == SUPPORT_WEBOSTV_VOLUME_SET
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == SUPPORT_WEBOSTV_VOLUME_SET
 
 
 async def test_cached_supported_features(
@@ -1072,7 +1108,7 @@ async def test_cached_supported_features(
                 ENTITY_ID,
                 STATE_OFF,
                 attributes={
-                    ATTR_SUPPORTED_FEATURES: supported,
+                    EntityStateAttribute.SUPPORTED_FEATURES: supported,
                 },
             )
         ],
@@ -1085,7 +1121,8 @@ async def test_cached_supported_features(
     attrs = hass.states.get(ENTITY_ID).attributes
 
     assert (
-        attrs[ATTR_SUPPORTED_FEATURES] == supported & ~MediaPlayerEntityFeature.TURN_ON
+        attrs[EntityStateAttribute.SUPPORTED_FEATURES]
+        == supported & ~MediaPlayerEntityFeature.TURN_ON
     )
 
     # TV on, support volume mute, step
@@ -1096,7 +1133,7 @@ async def test_cached_supported_features(
     supported = SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME
     attrs = hass.states.get(ENTITY_ID).attributes
 
-    assert attrs[ATTR_SUPPORTED_FEATURES] == supported
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == supported
 
     # TV off, support volume mute, step
     client.tv_state.is_on = False
@@ -1106,7 +1143,7 @@ async def test_cached_supported_features(
     supported = SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME
     attrs = hass.states.get(ENTITY_ID).attributes
 
-    assert attrs[ATTR_SUPPORTED_FEATURES] == supported
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == supported
 
     # TV on, support volume mute, step, set
     client.tv_state.is_on = True
@@ -1118,7 +1155,7 @@ async def test_cached_supported_features(
     )
     attrs = hass.states.get(ENTITY_ID).attributes
 
-    assert attrs[ATTR_SUPPORTED_FEATURES] == supported
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == supported
 
     # TV off, support volume mute, step, set
     client.tv_state.is_on = False
@@ -1130,7 +1167,7 @@ async def test_cached_supported_features(
     )
     attrs = hass.states.get(ENTITY_ID).attributes
 
-    assert attrs[ATTR_SUPPORTED_FEATURES] == supported
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == supported
 
     # Test support turn on is updated on cached state
     assert await async_setup_component(
@@ -1159,7 +1196,8 @@ async def test_cached_supported_features(
     attrs = hass.states.get(ENTITY_ID).attributes
 
     assert (
-        attrs[ATTR_SUPPORTED_FEATURES] == supported | MediaPlayerEntityFeature.TURN_ON
+        attrs[EntityStateAttribute.SUPPORTED_FEATURES]
+        == supported | MediaPlayerEntityFeature.TURN_ON
     )
 
 
@@ -1177,7 +1215,7 @@ async def test_supported_features_no_cache(
     )
     attrs = hass.states.get(ENTITY_ID).attributes
 
-    assert attrs[ATTR_SUPPORTED_FEATURES] == supported
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == supported
 
 
 async def test_supported_features_ignore_cache(
@@ -1192,7 +1230,8 @@ async def test_supported_features_ignore_cache(
                 ENTITY_ID,
                 STATE_OFF,
                 attributes={
-                    ATTR_SUPPORTED_FEATURES: SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME,
+                    EntityStateAttribute.SUPPORTED_FEATURES: SUPPORT_WEBOSTV
+                    | SUPPORT_WEBOSTV_VOLUME,
                 },
             )
         ],
@@ -1204,7 +1243,7 @@ async def test_supported_features_ignore_cache(
     )
     attrs = hass.states.get(ENTITY_ID).attributes
 
-    assert attrs[ATTR_SUPPORTED_FEATURES] == supported
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == supported
 
 
 async def test_get_image_http(
@@ -1480,7 +1519,7 @@ async def test_wake_after_restart(
 
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
     assert (
-        hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+        hass.states.get(ENTITY_ID).attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         & MediaPlayerEntityFeature.TURN_ON
     )
     await hass.services.async_call(
@@ -1500,13 +1539,15 @@ async def test_discover_mac(
     client.is_connected.return_value = False
     await setup_webostv(hass)
     assert (
-        not hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+        not hass.states.get(ENTITY_ID).attributes[
+            EntityStateAttribute.SUPPORTED_FEATURES
+        ]
         & MediaPlayerEntityFeature.TURN_ON
     )
     client.mac_addresses = {"wired": MAC_ADDRESS}
     await mock_scan_interval(hass, freezer)
     assert (
-        hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+        hass.states.get(ENTITY_ID).attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         & MediaPlayerEntityFeature.TURN_ON
     )
     await hass.services.async_call(
