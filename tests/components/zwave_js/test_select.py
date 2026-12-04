@@ -10,6 +10,7 @@ from zwave_js_server.model.node import Node
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
+from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNKNOWN, EntityCategory
@@ -215,33 +216,50 @@ async def test_protection_select(
     assert state.state == STATE_UNKNOWN
 
 
-async def test_protection_select_count(
+@pytest.mark.parametrize(
+    ("value_property", "entity_id"),
+    [
+        pytest.param(
+            "local", "select.smart_switch_7_local_protection_state", id="local"
+        ),
+        pytest.param("rf", "select.smart_switch_7_rf_protection_state", id="rf"),
+        pytest.param("exclusiveControlNodeId", None, id="exclusive_control_node_id"),
+        pytest.param("timeout", None, id="timeout"),
+    ],
+)
+async def test_protection_select_discovery(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    aeotec_smart_switch_7: Node,
+    integration: MockConfigEntry,
+    value_property: str,
+    entity_id: str | None,
+) -> None:
+    """Test Protection CC selects are created only for the local and RF values."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{aeotec_smart_switch_7.node_id}"
+        f"-{CommandClass.PROTECTION}-0-{value_property}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(SELECT_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
+
+
+async def test_protection_select_entity(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     aeotec_smart_switch_7: Node,
     integration: MockConfigEntry,
 ) -> None:
-    """Test a Protection CC node gets one select for local and one for RF."""
-    node = aeotec_smart_switch_7
-    entries = sorted(
-        (
-            entry
-            for entry in entity_registry.entities.values()
-            if entry.domain == SELECT_DOMAIN
-            and f".{node.node_id}-{CommandClass.PROTECTION}-" in entry.unique_id
-        ),
-        key=lambda entry: entry.unique_id,
-    )
-    assert [entry.entity_id for entry in entries] == [
-        "select.smart_switch_7_local_protection_state",
-        "select.smart_switch_7_rf_protection_state",
-    ]
-    assert entries[0].unique_id.endswith(f".{node.node_id}-117-0-local")
-    assert entries[1].unique_id.endswith(f".{node.node_id}-117-0-rf")
-    for entry in entries:
-        assert entry.entity_category is EntityCategory.CONFIG
-        assert entry.disabled_by is None
-        assert hass.states.get(entry.entity_id)
+    """Test a Protection CC select is a config entity enabled by default."""
+    entity_id = "select.smart_switch_7_rf_protection_state"
+    entry = entity_registry.async_get(entity_id)
+    assert entry
+    assert entry.entity_category is EntityCategory.CONFIG
+    assert entry.disabled_by is None
+    assert hass.states.get(entity_id)
 
 
 @pytest.mark.parametrize(
