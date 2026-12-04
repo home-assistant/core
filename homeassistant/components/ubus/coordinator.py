@@ -163,10 +163,10 @@ class ClientPresence(dict[str, dict[str, ClientStamp]]):
 
         A client's absence is established per client, per this
         presence: every router which saw it within the provenance
-        retention holds a successful view, and a router removed from
-        the fleet no longer hosts it, so none of its reporters can
-        hold the client.  A client without a reporter record falls
-        back to the complete view of the whole fleet.
+        retention still stands against the outcomes with a
+        successful view. A client without a reporter record falls
+        back to the complete view of the whole fleet, whether the
+        fleet never saw it or its reporters are gone or rehosted.
         """
         key = mac.lower()
         if key not in self.last_seen_by:
@@ -639,6 +639,25 @@ class _PollQueue:
                 poll.cancel()
 
 
+def _reporter_stands(
+    outcomes: dict[str, _UbusHostOutcome],
+    prior_hosts: dict[str, str],
+    subentry_id: str,
+) -> bool:
+    """Return whether the subentry's reporter records still stand.
+
+    A gone router no longer stands, and neither does a rehosted one,
+    as its last view is discarded with the host: its records must fall
+    back to the fleet's completeness instead of establishing an
+    absence on their own.
+    """
+    outcome = outcomes.get(subentry_id)
+    if outcome is None:
+        return False
+    prior = prior_hosts.get(subentry_id)
+    return prior is None or outcome.host.host == prior
+
+
 class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
     """Fetch the authorized wireless clients of every router over ubus.
 
@@ -781,7 +800,9 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         )
 
     def _compute_presence(
-        self, outcomes: dict[str, _UbusHostOutcome]
+        self,
+        outcomes: dict[str, _UbusHostOutcome],
+        prior_hosts: dict[str, str],
     ) -> ClientPresence:
         """Sum the client views of the polled hosts, into one presence.
 
@@ -799,9 +820,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         lagging the subentries until then.
 
         Each mac's reporter record is carried from the prior
-        presence, pruned to the retention, and its absence is
-        established per client, against this map's outcomes; a mac
-        without a record falls back to the complete view.
+        presence, pruned to the retention and to the routers that
+        stand against this map: a gone or rehosted router drops its
+        records, as its last view is discarded with the host. Its
+        absence is established per client, against this map's
+        outcomes, and a mac without a record falls back to the
+        complete view.
         """
         complete = bool(outcomes) and all(
             isinstance(outcome, _UbusHostSucceeded) for outcome in outcomes.values()
@@ -817,7 +841,8 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 if kept := {
                     subentry_id: seen
                     for subentry_id, seen in seen_by.items()
-                    if seen + horizon >= now
+                    if _reporter_stands(outcomes, prior_hosts, subentry_id)
+                    and seen + horizon >= now
                 }:
                     last_seen_by[mac] = kept
         for outcome in outcomes.values():
@@ -834,17 +859,16 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 if last is None or stamp.last_seen > last:
                     seen_by[outcome.host.subentry_id] = stamp.last_seen
         # The per-client established absences: the macs whose
-        # reporters all hold successful views, or were all removed,
-        # provided some router monitors at all, as an unmonitored
-        # fleet establishes no absence.
+        # reporters all hold successful views, provided some router
+        # monitors at all, as an unmonitored fleet establishes no
+        # absence.
         established: set[str] = set()
         if any(isinstance(o, _UbusHostSucceeded) for o in outcomes.values()):
             established = {
                 mac
                 for mac, seen_by in last_seen_by.items()
                 if all(
-                    subentry_id not in outcomes
-                    or isinstance(outcomes[subentry_id], _UbusHostSucceeded)
+                    isinstance(outcomes[subentry_id], _UbusHostSucceeded)
                     for subentry_id in seen_by
                 )
             }
@@ -888,6 +912,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # Two seconds short of the interval, so the drain's overrun
         # margin ends the round before the next tick's nominal start.
         deadline = dt_util.utcnow() + UPDATE_INTERVAL - timedelta(seconds=2)
+        # The prior tick's hosts, as the carry-over judges a rehost
+        # against them; the reconcile below may replace the hosts.
+        prior_hosts = {
+            subentry_id: outcome.host.host
+            for subentry_id, outcome in self._outcome_by_subentry.items()
+        }
         outcomes = self._reconcile_outcomes(dict(self._outcome_by_subentry))
         self._polled_signatures = {
             outcome.host.subentry_id: outcome.host.signature
@@ -945,7 +975,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             # not via async_set_updated_data, which would re-arm the
             # interval per settle, queueing full-fleet polls behind
             # the refresh lock during an overrun.
-            self.data = self._compute_presence(outcomes)
+            self.data = self._compute_presence(outcomes, prior_hosts)
             self.async_update_listeners()
             self.async_signal_clients_updated()
 
@@ -954,7 +984,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # publishing.
         self._outcome_by_subentry = self._reconcile_outcomes(outcomes)
         self._prune_stale_sightings()
-        return self._compute_presence(self._outcome_by_subentry)
+        return self._compute_presence(self._outcome_by_subentry, prior_hosts)
 
     def _reconcile_outcomes(
         self, outcomes: dict[str, _UbusHostOutcome]

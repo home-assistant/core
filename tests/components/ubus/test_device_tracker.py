@@ -4102,6 +4102,110 @@ async def test_reporter_provenance_pruned_after_the_retention(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_removed_reporter_falls_back_to_fleet_completeness(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    two_router_hub: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a removed reporter's records fall back to fleet completeness.
+
+    The client's only reporter is removed from the fleet while an
+    unrelated router is down: the reporter's records can no longer
+    establish the absence, as the downed router's unverifiable view
+    may still hold the client.
+    """
+    _mock, ubus = mock_ubus_by_host
+    two_router_hub.add_to_hass(hass)
+
+    # Router B is down from the start; the device is on router A only.
+    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = ConnectionError
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_HOME
+    assert state.attributes["source"] == MOCK_HOST
+
+    # Router A's subentry is removed while router B is still down:
+    # the records no longer stand, and the downed router's
+    # unverifiable view keeps the absence from being established.
+    subentry_a = next(
+        subentry
+        for subentry in two_router_hub.subentries.values()
+        if subentry.data[CONF_HOST] == MOCK_HOST
+    )
+    hass.config_entries.async_remove_subentry(two_router_hub, subentry_a.subentry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert "source" not in state.attributes
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_rehosted_reporter_falls_back_to_fleet_completeness(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    two_router_hub: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a rehosted reporter's records fall back to fleet completeness.
+
+    The client's only reporter is rehosted to a different router
+    while an unrelated router is down: the old host's records can no
+    longer establish the absence, as the downed router's unverifiable
+    view may still hold the client.
+    """
+    _mock, ubus = mock_ubus_by_host
+    two_router_hub.add_to_hass(hass)
+
+    # Router B is down from the start; the device is on router A only.
+    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = ConnectionError
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_HOME
+    assert state.attributes["source"] == MOCK_HOST
+
+    # Router A is rehosted to router C while router B is still down:
+    # the old host's records no longer stand, and the downed router's
+    # unverifiable view keeps the absence from being established.
+    subentry_a = next(
+        subentry
+        for subentry in two_router_hub.subentries.values()
+        if subentry.data[CONF_HOST] == MOCK_HOST
+    )
+    data = dict(subentry_a.data)
+    data[CONF_HOST] = MOCK_HOST_C
+    hass.config_entries.async_update_subentry(two_router_hub, subentry_a, data=data)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert "source" not in state.attributes
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_tracker_available_after_unreachable_router_recovers(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
