@@ -109,7 +109,7 @@ async def test_request_updates_when_price_coverage_becomes_available(
     assert response["SE3"] is None
     state = hass.states.get(CHEAPEST_WINDOW_SE3)
     assert state is not None
-    assert state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+    assert state.state == STATE_UNAVAILABLE
 
     coordinator.async_set_updated_data(complete_data)
     await hass.async_block_till_done()
@@ -158,6 +158,28 @@ async def test_window_spans_delivery_periods(
     # Nord Pool delivery periods end and start at midnight in Europe/Oslo.
     assert start < datetime(2025, 10, 1, 22, 0, tzinfo=UTC) < end
     assert end - start == timedelta(hours=6)
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_request_duration_equals_horizon(
+    hass: HomeAssistant, load_int: MockConfigEntry
+) -> None:
+    """Test a window matching the search horizon is accepted."""
+    response = await submit_request(hass, load_int, 3, 3)
+    await hass.async_block_till_done()
+
+    window = response["SE3"]
+    assert window is not None
+    assert window["start"] == "2025-10-01T18:00:00+00:00"
+    assert window["end"] == "2025-10-01T21:00:00+00:00"
+    assert window["search_start"] == window["start"]
+    assert window["search_end"] == window["end"]
+
+    state = hass.states.get(CHEAPEST_WINDOW_SE3)
+    assert state is not None
+    assert float(state.state) == pytest.approx(window["average_price"])
+    assert state.attributes["start"] == window["start"]
+    assert state.attributes["end"] == window["end"]
 
 
 @pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
@@ -321,6 +343,81 @@ def test_cheapest_window_dst_requires_full_coverage(
     assert window is None
 
 
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_sensor_unavailable_when_prices_disappear(
+    hass: HomeAssistant, load_int: MockConfigEntry
+) -> None:
+    """Test a stored result is invalidated and recovers without a new request."""
+    response = await submit_request(hass, load_int, 3, 12)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CHEAPEST_WINDOW_SE3)
+    assert state is not None
+    assert float(state.state) == pytest.approx(response["SE3"]["average_price"])
+
+    coordinator = load_int.runtime_data
+    complete_data = coordinator.data
+    coordinator.async_set_updated_data(
+        replace(
+            complete_data,
+            entries={
+                day: data
+                for day, data in complete_data.entries.items()
+                if day != date(2025, 10, 2)
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CHEAPEST_WINDOW_SE3)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    coordinator.async_set_updated_data(complete_data)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CHEAPEST_WINDOW_SE3)
+    assert state is not None
+    assert float(state.state) == pytest.approx(response["SE3"]["average_price"])
+    assert state.attributes["start"] == response["SE3"]["start"]
+    assert state.attributes["end"] == response["SE3"]["end"]
+
+
+@pytest.mark.parametrize(
+    ("prices", "expected_price"),
+    [
+        pytest.param([200.0, -100.0, -300.0, 100.0], -0.2, id="negative-prices"),
+        pytest.param([200.0, 0.0, 0.0, 100.0], 0.0, id="zero-prices"),
+    ],
+)
+def test_cheapest_window_non_positive_prices(
+    prices: list[float], expected_price: float
+) -> None:
+    """Test zero and negative prices are valid and select the cheapest window."""
+    search_start = datetime(2025, 10, 1, 12, 0, tzinfo=UTC)
+    entries = [
+        DeliveryPeriodEntry(
+            start=search_start + timedelta(hours=index),
+            end=search_start + timedelta(hours=index + 1),
+            entry={"SE3": price},
+        )
+        for index, price in enumerate(prices)
+    ]
+
+    window = find_cheapest_window(
+        entries,
+        "SE3",
+        search_start,
+        search_start + timedelta(hours=4),
+        timedelta(hours=2),
+    )
+
+    assert window is not None
+    assert window.start == search_start + timedelta(hours=1)
+    assert window.end == search_start + timedelta(hours=3)
+    assert window.average_price == pytest.approx(expected_price)
+
+
 def test_cheapest_window_tie_takes_earliest() -> None:
     """Test the earliest of equally priced windows is selected."""
     search_start = datetime(2025, 10, 1, 12, 0, tzinfo=UTC)
@@ -346,3 +443,33 @@ def test_cheapest_window_tie_takes_earliest() -> None:
     assert window.start == search_start
     assert window.end == search_start + timedelta(hours=1)
     assert window.average_price == pytest.approx(0.2)
+
+
+def test_cheapest_window_time_weighted_average() -> None:
+    """Test average prices are weighted by interval duration."""
+    search_start = datetime(2025, 10, 1, 12, 0, tzinfo=UTC)
+    entries = [
+        DeliveryPeriodEntry(
+            start=search_start,
+            end=search_start + timedelta(minutes=15),
+            entry={"SE3": 1000.0},
+        ),
+        DeliveryPeriodEntry(
+            start=search_start + timedelta(minutes=15),
+            end=search_start + timedelta(hours=1),
+            entry={"SE3": 200.0},
+        ),
+    ]
+
+    window = find_cheapest_window(
+        entries,
+        "SE3",
+        search_start,
+        search_start + timedelta(hours=1),
+        timedelta(hours=1),
+    )
+
+    assert window is not None
+    assert window.start == search_start
+    assert window.end == search_start + timedelta(hours=1)
+    assert window.average_price == pytest.approx(0.4)
