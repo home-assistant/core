@@ -12,7 +12,7 @@ from homeassistant.components.dwd_weather_warnings.const import (
     DOMAIN,
 )
 from homeassistant.config_entries import SOURCE_USER
-from homeassistant.const import ATTR_LATITUDE, ATTR_LONGITUDE, STATE_HOME
+from homeassistant.const import STATE_HOME, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
@@ -99,7 +99,7 @@ async def test_create_entry_gps(
     hass.states.async_set(
         DEMO_CONFIG_ENTRY_GPS[CONF_REGION_DEVICE_TRACKER],
         STATE_HOME,
-        {ATTR_LONGITUDE: 7.610263},
+        {EntityStateAttribute.LONGITUDE: 7.610263},
     )
 
     result = await hass.config_entries.flow.async_configure(
@@ -114,7 +114,10 @@ async def test_create_entry_gps(
     hass.states.async_set(
         DEMO_CONFIG_ENTRY_GPS[CONF_REGION_DEVICE_TRACKER],
         STATE_HOME,
-        {ATTR_LATITUDE: 50.180454, ATTR_LONGITUDE: 7.610263},
+        {
+            EntityStateAttribute.LATITUDE: 50.180454,
+            EntityStateAttribute.LONGITUDE: 7.610263,
+        },
     )
 
     mock_dwdwfsapi.__bool__.return_value = False
