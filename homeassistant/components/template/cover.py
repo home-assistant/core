@@ -553,19 +553,19 @@ class AbstractTemplateCover(AbstractTemplateEntity, CoverEntity, RestoreEntity):
         self._attr_is_opening = extra_data.is_opening
         self._attr_is_closing = extra_data.is_closing
         # Removed options would otherwise keep their saved values forever
-        if self.get_template(CONF_OPEN_TILT_POSITION):
+        if CONF_OPEN_TILT_POSITION in self._templates:
             self.check_tilt_capabilities(
                 CONF_OPEN_TILT_POSITION, extra_data.open_tilt_position
             )
-        if self.get_template(CONF_CLOSED_TILT_POSITIONS):
+        if CONF_CLOSED_TILT_POSITIONS in self._templates:
             self.check_tilt_capabilities(
                 CONF_CLOSED_TILT_POSITIONS, extra_data.closed_tilt_positions
             )
-        if self.get_template(CONF_TILT_START_ANGLE):
+        if CONF_TILT_START_ANGLE in self._templates:
             self.check_tilt_capabilities(
                 CONF_TILT_START_ANGLE, extra_data.tilt_start_angle
             )
-        if self.get_template(CONF_TILT_END_ANGLE):
+        if CONF_TILT_END_ANGLE in self._templates:
             self.check_tilt_capabilities(CONF_TILT_END_ANGLE, extra_data.tilt_end_angle)
 
 
