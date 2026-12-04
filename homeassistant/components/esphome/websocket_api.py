@@ -1,6 +1,6 @@
 """ESPHome websocket API."""
 
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from aioesphomeapi import (
     COMPONENT_TYPE_TO_INFO,
@@ -10,6 +10,7 @@ from aioesphomeapi import (
     build_device_unique_id,
 )
 from aioesphomeapi.model import SendspinPairingTokenStatus
+from awesomeversion import AwesomeVersion
 import probatio
 
 from homeassistant.components import websocket_api
@@ -34,11 +35,12 @@ CLIENT_IDS = "client_ids"
 
 ZWAVE_JS_DOMAIN = "zwave_js"
 
-# Backwards compatibility: firmware built with ESPHome before 2026.11.0 names
-# no platform or role. On pages with these titles the first entities are
-# switches, which have these roles in order.
+# Backwards compatibility: firmware built with ESPHome before 2026.12.0 can
+# leave out the platform and role of the first switches on pages with these
+# titles, which have these roles in order.
+_LEGACY_WIZARD_VERSION = AwesomeVersion("2026.12.0b1")
 _LEGACY_WIZARD_PAGE_ROLES: dict[str, tuple[str, ...]] = {
-    "bluetooth": ("template.bluetooth_enabled",),
+    "bluetooth": ("ble.enabled",),
     "sendspin": ("sendspin.enabled", "sendspin.unpaired_access"),
 }
 
@@ -173,6 +175,11 @@ def get_device_wizard(
         return
 
     entry_data = entry.runtime_data
+    if TYPE_CHECKING:
+        assert entry_data.device_info is not None
+    legacy = (
+        AwesomeVersion(entry_data.device_info.esphome_version) < _LEGACY_WIZARD_VERSION
+    )
     ent_reg = er.async_get(hass)
     connection.send_result(
         msg["id"],
@@ -187,7 +194,11 @@ def get_device_wizard(
                             "description": entity.description,
                             "role": entity.role,
                         }
-                        for entity in _wizard_page_entities(page)
+                        for entity in (
+                            _legacy_wizard_page_entities(page)
+                            if legacy
+                            else page.entities
+                        )
                     ],
                 }
                 for page in wizard.pages
@@ -231,16 +242,17 @@ def _async_get_main_device_entry(
     return cast(ESPHomeConfigEntry, candidate)
 
 
-def _wizard_page_entities(page: WizardPage) -> list[WizardEntityField]:
+def _legacy_wizard_page_entities(page: WizardPage) -> list[WizardEntityField]:
     """Return the entities of a wizard page, with what legacy firmware leaves out."""
     roles = _LEGACY_WIZARD_PAGE_ROLES.get(page.title.strip().lower())
     if roles is None:
         return page.entities
     return [
         entity
-        if entity.platform or index >= len(roles)
+        if index >= len(roles) or (entity.platform and entity.platform != "switch")
         else WizardEntityField.from_dict(
-            entity.to_dict() | {"platform": "switch", "role": roles[index]}
+            entity.to_dict()
+            | {"platform": "switch", "role": entity.role or roles[index]}
         )
         for index, entity in enumerate(page.entities)
     ]
