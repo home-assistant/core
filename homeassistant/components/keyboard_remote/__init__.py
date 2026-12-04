@@ -1,7 +1,7 @@
 """Receive signals from a keyboard and use it as a remote control."""
 
 import asyncio
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from contextlib import suppress
 import logging
 import os
@@ -11,7 +11,7 @@ from asyncinotify import Event as InotifyEvent, Inotify, Mask, Watch
 import probatio
 
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
-from homeassistant.const import CONF_TYPE, EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import CONF_TYPE, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import (
     CALLBACK_TYPE,
     DOMAIN as HOMEASSISTANT_DOMAIN,
@@ -35,6 +35,7 @@ from .const import (
     CONF_EMULATE_KEY_HOLD_REPEAT,
     CONF_EXCLUSIVE,
     CONF_KEY_TYPES,
+    CONF_KEYS,
     DEFAULT_EMULATE_KEY_HOLD,
     DEFAULT_EMULATE_KEY_HOLD_DELAY,
     DEFAULT_EMULATE_KEY_HOLD_REPEAT,
@@ -59,6 +60,8 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+PLATFORMS = [Platform.EVENT]
+
 
 def _list_by_id_links() -> list[str]:
     """List the names in /dev/input/by-id, if it exists (runs in executor)."""
@@ -79,6 +82,40 @@ def list_input_devices() -> list[str]:
         with suppress(FileNotFoundError):
             return list_devices(DEVINPUT, writable=False)
     return []
+
+
+# evdev also names where a range of codes starts, like KEY_MIN_INTERESTING on
+# the code of KEY_MUTE, which is not what the key is called
+_KEY_RANGE_NAMES = frozenset(
+    {
+        "BTN_DIGI",
+        "BTN_GAMEPAD",
+        "BTN_JOYSTICK",
+        "BTN_MISC",
+        "BTN_MOUSE",
+        "BTN_TRIGGER_HAPPY",
+        "BTN_WHEEL",
+        "KEY_MIN_INTERESTING",
+    }
+)
+
+
+def get_key_names(codes: Iterable[int]) -> dict[int, str | None]:
+    """Return the evdev name of each key code, if it has one (runs in executor).
+
+    A code with several names, such as a gamepad's BTN_A, goes by its first.
+    """
+    from evdev import ecodes  # noqa: PLC0415
+
+    names: dict[int, str | None] = {}
+    for code in codes:
+        name = ecodes.keys.get(code)
+        if name is not None and not isinstance(name, str):
+            name = next(
+                (alias for alias in name if alias not in _KEY_RANGE_NAMES), name[0]
+            )
+        names[code] = name
+    return names
 
 
 DATA_MANAGER: HassKey[KeyboardRemoteManager] = HassKey(DOMAIN)
@@ -194,6 +231,7 @@ async def async_setup_entry(
 
     entry.runtime_data = DeviceHandler(hass, entry)
     manager.register_handler(entry.runtime_data)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     async def _async_start(_: HomeAssistant) -> None:
         await manager.async_start()
@@ -214,12 +252,19 @@ async def async_migrate_entry(
             options={CONF_EXCLUSIVE: DEFAULT_EXCLUSIVE, **entry.options},
             minor_version=2,
         )
+    if entry.minor_version < 3:
+        hass.config_entries.async_update_entry(
+            entry,
+            options={CONF_KEYS: [], **entry.options},
+            minor_version=3,
+        )
 
 
 async def async_unload_entry(
     hass: HomeAssistant, entry: KeyboardRemoteConfigEntry
 ) -> None:
     """Unload a keyboard remote config entry."""
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
     manager = hass.data[DATA_MANAGER]
     await manager.unregister_handler(entry.runtime_data)
 
@@ -812,6 +857,8 @@ class DeviceHandler:
         self._on_monitor_failure: (
             Callable[[DeviceHandler], Coroutine[Any, Any, None]] | None
         ) = None
+        self._key_listeners: list[Callable[[int, int], None]] = []
+        self._connection_listeners: list[CALLBACK_TYPE] = []
         # The options flow reloads the entry, so these cannot change while
         # this handler exists.
         options = entry.options
@@ -831,6 +878,35 @@ class DeviceHandler:
     def is_monitoring(self) -> bool:
         """Whether this handler already has a device to read from."""
         return self._monitor_task is not None
+
+    @callback
+    def async_add_key_listener(
+        self, listener: Callable[[int, int], None]
+    ) -> CALLBACK_TYPE:
+        """Call the listener with the code and value of every key event."""
+        self._key_listeners.append(listener)
+
+        @callback
+        def remove_listener() -> None:
+            self._key_listeners.remove(listener)
+
+        return remove_listener
+
+    @callback
+    def async_add_connection_listener(self, listener: CALLBACK_TYPE) -> CALLBACK_TYPE:
+        """Call the listener when the device connects or disconnects."""
+        self._connection_listeners.append(listener)
+
+        @callback
+        def remove_listener() -> None:
+            self._connection_listeners.remove(listener)
+
+        return remove_listener
+
+    @callback
+    def _async_connection_changed(self) -> None:
+        for listener in self._connection_listeners:
+            listener()
 
     @property
     def _device_path(self) -> str | None:
@@ -932,6 +1008,7 @@ class DeviceHandler:
                 CONF_DEVICE_NAME: dev.name,
             },
         )
+        self._async_connection_changed()
         _LOGGER.debug("Connected %s", dev.name)
 
     async def async_device_stop_monitoring(
@@ -981,6 +1058,7 @@ class DeviceHandler:
                     CONF_DEVICE_NAME: dev.name,
                 },
             )
+            self._async_connection_changed()
             _LOGGER.debug("Disconnected %s", dev.name)
             # An assignment may have started this handler on another node
             # while the old one ungrabbed
@@ -1055,6 +1133,9 @@ class DeviceHandler:
                                 CONF_DEVICE_NAME: dev.name,
                             },
                         )
+
+                    for listener in self._key_listeners:
+                        listener(event.code, event.value)
 
                     if event.value == KEY_VALUE["key_down"] and self._emulate_key_hold:
                         # A key_up lost while the loop stalled would otherwise

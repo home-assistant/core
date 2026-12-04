@@ -18,6 +18,7 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
 )
 
+from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
 from homeassistant.components.keyboard_remote import KeyboardRemoteManager
 from homeassistant.components.keyboard_remote.const import (
     CONF_DEVICE_DESCRIPTOR,
@@ -29,6 +30,7 @@ from homeassistant.components.keyboard_remote.const import (
     CONF_EMULATE_KEY_HOLD_REPEAT,
     CONF_EXCLUSIVE,
     CONF_KEY_TYPES,
+    CONF_KEYS,
     DEFAULT_EMULATE_KEY_HOLD,
     DEFAULT_EMULATE_KEY_HOLD_DELAY,
     DEFAULT_EMULATE_KEY_HOLD_REPEAT,
@@ -75,6 +77,7 @@ OTHER_LINK = "/dev/input/by-id/usb-Other-event-kbd"
 
 OPTIONS = {
     CONF_KEY_TYPES: DEFAULT_KEY_TYPES,
+    CONF_KEYS: [],
     CONF_EXCLUSIVE: DEFAULT_EXCLUSIVE,
     CONF_EMULATE_KEY_HOLD: DEFAULT_EMULATE_KEY_HOLD,
     CONF_EMULATE_KEY_HOLD_DELAY: DEFAULT_EMULATE_KEY_HOLD_DELAY,
@@ -1097,9 +1100,31 @@ async def test_migration_adds_the_exclusive_option(
     await _set_up(hass, fake_input, entry)
 
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.minor_version == 2
+    assert entry.minor_version == 3
     assert entry.options[CONF_EXCLUSIVE] is expected_exclusive
     assert kbd.grab.called is expected_exclusive
+
+
+async def test_migration_adds_the_keys_option(
+    hass: HomeAssistant, fake_input: FakeInput
+) -> None:
+    """Test an entry from before the keys option gets no key entities."""
+    fake_input.add(FAKE_DEVICE_REAL_PATH, FAKE_DEVICE_NAME, link=FAKE_DEVICE_PATH)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=FAKE_DEVICE_PATH,
+        data={CONF_DEVICE_PATH: FAKE_DEVICE_PATH, CONF_DEVICE_NAME: FAKE_DEVICE_NAME},
+        options={key: value for key, value in OPTIONS.items() if key != CONF_KEYS},
+        version=1,
+        minor_version=2,
+    )
+
+    await _set_up(hass, fake_input, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 3
+    assert entry.options[CONF_KEYS] == []
+    assert hass.states.async_entity_ids("event") == []
 
 
 async def test_grab_failure_warns_and_releases(
@@ -1985,6 +2010,8 @@ async def test_unload_removes_the_stop_listener(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test unloading the last entry removes its Home Assistant stop listener."""
+    # The event component keeps a stop listener of its own once it is set up
+    assert await async_setup_component(hass, EVENT_DOMAIN, {})
     before = hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
     await _set_up(hass, fake_input, mock_config_entry)
 
