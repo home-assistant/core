@@ -204,6 +204,7 @@ class DynamicHvacZone(OverkizEntity, ClimateEntity):
             )
         ]
         if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
+            self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
             commands.extend(self._hvac_mode_commands(hvac_mode))
         await self.executor.async_execute_commands(commands)
 

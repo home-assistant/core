@@ -35,7 +35,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import ATTR_SUPPORTED_FEATURES, ATTR_TEMPERATURE, Platform
 from homeassistant.core import HomeAssistant, State
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er, restore_state as rs
 from homeassistant.util import dt as dt_util
 
@@ -1657,6 +1657,29 @@ async def test_dynamic_hvac_zone_set_temperature_with_hvac_mode(
     assert_commands_call(
         mock_client, device_url=DAIKIN_AIR_CONDITIONER.device_url, commands=commands
     )
+
+
+async def test_dynamic_hvac_zone_set_temperature_with_unsupported_hvac_mode(
+    hass: HomeAssistant,
+    mock_client: MockOverkizClient,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test a target temperature with an unsupported HVAC mode is rejected."""
+    await setup_overkiz_integration(fixture=DAIKIN_AIR_CONDITIONER.fixture)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            "climate",
+            "set_temperature",
+            {
+                "entity_id": DAIKIN_AIR_CONDITIONER.entity_id,
+                ClimateServiceArgument.TEMPERATURE: 24.0,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
+            },
+            blocking=True,
+        )
+
+    mock_client.execute_action_group.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
