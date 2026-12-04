@@ -40,6 +40,7 @@ from homeassistant.helpers.event import (
     async_track_same_state,
     async_track_state_change_event,
 )
+from homeassistant.helpers.trace import trace_stack_cv
 from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
 from homeassistant.helpers.typing import ConfigType
 
@@ -160,9 +161,20 @@ async def async_attach_trigger(
         entity_id: str, from_s: State | None, to_s: str | State | None
     ) -> bool:
         """Return whether the criteria are met, raise ConditionError if unknown."""
-        return condition.async_numeric_state(
-            hass, to_s, below, above, value_template, variables(entity_id), attribute
-        )
+        # Can run inside another run's action, don't write to that run's trace
+        token = trace_stack_cv.set(None)
+        try:
+            return condition.async_numeric_state(
+                hass,
+                to_s,
+                below,
+                above,
+                value_template,
+                variables(entity_id),
+                attribute,
+            )
+        finally:
+            trace_stack_cv.reset(token)
 
     # Each entity that starts outside the range is already armed (ready to fire).
     for entity_id in entity_ids:
