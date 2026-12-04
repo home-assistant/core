@@ -12,16 +12,14 @@ from homeassistant.components.cover import (
     DOMAIN as COVER_DOMAIN,
     CoverEntityCapabilityAttribute,
     CoverEntityStateAttribute,
+    CoverService,
     CoverServiceArgument,
 )
 from homeassistant.components.motion_blinds.const import DEFAULT_INTERFACE, DOMAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_API_KEY,
     CONF_HOST,
-    SERVICE_CLOSE_COVER_TILT,
-    SERVICE_OPEN_COVER_TILT,
-    SERVICE_SET_COVER_TILT_POSITION,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 
@@ -147,8 +145,8 @@ async def test_tilt(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER_TILT,
-        {ATTR_ENTITY_ID: entity_id},
+        CoverService.OPEN_TILT,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     mock_blind.Set_angle.assert_called_once_with(open_angle)
@@ -156,8 +154,8 @@ async def test_tilt(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER_TILT,
-        {ATTR_ENTITY_ID: entity_id},
+        CoverService.CLOSE_TILT,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     mock_blind.Set_angle.assert_called_once_with(180)
@@ -165,8 +163,8 @@ async def test_tilt(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: entity_id, CoverServiceArgument.TILT_POSITION: 25},
+        CoverService.SET_TILT_POSITION,
+        {TargetKey.ENTITY_ID: entity_id, CoverServiceArgument.TILT_POSITION: 25},
         blocking=True,
     )
     mock_blind.Set_angle.assert_called_once_with(135)
@@ -182,8 +180,8 @@ async def test_close_tilt_already_closed(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.venetianblind_0001"},
+        CoverService.CLOSE_TILT,
+        {TargetKey.ENTITY_ID: "cover.venetianblind_0001"},
         blocking=True,
     )
     mock_blind.Set_angle.assert_not_called()
@@ -206,8 +204,8 @@ async def test_tilt_only(hass: HomeAssistant, mock_blind: Mock) -> None:
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER_TILT,
-        {ATTR_ENTITY_ID: entity_id},
+        CoverService.OPEN_TILT,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     mock_blind.Open.assert_called_once_with()
