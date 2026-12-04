@@ -17,7 +17,6 @@ from yolink.const import (
     ATTR_DEVICE_SOIL_TH_SENSOR,
     ATTR_DEVICE_SPEAKER_HUB,
     ATTR_DEVICE_TH_SENSOR,
-    ATTR_DEVICE_TH_SENSOR_V2,
     ATTR_DEVICE_WATER_DEPTH_SENSOR,
     ATTR_DEVICE_WATER_METER_CONTROLLER,
 )
@@ -381,12 +380,6 @@ async def test_other_water_meter_has_no_temperature_entity(
             {"temperature": 20.1},
             20.1,
             id="th-sensor",
-        ),
-        pytest.param(
-            ATTR_DEVICE_TH_SENSOR_V2,
-            {"state": {"temperature": 20.5}},
-            20.5,
-            id="th-sensor-v2",
         ),
         pytest.param(
             ATTR_DEVICE_SOIL_TH_SENSOR,

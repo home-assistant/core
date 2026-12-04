@@ -10,7 +10,6 @@ from yolink.const import (
     ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER,
     ATTR_DEVICE_OUTLET,
     ATTR_DEVICE_POWER_FAILURE_ALARM,
-    ATTR_DEVICE_TH_SENSOR_V2,
     ATTR_DEVICE_WATER_DEPTH_SENSOR,
     ATTR_DEVICE_WATER_METER_CONTROLLER,
 )
@@ -82,7 +81,6 @@ def parse_data_temperature(device: YoLinkDevice, data: dict) -> float | None:
     if device.type in (
         ATTR_DEVICE_MULTI_CAPS_LEAK_SENSOR,
         ATTR_DEVICE_MULTI_FUNCTIONAL_SENSOR,
-        ATTR_DEVICE_TH_SENSOR_V2,
     ):
         return (
             state.get("temperature")
