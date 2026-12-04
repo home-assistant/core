@@ -406,6 +406,7 @@ async def test_block_device_app_type_light(
     ("appliance_type", "device_class"),
     [
         pytest.param("Socket", SwitchDeviceClass.OUTLET, id="socket"),
+        pytest.param("Outlet", SwitchDeviceClass.OUTLET, id="outlet"),
         pytest.param("General", None, id="general"),
     ],
 )
@@ -432,6 +433,9 @@ async def test_block_relay_device_class(
     ("consumption_types", "device_class"),
     [
         pytest.param(["socket"], SwitchDeviceClass.OUTLET, id="socket"),
+        pytest.param(["outlet"], SwitchDeviceClass.OUTLET, id="outlet"),
+        pytest.param(["Sockets"], SwitchDeviceClass.OUTLET, id="plural_mixed_case"),
+        pytest.param(["OUTLETS"], SwitchDeviceClass.OUTLET, id="plural_upper_case"),
         pytest.param([""], None, id="general"),
         pytest.param([], None, id="missing_channel"),
     ],
