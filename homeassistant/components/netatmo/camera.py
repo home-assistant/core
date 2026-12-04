@@ -9,6 +9,7 @@ from pyatmo import ApiError as NetatmoApiError, modules as NaModules
 from pyatmo.event import Event as NaEvent
 
 from homeassistant.components.camera import Camera, CameraEntityFeature
+from homeassistant.components.stream import Stream
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -134,13 +135,26 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
             _LOGGER.debug("Could not fetch live camera image (%s)", err)
         return None
 
+    @override
+    async def async_create_stream(self) -> Stream | None:
+        """Return a stream response from the camera."""
+        if not self.is_on:
+            _LOGGER.debug(
+                "Camera %s is offline, cannot fetch stream", self.device.entity_id
+            )
+            return None
+        return await super().async_create_stream()
+
+    @property
+    def _is_power(self) -> bool:
+        """Return true if power allows camera to monitor."""
+        return self.device.alim_status == NETATMO_ALIM_STATUS_ONLINE
+
     @property
     @override
     def is_on(self) -> bool:
         """Return true if effective monitoring is possible for the camera (power allows)."""
-        return (
-            self._monitoring and self.device.alim_status == NETATMO_ALIM_STATUS_ONLINE
-        )
+        return self._monitoring and self._is_power
 
     @property
     @override
@@ -440,6 +454,12 @@ class NetatmoCamera(NetatmoBaseCamera):
 
     @property
     @override
+    def is_on(self) -> bool:
+        """Return whether monitoring is enabled and power allows it."""
+        return self._is_monitoring and super().is_on
+
+    @property
+    @override
     def motion_detection_enabled(self) -> bool:
         """Return motion detection state derived directly from camera state."""
         return self.is_on
@@ -456,7 +476,7 @@ class NetatmoCamera(NetatmoBaseCamera):
     async def async_turn_off(self) -> None:
         """Turn off camera."""
         async with self._lock:
-            if not self.is_on:
+            if not self._is_power:
                 return
             try:
                 await self.device.async_monitoring_off()
