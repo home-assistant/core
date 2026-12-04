@@ -4,7 +4,9 @@ from datetime import datetime
 import logging
 from typing import Any, override
 
+from pyhap.characteristic import Characteristic
 from pyhap.const import CATEGORY_LIGHTBULB
+from pyhap.util import callback as pyhap_callback
 
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
@@ -17,9 +19,16 @@ from homeassistant.components.light import (
     color_supported,
     color_temp_supported,
 )
-from homeassistant.const import STATE_ON, TargetKey
-from homeassistant.core import CALLBACK_TYPE, State, callback
-from homeassistant.helpers.event import async_call_later
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, TargetKey
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HassJobType,
+    State,
+    callback,
+)
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.util.color import (
     color_temperature_kelvin_to_mired,
     color_temperature_mired_to_kelvin,
@@ -31,14 +40,16 @@ from .accessories import TYPES, HomeAccessory
 from .const import (
     CHAR_BRIGHTNESS,
     CHAR_COLOR_TEMPERATURE,
+    CHAR_CONFIGURED_NAME,
     CHAR_HUE,
+    CHAR_NAME,
     CHAR_ON,
     CHAR_SATURATION,
     PROP_MAX_VALUE,
     PROP_MIN_VALUE,
     SERV_LIGHTBULB,
 )
-from .util import get_min_max
+from .util import cleanup_member_name_for_homekit, get_min_max, group_member_ids
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,6 +62,13 @@ DEFAULT_MAX_COLOR_TEMP = 6500  # 153 mireds
 COLOR_MODES_WITH_WHITES = {ColorMode.RGBW, ColorMode.RGBWW, ColorMode.WHITE}
 
 
+RELOAD_ON_CHANGE_ATTRS = (
+    LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES,
+    LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN,
+    LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN,
+)
+
+
 @TYPES.register("Light")
 class Light(HomeAccessory):
     """Generate a Light accessory for a light entity.
@@ -61,19 +79,147 @@ class Light(HomeAccessory):
     def __init__(self, *args: Any) -> None:
         """Initialize a new Light accessory object."""
         super().__init__(*args, category=CATEGORY_LIGHTBULB)
-        self._reload_on_change_attrs.extend(
-            (
-                LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES,
-                LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN,
-                LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN,
-            )
-        )
-        self.chars = []
-        self._event_timer: CALLBACK_TYPE | None = None
-        self._pending_events: dict[str, Any] = {}
-
+        self._reload_on_change_attrs.extend(RELOAD_ON_CHANGE_ATTRS)
         state = self.hass.states.get(self.entity_id)
         assert state
+        self.lightbulb = Lightbulb(self, state)
+
+    @property
+    def chars(self) -> list[str]:
+        """Return the optional characteristics of the lightbulb."""
+        return self.lightbulb.chars
+
+    @property
+    def min_mireds(self) -> float:
+        """Return the minimum color temperature of the lightbulb."""
+        return self.lightbulb.min_mireds
+
+    @property
+    def char_on(self) -> Characteristic:
+        """Return the on characteristic of the lightbulb."""
+        return self.lightbulb.char_on
+
+    @property
+    def char_brightness(self) -> Characteristic:
+        """Return the brightness characteristic of the lightbulb."""
+        return self.lightbulb.char_brightness
+
+    @property
+    def char_color_temp(self) -> Characteristic:
+        """Return the color temperature characteristic of the lightbulb."""
+        return self.lightbulb.char_color_temp
+
+    @property
+    def char_hue(self) -> Characteristic:
+        """Return the hue characteristic of the lightbulb."""
+        return self.lightbulb.char_hue
+
+    @property
+    def char_saturation(self) -> Characteristic:
+        """Return the saturation characteristic of the lightbulb."""
+        return self.lightbulb.char_saturation
+
+    @callback
+    @override
+    def async_update_state(self, new_state: State) -> None:
+        """Update light after state change."""
+        self.lightbulb.async_update_state(new_state)
+
+
+@TYPES.register("MultiLight")
+class MultiLight(HomeAccessory):
+    """Generate a Light accessory with one lightbulb per light group member."""
+
+    def __init__(self, *args: Any) -> None:
+        """Initialize a MultiLight accessory object."""
+        super().__init__(*args, category=CATEGORY_LIGHTBULB)
+        state = self.hass.states.get(self.entity_id)
+        assert state
+
+        # A lightbulb needs the color modes of its light, so we leave out members
+        # without a state until they have one and the accessory reloads
+        self.member_ids = group_member_ids(state)
+        self.lightbulbs: dict[str, Lightbulb] = {}
+        for member_id in self.member_ids:
+            if (member_state := self.hass.states.get(member_id)) is None:
+                _LOGGER.warning(
+                    "%s: Light state missing: %s", self.entity_id, member_id
+                )
+                continue
+            self.lightbulbs[member_id] = Lightbulb(
+                self,
+                member_state,
+                cleanup_member_name_for_homekit(member_state.name, member_id),
+            )
+
+    @callback
+    @pyhap_callback  # type: ignore[untyped-decorator]
+    @override
+    def run(self) -> None:
+        """Handle accessory driver started event.
+
+        Run inside the Home Assistant event loop.
+        """
+        self._subscriptions.append(
+            async_track_state_change_event(
+                self.hass,
+                self.member_ids,
+                self._async_update_member_event,
+                job_type=HassJobType.Callback,
+            )
+        )
+        super().run()
+
+    @callback
+    def _async_update_member_event(self, event: Event[EventStateChangedData]) -> None:
+        """Handle state change event listener callback."""
+        new_state = event.data["new_state"]
+        if new_state is None or new_state.state == STATE_UNAVAILABLE:
+            return
+        # We compare with the state the lightbulb was built from, because a light that
+        # was unavailable at startup gets its color modes once it comes back
+        lightbulb = self.lightbulbs.get(new_state.entity_id)
+        if lightbulb is None or lightbulb.capabilities != light_capabilities(new_state):
+            self.async_reload()
+            return
+        lightbulb.async_update_state(new_state)
+
+    @callback
+    @override
+    def async_update_state(self, new_state: State) -> None:
+        """Sync every lightbulb, since the group state does not describe them."""
+        # Editing a group helper makes it unavailable, which the base reload check skips
+        if group_member_ids(new_state) != self.member_ids:
+            self.async_reload()
+            return
+        for member_id, lightbulb in self.lightbulbs.items():
+            member_state = self.hass.states.get(member_id)
+            if member_state is not None and member_state.state != STATE_UNAVAILABLE:
+                lightbulb.async_update_state(member_state)
+
+
+def light_capabilities(state: State) -> tuple[Any, ...]:
+    """Return the light attributes that decide which characteristics a lightbulb has."""
+    return tuple(state.attributes.get(attr) for attr in RELOAD_ON_CHANGE_ATTRS)
+
+
+class Lightbulb:
+    """Sync a Lightbulb service of an accessory with a light entity."""
+
+    def __init__(
+        self, accessory: HomeAccessory, state: State, name: str | None = None
+    ) -> None:
+        """Add the Lightbulb service for the light entity to the accessory.
+
+        A name is only needed when the accessory has more than one lightbulb.
+        """
+        self.accessory = accessory
+        self.hass = accessory.hass
+        self.entity_id = state.entity_id
+        self.capabilities = light_capabilities(state)
+        self.chars: list[str] = []
+        self._event_timer: CALLBACK_TYPE | None = None
+        self._pending_events: dict[str, Any] = {}
         attributes = state.attributes
         self.color_modes = color_modes = (
             attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES) or []
@@ -97,7 +243,16 @@ class Light(HomeAccessory):
         ):
             self.chars.append(CHAR_COLOR_TEMPERATURE)
 
-        serv_light = self.add_preload_service(SERV_LIGHTBULB, self.chars)
+        unique_id = None
+        if name is not None:
+            self.chars.extend([CHAR_NAME, CHAR_CONFIGURED_NAME])
+            unique_id = self.entity_id
+        serv_light = accessory.add_preload_service(
+            SERV_LIGHTBULB, self.chars, unique_id=unique_id
+        )
+        if name is not None:
+            serv_light.configure_char(CHAR_NAME, value=name)
+            serv_light.configure_char(CHAR_CONFIGURED_NAME, value=name)
         self.char_on = serv_light.configure_char(CHAR_ON, value=0)
 
         if self.brightness_supported:
@@ -142,6 +297,15 @@ class Light(HomeAccessory):
 
     def _set_chars(self, char_values: dict[str, Any]) -> None:
         _LOGGER.debug("Light _set_chars: %s", char_values)
+        # Renaming a lightbulb in Apple Home only writes its name, so there is no
+        # service to call, and the turn_on default would turn the light on
+        char_values = {
+            char: value
+            for char, value in char_values.items()
+            if char != CHAR_CONFIGURED_NAME
+        }
+        if not char_values:
+            return
         # Newest change always wins
         if CHAR_COLOR_TEMPERATURE in self._pending_events and (
             CHAR_SATURATION in char_values or CHAR_HUE in char_values
@@ -187,7 +351,7 @@ class Light(HomeAccessory):
             events.append(f"brightness at {char_values[CHAR_BRIGHTNESS]}%")
 
         if service == LightService.TURN_OFF:
-            self.async_call_service(
+            self.accessory.async_call_service(
                 LIGHT_DOMAIN,
                 service,
                 {TargetKey.ENTITY_ID: self.entity_id},
@@ -237,12 +401,13 @@ class Light(HomeAccessory):
         _LOGGER.debug(
             "Calling light service with params: %s -> %s", char_values, params
         )
-        self.async_call_service(LIGHT_DOMAIN, service, params, ", ".join(events))
+        self.accessory.async_call_service(
+            LIGHT_DOMAIN, service, params, ", ".join(events)
+        )
 
     @callback
-    @override
     def async_update_state(self, new_state: State) -> None:
-        """Update light after state change."""
+        """Update the lightbulb after a state change of the light entity."""
         # Handle State
         state = new_state.state
         attributes = new_state.attributes

@@ -1755,6 +1755,65 @@ async def test_options_flow_climate_accessory_type_round_trip(
     assert "entity_config" not in config_entry.options
 
 
+async def test_options_flow_group_accessory_type_round_trip(
+    hass: HomeAssistant,
+) -> None:
+    """Test setting and clearing the accessory type of switch and light groups."""
+    config_entry = _mock_config_entry_with_options_populated()
+    config_entry.add_to_hass(hass)
+
+    hass.states.async_set("switch.outlet", "on")
+    hass.states.async_set("switch.strip", "on", {"entity_id": ["switch.outlet"]})
+    hass.states.async_set("light.bar", "on", {"entity_id": ["light.front"]})
+    await hass.async_block_till_done()
+
+    async def _configure(strip_choice: str, bar_choice: str) -> None:
+        result = await hass.config_entries.options.async_init(config_entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={
+                "domains": ["light", "switch"],
+                "include_exclude_mode": "include",
+            },
+        )
+        result2 = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={"entities": ["switch.outlet", "switch.strip", "light.bar"]},
+        )
+        assert result2["step_id"] == "groups"
+        result2 = await hass.config_entries.options.async_configure(
+            result2["flow_id"],
+            user_input={
+                "strip (switch.strip)": strip_choice,
+                "bar (light.bar)": bar_choice,
+            },
+        )
+        assert result2["step_id"] == "bridged_device_triggers"
+        with patch(
+            "homeassistant.components.homekit.async_setup_entry", return_value=None
+        ):
+            result3 = await hass.config_entries.options.async_configure(
+                result2["flow_id"],
+                user_input={},
+            )
+        assert result3["type"] is FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done()
+
+    await _configure("multi_outlet", "multi_light")
+    assert config_entry.options["entity_config"] == {
+        "switch.strip": {"type": "multi_outlet"},
+        "light.bar": {"type": "multi_light"},
+    }
+
+    await _configure("automatic", "multi_light")
+    assert config_entry.options["entity_config"] == {
+        "light.bar": {"type": "multi_light"},
+    }
+
+    await _configure("automatic", "automatic")
+    assert "entity_config" not in config_entry.options
+
+
 async def test_options_flow_cameras_step_with_whole_domain_included(
     hass: HomeAssistant,
 ) -> None:

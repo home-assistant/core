@@ -13,9 +13,11 @@ import probatio
 from homeassistant.components import device_automation
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
 from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
@@ -24,6 +26,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     CONF_DEVICES,
     CONF_DOMAINS,
     CONF_ENTITIES,
@@ -60,6 +63,9 @@ from .const import (
     HOMEKIT_MODES,
     SHORT_BRIDGE_NAME,
     TYPE_HEATER_COOLER,
+    TYPE_MULTI_LIGHT,
+    TYPE_MULTI_OUTLET,
+    TYPE_MULTI_SWITCH,
     TYPE_THERMOSTAT,
     VIDEO_CODEC_COPY,
 )
@@ -70,7 +76,12 @@ CONF_CAMERA_AUDIO = "camera_audio"
 CONF_CAMERA_COPY = "camera_copy"
 CONF_INCLUDE_EXCLUDE_MODE = "include_exclude_mode"
 
-CLIMATE_TYPE_AUTOMATIC = "automatic"
+TYPE_AUTOMATIC = "automatic"
+# The accessory types that show each member of a group as its own service
+GROUP_TYPES = {
+    LIGHT_DOMAIN: [TYPE_MULTI_LIGHT],
+    SWITCH_DOMAIN: [TYPE_MULTI_OUTLET, TYPE_MULTI_SWITCH],
+}
 # Display names for the accessory classes a climate entity can use
 CLIMATE_ACCESSORY_NAMES = {
     "Thermostat": "Thermostat",
@@ -193,6 +204,18 @@ def _async_build_entities_filter(
     )
 
 
+def _async_groups(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
+    """Return the switch and light groups among the entities."""
+    return [
+        entity_id
+        for entity_id in entity_ids
+        if split_entity_id(entity_id)[0] in GROUP_TYPES
+        and (state := hass.states.get(entity_id))
+        and state.attributes.get(ATTR_ENTITY_ID)
+    ]
+
+
+@callback
 def _async_entities_in_domain(entities: list[str], domain: str) -> list[str]:
     return [
         entity_id for entity_id in entities if split_entity_id(entity_id)[0] == domain
@@ -405,36 +428,44 @@ class OptionsFlowHandler(OptionsFlow):
         self.hk_options: dict[str, Any] = {}
         self.included_cameras: list[str] = []
         self.included_climates: list[str] = []
-        # Maps the displayed climate field label back to its entity id.
+        self.included_groups: list[str] = []
+        # Maps the displayed field label back to its entity id.
         self._climate_choices: dict[str, str] = {}
+        self._group_choices: dict[str, str] = {}
+
+    @callback
+    def _async_set_accessory_types(
+        self, choices: dict[str, str], user_input: dict[str, Any]
+    ) -> None:
+        """Store the accessory type chosen for each entity, keyed by field label."""
+        all_entity_config = self.hk_options.setdefault(CONF_ENTITY_CONFIG, {})
+        for label, entity_id in choices.items():
+            entity_config = all_entity_config.setdefault(entity_id, {})
+
+            if (choice := user_input[label]) == TYPE_AUTOMATIC:
+                entity_config.pop(CONF_TYPE, None)
+            else:
+                entity_config[CONF_TYPE] = choice
+
+            if not entity_config:
+                all_entity_config.pop(entity_id)
+
+        if not all_entity_config:
+            del self.hk_options[CONF_ENTITY_CONFIG]
 
     async def async_step_climate(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Choose the accessory type for climate entities."""
         if not self.included_climates:
-            return await self.async_step_bridged_device_triggers()
+            return await self.async_step_groups()
 
         hk_options = self.hk_options
         all_entity_config: dict[str, dict[str, Any]]
 
         if user_input is not None:
-            all_entity_config = hk_options[CONF_ENTITY_CONFIG]
-            for label, entity_id in self._climate_choices.items():
-                entity_config = all_entity_config.setdefault(entity_id, {})
-
-                if (choice := user_input[label]) == CLIMATE_TYPE_AUTOMATIC:
-                    entity_config.pop(CONF_TYPE, None)
-                else:
-                    entity_config[CONF_TYPE] = choice
-
-                if not entity_config:
-                    all_entity_config.pop(entity_id)
-
-            if not all_entity_config:
-                del hk_options[CONF_ENTITY_CONFIG]
-
-            return await self.async_step_bridged_device_triggers()
+            self._async_set_accessory_types(self._climate_choices, user_input)
+            return await self.async_step_groups()
 
         # Field labels come from the schema keys, so key the form by the
         # friendly name and map back to the entity id on submit. The
@@ -453,7 +484,7 @@ class OptionsFlowHandler(OptionsFlow):
         type_selector = selector.SelectSelector(
             selector.SelectSelectorConfig(
                 options=[
-                    CLIMATE_TYPE_AUTOMATIC,
+                    TYPE_AUTOMATIC,
                     TYPE_THERMOSTAT,
                     TYPE_HEATER_COOLER,
                 ],
@@ -465,13 +496,52 @@ class OptionsFlowHandler(OptionsFlow):
                 probatio.Required(
                     label,
                     default=all_entity_config.get(entity_id, {}).get(
-                        CONF_TYPE, CLIMATE_TYPE_AUTOMATIC
+                        CONF_TYPE, TYPE_AUTOMATIC
                     ),
                 ): type_selector
                 for label, entity_id in self._climate_choices.items()
             }
         )
         return self.async_show_form(step_id="climate", data_schema=data_schema)
+
+    async def async_step_groups(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the accessory type for switch and light groups."""
+        if not self.included_groups:
+            return await self.async_step_bridged_device_triggers()
+
+        if user_input is not None:
+            self._async_set_accessory_types(self._group_choices, user_input)
+            return await self.async_step_bridged_device_triggers()
+
+        self._group_choices = {}
+        for entity_id in self.included_groups:
+            state = self.hass.states.get(entity_id)
+            label = f"{state.name} ({entity_id})" if state else entity_id
+            self._group_choices[label] = entity_id
+
+        all_entity_config = self.hk_options.get(CONF_ENTITY_CONFIG, {})
+        data_schema = probatio.Schema(
+            {
+                probatio.Required(
+                    label,
+                    default=all_entity_config.get(entity_id, {}).get(
+                        CONF_TYPE, TYPE_AUTOMATIC
+                    ),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            TYPE_AUTOMATIC,
+                            *GROUP_TYPES[split_entity_id(entity_id)[0]],
+                        ],
+                        translation_key="group_accessory_type",
+                    )
+                )
+                for label, entity_id in self._group_choices.items()
+            }
+        )
+        return self.async_show_form(step_id="groups", data_schema=data_schema)
 
     @callback
     def _async_current_climate_accessories(self) -> dict[str, str]:
@@ -630,6 +700,7 @@ class OptionsFlowHandler(OptionsFlow):
             entity_filter = _async_build_entities_filter(domains, entities)
             self.included_cameras = _async_entities_in_domain(entities, CAMERA_DOMAIN)
             self.included_climates = _async_entities_in_domain(entities, CLIMATE_DOMAIN)
+            self.included_groups = _async_groups(self.hass, entities)
             hk_options[CONF_FILTER] = entity_filter
             return await self.async_step_cameras()
 
@@ -677,6 +748,16 @@ class OptionsFlowHandler(OptionsFlow):
             )
             self.included_climates = _async_included_domain_entities(
                 self.hass, entity_filter, entities, CLIMATE_DOMAIN
+            )
+            self.included_groups = _async_groups(
+                self.hass,
+                [
+                    entity_id
+                    for domain in GROUP_TYPES
+                    for entity_id in _async_included_domain_entities(
+                        self.hass, entity_filter, entities, domain
+                    )
+                ],
             )
             hk_options[CONF_FILTER] = entity_filter
             return await self.async_step_cameras()
@@ -731,6 +812,14 @@ class OptionsFlowHandler(OptionsFlow):
 
             self.included_cameras = _remaining_in_domain(CAMERA_DOMAIN)
             self.included_climates = _remaining_in_domain(CLIMATE_DOMAIN)
+            self.included_groups = _async_groups(
+                self.hass,
+                [
+                    entity_id
+                    for domain in GROUP_TYPES
+                    for entity_id in _remaining_in_domain(domain)
+                ],
+            )
             hk_options[CONF_FILTER] = _make_entity_filter(
                 include_domains=domains, exclude_entities=entities
             )
