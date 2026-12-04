@@ -1,12 +1,14 @@
 """Entities for the ViCare integration."""
 
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import Callable, Generator
+from contextlib import contextmanager, suppress
+from functools import partial
 import logging
 from typing import override
 
 from PyViCare.PyViCareDevice import Device as PyViCareDevice
 from PyViCare.PyViCareHeatingDevice import (
+    HeatingCircuit as PyViCareHeatingCircuit,
     HeatingDeviceWithComponent as PyViCareHeatingDeviceComponent,
 )
 from PyViCare.PyViCareRoomControl import Room as PyViCareRoom
@@ -14,6 +16,7 @@ from PyViCare.PyViCareUtils import (
     PyViCareDeviceCommunicationError,
     PyViCareInternalServerError,
     PyViCareInvalidDataError,
+    PyViCareNotSupportedFeatureError,
     PyViCareRateLimitError,
 )
 from requests.exceptions import ConnectionError as RequestConnectionError
@@ -60,7 +63,31 @@ class ViCareEntity(Entity):
         self._device_identifier = identifier
         self._model = model
         self._device_name = device.name or model
-        self._room_id = component.id if isinstance(component, PyViCareRoom) else None
+        # completed with the parent device id once the entity is added
+        self._child_device_info: Callable[..., ChildDeviceInfo] | None = None
+        if isinstance(component, PyViCareRoom):
+            self._child_device_info = partial(
+                ChildDeviceInfo,
+                identifiers={(DOMAIN, f"{identifier}_room_{component.id}")},
+                translation_key="room",
+                translation_placeholders={"room": component.id},
+            )
+        elif isinstance(component, PyViCareHeatingCircuit):
+            circuit_identifiers = {(DOMAIN, f"{identifier}_circuit_{component.id}")}
+            circuit_name = None
+            with suppress(PyViCareNotSupportedFeatureError):
+                circuit_name = component.getName()
+            if circuit_name:  # named in the ViCare app
+                self._child_device_info = partial(
+                    ChildDeviceInfo, identifiers=circuit_identifiers, name=circuit_name
+                )
+            else:
+                self._child_device_info = partial(
+                    ChildDeviceInfo,
+                    identifiers=circuit_identifiers,
+                    translation_key="heating_circuit",
+                    translation_placeholders={"circuit": component.id},
+                )
 
     @contextmanager
     def vicare_api_handler(self) -> Generator[None]:
@@ -99,22 +126,15 @@ class ViCareEntity(Entity):
     @override
     def device_info(self) -> DeviceInfo | ChildDeviceInfo:
         """Return device info, resolving the zigbee gateway link at add time."""
-        if self._room_id is not None:
+        if self._child_device_info is not None:
             config_entry = self.platform.config_entry
             assert config_entry is not None
             # registered by async_setup_entry before the platforms
-            room_control = dr.async_get(self.hass).async_get_device_by_identifier(
+            parent = dr.async_get(self.hass).async_get_device_by_identifier(
                 (DOMAIN, self._device_identifier), config_entry.entry_id
             )
-            assert room_control is not None
-            return ChildDeviceInfo(
-                identifiers={
-                    (DOMAIN, f"{self._device_identifier}_room_{self._room_id}")
-                },
-                parent_device_id=room_control.id,
-                translation_key="room",
-                translation_placeholders={"room": self._room_id},
-            )
+            assert parent is not None
+            return self._child_device_info(parent_device_id=parent.id)
 
         device_info = DeviceInfo(
             identifiers={(DOMAIN, self._device_identifier)},

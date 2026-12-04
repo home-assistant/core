@@ -18,7 +18,11 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_component, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_component,
+    entity_registry as er,
+)
 
 from . import MODULE, setup_integration
 from .conftest import Fixture, MockPyViCare
@@ -189,7 +193,7 @@ async def test_hvac_mode_cooling(
         for entity in component.entities:
             await entity.async_update_ha_state(force_refresh=True)
 
-    state = hass.states.get("climate.model0_heating")
+    state = hass.states.get("climate.model0_heating_circuit_0_heating")
     assert state is not None
     assert state.state == HVACMode.COOL
     assert HVACMode.COOL in state.attributes[ATTR_HVAC_MODES]
@@ -211,13 +215,15 @@ async def test_set_hvac_mode_off_uses_standby(
         patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
     ):
         await setup_integration(hass, mock_config_entry)
-    await entity_component.async_update_entity(hass, "climate.model0_heating")
+    await entity_component.async_update_entity(
+        hass, "climate.model0_heating_circuit_0_heating"
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         ClimateService.SET_HVAC_MODE,
         {
-            TargetKey.ENTITY_ID: "climate.model0_heating",
+            TargetKey.ENTITY_ID: "climate.model0_heating_circuit_0_heating",
             ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
         },
         blocking=True,
@@ -229,3 +235,40 @@ async def test_set_hvac_mode_off_uses_standby(
         "setMode",
         {"mode": "standby"},
     )
+
+
+@pytest.mark.parametrize(
+    ("fixture", "circuits"),
+    [
+        (
+            "vicare/Vitocal222G_Vitovent300W.json",
+            ["Heizkreis Heizung", "Heizkreis Lüftung"],
+        ),
+        ("vicare/Vitocal250A.json", ["Heating circuit 0"]),
+    ],
+)
+async def test_heating_circuit_devices(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    fixture: str,
+    circuits: list[str],
+) -> None:
+    """Test that each heating circuit is a child device, named as in the app."""
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(
+            f"{MODULE}.PyViCare",
+            return_value=MockPyViCare([Fixture({"type:heatpump"}, fixture)]),
+        ),
+        patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    children = dr.async_entries_for_parent_device(device_registry, device.id)
+    assert sorted(child.name for child in children) == circuits

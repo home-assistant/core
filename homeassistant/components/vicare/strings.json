@@ -22,6 +22,9 @@
     }
   },
   "device": {
+    "heating_circuit": {
+      "name": "Heating circuit {circuit}"
+    },
     "room": {
       "name": "Room {room}"
     }
