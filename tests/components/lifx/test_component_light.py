@@ -31,6 +31,8 @@ from homeassistant.components.light import (
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_GROUP_ENTITIES,
+    CONF_EXCLUDE,
+    ENTITY_MATCH_ALL,
     STATE_OFF,
     STATE_ON,
     Platform,
@@ -750,6 +752,57 @@ async def test_set_state_forwards_a_firmware_effect(
     await _call(hass, DOMAIN, LIFXService.SET_STATE, keys[0], **{ATTR_EFFECT: effect})
 
     assert [call.data[ATTR_ENTITY_ID] for call in calls] == [MAIN_ENTITY_ID]
+
+
+@pytest.mark.parametrize(
+    "effect",
+    [
+        pytest.param(LIFXService.EFFECT_FLAME, id="firmware-effect"),
+        pytest.param(LIFXService.EFFECT_PULSE, id="software-effect"),
+    ],
+)
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param({ATTR_ENTITY_ID: ENTITY_MATCH_ALL}, id="all"),
+        pytest.param(
+            {ATTR_ENTITY_ID: [MAIN_ENTITY_ID, entity_id_for("uplight")]},
+            id="main-and-component",
+        ),
+    ],
+)
+async def test_set_state_leaves_an_effect_to_a_targeted_main_light(
+    hass: HomeAssistant, target: dict[str, Any], effect: str
+) -> None:
+    """Test components skip an effect the same call runs on their main light."""
+    await _setup_components(hass, create_mock_ceiling_light)
+    calls = async_mock_service(hass, DOMAIN, effect)
+
+    await hass.services.async_call(
+        DOMAIN, LIFXService.SET_STATE, {**target, ATTR_EFFECT: effect}, blocking=True
+    )
+
+    assert [call.data[ATTR_ENTITY_ID] for call in calls] == [MAIN_ENTITY_ID]
+
+
+async def test_set_state_on_all_but_the_main_light_reaches_components(
+    hass: HomeAssistant,
+) -> None:
+    """Test excluding the main light from all leaves components to judge an effect."""
+    await _setup_components(hass, create_mock_ceiling_light)
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            LIFXService.SET_STATE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_MATCH_ALL,
+                CONF_EXCLUDE: {TargetKey.ENTITY_ID: MAIN_ENTITY_ID},
+                ATTR_EFFECT: LIFXService.EFFECT_PULSE,
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "component_software_effect"
 
 
 @pytest.mark.parametrize(
