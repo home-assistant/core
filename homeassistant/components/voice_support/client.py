@@ -383,10 +383,7 @@ class VoiceSupportClient:
                     {
                         "type": "run-start",
                         "satellite_id": request.satellite_id,
-                        # A phrase the app is not to verify -- a button
-                        # press, a follow-up, a satellite that sends no wake
-                        # word audio -- is left out, or the app waits for
-                        # the run to end to verify it
+                        # Don't send the wake word phrase if we can't verify it
                         "wake_word_phrase": (
                             request.wake_word_phrase if verifies_wake_word else None
                         ),
