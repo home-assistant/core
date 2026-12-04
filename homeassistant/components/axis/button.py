@@ -1,10 +1,16 @@
 """Support for Axis buttons."""
 
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import override
 
 from axis.errors import AxisException, Unauthorized
 
-from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
+from homeassistant.components.button import (
+    ButtonDeviceClass,
+    ButtonEntity,
+    ButtonEntityDescription,
+)
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -12,8 +18,51 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import AxisConfigEntry
 from .const import DOMAIN
-from .entity import AxisEntity
+from .entity import AxisDescriptionEntity, AxisEntityDescription
 from .hub import AxisHub
+
+
+async def _async_restart(hub: AxisHub) -> None:
+    """Restart the device."""
+    vapix = hub.api.vapix
+    placeholders = {"name": hub.config.entry.title}
+    try:
+        # Firmware management replaces restart.cgi from AXIS OS 7.40
+        if vapix.firmware_management.supported:
+            await vapix.firmware_management.reboot()
+        else:
+            await vapix.restart_cgi.restart()
+    except Unauthorized as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="restart_unauthorized",
+            translation_placeholders=placeholders,
+        ) from err
+    except AxisException as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="restart_failed",
+            translation_placeholders=placeholders,
+        ) from err
+
+
+@dataclass(frozen=True, kw_only=True)
+class AxisButtonDescription(AxisEntityDescription, ButtonEntityDescription):
+    """Axis button entity description."""
+
+    press_fn: Callable[[AxisHub], Awaitable[None]]
+
+
+ENTITY_DESCRIPTIONS = (
+    AxisButtonDescription(
+        key="restart",
+        device_class=ButtonDeviceClass.RESTART,
+        entity_category=EntityCategory.CONFIG,
+        press_fn=_async_restart,
+        # Companion devices reject the reboot request sent by axis 75
+        supported_fn=lambda hub: not hub.api.config.is_companion,
+    ),
+)
 
 
 async def async_setup_entry(
@@ -22,41 +71,17 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Axis button platform."""
-    async_add_entities([AxisRestartButton(config_entry.runtime_data)])
+    config_entry.runtime_data.entity_loader.register_platform(
+        async_add_entities, AxisButton, ENTITY_DESCRIPTIONS
+    )
 
 
-class AxisRestartButton(AxisEntity, ButtonEntity):
-    """Restart an Axis device."""
+class AxisButton(AxisDescriptionEntity, ButtonEntity):
+    """Representation of an Axis button."""
 
-    _attr_device_class = ButtonDeviceClass.RESTART
-    _attr_entity_category = EntityCategory.CONFIG
-    _attr_should_poll = False
-
-    def __init__(self, hub: AxisHub) -> None:
-        """Initialize the Axis restart button."""
-        super().__init__(hub)
-        self._attr_unique_id = f"{hub.unique_id}-restart"
+    entity_description: AxisButtonDescription
 
     @override
     async def async_press(self) -> None:
-        """Restart the device."""
-        vapix = self.hub.api.vapix
-        placeholders = {"name": self.hub.config.entry.title}
-        try:
-            # Firmware management replaces restart.cgi from AXIS OS 7.40
-            if vapix.firmware_management.supported:
-                await vapix.firmware_management.reboot()
-            else:
-                await vapix.restart_cgi.restart()
-        except Unauthorized as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="restart_unauthorized",
-                translation_placeholders=placeholders,
-            ) from err
-        except AxisException as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="restart_failed",
-                translation_placeholders=placeholders,
-            ) from err
+        """Press the button."""
+        await self.entity_description.press_fn(self.hub)

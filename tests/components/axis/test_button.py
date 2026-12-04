@@ -7,14 +7,24 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.axis.const import CONF_COMPANION
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_MODEL,
+    CONF_NAME,
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_USERNAME,
+    Platform,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import ConfigEntryFactoryType
-from .const import NAME
+from .const import DEFAULT_HOST, MODEL, NAME
 
 API_DISCOVERY_FIRMWARE_MANAGEMENT = {
     "id": "fwmgr",
@@ -37,6 +47,26 @@ async def test_button(
         config_entry = await config_entry_factory()
 
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    "config_entry_data",
+    [
+        {
+            CONF_HOST: DEFAULT_HOST,
+            CONF_USERNAME: "root",
+            CONF_PASSWORD: "pass",
+            CONF_PORT: 80,
+            CONF_MODEL: MODEL,
+            CONF_NAME: NAME,
+            CONF_COMPANION: True,
+        }
+    ],
+)
+@pytest.mark.usefixtures("config_entry_setup")
+async def test_no_restart_button_on_companion(hass: HomeAssistant) -> None:
+    """Test Companion devices get no restart button."""
+    assert hass.states.get(ENTITY_ID) is None
 
 
 async def _press(hass: HomeAssistant) -> None:
