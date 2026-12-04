@@ -9,8 +9,8 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
 )
@@ -182,7 +182,12 @@ async def test_position_update(
     """Test position update."""
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get("cover.curtain_1a").attributes[ATTR_CURRENT_POSITION] == 100
+    assert (
+        hass.states.get("cover.curtain_1a").attributes[
+            CoverEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 100
+    )
 
     await trigger_update(
         hass,
@@ -193,7 +198,12 @@ async def test_position_update(
         50,
     )
 
-    assert hass.states.get("cover.curtain_1a").attributes[ATTR_CURRENT_POSITION] == 50
+    assert (
+        hass.states.get("cover.curtain_1a").attributes[
+            CoverEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 50
+    )
 
 
 @pytest.mark.parametrize("device_fixture", ["c2c_shade"])
