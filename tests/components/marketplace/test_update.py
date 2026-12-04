@@ -303,8 +303,9 @@ async def test_update_entity_service_rate_limited_without_github(
     hass: HomeAssistant,
     response_mocker: MarketplaceResponses,
     integration_update_entity: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test running out of anonymous requests fails the refresh clearly."""
+    """Test running out of anonymous requests is a warning, not a traceback."""
     assert await async_setup_component(hass, HA_DOMAIN, {})
     url = f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}"
     response_mocker.add(
@@ -317,19 +318,49 @@ async def test_update_entity_service_rate_limited_without_github(
         keep=True,
     )
 
-    with pytest.raises(
-        HomeAssistantError,
-        match=(
-            "GitHub limits how often the Marketplace can reach it without a "
-            "GitHub connection"
-        ),
-    ):
-        await hass.services.async_call(
-            HA_DOMAIN,
-            HomeAssistantService.UPDATE_ENTITY,
-            {TargetKey.ENTITY_ID: integration_update_entity},
-            blocking=True,
-        )
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {TargetKey.ENTITY_ID: integration_update_entity},
+        blocking=True,
+    )
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and "Could not refresh" in record.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert (
+        "GitHub limits how often the Marketplace can reach it without a "
+        "GitHub connection"
+    ) in warnings[0]
+    assert "Update for" not in caplog.text
+
+
+async def test_update_entity_service_refreshes_an_unreachable_repository(
+    hass: HomeAssistant, integration_update_entity: str
+) -> None:
+    """Test an installed repository that could not be reached is refreshed."""
+    assert await async_setup_component(hass, HA_DOMAIN, {})
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+
+    with patch.object(marketplace, "is_unreachable", return_value=True):
+        marketplace.coordinators[repository.data.category].async_update_listeners()
+        await hass.async_block_till_done()
+        assert hass.states.get(integration_update_entity).state == "unavailable"
+
+        with patch.object(repository, "update_repository") as update_repository:
+            await hass.services.async_call(
+                HA_DOMAIN,
+                HomeAssistantService.UPDATE_ENTITY,
+                {TargetKey.ENTITY_ID: integration_update_entity},
+                blocking=True,
+            )
+
+    update_repository.assert_awaited_once_with(ignore_issues=True, force=True)
 
 
 async def test_update_entity_service_skips_a_removed_repository(

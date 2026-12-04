@@ -9,6 +9,7 @@ from homeassistant.helpers.update_coordinator import BaseCoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import MarketplaceUpdateCoordinator
+from .exceptions import MarketplaceError
 
 if TYPE_CHECKING:
     from .base import MarketplaceManager
@@ -99,7 +100,15 @@ class RepositoryEntity(
         check for a new version on its own schedule. The coordinator hands
         the result to every entity of the repository.
         """
-        if not self.available:
+        # Not available can also mean unreachable, which a refresh can recover
+        if not self.marketplace.repositories.is_installed(self.repository.data.id):
             return
-        await self.repository.update_repository(ignore_issues=True, force=True)
+        try:
+            await self.repository.update_repository(ignore_issues=True, force=True)
+        except MarketplaceError as exception:
+            # Expected now and then, like a rate limit, the next run tries again
+            self.repository.logger.warning(
+                "%s Could not refresh: %s", self.repository.string, exception
+            )
+            return
         await self.marketplace.data.async_write()
