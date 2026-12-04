@@ -10,6 +10,11 @@ from unittest.mock import MagicMock, call, patch
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.components.repairs import (
+    process_repair_fix_flow,
+    start_repair_fix_flow,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.device_tracker.const import (
@@ -54,6 +59,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
 )
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -5530,6 +5536,61 @@ async def test_late_merge_enables_hub_polling(
     assert issue.config_subentry_id == hub_subentry.subentry_id
 
 
+async def test_migration_polling_enabled_issue_fix_flow(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the polling migration warning is fixable with a confirm step.
+
+    Confirming dismisses the warning without changing configuration; the
+    issue is linked to the subentry, so deleting the subentry still
+    clears it the old way.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+        pref_disable_polling=True,
+    )
+    hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(hub.entry_id)
+    await hass.async_block_till_done()
+    hub_subentry = next(iter(hub.subentries.values()))
+
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    legacy.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(legacy.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    issue_id = f"migration_polling_enabled_{hub_subentry.subentry_id}"
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.is_fixable is True
+    assert hub.pref_disable_polling is False
+
+    assert await async_setup_component(hass, "repairs", {})
+    client = await hass_client()
+    result = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "confirm"
+
+    result = await process_repair_fix_flow(client, result["flow_id"], json={})
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+
+    # Dismissing keeps the polling preference; only the warning goes.
+    assert hub.pref_disable_polling is False
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
 async def test_late_collision_only_merge_enables_hub_polling(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
@@ -6973,6 +7034,56 @@ async def test_migration_disabled_entry_warns_each_transferred_router(
         assert issue.config_subentry_id == subentry.subentry_id
 
 
+async def test_migration_disabled_entry_issue_fix_flow(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the disabled-entry migration warning is fixable with a confirm step.
+
+    Confirming dismisses the warning without touching the migrated
+    subentry, which keeps being tracked on the hub.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    hub_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG, title=MOCK_HOST)
+    disabled_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_HOST_CONFIG_B, title=MOCK_HOST_B
+    )
+    disabled_entry.disabled_by = ConfigEntryDisabler.USER
+    disabled_entry.add_to_hass(hass)
+    hub_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(hub_entry.entry_id)
+    await hass.async_block_till_done()
+
+    subentry = next(
+        subentry
+        for subentry in hub_entry.subentries.values()
+        if subentry.unique_id == MOCK_HOST_B
+    )
+    issue_id = f"migration_disabled_entry_{subentry.subentry_id}"
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.is_fixable is True
+
+    assert await async_setup_component(hass, "repairs", {})
+    client = await hass_client()
+    result = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "confirm"
+
+    result = await process_repair_fix_flow(client, result["flow_id"], json={})
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+
+    # Dismissing keeps the subentry tracked; only the warning goes.
+    assert {sub.unique_id for sub in hub_entry.subentries.values()} == {
+        MOCK_HOST,
+        MOCK_HOST_B,
+    }
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_migration_hub_polls_when_any_router_polled(
     hass: HomeAssistant,
@@ -7125,7 +7236,8 @@ async def test_migration_polling_disabled_entry_warns(
     # remediation covers the YAML configuration too.
     translations = await async_get_translations(hass, "en", "issues", {DOMAIN})
     description = translations[
-        f"component.{DOMAIN}.issues.migration_polling_enabled.description"
+        "component.ubus.issues.migration_polling_enabled"
+        ".fix_flow.step.confirm.description"
     ]
     assert "YAML" in description
 
