@@ -26,7 +26,7 @@ from homeassistant.components.elgato.const import (
 from homeassistant.components.elgato.update import REBOOT_TIMEOUT
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightService
 from homeassistant.components.update import (
@@ -37,13 +37,13 @@ from homeassistant.components.update import (
     UpdateService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     CONF_MAC,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -526,8 +526,8 @@ async def test_install_keeps_the_device_to_itself(
         request = hass.async_create_task(
             hass.services.async_call(
                 HA_DOMAIN,
-                SERVICE_UPDATE_ENTITY,
-                {ATTR_ENTITY_ID: "light.frenck"},
+                HomeAssistantService.UPDATE_ENTITY,
+                {CommonServiceArgument.ENTITY_ID: "light.frenck"},
                 blocking=True,
             )
         )
@@ -569,8 +569,8 @@ async def test_manual_update_check(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 

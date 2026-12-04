@@ -1619,3 +1619,9 @@ def fibaro_fgms001_unknown_firmware_fixture(
     node = Node(client, state)
     client.driver.controller.nodes[node.node_id] = node
     return node
+
+
+@pytest.fixture(name="lock_node")
+def lock_node_fixture(request: pytest.FixtureRequest) -> Node:
+    """Load the node fixture named by the test parameter."""
+    return request.getfixturevalue(request.param)

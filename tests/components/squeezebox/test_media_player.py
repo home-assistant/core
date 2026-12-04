@@ -42,15 +42,7 @@ from homeassistant.components.squeezebox.services import (
     SqueezeboxService,
     SqueezeboxServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_registry import EntityRegistry
@@ -142,7 +134,7 @@ async def test_squeezebox_player_rediscovery(
 
 @pytest.mark.parametrize(
     ("service", "state"),
-    [(SERVICE_TURN_ON, True), (SERVICE_TURN_OFF, False)],
+    [(MediaPlayerService.TURN_ON, True), (MediaPlayerService.TURN_OFF, False)],
 )
 async def test_squeezebox_turn_on_off(
     hass: HomeAssistant, configured_player: MagicMock, service: str, state: bool
@@ -151,7 +143,7 @@ async def test_squeezebox_turn_on_off(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "media_player.test_player"},
+        {TargetKey.ENTITY_ID: "media_player.test_player"},
         blocking=True,
     )
     configured_player.async_set_power.assert_called_once_with(state)

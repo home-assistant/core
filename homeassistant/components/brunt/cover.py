@@ -6,10 +6,10 @@ from aiohttp.client_exceptions import ClientResponseError
 from brunt import Thing
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -154,7 +154,7 @@ class BruntDevice(CoordinatorEntity[BruntCoordinator], CoverEntity):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Set the cover to a specific position."""
-        await self._async_update_cover(int(kwargs[ATTR_POSITION]))
+        await self._async_update_cover(int(kwargs[CoverServiceArgument.POSITION]))
 
     async def _async_update_cover(self, position: int) -> None:
         """Set the cover to the new position and wait for the update to be reflected."""

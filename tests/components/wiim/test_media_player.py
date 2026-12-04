@@ -45,12 +45,6 @@ from homeassistant.components.media_player import (
     ATTR_MEDIA_VOLUME_LEVEL,
     ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
     BrowseError,
     BrowseMedia,
     MediaClass,
@@ -64,7 +58,6 @@ from homeassistant.components.media_player import (
 import homeassistant.components.wiim as wiim_component
 from homeassistant.components.wiim.const import DOMAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_ENTITY_PICTURE,
     CONF_HOST,
     EVENT_STATE_CHANGED,
@@ -282,9 +275,11 @@ async def test_state_machine_updates_from_transport_events(
 @pytest.mark.parametrize(
     ("service", "device_method"),
     [
-        pytest.param(SERVICE_MEDIA_STOP, "async_stop", id="stop"),
-        pytest.param(SERVICE_MEDIA_NEXT_TRACK, "async_next", id="next"),
-        pytest.param(SERVICE_MEDIA_PREVIOUS_TRACK, "async_previous", id="previous"),
+        pytest.param(MediaPlayerService.MEDIA_STOP, "async_stop", id="stop"),
+        pytest.param(MediaPlayerService.MEDIA_NEXT_TRACK, "async_next", id="next"),
+        pytest.param(
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK, "async_previous", id="previous"
+        ),
     ],
 )
 @pytest.mark.usefixtures("mock_wiim_controller")
@@ -310,7 +305,7 @@ async def test_transport_services_call_device(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
 
@@ -329,8 +324,8 @@ async def test_transport_services_call_device(
     ),
     [
         (
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.75},
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.75},
             "async_set_volume",
             (75,),
             {"volume": 75},
@@ -338,8 +333,8 @@ async def test_transport_services_call_device(
             0.75,
         ),
         (
-            SERVICE_VOLUME_MUTE,
-            {ATTR_MEDIA_VOLUME_MUTED: True},
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
             "async_set_mute",
             (True,),
             {"is_muted": True},
@@ -347,8 +342,8 @@ async def test_transport_services_call_device(
             True,
         ),
         (
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "Bluetooth"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "Bluetooth"},
             "async_set_play_mode",
             ("Bluetooth",),
             {"local_input_mode": "Bluetooth"},
@@ -376,7 +371,7 @@ async def test_control_services_update_state_machine(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -1004,6 +999,9 @@ async def test_browse_media_service_returns_wiim_library(
     root_browse = root_result[MEDIA_PLAYER_ENTITY_ID]
     assert root_browse.title == mock_wiim_device.name
     assert [child.title for child in root_browse.children] == ["Presets", "Queue"]
+    assert {child.thumbnail for child in root_browse.children} == {
+        "/api/brands/integration/wiim/logo.png"
+    }
 
     mock_wiim_device.async_get_presets.return_value = (
         WiimPreset(1, "Preset 1", "http://image1"),

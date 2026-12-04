@@ -17,8 +17,6 @@ from ttls.client import TwinklyError
 from homeassistant.components.light import (
     ATTR_EFFECT,
     ATTR_EFFECT_LIST,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
     LightEntityFeature,
@@ -100,12 +98,23 @@ async def test_turn_on_with_brightness(
     mock_twinkly_client.turn_on.assert_called_once_with()
 
 
-async def test_brightness_to_zero(
+@pytest.mark.parametrize(
+    ("brightness", "percentage"),
+    [
+        pytest.param(1, 1, id="lowest"),
+        pytest.param(2, 1, id="rounds_to_one_percent"),
+        pytest.param(128, 50, id="half"),
+        pytest.param(255, 100, id="full"),
+    ],
+)
+async def test_turn_on_with_low_brightness(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_twinkly_client: AsyncMock,
+    brightness: int,
+    percentage: int,
 ) -> None:
-    """Test support of the light.turn_on service with a brightness parameter."""
+    """Test that every brightness above zero sets a percentage instead of turning off."""
     await setup_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
@@ -113,13 +122,13 @@ async def test_brightness_to_zero(
         LightService.TURN_ON,
         service_data={
             TargetKey.ENTITY_ID: "light.tree_1",
-            LightServiceArgument.BRIGHTNESS: 1,
+            LightServiceArgument.BRIGHTNESS: brightness,
         },
         blocking=True,
     )
 
-    mock_twinkly_client.set_brightness.assert_not_called()
-    mock_twinkly_client.turn_off.assert_called_once_with()
+    mock_twinkly_client.set_brightness.assert_called_once_with(percentage)
+    mock_twinkly_client.turn_off.assert_not_called()
 
 
 async def test_turn_on_with_color_rgbw(
@@ -306,8 +315,8 @@ async def test_turn_on_with_current_movie_in_movie_mode(
 @pytest.mark.parametrize(
     ("led_profile", "data"),
     [
-        ("RGBW", {ATTR_RGBW_COLOR: (128, 64, 32, 0)}),
-        ("RGB", {ATTR_RGB_COLOR: (128, 64, 32)}),
+        ("RGBW", {LightServiceArgument.RGBW_COLOR: (128, 64, 32, 0)}),
+        ("RGB", {LightServiceArgument.RGB_COLOR: (128, 64, 32)}),
     ],
 )
 async def test_turn_on_with_color_and_current_movie(
@@ -370,8 +379,8 @@ async def test_turn_on_with_no_effect(
 @pytest.mark.parametrize(
     ("data"),
     [
-        {ATTR_RGBW_COLOR: (128, 64, 32, 0)},
-        {ATTR_RGB_COLOR: (128, 64, 32)},
+        {LightServiceArgument.RGBW_COLOR: (128, 64, 32, 0)},
+        {LightServiceArgument.RGB_COLOR: (128, 64, 32)},
     ],
 )
 async def test_turn_on_with_missing_effect(
