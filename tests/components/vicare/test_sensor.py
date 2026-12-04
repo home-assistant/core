@@ -44,15 +44,26 @@ async def test_all_entities(
         Fixture({"type:ventilation"}, "vicare/VitoPure.json"),
         Fixture({"type:ess"}, "vicare/VitoChargeVX3.json"),
         Fixture({None}, "vicare/VitoValor.json"),
-        Fixture({"type:climateSensor"}, "vicare/RoomSensor1.json"),
-        Fixture({"type:climateSensor"}, "vicare/RoomSensor2.json"),
+        Fixture(
+            {"type:climateSensor"},
+            "vicare/RoomSensor1.json",
+            device_id="zigbee-d87a3bfffe5d844a",
+        ),
+        Fixture(
+            {"type:climateSensor"},
+            "vicare/RoomSensor2.json",
+            device_id="zigbee-5cc7c1fffea33a3b",
+        ),
         Fixture({"type:radiator"}, "vicare/ZigbeeTRV.json"),
         Fixture({"type:repeater"}, "vicare/ZigbeeRepeater.json"),
         # FHT main and channel are the same physical zigbee node, so they share
         # a gateway; this lets the channel link to the main via via_device.
         Fixture({"type:fhtMain"}, "vicare/FHTMain.json", gateway_id="fht_gateway"),
         Fixture(
-            {"type:fhtChannel"}, "vicare/FHTChannel.json", gateway_id="fht_gateway"
+            {"type:fhtChannel"},
+            "vicare/FHTChannel.json",
+            gateway_id="fht_gateway",
+            device_id="zigbee-################-2",
         ),
         Fixture({"type:boiler"}, "vicare/Vitoligno300C.json"),
         Fixture({"type:virtual;smartRoomControl"}, "vicare/RoomControl.json"),

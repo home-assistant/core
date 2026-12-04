@@ -16,25 +16,19 @@ from homeassistant.components.lifx import DOMAIN
 from homeassistant.components.lifx.const import LIFXService, LIFXServiceArgument
 from homeassistant.components.lifx.light import LIFXComponentLight
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_STEP_PCT,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_HS_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_GROUP_ENTITIES,
     CONF_EXCLUDE,
     ENTITY_MATCH_ALL,
     STATE_OFF,
     STATE_ON,
+    EntityCapabilityAttribute,
     Platform,
     TargetKey,
 )
@@ -134,7 +128,10 @@ async def _call(
 ) -> None:
     """Call an action on one component entity."""
     await hass.services.async_call(
-        domain, service, {ATTR_ENTITY_ID: entity_id_for(key), **data}, blocking=True
+        domain,
+        service,
+        {TargetKey.ENTITY_ID: entity_id_for(key), **data},
+        blocking=True,
     )
 
 
@@ -187,7 +184,7 @@ async def test_component_entity_id_changes_in_place(
     device.turn_uplight_on.assert_awaited_once()
     main_state = hass.states.get(MAIN_ENTITY_ID)
     assert main_state
-    assert main_state.attributes[ATTR_GROUP_ENTITIES] == [
+    assert main_state.attributes[EntityCapabilityAttribute.GROUP_ENTITIES] == [
         new_entity_id,
         entity_id_for("downlight"),
     ]
@@ -204,7 +201,9 @@ async def test_main_light_groups_its_components(
 
     state = hass.states.get(MAIN_ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_GROUP_ENTITIES] == [entity_id_for(key) for key in keys]
+    assert state.attributes[EntityCapabilityAttribute.GROUP_ENTITIES] == [
+        entity_id_for(key) for key in keys
+    ]
 
 
 @pytest.mark.parametrize(("factory", "keys"), COMPONENTS)
@@ -221,10 +220,13 @@ async def test_components_report_state(
         state = hass.states.get(entity_id_for(key))
         assert state is not None
         assert state.state == STATE_ON
-        assert state.attributes[ATTR_BRIGHTNESS] == 128
-        assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 3500
-        assert state.attributes[ATTR_COLOR_MODE] is ColorMode.COLOR_TEMP
-        assert ATTR_EFFECT_LIST not in state.attributes
+        assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+        assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 3500
+        assert (
+            state.attributes[LightEntityStateAttribute.COLOR_MODE]
+            is ColorMode.COLOR_TEMP
+        )
+        assert LightEntityCapabilityAttribute.EFFECT_LIST not in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -265,9 +267,11 @@ async def test_multizone_component_reports_average_color(
 
     state = hass.states.get(entity_id_for(keys[0]))
     assert state is not None
-    assert state.attributes[ATTR_COLOR_MODE] is ColorMode.HS
-    assert state.attributes[ATTR_HS_COLOR] == pytest.approx((120.0, 50.0), abs=0.1)
-    assert state.attributes[ATTR_BRIGHTNESS] == 191
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] is ColorMode.HS
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] == pytest.approx(
+        (120.0, 50.0), abs=0.1
+    )
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 191
 
 
 @pytest.mark.parametrize(
@@ -313,7 +317,7 @@ async def test_plain_matrix_has_no_components(
 
     state = hass.states.get(MAIN_ENTITY_ID)
     assert state
-    assert ATTR_GROUP_ENTITIES not in state.attributes
+    assert EntityCapabilityAttribute.GROUP_ENTITIES not in state.attributes
 
     for key in (*CEILING_KEYS, *MIRROR_KEYS):
         assert (
@@ -438,9 +442,14 @@ async def test_hue_change_on_an_off_component(
 @pytest.mark.parametrize(
     ("data", "extra_reads"),
     [
-        pytest.param({"hs_color": (120.0, 50.0)}, 1, id="partial"),
+        pytest.param({LightServiceArgument.HS_COLOR: (120.0, 50.0)}, 1, id="partial"),
         pytest.param(
-            {"brightness": 200, "color_temp_kelvin": 4000}, 0, id="overwrites"
+            {
+                LightServiceArgument.BRIGHTNESS: 200,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 4000,
+            },
+            0,
+            id="overwrites",
         ),
     ],
 )
@@ -618,12 +627,16 @@ async def test_stopping_a_software_effect_can_fail(
     [
         pytest.param(False, {LIFXServiceArgument.POWER: True}, 1, 0, id="power-on"),
         pytest.param(True, {LIFXServiceArgument.POWER: False}, 0, 1, id="power-off"),
-        pytest.param(True, {"brightness": 200}, 1, 0, id="no-power-while-on"),
-        pytest.param(False, {"brightness": 200}, 0, 1, id="no-power-while-off"),
+        pytest.param(
+            True, {LightServiceArgument.BRIGHTNESS: 200}, 1, 0, id="no-power-while-on"
+        ),
+        pytest.param(
+            False, {LightServiceArgument.BRIGHTNESS: 200}, 0, 1, id="no-power-while-off"
+        ),
         pytest.param(False, {}, 0, 0, id="nothing-to-do-while-off"),
         pytest.param(
             False,
-            {ATTR_BRIGHTNESS_STEP_PCT: 20},
+            {LightServiceArgument.BRIGHTNESS_STEP_PCT: 20},
             0,
             1,
             id="brightness-step-while-off",
@@ -663,7 +676,7 @@ async def test_set_state_zero_brightness_turns_off(
         DOMAIN,
         LIFXService.SET_STATE,
         "front",
-        **{LIFXServiceArgument.POWER: True, "brightness": 0},
+        **{LIFXServiceArgument.POWER: True, LightServiceArgument.BRIGHTNESS: 0},
     )
 
     device.turn_front_on.assert_not_awaited()
@@ -749,9 +762,15 @@ async def test_set_state_forwards_a_firmware_effect(
     await _setup_components(hass, factory)
     calls = async_mock_service(hass, DOMAIN, effect)
 
-    await _call(hass, DOMAIN, LIFXService.SET_STATE, keys[0], **{ATTR_EFFECT: effect})
+    await _call(
+        hass,
+        DOMAIN,
+        LIFXService.SET_STATE,
+        keys[0],
+        **{LightServiceArgument.EFFECT: effect},
+    )
 
-    assert [call.data[ATTR_ENTITY_ID] for call in calls] == [MAIN_ENTITY_ID]
+    assert [call.data[TargetKey.ENTITY_ID] for call in calls] == [MAIN_ENTITY_ID]
 
 
 @pytest.mark.parametrize(
@@ -764,9 +783,9 @@ async def test_set_state_forwards_a_firmware_effect(
 @pytest.mark.parametrize(
     "target",
     [
-        pytest.param({ATTR_ENTITY_ID: ENTITY_MATCH_ALL}, id="all"),
+        pytest.param({TargetKey.ENTITY_ID: ENTITY_MATCH_ALL}, id="all"),
         pytest.param(
-            {ATTR_ENTITY_ID: [MAIN_ENTITY_ID, entity_id_for("uplight")]},
+            {TargetKey.ENTITY_ID: [MAIN_ENTITY_ID, entity_id_for("uplight")]},
             id="main-and-component",
         ),
     ],
@@ -779,18 +798,21 @@ async def test_set_state_leaves_an_effect_to_a_targeted_main_light(
     calls = async_mock_service(hass, DOMAIN, effect)
 
     await hass.services.async_call(
-        DOMAIN, LIFXService.SET_STATE, {**target, ATTR_EFFECT: effect}, blocking=True
+        DOMAIN,
+        LIFXService.SET_STATE,
+        {**target, LightServiceArgument.EFFECT: effect},
+        blocking=True,
     )
 
-    assert [call.data[ATTR_ENTITY_ID] for call in calls] == [MAIN_ENTITY_ID]
+    assert [call.data[TargetKey.ENTITY_ID] for call in calls] == [MAIN_ENTITY_ID]
 
 
 @pytest.mark.parametrize(
     "target",
     [
-        pytest.param({ATTR_ENTITY_ID: ENTITY_MATCH_ALL}, id="all"),
+        pytest.param({TargetKey.ENTITY_ID: ENTITY_MATCH_ALL}, id="all"),
         pytest.param(
-            {ATTR_ENTITY_ID: [MAIN_ENTITY_ID, entity_id_for("uplight")]},
+            {TargetKey.ENTITY_ID: [MAIN_ENTITY_ID, entity_id_for("uplight")]},
             id="main-and-component",
         ),
     ],
@@ -829,7 +851,7 @@ async def test_set_state_on_all_but_the_main_light_reaches_components(
             {
                 TargetKey.ENTITY_ID: ENTITY_MATCH_ALL,
                 CONF_EXCLUDE: {TargetKey.ENTITY_ID: MAIN_ENTITY_ID},
-                ATTR_EFFECT: LIFXService.EFFECT_PULSE,
+                LightServiceArgument.EFFECT: LIFXService.EFFECT_PULSE,
             },
             blocking=True,
         )
@@ -841,7 +863,7 @@ async def test_set_state_on_all_but_the_main_light_reaches_components(
     [
         pytest.param(
             LIFXService.SET_STATE,
-            {ATTR_EFFECT: LIFXService.EFFECT_PULSE},
+            {LightServiceArgument.EFFECT: LIFXService.EFFECT_PULSE},
             "component_software_effect",
             id="software-effect",
         ),
@@ -888,7 +910,7 @@ async def test_main_entity_writes_every_zone(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         LightService.TURN_ON,
-        {TargetKey.ENTITY_ID: MAIN_ENTITY_ID, "brightness": 255},
+        {TargetKey.ENTITY_ID: MAIN_ENTITY_ID, LightServiceArgument.BRIGHTNESS: 255},
         blocking=True,
     )
 

@@ -39,7 +39,6 @@ from homeassistant.components.vizio.const import (
 from homeassistant.components.vizio.services import VizioService
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_EXCLUDE,
     CONF_INCLUDE,
     STATE_OFF,
@@ -273,7 +272,7 @@ async def _test_service(
     **kwargs,
 ) -> None:
     """Test generic Vizio media player entity service."""
-    service_data = {ATTR_ENTITY_ID: ENTITY_ID}
+    service_data = {TargetKey.ENTITY_ID: ENTITY_ID}
     if additional_service_data:
         service_data.update(additional_service_data)
 
