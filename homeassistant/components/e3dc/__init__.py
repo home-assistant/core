@@ -6,16 +6,10 @@ from homeassistant.components.modbus import async_get_unit
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
-from homeassistant.helpers import issue_registry as ir
 
 from .config_flow import create_modbus_params
-from .const import DOMAIN, UNIT_ID
-from .coordinator import (
-    SETUP_ISSUES,
-    E3dcConfigEntry,
-    E3dcDataUpdateCoordinator,
-    issue_id,
-)
+from .const import UNIT_ID
+from .coordinator import E3dcConfigEntry, E3dcDataUpdateCoordinator
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
@@ -43,9 +37,3 @@ async def async_setup_entry(hass: HomeAssistant, entry: E3dcConfigEntry) -> None
 async def async_unload_entry(hass: HomeAssistant, entry: E3dcConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-
-
-async def async_remove_entry(hass: HomeAssistant, entry: E3dcConfigEntry) -> None:
-    """Remove the entry's repair issues."""
-    for key in SETUP_ISSUES:
-        ir.async_delete_issue(hass, DOMAIN, issue_id(entry, key))

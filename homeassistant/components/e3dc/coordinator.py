@@ -83,14 +83,6 @@ PART_SLOTS: dict[PartKind, Callable[[E3dcPowerStation], Iterable[int]]] = {
 
 type E3dcConfigEntry = ConfigEntry[E3dcDataUpdateCoordinator]
 
-# The setup errors the user has to fix, each with a repair issue
-SETUP_ISSUES = ("not_e3dc", "serial_mismatch")
-
-
-def issue_id(entry: E3dcConfigEntry, key: str) -> str:
-    """Return the ID of the entry's repair issue for a setup error."""
-    return f"{key}_{entry.entry_id}"
-
 
 class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
     """Poll the power station."""
@@ -136,6 +128,7 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
     async def _async_setup(self) -> None:
         # The first poll also reads the identity and probes which blocks the station serves
         await self._async_poll(HARDWARE_COMPONENTS)
+        self._async_delete_issue("not_e3dc")
         if self.device.serial_number != self.config_entry.unique_id:
             placeholders = {
                 "expected": str(self.config_entry.unique_id),
@@ -147,8 +140,7 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
                 translation_key="serial_mismatch",
                 translation_placeholders=placeholders,
             )
-        for key in SETUP_ISSUES:
-            ir.async_delete_issue(self.hass, DOMAIN, issue_id(self.config_entry, key))
+        self._async_delete_issue("serial_mismatch")
         # Register the power station before its parts, which link to it
         station = dr.async_get(self.hass).async_get_or_create_from_info(
             config_entry_id=self.config_entry.entry_id, device_info=self.device_info
@@ -188,13 +180,22 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
         ir.async_create_issue(
             self.hass,
             DOMAIN,
-            issue_id(self.config_entry, key),
+            self._issue_id(key),
+            config_entry_id=self.config_entry.entry_id,
             is_fixable=fixable,
             severity=ir.IssueSeverity.ERROR,
             translation_key=key,
             translation_placeholders={"title": self.config_entry.title}
             | (placeholders or {}),
         )
+
+    def _async_delete_issue(self, key: str) -> None:
+        """Remove the repair issue of a setup error that is fixed."""
+        ir.async_delete_issue(self.hass, DOMAIN, self._issue_id(key))
+
+    def _issue_id(self, key: str) -> str:
+        """Return the ID of the entry's repair issue for a setup error."""
+        return f"{key}_{self.config_entry.entry_id}"
 
     async def _async_poll(self, components: tuple[str, ...]) -> None:
         """Read the components from the power station, or raise."""

@@ -229,6 +229,7 @@ async def test_setup_error_raises_repair_issue(
     assert issue.translation_key == key
     assert issue.severity is ir.IssueSeverity.ERROR
     assert issue.is_fixable is fixable
+    assert issue.config_entry_id == mock_config_entry.entry_id
 
     # The original power station answers again, in E3/DC protocol mode
     seed_identity(mock_unit)
@@ -255,3 +256,31 @@ async def test_removing_the_entry_removes_its_repair_issue(
     await hass.config_entries.async_remove(mock_config_entry.entry_id)
 
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.usefixtures("mock_get_unit")
+async def test_protocol_issue_cleared_when_another_station_answers(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_unit: MockModbusUnit,
+) -> None:
+    """Test fixing the protocol removes its issue, even if the serial number then mismatches."""
+    _switch_to_sunspec(mock_unit)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"not_e3dc_{mock_config_entry.entry_id}"
+    )
+
+    # The protocol is E3/DC again, but another power station answers
+    _swap_power_station(mock_unit)
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"not_e3dc_{mock_config_entry.entry_id}")
+        is None
+    )
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"serial_mismatch_{mock_config_entry.entry_id}"
+    )
