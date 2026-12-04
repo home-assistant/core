@@ -1,5 +1,10 @@
 """Tests for the E3/DC repairs."""
 
+from collections.abc import Awaitable, Callable
+from http import HTTPStatus
+from typing import Any
+
+from aiohttp.test_utils import TestClient
 from modbus_connection.mock import MockModbusConnection, MockModbusUnit
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -21,6 +26,16 @@ from homeassistant.setup import async_setup_component
 from . import MOCK_SERIAL, MOCK_TITLE, patch_temporary_unit, seed_identity
 
 OTHER_SERIAL = "S10-99999999999"
+
+
+async def _show_again(client: TestClient, flow_id: str) -> dict[str, Any]:
+    resp = await client.get(f"/api/repairs/issues/fix/{flow_id}")
+    assert resp.status == HTTPStatus.OK
+    return await resp.json()
+
+
+async def _submit(client: TestClient, flow_id: str) -> dict[str, Any]:
+    return await process_repair_fix_flow(client, flow_id, json={})
 
 
 @pytest.fixture(autouse=True)
@@ -111,3 +126,38 @@ async def test_serial_mismatch_reuses_open_reconfigure(
     # The repair hands off to the open flow without starting another
     assert result["next_flow"] == [FlowType.CONFIG_FLOW, reconfigure["flow_id"]]
     assert len(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) == 1
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        # The frontend asks for the open flow's current step again
+        pytest.param(_show_again, id="show_again"),
+        pytest.param(_submit, id="submit"),
+    ],
+)
+async def test_serial_mismatch_resolved_while_open(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    mock_unit: MockModbusUnit,
+    mismatched_entry: MockConfigEntry,
+    step: Callable[[TestClient, str], Awaitable[dict[str, Any]]],
+) -> None:
+    """Test the repair aborts once a reload removed its issue."""
+    issue_id = f"serial_mismatch_{mismatched_entry.entry_id}"
+    client = await hass_client()
+
+    # Open the repair
+    result = await start_repair_fix_flow(client, DOMAIN, issue_id)
+
+    # The original power station answers again, and a reload removes the issue
+    seed_identity(mock_unit)
+    await hass.config_entries.async_reload(mismatched_entry.entry_id)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    # The repair aborts without opening a reconfigure flow
+    result = await step(client, result["flow_id"])
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "issue_resolved"
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)

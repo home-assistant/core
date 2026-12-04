@@ -1,6 +1,6 @@
 """Repairs for the E3/DC integration."""
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from homeassistant.components.repairs import FlowType, RepairsFlow, RepairsFlowResult
 from homeassistant.config_entries import SOURCE_RECONFIGURE
@@ -27,10 +27,11 @@ class SerialMismatchRepairFlow(RepairsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
         """Show the serial numbers, then open the reconfigure flow."""
+        # A reload with the right power station removes the issue while the flow is open
+        issue = ir.async_get(self.hass).async_get_issue(self.handler, self.issue_id)
+        if issue is None:
+            return self.async_abort(reason="issue_resolved")
         if user_input is None:
-            issue = ir.async_get(self.hass).async_get_issue(self.handler, self.issue_id)
-            if TYPE_CHECKING:
-                assert issue is not None
             return self.async_show_form(
                 step_id="confirm",
                 description_placeholders=issue.translation_placeholders,

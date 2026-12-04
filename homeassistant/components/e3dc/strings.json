@@ -211,6 +211,7 @@
     "serial_mismatch": {
       "fix_flow": {
         "abort": {
+          "issue_resolved": "The power station answers with the expected serial number again.",
           "reconfigure": "Enter the power station's new address in the reconfiguration."
         },
         "step": {
