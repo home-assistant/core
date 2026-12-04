@@ -2759,11 +2759,11 @@ def climate_adc_t3000_weather_alarm_fixture(
 
 
 @pytest.mark.usefixtures("climate_adc_t3000_weather_alarm", "integration")
-async def test_unmigrated_notification_type_sensors(
+async def test_generic_notification_type_weather_alarm(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test old-style discovery of a notification type without schemas."""
+    """Test the generic catch-all for a notification type without own schemas."""
     entity_id = "binary_sensor.adc_t3000_moisture_alarm"
     assert [
         entry.unique_id.partition("-113-0-")[2]
@@ -2780,6 +2780,155 @@ async def test_unmigrated_notification_type_sensors(
     assert entity_entry
     assert entity_entry.entity_category is None
     assert entity_entry.disabled_by is None
+
+
+GENERIC_NOTIFICATION_TYPES = {
+    11: "Clock",
+    12: "Appliance",
+    13: "Home Health",
+    16: "Weather Alarm",
+    17: "Irrigation",
+    19: "Pest Control",
+    20: "Light Sensor",
+    21: "Water Quality Monitoring",
+    22: "Home Monitoring",
+    # A type unknown to zwave_js_server
+    23: "Unknown",
+}
+
+
+@pytest.fixture(name="climate_adc_t3000_generic_notifications")
+def climate_adc_t3000_generic_notifications_fixture(
+    client: MagicMock, climate_adc_t3000_state: NodeDataType
+) -> Node:
+    """Load ADC-T3000 node with a value for each notification type without schemas."""
+    node_state = copy.deepcopy(climate_adc_t3000_state)
+    base_value_data = next(
+        value_data
+        for value_data in node_state["values"]
+        if value_data.get("commandClass") == 113
+        and value_data.get("property") == "System"
+        and value_data.get("propertyKey") == "Hardware status"
+    )
+    for notification_type, property_ in GENERIC_NOTIFICATION_TYPES.items():
+        value_data = copy.deepcopy(base_value_data)
+        value_data["property"] = value_data["propertyName"] = property_
+        value_data["propertyKey"] = value_data["propertyKeyName"] = "Test status"
+        value_data["metadata"]["label"] = "Test status"
+        value_data["metadata"]["ccSpecific"]["notificationType"] = notification_type
+        value_data["metadata"]["states"] = {
+            "0": "idle",
+            "2": f"{property_} state two",
+            "3": f"{property_} state three",
+        }
+        value_data["value"] = 0
+        node_state["values"].append(value_data)
+    # A value without states is not a binary sensor.
+    value_data = copy.deepcopy(base_value_data)
+    value_data["property"] = value_data["propertyName"] = "Clock"
+    value_data["propertyKey"] = value_data["propertyKeyName"] = "No states"
+    value_data["metadata"]["label"] = "No states"
+    value_data["metadata"]["ccSpecific"]["notificationType"] = 11
+    del value_data["metadata"]["states"]
+    value_data["value"] = 0
+    node_state["values"].append(value_data)
+    # A stateless value is an event entity, not a binary sensor.
+    value_data = copy.deepcopy(base_value_data)
+    value_data["property"] = value_data["propertyName"] = "Pest Control"
+    value_data["propertyKey"] = value_data["propertyKeyName"] = "Stateless"
+    value_data["metadata"]["label"] = "Stateless"
+    value_data["metadata"]["ccSpecific"]["notificationType"] = 19
+    value_data["metadata"]["states"] = {"0": "idle", "2": "Stateless event"}
+    value_data["metadata"]["stateful"] = False
+    value_data["value"] = None
+    node_state["values"].append(value_data)
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR, Platform.EVENT]])
+async def test_generic_notification_type_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    climate_adc_t3000_generic_notifications: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the generic catch-all for every notification type without schemas."""
+    node = climate_adc_t3000_generic_notifications
+    for property_ in GENERIC_NOTIFICATION_TYPES.values():
+        entries = sorted(
+            (
+                entry
+                for entry in entity_registry.entities.values()
+                if entry.domain == BINARY_SENSOR_DOMAIN
+                and f"-113-0-{property_}-Test status." in entry.unique_id
+            ),
+            key=lambda entry: entry.unique_id,
+        )
+        # One binary sensor per state, except idle.
+        assert [entry.unique_id.rpartition(".")[2] for entry in entries] == [
+            "2",
+            "3",
+        ]
+        for entry in entries:
+            assert entry.original_device_class is None
+            assert entry.entity_category is None
+            assert entry.disabled_by is None
+            assert entry.unit_of_measurement is None
+            assert (state := hass.states.get(entry.entity_id))
+            assert state.state == STATE_OFF
+        assert [entry.original_name for entry in entries] == [
+            f"{property_} state two",
+            f"{property_} state three",
+        ]
+
+    assert not [
+        entry
+        for entry in entity_registry.entities.values()
+        if entry.domain == BINARY_SENSOR_DOMAIN
+        and "-113-0-Clock-No states" in entry.unique_id
+    ]
+    assert [
+        entry.domain
+        for entry in entity_registry.entities.values()
+        if "-113-0-Pest Control-Stateless" in entry.unique_id
+    ] == ["event"]
+
+    entity_id_two = "binary_sensor.adc_t3000_pest_control_state_two"
+    entity_id_three = "binary_sensor.adc_t3000_pest_control_state_three"
+    for prev_value, value, expected_two, expected_three in (
+        (0, 3, STATE_OFF, STATE_ON),
+        (3, 2, STATE_ON, STATE_OFF),
+        (2, 0, STATE_OFF, STATE_OFF),
+    ):
+        node.receive_event(
+            Event(
+                type="value updated",
+                data={
+                    "source": "node",
+                    "event": "value updated",
+                    "nodeId": node.node_id,
+                    "args": {
+                        "commandClassName": "Notification",
+                        "commandClass": 113,
+                        "endpoint": 0,
+                        "property": "Pest Control",
+                        "propertyKey": "Test status",
+                        "newValue": value,
+                        "prevValue": prev_value,
+                        "propertyName": "Pest Control",
+                        "propertyKeyName": "Test status",
+                    },
+                },
+            )
+        )
+        await hass.async_block_till_done()
+
+        assert (state := hass.states.get(entity_id_two))
+        assert state.state == expected_two
+        assert (state := hass.states.get(entity_id_three))
+        assert state.state == expected_three
 
 
 async def test_hoppe_ehandle_connectsense(

@@ -5,9 +5,9 @@ from unittest.mock import Mock, patch
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -79,7 +79,7 @@ async def test_fgd212_light_brightness_without_setvalue_action(
     with patch("homeassistant.components.fibaro.PLATFORMS", [Platform.LIGHT]):
         await init_integration(hass, mock_config_entry)
         state = hass.states.get("light.my_fibaro_home_center_room_1_8_spots")
-        assert state.attributes[ATTR_BRIGHTNESS] == 127
+        assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 127
         assert state.attributes["color_mode"] == ColorMode.BRIGHTNESS
         assert state.state == "on"
 
@@ -99,7 +99,7 @@ async def test_dimming_via_multilevel_base_type_without_level_change(
     with patch("homeassistant.components.fibaro.PLATFORMS", [Platform.LIGHT]):
         await init_integration(hass, mock_config_entry)
         state = hass.states.get("light.base_type_dimmer_room_1_base_type_dimmer")
-        assert state.attributes[ATTR_BRIGHTNESS] == 51
+        assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 51
         assert state.attributes["color_mode"] == ColorMode.BRIGHTNESS
         assert state.state == "on"
 

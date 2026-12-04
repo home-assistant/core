@@ -13,13 +13,14 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components import automation
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.homeassistant.triggers import time
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
     ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.setup import async_setup_component
@@ -537,8 +538,8 @@ async def test_untrack_time_change(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "automation.test"},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "automation.test"},
         blocking=True,
     )
 

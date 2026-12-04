@@ -15,21 +15,12 @@ from homeassistant.components.marantz_rs232.media_player import INPUT_SOURCE_TO_
 from homeassistant.components.media_player import (
     ATTR_INPUT_SOURCE,
     ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
-    SERVICE_SELECT_SOURCE,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -47,68 +38,75 @@ MULTI = "media_player.marantz_receiver_multi_room"
 
 
 COMMANDS = [
-    ("main", MAIN, SERVICE_TURN_ON, {}, "power_on", ()),
-    ("main", MAIN, SERVICE_TURN_OFF, {}, "power_off", ()),
-    ("main", MAIN, SERVICE_VOLUME_UP, {}, "volume_up", ()),
-    ("main", MAIN, SERVICE_VOLUME_DOWN, {}, "volume_down", ()),
+    ("main", MAIN, MediaPlayerService.TURN_ON, {}, "power_on", ()),
+    ("main", MAIN, MediaPlayerService.TURN_OFF, {}, "power_off", ()),
+    ("main", MAIN, MediaPlayerService.VOLUME_UP, {}, "volume_up", ()),
+    ("main", MAIN, MediaPlayerService.VOLUME_DOWN, {}, "volume_down", ()),
     (
         "main",
         MAIN,
-        SERVICE_VOLUME_SET,
-        {ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+        MediaPlayerService.VOLUME_SET,
+        {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
         "set_volume",
         (-31.0,),
     ),
-    ("main", MAIN, SERVICE_VOLUME_MUTE, {ATTR_MEDIA_VOLUME_MUTED: True}, "mute_on", ()),
     (
         "main",
         MAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_MEDIA_VOLUME_MUTED: False},
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
+        "mute_on",
+        (),
+    ),
+    (
+        "main",
+        MAIN,
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: False},
         "mute_off",
         (),
     ),
     (
         "main",
         MAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: "dvd"},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: "dvd"},
         "select_source",
         (V2007Source.DVD,),
     ),
-    ("multi_room_a", MULTI, SERVICE_TURN_ON, {}, "power_on", ()),
-    ("multi_room_a", MULTI, SERVICE_TURN_OFF, {}, "power_off", ()),
-    ("multi_room_a", MULTI, SERVICE_VOLUME_UP, {}, "line_volume_up", ()),
-    ("multi_room_a", MULTI, SERVICE_VOLUME_DOWN, {}, "line_volume_down", ()),
+    ("multi_room_a", MULTI, MediaPlayerService.TURN_ON, {}, "power_on", ()),
+    ("multi_room_a", MULTI, MediaPlayerService.TURN_OFF, {}, "power_off", ()),
+    ("multi_room_a", MULTI, MediaPlayerService.VOLUME_UP, {}, "line_volume_up", ()),
+    ("multi_room_a", MULTI, MediaPlayerService.VOLUME_DOWN, {}, "line_volume_down", ()),
     (
         "multi_room_a",
         MULTI,
-        SERVICE_VOLUME_SET,
-        {ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+        MediaPlayerService.VOLUME_SET,
+        {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
         "set_line_volume",
         (-31.0,),
     ),
     (
         "multi_room_a",
         MULTI,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_MEDIA_VOLUME_MUTED: True},
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
         "mute_on",
         (),
     ),
     (
         "multi_room_a",
         MULTI,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_MEDIA_VOLUME_MUTED: False},
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: False},
         "mute_off",
         (),
     ),
     (
         "multi_room_a",
         MULTI,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: "dvd"},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: "dvd"},
         "select_source",
         (V2007Source.DVD,),
     ),
@@ -239,7 +237,7 @@ async def test_commands(
 ) -> None:
     """Call the player's public API with the converted service parameters."""
     await hass.services.async_call(
-        MP_DOMAIN, service, {ATTR_ENTITY_ID: entity_id, **data}, blocking=True
+        MP_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id, **data}, blocking=True
     )
     getattr(getattr(mock_receiver, zone), method).assert_awaited_once_with(*args)
 
@@ -296,7 +294,7 @@ async def test_command_failure(
         HomeAssistantError, match="Unable to communicate with the receiver"
     ) as err:
         await hass.services.async_call(
-            MP_DOMAIN, service, {ATTR_ENTITY_ID: entity_id, **data}, blocking=True
+            MP_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id, **data}, blocking=True
         )
     command.assert_awaited_once_with(*args)
     assert err.value.translation_key == "communication_error"
@@ -358,7 +356,10 @@ async def test_startup_with_unknown_power(
     assert hass.states.get(MAIN).state == STATE_UNKNOWN
     mock_receiver.connect.assert_awaited_once_with(strict=False)
     await hass.services.async_call(
-        MP_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: MAIN}, blocking=True
+        MP_DOMAIN,
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: MAIN},
+        blocking=True,
     )
     mock_receiver.main.power_on.assert_awaited_once()
 
@@ -379,7 +380,10 @@ async def test_startup_with_unknown_power(
     assert len(hass.states.async_all(MP_DOMAIN)) == 2
 
     await hass.services.async_call(
-        MP_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: MULTI}, blocking=True
+        MP_DOMAIN,
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: MULTI},
+        blocking=True,
     )
     mock_receiver.multi_room_a.power_on.assert_awaited_once()
 

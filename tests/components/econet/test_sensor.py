@@ -9,8 +9,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.econet.const import DOMAIN
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfEnergy,
 )
@@ -150,4 +150,7 @@ async def test_energy_conversion(
     await setup_integration()
     state = hass.states.get("sensor.gas_water_heater_energy_usage_today")
     assert state.state == expected
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfEnergy.KILO_WATT_HOUR
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )

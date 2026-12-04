@@ -6,13 +6,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.nws.const import ATTRIBUTION, DOMAIN
 from homeassistant.components.nws.sensor import SENSOR_TYPES
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN, SensorDeviceClass
-from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    STATE_UNKNOWN,
-    UnitOfPressure,
-)
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, UnitOfPressure
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import slugify
@@ -75,7 +69,7 @@ async def test_imperial_metric(
         assert state.state == result_observation[description.key], (
             f"Failed for {description.key}"
         )
-        assert state.attributes.get(ATTR_ATTRIBUTION) == ATTRIBUTION
+        assert state.attributes.get(EntityStateAttribute.ATTRIBUTION) == ATTRIBUTION
 
 
 @pytest.mark.parametrize(
@@ -124,10 +118,12 @@ async def test_pressure_sensors_use_atmospheric_pressure(
         state = hass.states.get(f"sensor.abc_{slugify(description.name)}")
         assert state
         assert (
-            state.attributes[ATTR_DEVICE_CLASS]
+            state.attributes[EntityStateAttribute.DEVICE_CLASS]
             == SensorDeviceClass.ATMOSPHERIC_PRESSURE
         )
-        assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == expected_unit
+        assert (
+            state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == expected_unit
+        )
 
 
 @pytest.mark.parametrize("values", [NONE_OBSERVATION, None])

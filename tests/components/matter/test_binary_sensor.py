@@ -81,7 +81,7 @@ async def test_occupancy_sensor(
 @pytest.mark.parametrize(
     ("node_fixture", "entity_id"),
     [
-        ("eve_contact_sensor", "binary_sensor.eve_door_door"),
+        ("eve_contact_sensor", "binary_sensor.eve_door"),
         ("mock_leak_sensor", "binary_sensor.water_leak_detector_water_leak"),
     ],
 )

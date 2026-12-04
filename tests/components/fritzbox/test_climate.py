@@ -10,17 +10,12 @@ from requests.exceptions import HTTPError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_MODE,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_BOOST,
     PRESET_COMFORT,
     PRESET_ECO,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -33,7 +28,7 @@ from homeassistant.components.fritzbox.climate import (
 )
 from homeassistant.components.fritzbox.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_TEMPERATURE, CONF_DEVICES, Platform, TargetKey
+from homeassistant.const import CONF_DEVICES, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -75,7 +70,7 @@ async def test_hkr_wo_temperature_sensor(hass: HomeAssistant, fritz: Mock) -> No
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 18.0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 18.0
 
 
 async def test_target_temperature_on(hass: HomeAssistant, fritz: Mock) -> None:
@@ -88,7 +83,7 @@ async def test_target_temperature_on(hass: HomeAssistant, fritz: Mock) -> None:
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
 
 
 async def test_target_temperature_off(hass: HomeAssistant, fritz: Mock) -> None:
@@ -101,7 +96,7 @@ async def test_target_temperature_off(hass: HomeAssistant, fritz: Mock) -> None:
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
 
 
 async def test_update(hass: HomeAssistant, fritz: Mock) -> None:
@@ -113,10 +108,10 @@ async def test_update(hass: HomeAssistant, fritz: Mock) -> None:
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 18
-    assert state.attributes[ATTR_MAX_TEMP] == 28
-    assert state.attributes[ATTR_MIN_TEMP] == 8
-    assert state.attributes[ATTR_TEMPERATURE] == 19.5
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 18
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 28
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 8
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 19.5
 
     device.temperature = 19
     device.target_temperature = 20
@@ -128,8 +123,8 @@ async def test_update(hass: HomeAssistant, fritz: Mock) -> None:
 
     assert fritz().update_devices.call_count == 2
     assert state
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 19
-    assert state.attributes[ATTR_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 19
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
 
 
 async def test_automatic_offset(hass: HomeAssistant, fritz: Mock) -> None:
@@ -144,10 +139,10 @@ async def test_automatic_offset(hass: HomeAssistant, fritz: Mock) -> None:
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 18
-    assert state.attributes[ATTR_MAX_TEMP] == 28
-    assert state.attributes[ATTR_MIN_TEMP] == 8
-    assert state.attributes[ATTR_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 18
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 28
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 8
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
 
 
 async def test_update_error(hass: HomeAssistant, fritz: Mock) -> None:
@@ -177,19 +172,19 @@ async def test_update_error(hass: HomeAssistant, fritz: Mock) -> None:
         "expected_set_hkr_state_call_args",
     ),
     [
-        ({ATTR_TEMPERATURE: 23}, [call(23, True)], []),
+        ({ClimateServiceArgument.TEMPERATURE: 23}, [call(23, True)], []),
         (
             {
-                ATTR_HVAC_MODE: HVACMode.OFF,
-                ATTR_TEMPERATURE: 23,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+                ClimateServiceArgument.TEMPERATURE: 23,
             },
             [],
             [call("off", True)],
         ),
         (
             {
-                ATTR_HVAC_MODE: HVACMode.HEAT,
-                ATTR_TEMPERATURE: 23,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+                ClimateServiceArgument.TEMPERATURE: 23,
             },
             [call(23, True)],
             [],
@@ -238,39 +233,57 @@ async def test_set_temperature(
     ),
     [
         # mode off always sets hkr state off
-        ({ATTR_HVAC_MODE: HVACMode.OFF}, 22, PRESET_COMFORT, [], [call("off", True)]),
-        ({ATTR_HVAC_MODE: HVACMode.OFF}, 16, PRESET_ECO, [], [call("off", True)]),
-        ({ATTR_HVAC_MODE: HVACMode.OFF}, 16, None, [], [call("off", True)]),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            22,
+            PRESET_COMFORT,
+            [],
+            [call("off", True)],
+        ),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            16,
+            PRESET_ECO,
+            [],
+            [call("off", True)],
+        ),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            16,
+            None,
+            [],
+            [call("off", True)],
+        ),
         # mode heat sets target temperature based on current scheduled preset,
         # when not already in mode heat
         (
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             OFF_API_TEMPERATURE,
             PRESET_COMFORT,
             [call(22, True)],
             [],
         ),
         (
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             OFF_API_TEMPERATURE,
             PRESET_ECO,
             [call(16, True)],
             [],
         ),
         (
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             OFF_API_TEMPERATURE,
             None,
             [call(22, True)],
             [],
         ),
         # mode heat does not set target temperature, when already in mode heat
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 16, PRESET_COMFORT, [], []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 16, PRESET_ECO, [], []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 16, None, [], []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 22, PRESET_COMFORT, [], []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 22, PRESET_ECO, [], []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 22, None, [], []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 16, PRESET_COMFORT, [], []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 16, PRESET_ECO, [], []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 16, None, [], []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 22, PRESET_COMFORT, [], []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 22, PRESET_ECO, [], []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 22, None, [], []),
     ],
 )
 async def test_set_hvac_mode(
@@ -425,7 +438,7 @@ async def test_preset_mode_update(hass: HomeAssistant, fritz: Mock) -> None:
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] is None
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] is None
 
     # test comfort preset
     device.target_temperature = 23
@@ -436,7 +449,7 @@ async def test_preset_mode_update(hass: HomeAssistant, fritz: Mock) -> None:
 
     assert fritz().update_devices.call_count == 2
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_COMFORT
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_COMFORT
 
     # test eco preset
     device.target_temperature = 20
@@ -447,7 +460,7 @@ async def test_preset_mode_update(hass: HomeAssistant, fritz: Mock) -> None:
 
     assert fritz().update_devices.call_count == 3
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_ECO
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_ECO
 
     # test boost preset by special temp
     device.target_temperature = 127  # special temp from the api
@@ -458,7 +471,7 @@ async def test_preset_mode_update(hass: HomeAssistant, fritz: Mock) -> None:
 
     assert fritz().update_devices.call_count == 4
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_BOOST
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_BOOST
 
     # test boost preset by boost_active
     device.target_temperature = 21
@@ -470,7 +483,7 @@ async def test_preset_mode_update(hass: HomeAssistant, fritz: Mock) -> None:
 
     assert fritz().update_devices.call_count == 5
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_BOOST
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_BOOST
 
 
 async def test_discover_new_device(hass: HomeAssistant, fritz: Mock) -> None:
@@ -499,10 +512,10 @@ async def test_discover_new_device(hass: HomeAssistant, fritz: Mock) -> None:
 @pytest.mark.parametrize(
     "service_data",
     [
-        {ATTR_TEMPERATURE: 23},
+        {ClimateServiceArgument.TEMPERATURE: 23},
         {
-            ATTR_HVAC_MODE: HVACMode.HEAT,
-            ATTR_TEMPERATURE: 25,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+            ClimateServiceArgument.TEMPERATURE: 25,
         },
     ],
 )
@@ -539,21 +552,46 @@ async def test_set_temperature_lock(
     ("service_data", "target_temperature", "current_preset", "expected_call_args"),
     [
         # mode off always sets target temperature to 0
-        ({ATTR_HVAC_MODE: HVACMode.OFF}, 22, PRESET_COMFORT, [call(0, True)]),
-        ({ATTR_HVAC_MODE: HVACMode.OFF}, 16, PRESET_ECO, [call(0, True)]),
-        ({ATTR_HVAC_MODE: HVACMode.OFF}, 16, None, [call(0, True)]),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            22,
+            PRESET_COMFORT,
+            [call(0, True)],
+        ),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            16,
+            PRESET_ECO,
+            [call(0, True)],
+        ),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.OFF}, 16, None, [call(0, True)]),
         # mode heat sets target temperature based on current scheduled preset,
         # when not already in mode heat
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 0.0, PRESET_COMFORT, [call(22, True)]),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 0.0, PRESET_ECO, [call(16, True)]),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 0.0, None, [call(22, True)]),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+            0.0,
+            PRESET_COMFORT,
+            [call(22, True)],
+        ),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+            0.0,
+            PRESET_ECO,
+            [call(16, True)],
+        ),
+        (
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+            0.0,
+            None,
+            [call(22, True)],
+        ),
         # mode heat does not set target temperature, when already in mode heat
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 16, PRESET_COMFORT, []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 16, PRESET_ECO, []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 16, None, []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 22, PRESET_COMFORT, []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 22, PRESET_ECO, []),
-        ({ATTR_HVAC_MODE: HVACMode.HEAT}, 22, None, []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 16, PRESET_COMFORT, []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 16, PRESET_ECO, []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 16, None, []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 22, PRESET_COMFORT, []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 22, PRESET_ECO, []),
+        ({ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}, 22, None, []),
     ],
 )
 async def test_set_hvac_mode_lock(
@@ -611,9 +649,12 @@ async def test_holidy_summer_mode(
     # initial state
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.HEAT, HVACMode.OFF]
-    assert state.attributes[ATTR_PRESET_MODE] is None
-    assert state.attributes[ATTR_PRESET_MODES] == [
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.HEAT,
+        HVACMode.OFF,
+    ]
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] is None
+    assert state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
         PRESET_ECO,
         PRESET_COMFORT,
         PRESET_BOOST,
@@ -628,9 +669,14 @@ async def test_holidy_summer_mode(
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.HEAT, HVACMode.OFF]
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_HOLIDAY
-    assert state.attributes[ATTR_PRESET_MODES] == [PRESET_HOLIDAY]
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.HEAT,
+        HVACMode.OFF,
+    ]
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_HOLIDAY
+    assert state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
+        PRESET_HOLIDAY
+    ]
 
     with pytest.raises(
         HomeAssistantError,
@@ -669,9 +715,14 @@ async def test_holidy_summer_mode(
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.HEAT, HVACMode.OFF]
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_SUMMER
-    assert state.attributes[ATTR_PRESET_MODES] == [PRESET_SUMMER]
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.HEAT,
+        HVACMode.OFF,
+    ]
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_SUMMER
+    assert state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
+        PRESET_SUMMER
+    ]
 
     with pytest.raises(
         HomeAssistantError,
@@ -707,9 +758,12 @@ async def test_holidy_summer_mode(
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.HEAT, HVACMode.OFF]
-    assert state.attributes[ATTR_PRESET_MODE] is None
-    assert state.attributes[ATTR_PRESET_MODES] == [
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.HEAT,
+        HVACMode.OFF,
+    ]
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] is None
+    assert state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
         PRESET_ECO,
         PRESET_COMFORT,
         PRESET_BOOST,

@@ -99,7 +99,7 @@ PyTransportNSW==0.1.1
 PyTurboJPEG==1.8.3
 
 # homeassistant.components.vicare
-PyViCare==2.67.0
+PyViCare==2.68.0
 
 # homeassistant.components.xiaomi_aqara
 PyXiaomiGateway==0.14.3
@@ -1459,13 +1459,13 @@ influxdb-client==1.50.0
 influxdb==5.3.2
 
 # homeassistant.components.infrared
-infrared-protocols==10.8.0
+infrared-protocols==10.9.0
 
 # homeassistant.components.inkbird
 inkbird-ble==1.7.1
 
 # homeassistant.components.insteon
-insteon-frontend-home-assistant==0.7.0
+insteon-frontend-home-assistant==0.8.0
 
 # homeassistant.components.intellifire
 intellifire4py==4.5.6
@@ -1535,7 +1535,7 @@ kiwiki-client==0.1.2
 knocki==0.4.2
 
 # homeassistant.components.knx
-knx-frontend==2026.11.29.210756
+knx-frontend==2026.12.3.95500
 
 # homeassistant.components.knx
 knx-telegram-store[sqlite,postgres]==0.16.0
@@ -2109,7 +2109,7 @@ pyControl4==2.0.2
 pyDuotecno==2024.10.1
 
 # homeassistant.components.electrasmart
-pyElectra==1.2.15
+pyElectra==1.2.16
 
 # homeassistant.components.emby
 pyEmby==1.10
@@ -2602,7 +2602,7 @@ pyotp==2.10.0
 pyoverkiz[nexity]==2.3.2
 
 # homeassistant.components.palazzetti
-pypalazzetti==0.2.0
+pypalazzetti==0.2.1
 
 # homeassistant.components.paperless_ngx
 pypaperless==5.2.3
@@ -2833,7 +2833,7 @@ python-homeassistant-analytics==0.9.0
 python-homewizard-energy==10.4.1
 
 # homeassistant.components.hotspring
-python-hotspring==5.0.1
+python-hotspring==5.0.2
 
 # homeassistant.components.hp_ilo
 python-hpilo==4.4.3
