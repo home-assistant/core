@@ -49,6 +49,11 @@
       "wifi_signal": {
         "name": "Wi-Fi signal"
       }
+    },
+    "switch": {
+      "sleep": {
+        "name": "Sleep"
+      }
     }
   }
 }

@@ -46,6 +46,7 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         self._skip_until: dict[str, float] = {}
         self._consecutive_failures: dict[str, int] = {}
         self._confirmed_macs: set[str] = set()
+        self._command_locks: dict[str, asyncio.Lock] = {}
 
     @override
     async def _async_update_data(self) -> None:
@@ -70,25 +71,45 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         )
 
     async def _async_fetch_telemetry(self, device: ElectraAirConditioner) -> None:
-        """Fetch the telemetry of a single AC."""
-        try:
-            await self.api.get_last_telemtry(device)
-        except ElectraApiError as err:
-            self._consecutive_failures[device.mac] = (
-                self._consecutive_failures.get(device.mac, 0) + 1
-            )
-            _LOGGER.warning(
-                "Failed to get %s (%s) state: %s"
-                " (try #%i since last success), keeping the last known state",
-                device.name,
-                device.mac,
-                err,
-                self._consecutive_failures[device.mac],
-            )
+        """Fetch the telemetry of a single AC.
+
+        The fetch runs under the command lock of the AC, and re-checks whether
+        a command went out while it waited for it: a command that landed in
+        between must not be overwritten by telemetry the cloud served before
+        it, which the refresh may not publish as confirmed state either.
+
+        An AC whose command is still on its way to the cloud is skipped for
+        this cycle rather than waited for, because the refresh awaits every
+        fetch before it publishes anything and one slow write must not hold up
+        the telemetry and the availability of the other units. The next cycle
+        picks it up, and the command's own write already skipped that one.
+        """
+        lock = self.command_lock(device.mac)
+        if lock.locked():
             return
 
-        self._consecutive_failures.pop(device.mac, None)
-        self._confirmed_macs.add(device.mac)
+        async with lock:
+            if time.monotonic() < self._skip_until.get(device.mac, 0):
+                return
+
+            try:
+                await self.api.get_last_telemtry(device)
+            except ElectraApiError as err:
+                self._consecutive_failures[device.mac] = (
+                    self._consecutive_failures.get(device.mac, 0) + 1
+                )
+                _LOGGER.warning(
+                    "Failed to get %s (%s) state: %s"
+                    " (try #%i since last success), keeping the last known state",
+                    device.name,
+                    device.mac,
+                    err,
+                    self._consecutive_failures[device.mac],
+                )
+                return
+
+            self._consecutive_failures.pop(device.mac, None)
+            self._confirmed_macs.add(device.mac)
 
     def last_refresh_confirmed(self, mac: str) -> bool:
         """Return whether the refresh that just ran confirmed this AC's state.
@@ -105,3 +126,14 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
     def async_command_sent(self, mac: str) -> None:
         """Keep the state a command just set, as the API lags behind it."""
         self._skip_until[mac] = time.monotonic() + API_DELAY
+
+    def command_lock(self, mac: str) -> asyncio.Lock:
+        """Return the lock that serializes the writes to a single AC.
+
+        Every platform writes through the same device object and a write
+        carries the whole operation state, and the library keeps the value a
+        refused write set, so the change a command made has to be sent - and
+        put back when the cloud refuses it - before the next command touches
+        the device.
+        """
+        return self._command_locks.setdefault(mac, asyncio.Lock())

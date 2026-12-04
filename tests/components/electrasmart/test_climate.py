@@ -1,6 +1,9 @@
 """Tests for the Electra Smart climate entity."""
 
+import asyncio
 from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from electrasmart.api import ElectraApiError
@@ -11,6 +14,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.climate import (
     ATTR_CURRENT_TEMPERATURE,
+    ATTR_PRESET_MODES,
     ATTR_SWING_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_HIGH,
@@ -28,9 +32,9 @@ from homeassistant.components.electrasmart.const import (
     PRESET_SHABAT,
     SCAN_INTERVAL_SEC,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from . import async_advance_to_next_poll
 
@@ -212,6 +216,489 @@ async def test_command_failure_raises(hass: HomeAssistant, mock_api: Mock) -> No
             {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
+
+
+@pytest.mark.parametrize(
+    ("reported", "offered"), [(False, True), (True, True), (None, False)]
+)
+async def test_shabat_preset_is_only_offered_when_the_flag_is_reported(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+    reported: bool | None,
+    offered: bool,
+) -> None:
+    """A unit that never reports the flag is not offered the preset.
+
+    Every unit reports ``False`` for as long as Shabat is off, so presence has
+    to be told apart from the value: ``None`` is the unit that does not send the
+    field at all, and it cannot act on a write to it either.
+    """
+    mock_device.get_shabat_mode = Mock(return_value=reported)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch(
+            "homeassistant.components.electrasmart.PLATFORMS",
+            [Platform.CLIMATE],
+        ),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    preset_modes = hass.states.get(ENTITY_ID).attributes[ATTR_PRESET_MODES]
+    assert (PRESET_SHABAT in preset_modes) is offered
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_shabat_preset_follows_the_reported_flag(
+    hass: HomeAssistant,
+    mock_device: Mock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The offered preset follows the flag the unit reports on every poll.
+
+    A unit reports the flag on every poll once it reports it at all, so a unit
+    that starts reporting it after setup has to offer the preset without a
+    reload, and one that stops reporting it has to lose it again. The default
+    mocked unit reports ``False``, which is still a reported flag.
+    """
+    assert PRESET_SHABAT in hass.states.get(ENTITY_ID).attributes[ATTR_PRESET_MODES]
+
+    mock_device.get_shabat_mode = Mock(return_value=None)
+    await async_advance_to_next_poll(hass, freezer)
+
+    assert PRESET_SHABAT not in hass.states.get(ENTITY_ID).attributes[ATTR_PRESET_MODES]
+
+    mock_device.get_shabat_mode = Mock(return_value=True)
+    await async_advance_to_next_poll(hass, freezer)
+
+    assert PRESET_SHABAT in hass.states.get(ENTITY_ID).attributes[ATTR_PRESET_MODES]
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_queued_temperature_commands_send_their_own_value(
+    hass: HomeAssistant, mock_device: Mock, mock_api: Mock
+) -> None:
+    """A command changes the device only when its turn to be sent has come.
+
+    A command that changed the device while it waited for the lock of the AC
+    would be sent by the command ahead of it, and the value the user asked for
+    would never reach the cloud.
+    """
+    first_send_started = asyncio.Event()
+    release_first_send = asyncio.Event()
+    sent: list[int] = []
+
+    # The library writes the target the setter was given onto the device, so
+    # the mocked accessors have to move together for the send to carry it.
+    target = {"value": 22}
+    mock_device.get_temperature = Mock(side_effect=lambda: target["value"])
+    mock_device.set_temperature = Mock(
+        side_effect=lambda value: target.update(value=value)
+    )
+
+    async def _set_state(device: Mock) -> dict[str, Any]:
+        sent.append(device.get_temperature())
+        if len(sent) == 1:
+            first_send_started.set()
+            await release_first_send.wait()
+
+        return {"status": 0, "data": {"res": 0}}
+
+    mock_api.set_state = AsyncMock(side_effect=_set_state)
+
+    def _set_temperature(temperature: int) -> Any:
+        return hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.TEMPERATURE: temperature,
+            },
+            blocking=True,
+        )
+
+    first = asyncio.ensure_future(_set_temperature(24))
+    await asyncio.wait_for(first_send_started.wait(), 5)
+
+    second = asyncio.ensure_future(_set_temperature(25))
+    third = asyncio.ensure_future(_set_temperature(27))
+    # let the queued commands reach the lock before the first one is released
+    await asyncio.sleep(0)
+    release_first_send.set()
+
+    await first
+    await second
+    await third
+
+    assert sorted(sent) == [24, 25, 27]
+    assert mock_device.get_temperature() == 27
+
+
+async def test_a_refused_hvac_mode_change_puts_the_unit_back(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A refused power change is put back, on a unit that was off.
+
+    The library reports the power and the mode apart, so switching a unit that
+    was off has to put both of them back.
+    """
+    state = {"on": False, "mode": "IDLE"}
+    mock_device.is_on = Mock(side_effect=lambda: state["on"])
+    mock_device.get_mode = Mock(side_effect=lambda: state["mode"])
+    mock_device.set_mode = Mock(side_effect=lambda mode: state.update(mode=mode))
+    mock_device.turn_on = Mock(side_effect=lambda: state.update(on=True) or True)
+    mock_device.turn_off = Mock(side_effect=lambda: state.update(on=False))
+
+    mock_api.set_state = AsyncMock(return_value={"status": 0, "data": {"res": 1}})
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    with pytest.raises(HomeAssistantError, match="Failed to update"):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_HVAC_MODE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, "hvac_mode": HVACMode.COOL},
+            blocking=True,
+        )
+
+    assert state == {"on": False, "mode": "IDLE"}
+    assert hass.states.get(ENTITY_ID).state == HVACMode.OFF
+
+
+async def test_a_queued_command_does_not_capture_a_refused_value(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A command captures the device when its turn comes.
+
+    A command that captured the device before its turn would put back the value
+    of the write ahead of it, which the cloud refused, and the next command
+    from another platform would send it.
+    """
+    target = {"value": 22}
+    mock_device.get_temperature = Mock(side_effect=lambda: target["value"])
+    mock_device.set_temperature = Mock(
+        side_effect=lambda value: target.update(value=value)
+    )
+
+    first_send_started = asyncio.Event()
+    release_first_send = asyncio.Event()
+    sends = 0
+
+    async def _refused(device: Mock) -> dict[str, Any]:
+        nonlocal sends
+        sends += 1
+        if sends == 1:
+            first_send_started.set()
+            await release_first_send.wait()
+
+        return {"status": 0, "data": {"res": 1}}
+
+    mock_api.set_state = AsyncMock(side_effect=_refused)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    def _set_temperature(temperature: int) -> Any:
+        return hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.TEMPERATURE: temperature,
+            },
+            blocking=True,
+        )
+
+    first = asyncio.ensure_future(_set_temperature(25))
+    for _ in range(20):
+        if first_send_started.is_set():
+            break
+        await asyncio.sleep(0)
+
+    assert first_send_started.is_set()
+
+    second = asyncio.ensure_future(_set_temperature(27))
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+    release_first_send.set()
+
+    with pytest.raises(HomeAssistantError, match="Failed to update"):
+        await first
+
+    with pytest.raises(HomeAssistantError, match="Failed to update"):
+        await second
+
+    assert mock_device.get_temperature() == 22
+
+
+async def test_a_refused_write_republishes_the_restored_attributes(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    second_device: Mock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A refused write publishes what the device carries after it went back.
+
+    Another AC can finish polling while this AC's write is in flight, and the
+    refresh then caches the value of the write that the cloud is about to
+    refuse.
+    """
+    target = {"value": 22}
+    mock_device.get_temperature = Mock(side_effect=lambda: target["value"])
+    mock_device.set_temperature = Mock(
+        side_effect=lambda value: target.update(value=value)
+    )
+    second_fetch_started = asyncio.Event()
+    release_second_fetch = asyncio.Event()
+    write_started = asyncio.Event()
+    release_write = asyncio.Event()
+
+    async def _fetch(device: Mock) -> None:
+        """Hold the other AC's fetch, so the refresh finishes mid-write."""
+        if device is second_device:
+            second_fetch_started.set()
+            await release_second_fetch.wait()
+
+    async def _refused(device: Mock) -> dict[str, Any]:
+        write_started.set()
+        await release_write.wait()
+        return {"status": 0, "data": {"res": 1}}
+
+    mock_api.set_state = AsyncMock(side_effect=_refused)
+    mock_api.devices.append(second_device)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    mock_api.get_last_telemtry = AsyncMock(side_effect=_fetch)
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL_SEC + 1))
+    async_fire_time_changed(hass)
+
+    for _ in range(20):
+        if second_fetch_started.is_set():
+            break
+        await asyncio.sleep(0)
+
+    assert second_fetch_started.is_set()
+
+    command = asyncio.ensure_future(
+        hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.TEMPERATURE: 25,
+            },
+            blocking=True,
+        )
+    )
+    for _ in range(20):
+        if write_started.is_set():
+            break
+        await asyncio.sleep(0)
+
+    assert write_started.is_set()
+
+    release_second_fetch.set()
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+    release_write.set()
+
+    with pytest.raises(HomeAssistantError, match="Failed to update"):
+        await command
+
+    assert mock_device.get_temperature() == 22
+    state = hass.states.get(ENTITY_ID)
+    assert state.attributes[ATTR_TEMPERATURE] == 22
+
+
+async def test_clearing_the_preset_of_a_unit_without_the_flag_changes_nothing(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Clearing a preset the unit does not report has nothing to write.
+
+    ``PRESET_NONE`` is on offer for every unit, so the setter is reached on a
+    unit that never reports the flag; writing the flag would make the entity
+    advertise a support the unit never reported.
+    """
+    mock_device.get_shabat_mode = Mock(return_value=None)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: PRESET_NONE,
+        },
+        blocking=True,
+    )
+
+    mock_device.set_shabat_mode.assert_not_called()
+    preset_modes = hass.states.get(ENTITY_ID).attributes[ATTR_PRESET_MODES]
+    assert PRESET_SHABAT not in preset_modes
+
+
+async def test_a_queued_preset_is_rejected_when_the_flag_is_gone(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A preset call is re-checked when its turn comes.
+
+    The preset was on offer when the call was made, but the unit can stop
+    reporting the flag while the call waits for the lock of the AC.
+    """
+    mock_device.get_shabat_mode = Mock(return_value=False)
+    send_started = asyncio.Event()
+    release_send = asyncio.Event()
+
+    async def _slow_send(device: Mock) -> dict[str, Any]:
+        send_started.set()
+        await release_send.wait()
+        return {"status": 0, "data": {"res": 0}}
+
+    mock_api.set_state = AsyncMock(side_effect=_slow_send)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    first = asyncio.ensure_future(
+        hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.TEMPERATURE: 25,
+            },
+            blocking=True,
+        )
+    )
+    for _ in range(20):
+        if send_started.is_set():
+            break
+        await asyncio.sleep(0)
+
+    assert send_started.is_set()
+
+    preset = asyncio.ensure_future(
+        hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_PRESET_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.PRESET_MODE: PRESET_SHABAT,
+            },
+            blocking=True,
+        )
+    )
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+    # The unit stops reporting the flag while the call waits for its turn.
+    mock_device.get_shabat_mode = Mock(return_value=None)
+
+    release_send.set()
+    await first
+
+    with pytest.raises(ServiceValidationError):
+        await preset
+
+    mock_device.set_shabat_mode.assert_not_called()
+
+
+async def test_shabat_preset_is_rejected_on_a_unit_without_the_flag(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Selecting a preset the unit does not report is refused."""
+    mock_device.get_shabat_mode = Mock(return_value=None)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch(
+            "homeassistant.components.electrasmart.PLATFORMS",
+            [Platform.CLIMATE],
+        ),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_PRESET_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.PRESET_MODE: PRESET_SHABAT,
+            },
+            blocking=True,
+        )
+
+    mock_device.set_shabat_mode.assert_not_called()
 
 
 @pytest.mark.usefixtures("setup_integration")
