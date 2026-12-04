@@ -646,6 +646,63 @@ async def test_notify_ws_not_confirming_local_push_only(
     assert len(aioclient_mock.mock_calls) == 0
 
 
+@pytest.mark.usefixtures("setup_push_receiver")
+async def test_notify_ws_unsubscribed_flushes_unconfirmed_to_cloud(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test an unconfirmed notification is sent via cloud when the channel closes."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "mobile_app/push_notification_channel",
+            "webhook_id": "mock-webhook_id",
+            "support_confirm": True,
+        }
+    )
+
+    sub_result = await client.receive_json()
+    assert sub_result["success"]
+    sub_id = sub_result["id"]
+
+    await hass.services.async_call(
+        "notify", "mobile_app_test", {"message": "Hello world"}, blocking=True
+    )
+    msg_result = await client.receive_json()
+    assert msg_result["event"].pop("hass_confirm_id") is not None
+    assert msg_result["event"] == {"message": "Hello world"}
+
+    # Closing the channel while the notification is still awaiting
+    # confirmation must send it via the push server
+    await client.send_json_auto_id(
+        {
+            "type": "unsubscribe_events",
+            "subscription": sub_id,
+        }
+    )
+    sub_result = await client.receive_json()
+    assert sub_result["success"]
+
+    await hass.async_block_till_done()
+
+    assert len(aioclient_mock.mock_calls) == 1
+    call_json = aioclient_mock.mock_calls[0][2]
+    assert call_json["message"] == "Hello world"
+    assert call_json["push_token"] == "PUSH_TOKEN"
+    assert call_json["registration_info"]["webhook_id"] == "mock-webhook_id"
+
+    # The confirm timeout firing after the channel is gone must not
+    # send the notification a second time
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=PUSH_CONFIRM_TIMEOUT + 1)
+    )
+    await hass.async_block_till_done()
+
+    assert len(aioclient_mock.mock_calls) == 1
+
+
 @pytest.mark.usefixtures("setup_apple_websocket_channel_only_push")
 async def test_local_push_only_missed_confirm_keeps_live_activity_token(
     hass: HomeAssistant,
