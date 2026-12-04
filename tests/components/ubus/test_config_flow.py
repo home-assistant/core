@@ -498,16 +498,17 @@ async def test_subentry_reconfigure_updates_data_and_repolls(
 
 
 @pytest.mark.usefixtures("mock_ubus_by_host")
-async def test_subentry_reconfigure_clears_host_collision_repair(
+async def test_subentry_reconfigure_keeps_host_collision_repair_while_duplicate_lives(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test a successful router reconfigure clears its collision repair.
+    """Test a reconfigure keeps the collision repair while the duplicate lives.
 
     The collision repair records the duplicate configuration a hub merge
-    had to discard and directs the user to change the router: a
-    successful reconfigure is that change, so the repair is resolved
-    with it.
+    kept separate and directs the user to resolve the conflict: while the
+    other entry still holds the host, the conflict lives, so a
+    successful reconfigure of the hub's router clears nothing — the
+    repair is cleared with the other entry's removal.
     """
     hub = MockConfigEntry(
         domain=DOMAIN,
@@ -532,13 +533,79 @@ async def test_subentry_reconfigure_clears_host_collision_repair(
         for subentry in hub.subentries.values()
         if subentry.unique_id == MOCK_HOST
     )
-    assert (
-        issue_registry.async_get_issue(
-            DOMAIN, f"migration_host_collision_{kept.subentry_id}"
-        )
-        is not None
-    )
+    issue_id = f"migration_host_collision_{kept.subentry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
 
+    result = await hub.start_subentry_reconfigure_flow(hass, kept.subentry_id)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={**MOCK_CONFIG, CONF_USERNAME: "other"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The hub's router was changed, but the other entry still holds the
+    # host, so the conflict the repair points at is unresolved.
+    assert hub.subentries[kept.subentry_id].data == {
+        **MOCK_CONFIG,
+        CONF_USERNAME: "other",
+    }
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+
+@pytest.mark.usefixtures("mock_ubus_by_host")
+async def test_subentry_reconfigure_clears_host_collision_repair_once_host_free(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a reconfigure clears the collision repair once the host is free.
+
+    The other entry which the collision kept is reconfigured to a
+    different host, so no entry besides the hub holds the host anymore:
+    a successful reconfigure of the hub's router is then the "Change
+    router" the repair points at, and clears it.
+    """
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    duplicate = MockConfigEntry(
+        domain=DOMAIN,
+        data={**MOCK_CONFIG, CONF_USERNAME: "other"},
+        title=MOCK_HOST,
+        entry_id="00000000000000000000000000B",
+    )
+    duplicate.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    kept = next(
+        subentry
+        for subentry in hub.subentries.values()
+        if subentry.unique_id == MOCK_HOST
+    )
+    issue_id = f"migration_host_collision_{kept.subentry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    # The kept duplicate moves its router to a different host.
+    other_subentry = next(iter(duplicate.subentries.values()))
+    result = await duplicate.start_subentry_reconfigure_flow(
+        hass, other_subentry.subentry_id
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input=MOCK_HOST_CONFIG_B
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert duplicate.subentries[other_subentry.subentry_id].unique_id == (MOCK_HOST_B)
+
+    # The hub's router is changed; with the other entry off the host,
+    # the reconfigure clears the repair.
     result = await hub.start_subentry_reconfigure_flow(hass, kept.subentry_id)
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], user_input={**MOCK_CONFIG, CONF_USERNAME: "other"}
@@ -551,12 +618,7 @@ async def test_subentry_reconfigure_clears_host_collision_repair(
         **MOCK_CONFIG,
         CONF_USERNAME: "other",
     }
-    assert (
-        issue_registry.async_get_issue(
-            DOMAIN, f"migration_host_collision_{kept.subentry_id}"
-        )
-        is None
-    )
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
 @pytest.mark.usefixtures("mock_ubus_by_host")

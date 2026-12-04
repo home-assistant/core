@@ -201,9 +201,10 @@ class HubLifecycleManager:
         already on the hub schema so a leftover legacy entry cannot usurp
         an existing hub. The migration converts the hub's own router data
         into a subentry and re-parents every other entry (including
-        disabled ones) into subentries, then removes those entries. It
-        happens exactly once, in component setup, before any entry is set
-        up.
+        disabled ones) into subentries, then removes those entries,
+        except a colliding router with differing settings, which stays on
+        its entry for the user to resolve. It happens exactly once, in
+        component setup, before any entry is set up.
 
         Entries on a schema newer than the config flow's version were
         written by a newer release; after a rollback this migration must
@@ -280,12 +281,19 @@ class HubLifecycleManager:
                 # the hub instead of merging into it.
                 break
             self._merging.add(entry.entry_id)
-            if await self._async_merge_entrant(hub, entry):
+            merged = await self._async_merge_entrant(hub, entry)
+            self._merging.discard(entry.entry_id)
+            if merged is None:
+                # The entrant keeps its data: the hub failed to set up,
+                # or a collision with differing settings kept its router
+                # on it. It sets up standalone on its own coordinator,
+                # and the reservation stays with the hub.
+                return False
+            if merged:
                 return True
             # The hub was removed or disabled while the merge ran; a
             # removal cleared the reservation, so retry against whatever
             # entry now holds it, or claim it when none does.
-            self._merging.discard(entry.entry_id)
         self._hub_entry_id = entry.entry_id
         await self._async_consolidate_disabled(entry)
         # The startup consolidation only normalizes the hub it elects,
@@ -302,9 +310,28 @@ class HubLifecycleManager:
 
         The next entry to set up then reserves the hub itself, so an
         install which removes its hub starts polling under a new one.
+        Removing any other entry also clears the collision repairs
+        whose conflict is gone with it: a repair stays only while an
+        entry besides the hub still holds the host, as the removed
+        entry's own host may have moved before the removal.
         """
         if self._hub_entry_id == entry.entry_id:
             self._hub_entry_id = None
+            return
+        if self._hub_entry_id is None:
+            return
+        hub = self._hass.config_entries.async_get_entry(self._hub_entry_id)
+        if hub is None:
+            return
+        for subentry in hub.subentries.values():
+            if subentry.unique_id is None:
+                continue
+            if not _host_held_by_other_entry(self._hass, hub, subentry.unique_id):
+                ir.async_delete_issue(
+                    self._hass,
+                    DOMAIN,
+                    f"migration_host_collision_{subentry.subentry_id}",
+                )
 
     @callback
     def _elect_hub(self, candidates: list[ConfigEntry]) -> ConfigEntry | None:
@@ -419,15 +446,17 @@ class HubLifecycleManager:
         removes while the migration runs is gone by the time the removal
         does, so nothing is left to repair. A host collision only skips
         the colliding router; the remaining routers are still
-        transferred. The hub setup is never blocked by one un-migratable
-        entry; any other exception is a bug and propagates, aborting the
-        component setup without a repair.
+        transferred, but a collision with differing settings keeps the
+        entry in place, as its router must keep polling on its own
+        configuration. The hub setup is never blocked by one
+        un-migratable entry; any other exception is a bug and
+        propagates, aborting the component setup without a repair.
 
         The public unload and removal wait on the entry's setup lock, so
         an entry a concurrent removal or setup holds is gone or settled
         by the time the transfer runs. Returns whether the entry was
         merged; a False leaves it in place for its own setup to merge it
-        or claim the hub.
+        or claim the hub, as does a differing collision keep.
         """
         hass = self._hass
         host = self._async_host_of(entry)
@@ -460,19 +489,26 @@ class HubLifecycleManager:
         if hass.config_entries.async_get_entry(hub.entry_id) is not hub:
             return False
         _, collision_subentries = self._async_transfer_to_hub(hub, entry)
+        if entry.subentries or entry.data:
+            # A collision with differing settings kept its router on the
+            # entry: it stays in place to poll on its own entry, and the
+            # collision repair points at resolving it; the entry's own
+            # setup merges what is left.
+            self._async_log_collisions(collision_subentries, entry_kept=True)
+            return False
         # The entry was unloaded above, so the removal cannot leave live
         # trackers behind. The user may have removed the entry in the
         # meantime, so an UnknownEntry leaves nothing to repair.
         with contextlib.suppress(UnknownEntry):
             await hass.config_entries.async_remove(entry.entry_id)
-        self._async_log_collisions(collision_subentries)
+        self._async_log_collisions(collision_subentries, entry_kept=False)
         return True
 
     async def _async_merge_entrant(
         self,
         hub: ConfigEntry,
         entry: ConfigEntry,
-    ) -> bool:
+    ) -> bool | None:
         """Merge an entrant set up while the hub is reserved into the hub.
 
         The entrant's setup lock is held by core for the rest of the
@@ -484,9 +520,10 @@ class HubLifecycleManager:
         starts after the transfer and takes the hub with its merged
         data, as it would have after a finished merge. The entrant's
         removal is deferred to a task, which waits on the setup lock
-        core holds until the entrant's setup finishes. Returns whether
-        the entrant was merged; the caller sets it up normally when it
-        was not.
+        core holds until the entrant's setup finishes. Returns True if
+        the entrant was merged, or None if a collision with differing
+        settings kept its router: the caller claims the hub on False,
+        and sets the entrant up normally on None.
         """
         hass = self._hass
         # A hub removed before the reload looked it up is re-checked
@@ -511,11 +548,17 @@ class HubLifecycleManager:
             if hub.state is ConfigEntryState.LOADED:
                 hub.runtime_data.async_schedule_subentry_refresh(hass, hub)
         _, collision_subentries = self._async_transfer_to_hub(hub, entry)
+        if entry.subentries or entry.data:
+            # A collision with differing settings kept its router on the
+            # entrant: it stays in place and polls on its own entry,
+            # and the collision repair points at resolving it.
+            self._async_log_collisions(collision_subentries, entry_kept=True)
+            return None
         # The entrant is a shell now; its removal needs the setup lock
         # core holds for the rest of the setup, so it runs in a
         # deferred task.
         hass.async_create_task(self._deferred_removal(entry))
-        self._async_log_collisions(collision_subentries)
+        self._async_log_collisions(collision_subentries, entry_kept=False)
         return True
 
     async def _async_consolidate_other(
@@ -552,9 +595,16 @@ class HubLifecycleManager:
         ):
             return
         _, collision_subentries = self._async_transfer_to_hub(hub, other)
+        if other.subentries or other.data:
+            # A collision with differing settings kept its router on the
+            # entry: it stays disabled in place, and the collision
+            # repair points at resolving it; the next re-enable merges
+            # what is left.
+            self._async_log_collisions(collision_subentries, entry_kept=True)
+            return
         self._merging.add(other.entry_id)
         hass.async_create_task(self._deferred_removal(other))
-        self._async_log_collisions(collision_subentries)
+        self._async_log_collisions(collision_subentries, entry_kept=False)
 
     @callback
     def _async_host_of(self, entry: ConfigEntry) -> str:
@@ -575,14 +625,13 @@ class HubLifecycleManager:
         entry: ConfigEntry,
         host: str,
     ) -> None:
-        """Create the repair for an entry which could not be unloaded.
+        """Create the repair for an entry which could not be merged.
 
         The entry is left in place untouched, so its router keeps
         polling on its own entry; the repair points at fixing the cause.
         """
         _LOGGER.warning(
-            "Could not unload ubus entry %s; leaving it in place "
-            "instead of migrating it to the hub",
+            "Could not migrate ubus entry %s to the hub; leaving it in place instead",
             entry.entry_id,
         )
         ir.async_create_issue(
@@ -603,14 +652,16 @@ class HubLifecycleManager:
         hub: ConfigEntry,
         kept: ConfigSubentry,
         duplicate_data: Mapping[str, Any],
-    ) -> None:
-        """Surface a duplicate router configuration the merge had to discard.
+    ) -> bool:
+        """Surface a duplicate router configuration the merge kept separate.
 
-        The hub keeps its copy of a colliding router, and the duplicate's
-        entry is emptied and removed, so a configuration which differs
-        from the kept one would be lost with it: it is recorded on the
-        kept subentry, where the user can restore it if the kept
-        configuration does not reach the router.
+        The hub keeps its copy of a colliding router, so a configuration
+        which differs from the kept one is lost from the hub's view: it
+        is recorded on the kept subentry, where the user can compare it
+        against the kept configuration and restore it. Returns whether
+        the configurations differ, i.e. whether a repair was created; an
+        identical duplicate carries nothing to retain, so its entry is
+        removed like any other merged entry.
         """
         differing = sorted(
             key
@@ -619,14 +670,14 @@ class HubLifecycleManager:
             != _effective_collision_value(duplicate_data, key)
         )
         if not differing:
-            return
+            return False
         _LOGGER.warning(
             "Host %s was also configured differently on the merged entry (%s); keeping the hub's configuration",
             kept.title,
             ", ".join(_COLLISION_FIELDS.get(key, key) for key in differing),
         )
         # No password value reaches the repair; each other setting is the
-        # kept value, then the removed entry's.
+        # kept value, then the other entry's.
         differences = "; ".join(
             (
                 _COLLISION_FIELDS.get(key, key)
@@ -659,27 +710,33 @@ class HubLifecycleManager:
                     if key != CONF_PASSWORD
                 },
                 **{
-                    f"discarded {key}": _effective_collision_value(duplicate_data, key)
+                    f"other {key}": _effective_collision_value(duplicate_data, key)
                     for key in differing
                     if key != CONF_PASSWORD
                 },
             },
         )
+        return True
 
     def _async_log_collisions(
         self,
         collision_subentries: list[ConfigSubentry],
+        entry_kept: bool,
     ) -> None:
         """Log the routers a merge kept on the hub over a duplicate."""
         if collision_subentries:
-            # The duplicate routers are tracked on the hub, so the
-            # collision needs no repair; the log records which host the
-            # hub kept, and it is safe to log even when the hub was
-            # removed in the meantime.
-            _LOGGER.warning(
-                "Host %s already exists on the hub; removing the duplicate ubus entry",
-                ", ".join(subentry.title for subentry in collision_subentries),
-            )
+            # The log records which host the hub kept, and it is safe
+            # to log even when the hub was removed in the meantime.
+            if entry_kept:
+                _LOGGER.warning(
+                    "Host %s already exists on the hub with different settings; keeping the duplicate entry in place for the user to resolve",
+                    ", ".join(subentry.title for subentry in collision_subentries),
+                )
+            else:
+                _LOGGER.warning(
+                    "Host %s already exists on the hub; removing the duplicate ubus entry",
+                    ", ".join(subentry.title for subentry in collision_subentries),
+                )
 
     async def _deferred_removal(self, entry: ConfigEntry) -> None:
         """Remove a merged entry once its setup lock is released.
@@ -733,8 +790,11 @@ class HubLifecycleManager:
         The hub's tracker ids are normalized after the re-parent, as the
         transferred ids may still carry the router's raw case. A host
         collision only skips the colliding router; the remaining routers
-        are still transferred. Returns the subentries added to the hub
-        and the hub subentries which the colliding routers are kept on.
+        are still transferred. A collision whose settings differ keeps
+        its router on the entry, which is not emptied, so it survives to
+        poll the router on its own entry. Returns the subentries added
+        to the hub and the hub subentries which the colliding routers
+        are kept on.
         """
         device_registry = dr.async_get(self._hass)
         entity_registry = er.async_get(self._hass)
@@ -750,6 +810,8 @@ class HubLifecycleManager:
         )
         collision_subentries: list[ConfigSubentry] = []
         created_subentries: list[ConfigSubentry] = []
+        kept_subentries: list[ConfigSubentry] = []
+        keep_data = False
         for subentry in entry.subentries.values():
             new_subentry = ConfigSubentry(
                 data=MappingProxyType(dict(subentry.data)),
@@ -762,13 +824,16 @@ class HubLifecycleManager:
             except AbortFlow:
                 # A host collision: the hub keeps its copy of this
                 # router, and the remaining routers are still
-                # transferred below.
+                # transferred below. Differing settings keep the router
+                # on its entry, so the entry survives to poll it with
+                # its own configuration.
                 kept = next(
                     existing
                     for existing in hub.subentries.values()
                     if existing.unique_id == subentry.unique_id
                 )
-                self._async_record_host_collision(hub, kept, subentry.data)
+                if self._async_record_host_collision(hub, kept, subentry.data):
+                    kept_subentries.append(subentry)
                 collision_subentries.append(kept)
             else:
                 created_subentries.append(new_subentry)
@@ -788,7 +853,8 @@ class HubLifecycleManager:
                     for existing in hub.subentries.values()
                     if existing.unique_id == data[CONF_HOST]
                 )
-                self._async_record_host_collision(hub, kept, data)
+                if self._async_record_host_collision(hub, kept, data):
+                    keep_data = True
                 collision_subentries.append(kept)
             else:
                 created_subentries.append(new_subentry)
@@ -815,14 +881,20 @@ class HubLifecycleManager:
         elif entry.pref_disable_polling and not hub.pref_disable_polling:
             for created in created_subentries:
                 self._async_create_polling_enabled_issue(hub, created)
-        # The entry is a shell now: its routers are tracked on the hub,
-        # so clearing its subentries and data means a failed removal
-        # cannot leave a duplicate poller behind.
+        # The entry is a shell now, except for a router a differing
+        # collision kept on it: clearing only what was transferred
+        # means a failed removal cannot leave a duplicate poller behind,
+        # and the kept router still polls on its own entry.
+        kept_ids = {subentry.subentry_id for subentry in kept_subentries}
         for subentry in list(entry.subentries.values()):
-            self._hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
-        self._hass.config_entries.async_update_entry(
-            entry, data={}, version=CONFIG_ENTRY_VERSION
-        )
+            if subentry.subentry_id not in kept_ids:
+                self._hass.config_entries.async_remove_subentry(
+                    entry, subentry.subentry_id
+                )
+        if not keep_data:
+            self._hass.config_entries.async_update_entry(
+                entry, data={}, version=CONFIG_ENTRY_VERSION
+            )
         return created_subentries, collision_subentries
 
     @callback
@@ -869,6 +941,18 @@ class HubLifecycleManager:
 
 
 @callback
+def _host_held_by_other_entry(hass: HomeAssistant, hub: ConfigEntry, host: str) -> bool:
+    """Return whether an entry besides this hub still holds the host."""
+    return any(
+        other is not hub
+        and (
+            any(subentry.unique_id == host for subentry in other.subentries.values())
+            or other.data.get(CONF_HOST) == host
+        )
+        for other in hass.config_entries.async_entries(DOMAIN)
+    )
+
+
 def _async_trackers_for_entry(
     entity_registry: er.EntityRegistry,
     config_entry_id: str,

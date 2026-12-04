@@ -43,7 +43,7 @@ from .const import (
     DOMAIN,
     SUBENTRY_TYPE_ROUTER,
 )
-from .hub import hub_manager
+from .hub import _host_held_by_other_entry, hub_manager
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
@@ -266,12 +266,18 @@ class RouterSubentryFlow(ConfigSubentryFlow):
                     errors["base"] = "invalid_auth"
                 else:
                     # A successful reconfigure is the "Change router"
-                    # the collision repair on this subentry points at.
-                    ir.async_delete_issue(
-                        self.hass,
-                        DOMAIN,
-                        f"migration_host_collision_{subentry.subentry_id}",
-                    )
+                    # the collision repair on this subentry points at;
+                    # it clears only when no entry other than this one
+                    # still holds the host, as while a colliding
+                    # duplicate lives the repair's conflict lives too.
+                    if not _host_held_by_other_entry(
+                        self.hass, entry, user_input[CONF_HOST]
+                    ):
+                        ir.async_delete_issue(
+                            self.hass,
+                            DOMAIN,
+                            f"migration_host_collision_{subentry.subentry_id}",
+                        )
                     return self.async_update_and_abort(
                         entry,
                         subentry,
