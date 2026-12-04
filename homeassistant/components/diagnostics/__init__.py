@@ -1,6 +1,6 @@
 """The Diagnostics integration."""
 
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from dataclasses import dataclass, field
 from http import HTTPStatus
 import json
@@ -67,6 +67,7 @@ class DiagnosticsPlatformData:
         ]
         | None
     )
+    issue_keys_to_redact: Iterable[str] | None
 
 
 @dataclass(slots=True)
@@ -94,6 +95,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 class DiagnosticsProtocol(Protocol):
     """Define the format that diagnostics platforms can have."""
 
+    # Keys to redact in the data and translation placeholders of exported issues
+    ISSUE_KEYS_TO_REDACT: Iterable[str]
+
     async def async_get_config_entry_diagnostics(
         self, hass: HomeAssistant, config_entry: ConfigEntry
     ) -> Mapping[str, Any]:
@@ -117,6 +121,7 @@ def _register_diagnostics_platform(
     diagnostics_data.platforms[integration_domain] = DiagnosticsPlatformData(
         getattr(platform, "async_get_config_entry_diagnostics", None),
         getattr(platform, "async_get_device_diagnostics", None),
+        getattr(platform, "ISSUE_KEYS_TO_REDACT", None),
     )
 
 
@@ -189,6 +194,26 @@ def async_format_manifest(manifest: Manifest) -> Manifest:
             codeowner.lstrip("@") for codeowner in manifest_copy["codeowners"]
         ]
     return manifest_copy
+
+
+@callback
+def _async_get_issues(
+    hass: HomeAssistant, domain: str, issue_keys_to_redact: Iterable[str] | None
+) -> list[dict[str, Any]]:
+    """Return the issues of a domain, redacted by its diagnostics platform."""
+    data_issues: list[dict[str, Any]] = []
+    for (issue_domain, _), issue in ir.async_get(hass).issues.items():
+        if issue_domain != domain:
+            continue
+        issue_data = issue.to_json()
+        if issue_keys_to_redact is not None:
+            for key in ("data", "translation_placeholders"):
+                if key in issue_data:
+                    issue_data[key] = async_redact_data(
+                        issue_data[key], issue_keys_to_redact
+                    )
+        data_issues.append(issue_data)
+    return data_issues
 
 
 async def _async_get_json_file_response(
@@ -286,13 +311,9 @@ class DownloadDiagnosticsView(http.HomeAssistantView):
 
         filename = f"{config_entry.domain}-{config_entry.entry_id}"
 
-        issue_registry = ir.async_get(hass)
-        issues = issue_registry.issues
-        data_issues = [
-            issue_reg.to_json()
-            for issue_id, issue_reg in issues.items()
-            if issue_id[0] == config_entry.domain
-        ]
+        data_issues = _async_get_issues(
+            hass, config_entry.domain, info.issue_keys_to_redact
+        )
 
         if not device_diagnostics:
             # Config entry diagnostics
