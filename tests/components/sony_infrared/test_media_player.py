@@ -78,7 +78,6 @@ DEVICE_CONFIG: dict[SonyDeviceType, tuple[str, int, int]] = {
 }
 
 
-# @pytest.mark.parametrize("device_type", [SonyDeviceType.BLURAY])
 @pytest.mark.parametrize(
     ("device_type", "service", "service_data", "expected_code"),
     [
