@@ -551,8 +551,8 @@ async def test_firmware_update_success(
     entity.entity_data.entity._update_progress(50, 100, 0.50)
 
     state = hass.states.get(entity_id)
-    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
-    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
     assert state.state == STATE_OFF
 
 
