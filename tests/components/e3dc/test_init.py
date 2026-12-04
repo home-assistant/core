@@ -11,10 +11,12 @@ from modbus_connection import (
     ModbusTcpParams,
 )
 from modbus_connection.mock import MockModbusUnit
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.e3dc.const import DOMAIN, SCAN_INTERVAL, UNIT_ID
+from homeassistant.components.e3dc.coordinator import INVERTER_SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -157,15 +159,25 @@ async def test_refused_read_makes_sensors_unavailable(
     assert hass.states.get(PV_POWER).state == "5321"
 
 
+@pytest.mark.parametrize(
+    "delay",
+    [
+        pytest.param(timedelta(seconds=SCAN_INTERVAL), id="poll"),
+        pytest.param(INVERTER_SCAN_INTERVAL, id="inverter_scan"),
+    ],
+)
 async def test_lost_connection_makes_sensors_unavailable(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     init_integration: MockConfigEntry,
     mock_unit: MockModbusUnit,
+    delay: timedelta,
 ) -> None:
     """Test the sensors are unavailable while the connection to the power station is down."""
     mock_unit.fail_requests(ModbusConnectionError())
-    await _poll(hass, freezer)
+    freezer.tick(delay)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
 
     assert hass.states.get(PV_POWER).state == STATE_UNAVAILABLE
 
