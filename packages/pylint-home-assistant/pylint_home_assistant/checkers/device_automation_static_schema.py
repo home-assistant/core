@@ -13,6 +13,8 @@ and a templated `enabled`, and the schema rejects the converted values.
 ``W7469`` (``home-assistant-device-automation-revalidated-config``)
 """
 
+from typing import TypeGuard
+
 from astroid import nodes
 from pylint.checkers import BaseChecker
 from pylint.lint import PyLinter
@@ -42,39 +44,71 @@ _VALIDATOR_PREFIXES = ("async_validate_", "validate_")
 _PLATFORM_MODULE_SEGMENTS = 4
 
 
-def _is_name(node: nodes.NodeNG, name: str, scope: nodes.FunctionDef) -> bool:
-    """Return if node is the name ``name`` bound in ``scope``.
+def _values(
+    node: nodes.NodeNG,
+    scope: nodes.FunctionDef,
+    seen: set[nodes.NodeNG] | None = None,
+) -> list[nodes.NodeNG]:
+    """Return the values ``node`` may hold, following ``a = b`` aliases.
 
-    A nested function's own parameter of the same name is another value, while
-    a closure reading the name of ``scope`` is the same value.
+    A parameter of ``scope`` is returned as its ``AssignName``. Names bound
+    outside ``scope``, like the parameters of a nested function, hold no value
+    of ``scope``, while a closure reading a name of ``scope`` does.
     """
-    return (
-        isinstance(node, nodes.Name)
-        and node.name == name
-        and node.lookup(name)[0] is scope
+    if not isinstance(node, nodes.Name):
+        return [node]
+    lookup_scope, bindings = node.lookup(node.name)
+    if lookup_scope is not scope:
+        return []
+    if seen is None:
+        seen = set()
+    values: list[nodes.NodeNG] = []
+    for binding in bindings:
+        if binding in seen:
+            continue
+        seen.add(binding)
+        parent = binding.parent
+        if isinstance(parent, nodes.Arguments):
+            values.append(binding)
+        elif (
+            isinstance(parent, (nodes.Assign, nodes.AnnAssign, nodes.NamedExpr))
+            and parent.value is not None
+        ):
+            values.extend(_values(parent.value, scope, seen))
+    return values
+
+
+def _is_config(node: nodes.NodeNG, config_arg: str, scope: nodes.FunctionDef) -> bool:
+    """Return if node may hold the config as passed in to ``scope``."""
+    return any(
+        isinstance(value, nodes.AssignName)
+        and isinstance(value.parent, nodes.Arguments)
+        and value.name == config_arg
+        for value in _values(node, scope)
     )
 
 
 def _is_schema_call(
-    node: nodes.NodeNG | None, schema: str, arg: str, scope: nodes.FunctionDef
-) -> bool:
-    """Return if node is ``SCHEMA(arg)``."""
+    node: nodes.NodeNG | None, schema: str, config_arg: str, scope: nodes.FunctionDef
+) -> TypeGuard[nodes.Call]:
+    """Return if node is ``SCHEMA(config)``."""
     return (
         isinstance(node, nodes.Call)
         and isinstance(node.func, nodes.Name)
         and node.func.name == schema
         and len(node.args) == 1
         and not node.keywords
-        and _is_name(node.args[0], arg, scope)
+        and _is_config(node.args[0], config_arg, scope)
     )
 
 
-def _validates(call: nodes.Call, names: set[str], scope: nodes.FunctionDef) -> bool:
-    """Return if the call looks like a validation of one of ``names``."""
+def _validates(
+    call: nodes.Call, validated: nodes.NodeNG, scope: nodes.FunctionDef
+) -> bool:
+    """Return if the call looks like a validation of the value ``validated``."""
     if not any(
-        _is_name(arg, name, scope)
+        validated in _values(arg, scope)
         for arg in (*call.args, *(keyword.value for keyword in call.keywords))
-        for name in names
     ):
         return False
     func = call.func
@@ -195,21 +229,12 @@ class HassDeviceAutomationStaticSchemaChecker(BaseChecker):
                 args=(validator.name, schema),
             )
             return
-        if isinstance(first, nodes.Assign):
-            targets = first.targets
-        elif isinstance(first, nodes.AnnAssign):
-            targets = [first.target]
-        else:
+        if isinstance(first, nodes.Return):
             return
         # The config as passed in can still be validated when the result of
         # the static schema is kept in another name
-        validated = {
-            target.name for target in targets if isinstance(target, nodes.AssignName)
-        }
-        if not validated:
-            return
         for call in validator.nodes_of_class(nodes.Call):
-            if call is not value and _validates(call, validated, validator):
+            if call is not value and _validates(call, value, validator):
                 self.add_message(
                     "home-assistant-device-automation-validated-twice",
                     node=call,

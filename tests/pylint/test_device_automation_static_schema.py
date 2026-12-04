@@ -222,6 +222,29 @@ async def async_attach_trigger(hass, config, action, trigger_info):
 """,
             id="attach_nested_helper_own_parameter",
         ),
+        pytest.param(
+            "homeassistant.components.pylint_test.device_trigger",
+            """
+TRIGGER_SCHEMA = BASE.extend({})
+
+async def async_validate_trigger_config(hass, config):
+    validated = TRIGGER_SCHEMA(config)
+    validated = config
+    return RUNTIME_SCHEMA(validated)
+""",
+            id="validated_name_rebound_to_config",
+        ),
+        pytest.param(
+            "homeassistant.components.pylint_test.device_trigger",
+            """
+TRIGGER_SCHEMA = BASE.extend({})
+
+async def async_attach_trigger(hass, config, action, trigger_info):
+    config = {CONF_PLATFORM: "device", **config[CONF_EXTRA]}
+    return TRIGGER_SCHEMA(config)
+""",
+            id="attach_config_name_rebound",
+        ),
     ],
 )
 def test_no_message(
@@ -420,6 +443,20 @@ async def async_validate_trigger_config(hass, config):
 """,
             id="chained_assignment",
         ),
+        pytest.param(
+            "homeassistant.components.pylint_test.device_trigger",
+            "TRIGGER_SCHEMA",
+            "RUNTIME_SCHEMA",
+            """
+TRIGGER_SCHEMA = BASE.extend({})
+
+async def async_validate_trigger_config(hass, config):
+    validated = TRIGGER_SCHEMA(config)
+    copied = validated
+    return RUNTIME_SCHEMA(copied)
+""",
+            id="alias_of_result",
+        ),
     ],
 )
 def test_validated_twice(
@@ -508,6 +545,20 @@ async def async_attach_trigger(hass, config, action, trigger_info):
     return await attach(hass, _build(), action, trigger_info)
 """,
             id="attach_closure",
+        ),
+        pytest.param(
+            "homeassistant.components.pylint_test.device_trigger",
+            "TRIGGER_SCHEMA",
+            "async_attach_trigger",
+            """
+TRIGGER_SCHEMA = BASE.extend({})
+
+async def async_attach_trigger(hass, config, action, trigger_info):
+    conf = config
+    conf = TRIGGER_SCHEMA(conf)
+    return await attach(hass, conf[CONF_DEVICE_ID], action, trigger_info)
+""",
+            id="attach_alias_of_config",
         ),
     ],
 )
