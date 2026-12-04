@@ -26,6 +26,9 @@
       "extract_air_fan_actual_speed": {
         "default": "mdi:fan"
       },
+      "extract_air_fan_output": {
+        "default": "mdi:fan"
+      },
       "extract_air_fan_speed": {
         "default": "mdi:fan"
       },
@@ -45,6 +48,9 @@
         "default": "mdi:heat-pump"
       },
       "supply_air_fan_actual_speed": {
+        "default": "mdi:fan"
+      },
+      "supply_air_fan_output": {
         "default": "mdi:fan"
       },
       "supply_air_fan_speed": {
