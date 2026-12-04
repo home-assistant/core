@@ -848,7 +848,9 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             current_media.album_artist if current_media is not None else None
         )
         self._attr_media_duration = (
-            current_media.duration if current_media is not None else None
+            int(current_media.duration)
+            if current_media is not None and current_media.duration is not None
+            else None
         )
 
         # the server pushes a fresh position anchor on jumps (e.g. seeking)
