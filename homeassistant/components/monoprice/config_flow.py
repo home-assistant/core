@@ -1,5 +1,6 @@
 """Config flow for Monoprice 6-Zone Amplifier integration."""
 
+import asyncio
 import logging
 from typing import Any, override
 
@@ -117,6 +118,17 @@ class MonoPriceConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle reconfiguration of the serial port."""
+        step = self._async_reconfigure(user_input)
+        if user_input is None:
+            return await step
+
+        # Finish unloading, probing, and setting up even if the client disconnects.
+        task = self.hass.async_create_task(step, f"{DOMAIN} reconfigure {self.flow_id}")
+        return await asyncio.shield(task)
+
+    async def _async_reconfigure(
+        self, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         reconfigure_entry = self._get_reconfigure_entry()
 

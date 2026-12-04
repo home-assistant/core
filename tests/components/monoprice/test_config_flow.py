@@ -1,9 +1,13 @@
 """Test the Monoprice 6-Zone Amplifier config flow."""
 
+import asyncio
+from collections.abc import AsyncGenerator
 import os
 import pty
+import threading
 from unittest.mock import Mock, patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from serialx import SerialException
 
@@ -16,7 +20,7 @@ from homeassistant.components.monoprice.const import (
     DOMAIN,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_PORT
+from homeassistant.const import CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -167,6 +171,98 @@ async def test_reconfigure(hass: HomeAssistant) -> None:
     assert config_entry.data[CONF_PORT] == "/test/other_port"
     assert config_entry.data[CONF_SOURCES] == {"1": "one"}
     assert config_entry.title == "Mock Title"
+
+
+@pytest.fixture
+async def loaded_entry(hass: HomeAssistant) -> AsyncGenerator[MockConfigEntry]:
+    """Expose the port opened by the running entry."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_PORT: "/old", CONF_SOURCES: {}})
+    entry.add_to_hass(hass)
+    with (
+        patch(
+            "homeassistant.components.monoprice.get_monoprice",
+            side_effect=lambda port: Mock(port=port),
+        ),
+        patch("homeassistant.components.monoprice.media_player.async_setup_entry"),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        yield entry
+
+
+async def test_disconnect_during_unload(
+    hass: HomeAssistant, loaded_entry: MockConfigEntry
+) -> None:
+    """A submitted port change finishes if the request goes away during unload."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    unload_platforms = hass.config_entries.async_unload_platforms_or_raise
+
+    async def slow_unload(entry: MockConfigEntry, platforms: list[Platform]) -> None:
+        entered.set()
+        await release.wait()
+        await unload_platforms(entry, platforms)
+
+    flow = await loaded_entry.start_reconfigure_flow(hass)
+    with (
+        patch.object(
+            hass.config_entries, "async_unload_platforms_or_raise", slow_unload
+        ),
+        patch("homeassistant.components.monoprice.config_flow.get_monoprice"),
+    ):
+        request = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                flow["flow_id"], {CONF_PORT: "/new"}
+            )
+        )
+        try:
+            await entered.wait()
+            assert loaded_entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+        finally:
+            release.set()
+        await hass.async_block_till_done()
+
+    assert loaded_entry.state is ConfigEntryState.LOADED
+    assert loaded_entry.data[CONF_PORT] == "/new"
+    assert loaded_entry.runtime_data.client.port == "/new"
+
+
+async def test_disconnect_during_failed_probe(
+    hass: HomeAssistant, loaded_entry: MockConfigEntry
+) -> None:
+    """A failed executor probe puts the old port back after a disconnect."""
+    entered = asyncio.Event()
+    release = threading.Event()
+
+    def failing_probe(port: str) -> None:
+        hass.loop.call_soon_threadsafe(entered.set)
+        assert release.wait(10)
+        raise SerialException
+
+    flow = await loaded_entry.start_reconfigure_flow(hass)
+    with patch(
+        "homeassistant.components.monoprice.config_flow.get_monoprice", failing_probe
+    ):
+        request = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                flow["flow_id"], {CONF_PORT: "/new"}
+            )
+        )
+        try:
+            await entered.wait()
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+            assert loaded_entry.state is ConfigEntryState.NOT_LOADED
+        finally:
+            release.set()
+        await hass.async_block_till_done()
+
+    assert loaded_entry.state is ConfigEntryState.LOADED
+    assert loaded_entry.data[CONF_PORT] == "/old"
+    assert loaded_entry.runtime_data.client.port == "/old"
 
 
 async def test_reconfigure_updates_auto_title(hass: HomeAssistant) -> None:
