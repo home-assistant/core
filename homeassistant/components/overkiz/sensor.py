@@ -1,11 +1,12 @@
 """Support for Overkiz sensors."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import cast, override
 
 from pyoverkiz.enums import OverkizAttribute, OverkizState, UIWidget
+from pyoverkiz.models import Device
 from pyoverkiz.types import StateType as OverkizStateType
 
 from homeassistant.components.sensor import (
@@ -544,6 +545,14 @@ SENSOR_DESCRIPTIONS: list[OverkizSensorDescription] = [
 
 SUPPORTED_STATES = {description.key: description for description in SENSOR_DESCRIPTIONS}
 
+# Generic OGP devices of one appliance, like the room zone and the hot water tank
+# of a Daikin Altherma, all report core:TemperatureState under the label of the
+# appliance. Name the temperature after what the device measures.
+TEMPERATURE_NAMES_BY_WIDGET: dict[UIWidget, str] = {
+    UIWidget.DYNAMIC_DOMESTIC_HOT_WATER_PRODUCTION: "Domestic hot water temperature",
+    UIWidget.DYNAMIC_HVAC_ZONE: "Room temperature",
+}
+
 END_TIME_DESCRIPTION = OverkizSensorDescription(
     key=OverkizState.CORE_REMAINING_TIME,
     name="End time",
@@ -582,7 +591,7 @@ async def async_setup_entry(
             OverkizStateSensor(
                 device.device_url,
                 data.coordinator,
-                description,
+                _device_sensor_description(device, description),
             )
             for state in device.definition.states
             if (description := SUPPORTED_STATES.get(state))
@@ -599,6 +608,17 @@ async def async_setup_entry(
             )
 
     async_add_entities(entities)
+
+
+def _device_sensor_description(
+    device: Device, description: OverkizSensorDescription
+) -> OverkizSensorDescription:
+    """Return the description, named after what the device measures."""
+    if description.key == OverkizState.CORE_TEMPERATURE and (
+        name := TEMPERATURE_NAMES_BY_WIDGET.get(device.widget)
+    ):
+        return replace(description, name=name)
+    return description
 
 
 class OverkizStateSensor(OverkizDescriptiveEntity, SensorEntity):
