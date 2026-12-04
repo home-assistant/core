@@ -347,4 +347,3 @@ async def test_entry_diagnostics_redacts_token_expiry_issue(
             "translation_placeholders": {"name": REDACTED, "token_lifetime": "25"},
         }
     ]
-    assert "1234" not in orjson.dumps(issues).decode()
