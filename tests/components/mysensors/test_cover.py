@@ -7,9 +7,8 @@ from mysensors.sensor import Sensor
 import pytest
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -31,7 +30,7 @@ async def test_cover_node_percentage(
 
     assert state
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
     assert state.attributes[ATTR_BATTERY_LEVEL] == 0
 
     await hass.services.async_call(
@@ -52,7 +51,7 @@ async def test_cover_node_percentage(
 
     assert state
     assert state.state == CoverState.OPENING
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
     transport_write.reset_mock()
 
@@ -74,7 +73,7 @@ async def test_cover_node_percentage(
 
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
     transport_write.reset_mock()
 
@@ -97,7 +96,7 @@ async def test_cover_node_percentage(
 
     assert state
     assert state.state == CoverState.OPENING
-    assert state.attributes[ATTR_CURRENT_POSITION] == 75
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 75
 
     receive_message("1;1;1;0;29;0\n")
     receive_message("1;1;1;0;3;100\n")
@@ -107,7 +106,7 @@ async def test_cover_node_percentage(
 
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
     transport_write.reset_mock()
 
@@ -129,7 +128,7 @@ async def test_cover_node_percentage(
 
     assert state
     assert state.state == CoverState.CLOSING
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
     receive_message("1;1;1;0;30;0\n")
     receive_message("1;1;1;0;3;0\n")
@@ -139,7 +138,7 @@ async def test_cover_node_percentage(
 
     assert state
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     transport_write.reset_mock()
 
@@ -160,7 +159,7 @@ async def test_cover_node_percentage(
 
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 25
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 25
 
 
 async def test_cover_node_binary(
@@ -291,7 +290,7 @@ async def test_cover_node_tilt(
     assert state
     assert hass.states.async_entity_ids(COVER_DOMAIN) == [entity_id]
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
     await hass.services.async_call(
         COVER_DOMAIN,
@@ -308,7 +307,7 @@ async def test_cover_node_tilt(
     state = hass.states.get(entity_id)
 
     assert state
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 25
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 25
 
     transport_write.reset_mock()
 
@@ -328,7 +327,7 @@ async def test_cover_node_tilt(
     state = hass.states.get(entity_id)
 
     assert state
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
 
     transport_write.reset_mock()
 
@@ -348,7 +347,7 @@ async def test_cover_node_tilt(
     state = hass.states.get(entity_id)
 
     assert state
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
     transport_write.reset_mock()
 
