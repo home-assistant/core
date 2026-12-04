@@ -94,7 +94,9 @@ class FritzBoxTracker(FritzDeviceBase, ScannerEntity):
         attrs: dict[str, str] = {}
         device = self._avm_wrapper.devices[self._mac]
         self._last_activity = device.last_activity
-        if self._last_activity is not None:
+        # Updates on every scan while connected, so only expose it while away
+        # to avoid unnecessary state updates
+        if self._last_activity is not None and not device.is_connected:
             attrs["last_time_reachable"] = self._last_activity.isoformat(
                 timespec="seconds"
             )
