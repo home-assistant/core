@@ -19,12 +19,12 @@ from homeassistant.components.color_extractor.services import (
 )
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_PCT,
     ATTR_RGB_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     LightService,
+    LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.setup import async_setup_component
@@ -105,7 +105,7 @@ async def test_missing_url_and_path(hass: HomeAssistant, setup_integration) -> N
 
     # Missing url and path attributes, should cause error log
     service_data = {
-        ATTR_ENTITY_ID: LIGHT_ENTITY,
+        TargetKey.ENTITY_ID: LIGHT_ENTITY,
     }
 
     with pytest.raises(MultipleInvalid):
@@ -140,9 +140,9 @@ async def test_url_success(
     """Test that a successful image GET translate to light RGB."""
     service_data = {
         ColorExtractorServiceArgument.URL: "http://example.com/images/logo.png",
-        ATTR_ENTITY_ID: LIGHT_ENTITY,
+        TargetKey.ENTITY_ID: LIGHT_ENTITY,
         # Standard light service data which we pass
-        ATTR_BRIGHTNESS_PCT: 50,
+        LightServiceArgument.BRIGHTNESS_PCT: 50,
     }
 
     # Mock the HTTP Response with a base64 encoded 1x1 pixel
@@ -177,7 +177,7 @@ async def test_url_not_allowed(
     """Test that a not allowed external URL raises and doesn't turn light on."""
     service_data = {
         ColorExtractorServiceArgument.URL: "http://denied.com/images/logo.png",
-        ATTR_ENTITY_ID: LIGHT_ENTITY,
+        TargetKey.ENTITY_ID: LIGHT_ENTITY,
     }
 
     with pytest.raises(ServiceValidationError) as exc_info:
@@ -217,7 +217,7 @@ async def test_url_exception(
     """Test that a failed image download raises and doesn't turn light on."""
     service_data = {
         ColorExtractorServiceArgument.URL: "http://example.com/images/logo.png",
-        ATTR_ENTITY_ID: LIGHT_ENTITY,
+        TargetKey.ENTITY_ID: LIGHT_ENTITY,
     }
 
     # Don't let the URL not being allowed sway our exception test
@@ -257,7 +257,7 @@ async def test_url_error(
     """Test that a non-OK HTTP status raises and doesn't turn light on."""
     service_data = {
         ColorExtractorServiceArgument.URL: "http://example.com/images/logo.png",
-        ATTR_ENTITY_ID: LIGHT_ENTITY,
+        TargetKey.ENTITY_ID: LIGHT_ENTITY,
     }
 
     # Don't let the URL not being allowed sway our exception test
@@ -318,9 +318,9 @@ async def test_file(hass: HomeAssistant, setup_integration) -> None:
     """Test that the file only service reads a file and translates to light RGB."""
     service_data = {
         ColorExtractorServiceArgument.PATH: "/opt/image.png",
-        ATTR_ENTITY_ID: LIGHT_ENTITY,
+        TargetKey.ENTITY_ID: LIGHT_ENTITY,
         # Standard light service data which we pass
-        ATTR_BRIGHTNESS_PCT: 100,
+        LightServiceArgument.BRIGHTNESS_PCT: 100,
     }
 
     # Add our /opt/ path to the allowed list of paths
@@ -360,9 +360,9 @@ async def test_file_denied_dir(hass: HomeAssistant, setup_integration) -> None:
     """Test file service raises for images in disallowed dirs."""
     service_data = {
         ColorExtractorServiceArgument.PATH: "/path/to/a/dir/not/allowed/image.png",
-        ATTR_ENTITY_ID: LIGHT_ENTITY,
+        TargetKey.ENTITY_ID: LIGHT_ENTITY,
         # Standard light service data which we pass
-        ATTR_BRIGHTNESS_PCT: 100,
+        LightServiceArgument.BRIGHTNESS_PCT: 100,
     }
 
     # Verify pre service check
@@ -419,7 +419,7 @@ async def test_turn_on_invalid_image(
     """Test that the turn_on service raises a ServiceValidationError when given an invalid image."""
     service_data = {
         image_attr: image_reference,
-        ATTR_ENTITY_ID: LIGHT_ENTITY,
+        TargetKey.ENTITY_ID: LIGHT_ENTITY,
     }
 
     hass.config.allowlist_external_dirs.add("/opt/")
