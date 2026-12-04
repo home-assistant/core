@@ -286,7 +286,7 @@ class KnxYamlCover(_KnxCover, KnxYamlEntity):
             ),
             entity_config=config,
         )
-        self.init_base(config.get(CoverConf.OPEN_TILT_POSITION))
+        self.init_base(config[CoverConf.OPEN_TILT_POSITION])
         if custom_device_class := config.get(CONF_DEVICE_CLASS):
             self._attr_device_class = custom_device_class
 
