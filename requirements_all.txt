@@ -1366,7 +1366,7 @@ hole==0.9.2
 holidays==0.109
 
 # homeassistant.components.frontend
-home-assistant-frontend==20261125.4
+home-assistant-frontend==20261125.5
 
 # homeassistant.components.conversation
 home-assistant-intents==2026.12.1
