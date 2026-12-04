@@ -1,5 +1,7 @@
 """Support for update entities."""
 
+from asyncio import Event, timeout
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, cast, override
@@ -11,8 +13,9 @@ from homeassistant.components.update import (
     UpdateEntityFeature,
 )
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import (
     ATTR_ROUTERBOARD_FIRMWARE,
@@ -29,6 +32,7 @@ from .entity import MikrotikEntity
 from .utils import mikrotik_config_entry_errors
 
 PARALLEL_UPDATES = 0
+REBOOT_CONFIRM_TIMEOUT = 180
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -133,6 +137,8 @@ class MikrotikUpdateEntity(MikrotikEntity, UpdateEntity):
         self, version: str | None, backup: bool, **kwargs: Any
     ) -> None:
         """Install an update."""
+        target_version = self.latest_version
+        previous_version = self.installed_version
         with mikrotik_config_entry_errors():
             if backup:
                 await self.hass.async_add_executor_job(
@@ -144,10 +150,39 @@ class MikrotikUpdateEntity(MikrotikEntity, UpdateEntity):
                 MIKROTIK_SERVICES[self.entity_description.key],
             )
             if self.entity_description.key == ROUTERBOARD_UPDATE:
-                await self.hass.async_add_executor_job(
-                    partial(
-                        self.coordinator.api.command,
-                        MIKROTIK_SERVICES[REBOOT],
-                        retry_on_disconnect=False,
-                    ),
-                )
+                try:
+                    await self.hass.async_add_executor_job(
+                        partial(
+                            self.coordinator.api.command,
+                            MIKROTIK_SERVICES[REBOOT],
+                            retry_on_disconnect=False,
+                        ),
+                    )
+                except UpdateFailed:
+                    if (
+                        target_version is not None
+                        and target_version != previous_version
+                    ):
+                        with suppress(TimeoutError):
+                            await self._async_confirm_routerboard_update(target_version)
+                            return
+                    raise
+
+    async def _async_confirm_routerboard_update(self, target_version: str) -> None:
+        """Wait for a coordinator refresh confirming the new firmware."""
+        confirmed = Event()
+
+        @callback
+        def _check_version() -> None:
+            if (
+                self.coordinator.last_update_success
+                and self.installed_version == target_version
+            ):
+                confirmed.set()
+
+        unsubscribe = self.coordinator.async_add_listener(_check_version)
+        try:
+            async with timeout(REBOOT_CONFIRM_TIMEOUT):
+                await confirmed.wait()
+        finally:
+            unsubscribe()
