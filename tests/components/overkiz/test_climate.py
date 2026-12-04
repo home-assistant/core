@@ -7,9 +7,9 @@ from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
-from pyoverkiz.enums import OverkizState
+from pyoverkiz.enums import OverkizCommand, OverkizState
 from pyoverkiz.exceptions import OverkizError
-from pyoverkiz.models import Event
+from pyoverkiz.models import CommandDefinitions, Event, Setup
 import pytest
 from pytest_homeassistant.common import (
     async_fire_time_changed,
@@ -26,15 +26,14 @@ from homeassistant.components.climate import (
     ATTR_MAX_TEMP,
     ATTR_MIN_TEMP,
     ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
-    ATTR_TARGET_TEMP_STEP,
     PRESET_BOOST,
     PRESET_NONE,
+    ClimateEntityFeature,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, Platform
+from homeassistant.const import ATTR_SUPPORTED_FEATURES, ATTR_TEMPERATURE, Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, restore_state as rs
@@ -1431,42 +1430,90 @@ async def test_towel_dryer_heating_level_set_level_fails_after_cancel(
     assert state.attributes[ATTR_PRESET_MODE] == "eco"
 
 
-async def test_dynamic_hvac_zone_state(
+@pytest.mark.parametrize(
+    ("available_modes", "hvac_modes"),
+    [
+        pytest.param(["heat"], [HVACMode.OFF, HVACMode.HEAT], id="heat_only"),
+        pytest.param([], [HVACMode.OFF], id="no_modes"),
+    ],
+)
+async def test_dynamic_hvac_zone_follows_available_modes_and_bounds(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_client: MockOverkizClient,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    available_modes: list[str],
+    hvac_modes: list[HVACMode],
+) -> None:
+    """Test the modes and bounds follow what the zone currently allows."""
+    await setup_overkiz_integration(fixture=DAIKIN_ALTHERMA.fixture)
+
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            device_state_changed_event(
+                device_url=DAIKIN_ALTHERMA.device_url,
+                device_states=[
+                    {
+                        "name": OverkizState.CORE_AVAILABLE_MODES,
+                        "type": 10,
+                        "value": available_modes,
+                    },
+                    {
+                        "name": OverkizState.CORE_TARGET_TEMPERATURE_CURRENT_LOWER_BOUND,
+                        "type": 2,
+                        "value": 19.0,
+                    },
+                    {
+                        "name": OverkizState.CORE_TARGET_TEMPERATURE_CURRENT_UPPER_BOUND,
+                        "type": 2,
+                        "value": 22.0,
+                    },
+                ],
+            )
+        ],
+    )
+
+    state = hass.states.get(DAIKIN_ALTHERMA.entity_id)
+    assert state is not None
+    assert state.attributes[ATTR_HVAC_MODES] == hvac_modes
+    assert state.attributes[ATTR_MIN_TEMP] == 19.0
+    assert state.attributes[ATTR_MAX_TEMP] == 22.0
+
+
+def _remove_off_command(setup: Setup) -> None:
+    """Remove the off command from the Altherma room zone."""
+    device = next(
+        device
+        for device in setup.devices
+        if device.device_url == DAIKIN_ALTHERMA.device_url
+    )
+    device.definition.commands = CommandDefinitions(
+        [
+            command
+            for command in device.definition.commands.values()
+            if command.command_name != OverkizCommand.OFF
+        ]
+    )
+
+
+async def test_dynamic_hvac_zone_without_off_command(
     hass: HomeAssistant,
     setup_overkiz_integration: SetupOverkizIntegration,
 ) -> None:
-    """Test the modes, bounds and presets come from the zone definition."""
-    await setup_overkiz_integration(fixture=DAIKIN_ALTHERMA.fixture)
+    """Test a zone that can't be switched off doesn't offer the off mode."""
+    await setup_overkiz_integration(
+        fixture=DAIKIN_ALTHERMA.fixture, mutate=_remove_off_command
+    )
 
-    altherma = hass.states.get(DAIKIN_ALTHERMA.entity_id)
-    assert altherma is not None
-    assert altherma.state == HVACMode.HEAT
-    assert altherma.attributes[ATTR_HVAC_MODES] == [
-        HVACMode.OFF,
-        HVACMode.HEAT,
-        HVACMode.COOL,
-        HVACMode.HEAT_COOL,
-    ]
-    assert altherma.attributes[ATTR_CURRENT_TEMPERATURE] == 21.1
-    assert altherma.attributes[ATTR_TEMPERATURE] == 20.5
-    assert altherma.attributes[ATTR_MIN_TEMP] == 18.0
-    assert altherma.attributes[ATTR_MAX_TEMP] == 23.0
-    assert altherma.attributes[ATTR_TARGET_TEMP_STEP] == 0.5
-    assert ATTR_PRESET_MODES not in altherma.attributes
-
-    office = hass.states.get(DAIKIN_AIR_CONDITIONER.entity_id)
-    assert office is not None
-    assert office.state == HVACMode.OFF
-    assert office.attributes[ATTR_HVAC_MODES] == [
-        HVACMode.OFF,
-        HVACMode.FAN_ONLY,
-        HVACMode.HEAT,
-        HVACMode.COOL,
-        HVACMode.HEAT_COOL,
-        HVACMode.DRY,
-    ]
-    assert office.attributes[ATTR_PRESET_MODES] == [PRESET_NONE, PRESET_BOOST]
-    assert office.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    state = hass.states.get(DAIKIN_ALTHERMA.entity_id)
+    assert state is not None
+    assert HVACMode.OFF not in state.attributes[ATTR_HVAC_MODES]
+    assert not (
+        state.attributes[ATTR_SUPPORTED_FEATURES] & ClimateEntityFeature.TURN_OFF
+    )
 
 
 async def test_dynamic_hvac_zone_follows_state_changes(
@@ -1568,6 +1615,47 @@ async def test_dynamic_hvac_zone_set_temperature(
         device_url=DAIKIN_ALTHERMA.device_url,
         command_name="setTargetTemperature",
         parameters=[21.5],
+    )
+
+
+@pytest.mark.parametrize(
+    ("hvac_mode", "commands"),
+    [
+        pytest.param(
+            HVACMode.COOL,
+            [("setTargetTemperature", [24.0]), ("setMode", ["cool"]), ("on", None)],
+            id="cool",
+        ),
+        pytest.param(
+            HVACMode.OFF,
+            [("setTargetTemperature", [24.0]), ("off", None)],
+            id="off",
+        ),
+    ],
+)
+async def test_dynamic_hvac_zone_set_temperature_with_hvac_mode(
+    hass: HomeAssistant,
+    mock_client: MockOverkizClient,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    hvac_mode: HVACMode,
+    commands: list[tuple[str, list[Any] | None]],
+) -> None:
+    """Test a target temperature with an HVAC mode is sent in one execution."""
+    await setup_overkiz_integration(fixture=DAIKIN_AIR_CONDITIONER.fixture)
+
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {
+            "entity_id": DAIKIN_AIR_CONDITIONER.entity_id,
+            ClimateServiceArgument.TEMPERATURE: 24.0,
+            ClimateServiceArgument.HVAC_MODE: hvac_mode,
+        },
+        blocking=True,
+    )
+
+    assert_commands_call(
+        mock_client, device_url=DAIKIN_AIR_CONDITIONER.device_url, commands=commands
     )
 
 

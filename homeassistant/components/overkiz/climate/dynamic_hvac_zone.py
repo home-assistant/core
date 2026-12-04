@@ -11,6 +11,7 @@ from pyoverkiz.enums import (
 from pyoverkiz.models import Command
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     PRESET_BOOST,
     PRESET_NONE,
     ClimateEntity,
@@ -53,7 +54,7 @@ class DynamicHvacZone(OverkizEntity, ClimateEntity):
             self._attr_supported_features |= ClimateEntityFeature.TARGET_TEMPERATURE
         if self.device.supports_command(OverkizCommand.ON):
             self._attr_supported_features |= ClimateEntityFeature.TURN_ON
-        if self.device.supports_command(OverkizCommand.OFF):
+        if self._supports_off:
             self._attr_supported_features |= ClimateEntityFeature.TURN_OFF
 
         self._attr_target_temperature_step = cast(
@@ -72,6 +73,10 @@ class DynamicHvacZone(OverkizEntity, ClimateEntity):
             self._attr_preset_modes = [PRESET_NONE, PRESET_BOOST]
 
     @property
+    def _supports_off(self) -> bool:
+        return self.device.supports_command(OverkizCommand.OFF)
+
+    @property
     def _is_on(self) -> bool:
         return (
             self.device.states.get_value(OverkizState.CORE_ON_OFF)
@@ -82,15 +87,20 @@ class DynamicHvacZone(OverkizEntity, ClimateEntity):
     @override
     def hvac_modes(self) -> list[HVACMode]:
         """Return the HVAC modes the zone currently allows."""
-        modes = cast(
-            list[str],
-            self.device.states.get_value(OverkizState.CORE_AVAILABLE_MODES)
-            or self.device.attributes.get_value(OverkizAttribute.CORE_SUPPORTED_MODES)
-            or [],
+        # An empty list of available modes is kept: the zone allows no mode now.
+        if (
+            modes := self.device.states.get_value(OverkizState.CORE_AVAILABLE_MODES)
+        ) is None:
+            modes = self.device.attributes.get_value(
+                OverkizAttribute.CORE_SUPPORTED_MODES
+            )
+        hvac_modes = [HVACMode.OFF] if self._supports_off else []
+        hvac_modes.extend(
+            OVERKIZ_TO_HVAC_MODE[mode]
+            for mode in cast(list[str], modes or [])
+            if mode in OVERKIZ_TO_HVAC_MODE
         )
-        return [HVACMode.OFF] + [
-            OVERKIZ_TO_HVAC_MODE[mode] for mode in modes if mode in OVERKIZ_TO_HVAC_MODE
-        ]
+        return hvac_modes
 
     @property
     @override
@@ -102,12 +112,10 @@ class DynamicHvacZone(OverkizEntity, ClimateEntity):
             cast(str, self.device.states.get_value(OverkizState.CORE_MODE))
         )
 
-    @override
-    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
-        """Set the HVAC mode, turning the zone on when needed."""
+    def _hvac_mode_commands(self, hvac_mode: HVACMode) -> list[Command]:
+        """Return the commands that set the HVAC mode, turning the zone on or off."""
         if hvac_mode == HVACMode.OFF:
-            await self.async_turn_off()
-            return
+            return [Command(name=OverkizCommand.OFF)]
 
         commands = [
             Command(
@@ -117,7 +125,12 @@ class DynamicHvacZone(OverkizEntity, ClimateEntity):
         ]
         if not self._is_on:
             commands.append(Command(name=OverkizCommand.ON))
-        await self.executor.async_execute_commands(commands)
+        return commands
+
+    @override
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        """Set the HVAC mode, turning the zone on when needed."""
+        await self.executor.async_execute_commands(self._hvac_mode_commands(hvac_mode))
 
     @property
     @override
@@ -183,10 +196,16 @@ class DynamicHvacZone(OverkizEntity, ClimateEntity):
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
-        """Set a new target temperature."""
-        await self.executor.async_execute_command(
-            OverkizCommand.SET_TARGET_TEMPERATURE, kwargs[ATTR_TEMPERATURE]
-        )
+        """Set a new target temperature, and the HVAC mode when given."""
+        commands = [
+            Command(
+                name=OverkizCommand.SET_TARGET_TEMPERATURE,
+                parameters=[kwargs[ATTR_TEMPERATURE]],
+            )
+        ]
+        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+            commands.extend(self._hvac_mode_commands(hvac_mode))
+        await self.executor.async_execute_commands(commands)
 
     @override
     async def async_turn_on(self) -> None:
