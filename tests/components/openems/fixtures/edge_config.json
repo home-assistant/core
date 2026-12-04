@@ -144,6 +144,15 @@
         "level": "FAULT"
       },
       {
+        "id": "MaxCellTemperature",
+        "accessMode": "RO",
+        "persistencePriority": "HIGH",
+        "text": "",
+        "type": "INTEGER",
+        "unit": "°C",
+        "category": "OPENEMS_TYPE"
+      },
+      {
         "id": "SetActivePowerEquals",
         "accessMode": "WO",
         "persistencePriority": "LOW",
