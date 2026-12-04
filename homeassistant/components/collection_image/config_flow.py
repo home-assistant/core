@@ -7,9 +7,14 @@ import probatio
 from homeassistant.components.image import DOMAIN as IMAGE_DOMAIN
 from homeassistant.components.media_player import BrowseError, MediaClass
 from homeassistant.components.media_source import URI_SCHEME, async_browse_media
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_NAME
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.selector import MediaSelector, TextSelector
 
 from .const import CONF_MEDIA, DOMAIN
@@ -25,7 +30,7 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
     }
 )
 
-STEP_RECONFIGURE_DATA_SCHEMA = probatio.Schema(
+OPTIONS_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_MEDIA): MEDIA_SELECTOR,
     }
@@ -73,33 +78,14 @@ async def _async_validate_media(
 class CollectionImageConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Collection Image."""
 
-    async def async_step_reconfigure(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Handle reconfiguration."""
-        errors: dict[str, str] = {}
-        placeholders: dict[str, str] = {}
-        entry = self._get_reconfigure_entry()
-        if user_input is not None:
-            errors, placeholders = await _async_validate_media(
-                self.hass,
-                user_input,
-            )
-            if not errors:
-                return self.async_update_reload_and_abort(
-                    entry, data_updates=user_input
-                )
+    VERSION = 2
 
-        return self.async_show_form(
-            step_id="reconfigure",
-            data_schema=self.add_suggested_values_to_schema(
-                STEP_RECONFIGURE_DATA_SCHEMA,
-                user_input
-                or {CONF_MEDIA: probatio.EnsureList()(entry.data[CONF_MEDIA])},
-            ),
-            errors=errors,
-            description_placeholders=placeholders,
-        )
+    @staticmethod
+    @callback
+    @override
+    def async_get_options_flow(config_entry: ConfigEntry) -> CollectionImageOptionsFlow:
+        """Return the options flow."""
+        return CollectionImageOptionsFlow()
 
     @override
     async def async_step_user(
@@ -118,7 +104,8 @@ class CollectionImageConfigFlow(ConfigFlow, domain=DOMAIN):
             if not errors:
                 return self.async_create_entry(
                     title=user_input[CONF_NAME],
-                    data={CONF_MEDIA: user_input[CONF_MEDIA]},
+                    data={},
+                    options={CONF_MEDIA: user_input[CONF_MEDIA]},
                 )
 
         return self.async_show_form(
@@ -126,6 +113,35 @@ class CollectionImageConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=self.add_suggested_values_to_schema(
                 STEP_USER_DATA_SCHEMA,
                 user_input,
+            ),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
+
+class CollectionImageOptionsFlow(OptionsFlowWithReload):
+    """Handle Collection Image options."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Update the media selection."""
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        if user_input is not None:
+            errors, placeholders = await _async_validate_media(
+                self.hass,
+                user_input,
+            )
+            if not errors:
+                return self.async_create_entry(
+                    title="", data={**self.config_entry.options, **user_input}
+                )
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                OPTIONS_SCHEMA, user_input or self.config_entry.options
             ),
             errors=errors,
             description_placeholders=placeholders,

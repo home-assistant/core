@@ -106,6 +106,30 @@ async def test_browse_media(
     assert len(browse.children) == children
 
 
+@pytest.mark.parametrize(
+    ("album", "mime_types"),
+    [
+        ("album/album_id1", ["image/jpeg", "image/heic", "image/png"]),
+        ("shared/stream_id1", ["image/jpeg", "video/mp4"]),
+    ],
+)
+@pytest.mark.usefixtures("icloud_client")
+async def test_browse_media_content_types(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    album: str,
+    mime_types: list[str],
+) -> None:
+    """Test that photos and videos advertise their MIME types."""
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    browse = await async_browse_media(
+        hass, f"{URI_SCHEME}{DOMAIN}/test_account_id/{album}"
+    )
+    assert browse.children is not None
+    assert [item.media_content_type for item in browse.children] == mime_types
+
+
 @pytest.mark.usefixtures("icloud_client")
 async def test_browse_media_accounts(
     hass: HomeAssistant,

@@ -44,12 +44,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceEntry
 
 from .binary_sensor import DISCOVERY_SCHEMAS as BINARY_SENSOR_SCHEMAS
-from .const import (
-    COVER_POSITION_PROPERTY_KEYS,
-    COVER_TILT_PROPERTY_KEYS,
-    DOOR_LOCK_CURRENT_MODE_SCHEMA,
-    LOGGER,
-)
+from .const import COVER_POSITION_PROPERTY_KEYS, COVER_TILT_PROPERTY_KEYS, LOGGER
 from .discovery_data_template import (
     ConfigurableFanValueMappingDataTemplate,
     CoverTiltDataTemplate,
@@ -71,13 +66,19 @@ from .models import (
     ZWaveValueDiscoverySchema,
     ZwaveValueID,
 )
+from .select import DISCOVERY_SCHEMAS as SELECT_SCHEMAS
 from .sensor import DISCOVERY_SCHEMAS as SENSOR_SCHEMAS
 
+# The order is significant, since new schemas are tried in this order.
+# LOCK must come before SELECT: the Door Lock CC lock schema has allow_multi,
+# so the current lock mode select also discovers the value, but the select
+# schema consumes it.
 NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.BINARY_SENSOR: BINARY_SENSOR_SCHEMAS,
     Platform.EVENT: EVENT_SCHEMAS,
     Platform.HUMIDIFIER: HUMIDIFIER_SCHEMAS,
     Platform.LOCK: LOCK_SCHEMAS,
+    Platform.SELECT: SELECT_SCHEMAS,
     Platform.SENSOR: SENSOR_SCHEMAS,
 }
 SUPPORTED_PLATFORMS = tuple(NEW_DISCOVERY_SCHEMAS)
@@ -860,12 +861,6 @@ DISCOVERY_SCHEMAS = [
         entity_category=EntityCategory.CONFIG,
     ),
     # ====== START OF GENERIC MAPPING SCHEMAS =======
-    # Door Lock CC current lock mode select
-    ZWaveDiscoverySchema(
-        platform=Platform.SELECT,
-        primary_value=DOOR_LOCK_CURRENT_MODE_SCHEMA,
-        hint="door_lock",
-    ),
     # thermostat fan
     ZWaveDiscoverySchema(
         platform=Platform.FAN,
@@ -918,7 +913,6 @@ DISCOVERY_SCHEMAS = [
         hint="numeric_sensor",
         primary_value=ZWaveValueDiscoverySchema(
             command_class={
-                CommandClass.ENERGY_PRODUCTION,
                 CommandClass.SENSOR_ALARM,
                 CommandClass.SENSOR_MULTILEVEL,
             },
@@ -1224,19 +1218,6 @@ DISCOVERY_SCHEMAS = [
             type={ValueType.BOOLEAN},
         ),
         entity_category=EntityCategory.CONFIG,
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="notification",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.NOTIFICATION,
-            },
-            type={ValueType.NUMBER},
-        ),
-        # set allow-multi to true because some of the notification sensors
-        # can not be mapped to a binary sensor and must be handled as a regular sensor
-        allow_multi=True,
     ),
     # alarmType, alarmLevel (Notification CC)
     ZWaveDiscoverySchema(
@@ -1653,6 +1634,15 @@ def check_value(
         or not any(
             key in value.metadata.cc_specific and value.metadata.cc_specific[key] == val
             for key, val in schema.any_available_cc_specific
+        )
+    ):
+        return False
+    if (
+        schema.not_any_available_cc_specific is not None
+        and value.metadata.cc_specific is not None
+        and any(
+            key in value.metadata.cc_specific and value.metadata.cc_specific[key] == val
+            for key, val in schema.not_any_available_cc_specific
         )
     ):
         return False

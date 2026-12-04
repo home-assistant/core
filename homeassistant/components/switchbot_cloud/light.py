@@ -1,26 +1,63 @@
-"""Support for the Switchbot Light."""
+"""Support for SwitchBot Cloud lights."""
 
 import asyncio
-from typing import Any, override
+from typing import Any, ClassVar, override
 
-from switchbot_api import (
+from switchbot_api import Device, Remote, SwitchBotAPI
+from switchbot_api.common import Commands
+from switchbot_api.light import (
+    CANDLE_WARMER_LAMP,
+    CEILING_LIGHT,
+    CEILING_LIGHT_PRO,
+    COLOR_BULB,
+    FLOOR_LAMP,
+    PERMANENT_OUTDOOR_LIGHTS,
+    RGBIC_NEON_ROPE_LIGHT,
+    RGBIC_NEON_WIRE_ROPE_LIGHT,
+    RGBICWW_FLOOR_LAMP,
+    RGBICWW_STRIP_LIGHT,
+    STRIP_LIGHT,
+    STRIP_LIGHT_3,
+    CandleWarmerLampCommands,
     CeilingLightCommands,
-    CommonCommands,
-    Device,
-    Remote,
-    RGBWLightCommands,
-    RGBWWLightCommands,
-    SwitchBotAPI,
+    CeilingLightProCommands,
+    ColorBulbCommands,
+    FloorLampCommands,
+    LightEffect,
+    PermanentOutdoorLightsCommands,
+    RGBICNeonRopeLightCommands,
+    RGBICNeonWireRopeLightCommands,
+    RGBICWWFloorLampCommands,
+    RGBICWWStripLightCommands,
+    StripLight3Commands,
+    StripLightCommands,
+    light_effect_parameters,
 )
 
-from homeassistant.components.light import ColorMode, LightEntity
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.components.light import (
+    EFFECT_OFF,
+    ColorMode,
+    LightEntity,
+    LightEntityFeature,
+    LightServiceArgument,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SwitchbotCloudConfigEntry
-from .const import AFTER_COMMAND_REFRESH
+from .const import AFTER_COMMAND_REFRESH, DOMAIN
 from .coordinator import SwitchBotCoordinator
 from .entity import SwitchBotCloudEntity
+
+
+def _light_effect_key(effect: str) -> str:
+    """Normalize an SDK preset name or user input to the effect key."""
+    key = effect.lower().replace("'", "").replace(" ", "_")
+    return "valentine_day" if key == "valentines_day" else key
+
+
+_LIGHT_EFFECTS = {_light_effect_key(effect.name): effect for effect in LightEffect}
 
 
 def value_map_brightness(value: int) -> int:
@@ -41,18 +78,43 @@ async def async_setup_entry(
     """Set up SwitchBot Cloud entry."""
     data = config.runtime_data
     async_add_entities(
-        _async_make_entity(data.api, device, coordinator)
+        _LIGHT_CLASSES[device.device_type](data.api, device, coordinator)
         for device, coordinator in data.devices.lights
     )
 
 
 class SwitchBotCloudLight(SwitchBotCloudEntity, LightEntity):
-    """Base Class for SwitchBot Light."""
+    """Provide shared behavior for SwitchBot Cloud lights."""
 
     _attr_is_on: bool | None = None
     _attr_name: str | None = None
+    _attr_supported_color_modes = {ColorMode.RGB}
+    _attr_color_mode = ColorMode.RGB
 
-    _attr_color_mode = ColorMode.UNKNOWN
+    _turn_on_command: Commands
+    _turn_off_command: Commands
+    _brightness_command: Commands
+    _rgb_color_command: Commands = StripLightCommands.SET_COLOR
+    _color_temperature_command: Commands = StripLight3Commands.SET_COLOR_TEMPERATURE
+    _effect_command: ClassVar[Commands | None] = None
+    _rgb_channel_order = (0, 1, 2)
+
+    def __init__(
+        self,
+        api: SwitchBotAPI,
+        device: Device | Remote,
+        coordinator: SwitchBotCoordinator,
+    ) -> None:
+        """Initialize the light and expose its supported effects."""
+        super().__init__(api, device, coordinator)
+        if self._get_effect_command() is not None:
+            self._attr_translation_key = "light"
+            self._attr_supported_features = LightEntityFeature.EFFECT
+            self._attr_effect_list = list(_LIGHT_EFFECTS)
+
+    def _get_effect_command(self) -> Commands | None:
+        """Return the effect command configured for the device class."""
+        return self._effect_command
 
     def _get_default_color_mode(self) -> ColorMode:
         """Return the default color mode."""
@@ -89,7 +151,7 @@ class SwitchBotCloudLight(SwitchBotCloudEntity, LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        await self.send_api_command(CommonCommands.OFF)
+        await self.send_api_command(self._turn_off_command)
         await asyncio.sleep(AFTER_COMMAND_REFRESH)
         await self.coordinator.async_request_refresh()
 
@@ -100,156 +162,213 @@ class SwitchBotCloudLight(SwitchBotCloudEntity, LightEntity):
         rgb_color: tuple[int, int, int] | None = kwargs.get("rgb_color")
         color_temp_kelvin: int | None = kwargs.get("color_temp_kelvin")
 
+        effect: str | None = kwargs.get(LightServiceArgument.EFFECT)
+        effect_command = self._get_effect_command()
+        preset = None
+        if effect is not None and effect != EFFECT_OFF and effect_command is not None:
+            effect_key = _light_effect_key(effect)
+            preset = _LIGHT_EFFECTS.get(effect_key)
+            if preset is None:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_effect",
+                    translation_placeholders={"effect": effect},
+                )
+            effect = effect_key
+            if not self.is_on:
+                await self.send_api_command(self._turn_on_command)
+
         if rgb_color is not None:
-            self._attr_color_mode = ColorMode.RGB
+            color_mode = ColorMode.RGB
         elif color_temp_kelvin is not None:
-            self._attr_color_mode = ColorMode.COLOR_TEMP
+            color_mode = ColorMode.COLOR_TEMP
         else:
-            self._attr_color_mode = self._get_default_color_mode()
+            color_mode = self._get_default_color_mode()
+        if preset is None and self._attr_effect in (None, EFFECT_OFF):
+            self._attr_color_mode = color_mode
 
-        # Brightness adjustment can be sent by HASS in a single command with color adjustment,
-        # so we need to send brightness command separately if it is present.
         if brightness is not None:
-            await self._send_brightness_command(brightness)
+            await self.send_api_command(
+                self._brightness_command,
+                parameters=str(value_map_brightness(brightness)),
+            )
 
-        if rgb_color is not None:
-            await self._send_rgb_color_command(rgb_color)
+        if preset is not None and effect_command is not None:
+            await self.send_api_command(
+                effect_command,
+                parameters=light_effect_parameters(effect_command, int(preset.value)),
+            )
+            self._attr_effect = effect
+            self._attr_color_mode = ColorMode.BRIGHTNESS
+        elif rgb_color is not None:
+            await self.send_api_command(
+                self._rgb_color_command,
+                parameters=":".join(
+                    str(rgb_color[index]) for index in self._rgb_channel_order
+                ),
+            )
+            self._attr_color_mode = color_mode
+            self._attr_effect = EFFECT_OFF if effect_command is not None else None
         elif color_temp_kelvin is not None:
-            await self._send_color_temperature_command(color_temp_kelvin)
+            await self.send_api_command(
+                self._color_temperature_command,
+                parameters=str(color_temp_kelvin),
+            )
+            self._attr_color_mode = color_mode
+            self._attr_effect = EFFECT_OFF if effect_command is not None else None
         elif brightness is None:
-            await self.send_api_command(CommonCommands.ON)
+            await self.send_api_command(self._turn_on_command)
+
         await asyncio.sleep(AFTER_COMMAND_REFRESH)
         await self.coordinator.async_request_refresh()
 
-    async def _send_brightness_command(self, brightness: int) -> None:
-        """Send a brightness command."""
-        await self.send_api_command(
-            RGBWLightCommands.SET_BRIGHTNESS,
-            parameters=str(value_map_brightness(brightness)),
-        )
 
-    async def _send_rgb_color_command(self, rgb_color: tuple) -> None:
-        """Send an RGB command."""
-        await self.send_api_command(
-            RGBWLightCommands.SET_COLOR,
-            parameters=f"{rgb_color[2]}:{rgb_color[1]}:{rgb_color[0]}",
-        )
+class SwitchBotCloudStripLight(SwitchBotCloudLight):
+    """Represent a Strip Light."""
 
-    async def _send_color_temperature_command(self, color_temp_kelvin: int) -> None:
-        """Send a color temperature command."""
-        await self.send_api_command(
-            RGBWWLightCommands.SET_COLOR_TEMPERATURE,
-            parameters=str(color_temp_kelvin),
-        )
+    _turn_on_command = StripLightCommands.ON
+    _turn_off_command = StripLightCommands.OFF
+    _brightness_command = StripLightCommands.SET_BRIGHTNESS
+    _rgb_color_command = StripLightCommands.SET_COLOR
+    _rgb_channel_order = (2, 1, 0)
 
 
 class SwitchBotCloudCandleWarmerLamp(SwitchBotCloudLight):
-    """Representation of a SwitchBotCloud CandleWarmerLamp."""
+    """Represent a Candle Warmer Lamp."""
 
-    # Brightness adjustment
-
+    _turn_on_command = CandleWarmerLampCommands.ON
+    _turn_off_command = CandleWarmerLampCommands.OFF
+    _brightness_command = CandleWarmerLampCommands.SET_BRIGHTNESS
+    _rgb_channel_order = (2, 1, 0)
     _attr_supported_color_modes = {ColorMode.BRIGHTNESS}
     _attr_color_mode = ColorMode.BRIGHTNESS
 
 
-class SwitchBotCloudStripLight(SwitchBotCloudLight):
-    """Representation of a SwitchBot Strip Light."""
+class SwitchBotCloudRGBICNeonRopeLight(SwitchBotCloudLight):
+    """Represent an RGBIC Neon Rope Light."""
 
-    # Brightness adjustment
-    # RGB color control
+    _turn_on_command = RGBICNeonRopeLightCommands.ON
+    _turn_off_command = RGBICNeonRopeLightCommands.OFF
+    _brightness_command = RGBICNeonRopeLightCommands.SET_BRIGHTNESS
+    _rgb_color_command = RGBICNeonRopeLightCommands.SET_COLOR
+    _effect_command = RGBICNeonRopeLightCommands.SET_LIGHT_EFFECT
 
-    _attr_supported_color_modes = {ColorMode.RGB}
-    _attr_color_mode = ColorMode.RGB
 
+class SwitchBotCloudRGBICNeonWireRopeLight(SwitchBotCloudLight):
+    """Represent an RGBIC Neon Wire Rope Light."""
 
-class SwitchBotCloudRGBICLight(SwitchBotCloudLight):
-    """Representation of a SwitchBotCloudRGBICLight."""
-
-    # Brightness adjustment
-    # RGB color control
-
-    _attr_supported_color_modes = {ColorMode.RGB}
-    _attr_color_mode = ColorMode.RGB
-
-    @override
-    async def _send_rgb_color_command(self, rgb_color: tuple) -> None:
-        """Send an RGB command."""
-        await self.send_api_command(
-            RGBWLightCommands.SET_COLOR,
-            parameters=f"{rgb_color[0]}:{rgb_color[1]}:{rgb_color[2]}",
-        )
+    _turn_on_command = RGBICNeonWireRopeLightCommands.ON
+    _turn_off_command = RGBICNeonWireRopeLightCommands.OFF
+    _brightness_command = RGBICNeonWireRopeLightCommands.SET_BRIGHTNESS
+    _rgb_color_command = RGBICNeonWireRopeLightCommands.SET_COLOR
+    _effect_command = RGBICNeonWireRopeLightCommands.SET_LIGHT_EFFECT
 
 
 class SwitchBotCloudRGBWWLight(SwitchBotCloudLight):
-    """Representation of SwitchBot |Strip Light|Floor Lamp|Color Bulb."""
-
-    # Brightness adjustment
-    # RGB color control
-    # Color temperature control
+    """Provide RGB and color temperature control for RGBWW lights."""
 
     _attr_max_color_temp_kelvin = 6500
     _attr_min_color_temp_kelvin = 2700
-
     _attr_supported_color_modes = {ColorMode.RGB, ColorMode.COLOR_TEMP}
-    _attr_color_mode = ColorMode.RGB
 
-    @override
-    async def _send_brightness_command(self, brightness: int) -> None:
-        """Send a brightness command."""
-        await self.send_api_command(
-            RGBWWLightCommands.SET_BRIGHTNESS,
-            parameters=str(value_map_brightness(brightness)),
-        )
 
-    @override
-    async def _send_rgb_color_command(self, rgb_color: tuple) -> None:
-        """Send an RGB command."""
-        await self.send_api_command(
-            RGBWWLightCommands.SET_COLOR,
-            parameters=f"{rgb_color[0]}:{rgb_color[1]}:{rgb_color[2]}",
-        )
+class SwitchBotCloudStripLight3(SwitchBotCloudRGBWWLight):
+    """Represent a Strip Light 3."""
+
+    _turn_on_command = StripLight3Commands.ON
+    _turn_off_command = StripLight3Commands.OFF
+    _brightness_command = StripLight3Commands.SET_BRIGHTNESS
+    _rgb_color_command = StripLight3Commands.SET_COLOR
+    _color_temperature_command = StripLight3Commands.SET_COLOR_TEMPERATURE
+
+
+class SwitchBotCloudFloorLamp(SwitchBotCloudRGBWWLight):
+    """Represent a Floor Lamp."""
+
+    _turn_on_command = FloorLampCommands.ON
+    _turn_off_command = FloorLampCommands.OFF
+    _brightness_command = FloorLampCommands.SET_BRIGHTNESS
+    _rgb_color_command = FloorLampCommands.SET_COLOR
+    _color_temperature_command = FloorLampCommands.SET_COLOR_TEMPERATURE
+
+
+class SwitchBotCloudColorBulb(SwitchBotCloudRGBWWLight):
+    """Represent a Color Bulb."""
+
+    _turn_on_command = ColorBulbCommands.ON
+    _turn_off_command = ColorBulbCommands.OFF
+    _brightness_command = ColorBulbCommands.SET_BRIGHTNESS
+    _rgb_color_command = ColorBulbCommands.SET_COLOR
+    _color_temperature_command = ColorBulbCommands.SET_COLOR_TEMPERATURE
+
+
+class SwitchBotCloudRGBICWWFloorLamp(SwitchBotCloudRGBWWLight):
+    """Represent an RGBICWW Floor Lamp."""
+
+    _turn_on_command = RGBICWWFloorLampCommands.ON
+    _turn_off_command = RGBICWWFloorLampCommands.OFF
+    _brightness_command = RGBICWWFloorLampCommands.SET_BRIGHTNESS
+    _rgb_color_command = RGBICWWFloorLampCommands.SET_COLOR
+    _color_temperature_command = RGBICWWFloorLampCommands.SET_COLOR_TEMPERATURE
+    _effect_command = RGBICWWFloorLampCommands.SET_LIGHT_EFFECT
+
+
+class SwitchBotCloudPermanentOutdoorLights(SwitchBotCloudRGBWWLight):
+    """Represent Permanent Outdoor Lights."""
+
+    _turn_on_command = PermanentOutdoorLightsCommands.ON
+    _turn_off_command = PermanentOutdoorLightsCommands.OFF
+    _brightness_command = PermanentOutdoorLightsCommands.SET_BRIGHTNESS
+    _rgb_color_command = PermanentOutdoorLightsCommands.SET_COLOR
+    _color_temperature_command = PermanentOutdoorLightsCommands.SET_COLOR_TEMPERATURE
+    _effect_command = PermanentOutdoorLightsCommands.SET_LIGHT_EFFECT
+
+
+class SwitchBotCloudRGBICWWStripLight(SwitchBotCloudRGBWWLight):
+    """Represent an RGBICWW Strip Light."""
+
+    _turn_on_command = RGBICWWStripLightCommands.ON
+    _turn_off_command = RGBICWWStripLightCommands.OFF
+    _brightness_command = RGBICWWStripLightCommands.SET_BRIGHTNESS
+    _rgb_color_command = RGBICWWStripLightCommands.SET_COLOR
+    _color_temperature_command = RGBICWWStripLightCommands.SET_COLOR_TEMPERATURE
+    _effect_command = RGBICWWStripLightCommands.SET_LIGHT_EFFECT
 
 
 class SwitchBotCloudCeilingLight(SwitchBotCloudLight):
-    """Representation of SwitchBot Ceiling Light."""
+    """Represent a Ceiling Light."""
 
-    # Brightness adjustment
-    # Color temperature control
-
+    _turn_on_command = CeilingLightCommands.ON
+    _turn_off_command = CeilingLightCommands.OFF
+    _brightness_command = CeilingLightCommands.SET_BRIGHTNESS
+    _color_temperature_command = CeilingLightCommands.SET_COLOR_TEMPERATURE
+    _rgb_channel_order = (2, 1, 0)
     _attr_max_color_temp_kelvin = 6500
     _attr_min_color_temp_kelvin = 2700
-
     _attr_supported_color_modes = {ColorMode.COLOR_TEMP}
     _attr_color_mode = ColorMode.COLOR_TEMP
 
-    @override
-    async def _send_brightness_command(self, brightness: int) -> None:
-        """Send a brightness command."""
-        await self.send_api_command(
-            CeilingLightCommands.SET_BRIGHTNESS,
-            parameters=str(value_map_brightness(brightness)),
-        )
 
-    @override
-    async def _send_color_temperature_command(self, color_temp_kelvin: int) -> None:
-        """Send a color temperature command."""
-        await self.send_api_command(
-            CeilingLightCommands.SET_COLOR_TEMPERATURE,
-            parameters=str(color_temp_kelvin),
-        )
+class SwitchBotCloudCeilingLightPro(SwitchBotCloudCeilingLight):
+    """Represent a Ceiling Light Pro."""
+
+    _turn_on_command = CeilingLightProCommands.ON
+    _turn_off_command = CeilingLightProCommands.OFF
+    _brightness_command = CeilingLightProCommands.SET_BRIGHTNESS
+    _color_temperature_command = CeilingLightProCommands.SET_COLOR_TEMPERATURE
 
 
-@callback
-def _async_make_entity(
-    api: SwitchBotAPI, device: Device | Remote, coordinator: SwitchBotCoordinator
-) -> SwitchBotCloudLight:
-    """Make a SwitchBotCloudLight."""
-    if device.device_type == "Strip Light":
-        return SwitchBotCloudStripLight(api, device, coordinator)
-    if device.device_type in ["Ceiling Light", "Ceiling Light Pro"]:
-        return SwitchBotCloudCeilingLight(api, device, coordinator)
-    if device.device_type == "Candle Warmer Lamp":
-        return SwitchBotCloudCandleWarmerLamp(api, device, coordinator)
-    if device.device_type in ["RGBIC Neon Rope Light", "RGBIC Neon Wire Rope Light"]:
-        return SwitchBotCloudRGBICLight(api, device, coordinator)
-    return SwitchBotCloudRGBWWLight(api, device, coordinator)
+_LIGHT_CLASSES: dict[str, type[SwitchBotCloudLight]] = {
+    STRIP_LIGHT: SwitchBotCloudStripLight,
+    STRIP_LIGHT_3: SwitchBotCloudStripLight3,
+    FLOOR_LAMP: SwitchBotCloudFloorLamp,
+    COLOR_BULB: SwitchBotCloudColorBulb,
+    RGBICWW_FLOOR_LAMP: SwitchBotCloudRGBICWWFloorLamp,
+    PERMANENT_OUTDOOR_LIGHTS: SwitchBotCloudPermanentOutdoorLights,
+    RGBICWW_STRIP_LIGHT: SwitchBotCloudRGBICWWStripLight,
+    CEILING_LIGHT: SwitchBotCloudCeilingLight,
+    CEILING_LIGHT_PRO: SwitchBotCloudCeilingLightPro,
+    RGBIC_NEON_ROPE_LIGHT: SwitchBotCloudRGBICNeonRopeLight,
+    RGBIC_NEON_WIRE_ROPE_LIGHT: SwitchBotCloudRGBICNeonWireRopeLight,
+    CANDLE_WARMER_LAMP: SwitchBotCloudCandleWarmerLamp,
+}

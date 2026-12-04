@@ -385,6 +385,7 @@ class ShellyRpcMediaPlayer(ShellyRpcAttributeEntity, MediaPlayerEntity):
 
         return BrowseMedia(
             title="Audio files",
+            thumbnail="/api/brands/integration/shelly/logo.png",
             media_class=MediaClass.DIRECTORY,
             media_content_type=CONTENT_TYPE_AUDIO,
             media_content_id=CONTENT_TYPE_AUDIO,
@@ -415,6 +416,7 @@ class ShellyRpcMediaPlayer(ShellyRpcAttributeEntity, MediaPlayerEntity):
 
         return BrowseMedia(
             title="Radio stations",
+            thumbnail="/api/brands/integration/shelly/logo.png",
             media_class=MediaClass.DIRECTORY,
             media_content_type=CONTENT_TYPE_RADIO,
             media_content_id=CONTENT_TYPE_RADIO,

@@ -28,7 +28,6 @@ from .const import (
     PURIFIER_NIGHT_LIGHT_LEVEL_DIM,
     PURIFIER_NIGHT_LIGHT_LEVEL_OFF,
     PURIFIER_NIGHT_LIGHT_LEVEL_ON,
-    VS_DEVICES,
     VS_DISCOVERY,
 )
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
@@ -184,7 +183,9 @@ async def async_setup_entry(
         _setup_entities(devices, async_add_entities, coordinator)
 
     config_entry.async_on_unload(
-        async_dispatcher_connect(hass, VS_DISCOVERY.format(VS_DEVICES), discover)
+        async_dispatcher_connect(
+            hass, VS_DISCOVERY.format(config_entry.entry_id), discover
+        )
     )
 
     _setup_entities(

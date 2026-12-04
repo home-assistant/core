@@ -14,7 +14,6 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.alexa_devices.coordinator import SCAN_INTERVAL
 from homeassistant.components.notify import (
-    ATTR_TITLE,
     DOMAIN as NOTIFY_DOMAIN,
     NotifyService,
     NotifyServiceArgument,
@@ -56,7 +55,7 @@ async def test_all_entities(
         ),
         pytest.param(
             "announce",
-            {ATTR_TITLE: "Test Title"},
+            {NotifyServiceArgument.TITLE: "Test Title"},
             "call_alexa_announcement",
             {"display_text": "Test Title"},
             id="announce_with_title",

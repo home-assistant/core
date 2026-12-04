@@ -8,15 +8,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    Platform,
-)
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightService
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -58,8 +51,8 @@ async def test_no_chamber_light(
 @pytest.mark.parametrize(
     ("service", "on"),
     [
-        pytest.param(SERVICE_TURN_ON, True, id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, False, id="turn_off"),
+        pytest.param(LightService.TURN_ON, True, id="turn_on"),
+        pytest.param(LightService.TURN_OFF, False, id="turn_off"),
     ],
 )
 async def test_turn_on_and_off(
@@ -73,7 +66,7 @@ async def test_turn_on_and_off(
     await setup_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, service, {ATTR_ENTITY_ID: CHAMBER_LIGHT}, blocking=True
+        LIGHT_DOMAIN, service, {TargetKey.ENTITY_ID: CHAMBER_LIGHT}, blocking=True
     )
 
     mock_bambu_lab_client.set_chamber_light.assert_awaited_once_with(on=on)
@@ -110,8 +103,8 @@ async def test_command_error(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: CHAMBER_LIGHT},
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: CHAMBER_LIGHT},
             blocking=True,
         )
 
