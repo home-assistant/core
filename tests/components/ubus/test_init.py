@@ -1342,6 +1342,56 @@ async def test_host_collision_issue_keeps_differing_configuration_visible(
 
 
 @pytest.mark.usefixtures("mock_ubus_by_host")
+async def test_host_collision_issue_absent_for_omitted_default_settings(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a duplicate which omits the stored defaults leaves no repair issue.
+
+    A legacy entry omits the SSL settings the config flow now always
+    stores; the runtime reads the omitted settings as their defaults,
+    so a hub entry which stores the defaults explicitly does not
+    differ from the duplicate, and the merge discards it without a
+    repair.
+    """
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    legacy = dict(MOCK_CONFIG)
+    del legacy[CONF_SSL]
+    del legacy[CONF_VERIFY_SSL]
+    duplicate = MockConfigEntry(
+        domain=DOMAIN,
+        data=legacy,
+        title=MOCK_HOST,
+        entry_id="00000000000000000000000000B",
+    )
+    duplicate.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The duplicate is discarded with the entry; its omitted settings
+    # read as the defaults the hub stores, so nothing is lost.
+    assert hass.config_entries.async_get_entry(duplicate.entry_id) is None
+    kept = next(
+        subentry
+        for subentry in hub.subentries.values()
+        if subentry.unique_id == MOCK_HOST
+    )
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"migration_host_collision_{kept.subentry_id}"
+        )
+        is None
+    )
+
+
+@pytest.mark.usefixtures("mock_ubus_by_host")
 async def test_host_collision_issue_absent_for_identical_configuration(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,

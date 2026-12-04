@@ -43,6 +43,8 @@ from .const import (
     CONF_DHCP_SOFTWARE,
     CONFIG_ENTRY_VERSION,
     DATA_UBUS,
+    DEFAULT_SSL,
+    DEFAULT_VERIFY_SSL,
     DOMAIN,
     HUB_TITLE,
     SUBENTRY_TYPE_ROUTER,
@@ -62,6 +64,20 @@ _COLLISION_FIELDS: dict[str, str] = {
     CONF_VERIFY_SSL: "SSL certificate verification",
     CONF_DHCP_SOFTWARE: "DHCP software",
 }
+
+
+def _effective_collision_value(data: Mapping[str, Any], key: str) -> Any:
+    """Return a collision setting as the runtime reads it, defaults included.
+
+    A legacy entry may omit a setting the config flow now always stores;
+    the runtime reads the omitted setting as its default, so the
+    comparison must too, or an omitted default reads as a difference.
+    """
+    if key == CONF_SSL:
+        return data.get(key, DEFAULT_SSL)
+    if key == CONF_VERIFY_SSL:
+        return data.get(key, DEFAULT_VERIFY_SSL)
+    return data.get(key)
 
 
 def hub_manager(hass: HomeAssistant) -> HubLifecycleManager:
@@ -599,7 +615,8 @@ class HubLifecycleManager:
         differing = sorted(
             key
             for key in set(duplicate_data) | set(kept.data)
-            if kept.data.get(key) != duplicate_data.get(key)
+            if _effective_collision_value(kept.data, key)
+            != _effective_collision_value(duplicate_data, key)
         )
         if not differing:
             return
@@ -615,7 +632,8 @@ class HubLifecycleManager:
                 _COLLISION_FIELDS.get(key, key)
                 if key == CONF_PASSWORD
                 else f"{_COLLISION_FIELDS.get(key, key)}: "
-                f"{kept.data.get(key)} → {duplicate_data.get(key)}"
+                f"{_effective_collision_value(kept.data, key)} → "
+                f"{_effective_collision_value(duplicate_data, key)}"
             )
             for key in differing
         )
@@ -636,12 +654,12 @@ class HubLifecycleManager:
             },
             data={
                 **{
-                    f"kept {key}": kept.data.get(key)
+                    f"kept {key}": _effective_collision_value(kept.data, key)
                     for key in differing
                     if key != CONF_PASSWORD
                 },
                 **{
-                    f"discarded {key}": duplicate_data.get(key)
+                    f"discarded {key}": _effective_collision_value(duplicate_data, key)
                     for key in differing
                     if key != CONF_PASSWORD
                 },
