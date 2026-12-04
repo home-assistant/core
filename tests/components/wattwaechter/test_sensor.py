@@ -30,10 +30,10 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sensor import (
-    ATTR_LAST_RESET,
-    ATTR_STATE_CLASS,
     DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
+    SensorEntityStateAttribute,
     SensorStateClass,
 )
 from homeassistant.components.wattwaechter.const import DEFAULT_SCAN_INTERVAL, DOMAIN
@@ -507,8 +507,14 @@ async def test_gas_water_volume_last_reset(
     )
     assert entity_id is not None
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.TOTAL
-    assert state.attributes[ATTR_LAST_RESET] == "2023-11-14T22:13:20+00:00"
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        is SensorStateClass.TOTAL
+    )
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == "2023-11-14T22:13:20+00:00"
+    )
 
     async def _report(volume: float, meter_since: int | None) -> None:
         data = MOCK_METER_DATA_GAS
@@ -530,17 +536,26 @@ async def test_gas_water_volume_last_reset(
     await _report(1230.0, 1700000000)
     state = hass.states.get(entity_id)
     assert state.state == "1230.0"
-    assert state.attributes[ATTR_LAST_RESET] == "2023-11-14T22:13:20+00:00"
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == "2023-11-14T22:13:20+00:00"
+    )
 
     # Meter exchange: the new meter starts its own cycle
     await _report(0.5, 1704067200)
     state = hass.states.get(entity_id)
     assert state.state == "0.5"
-    assert state.attributes[ATTR_LAST_RESET] == "2024-01-01T00:00:00+00:00"
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == "2024-01-01T00:00:00+00:00"
+    )
 
     # No reading entered yet (or unknown): no last reset
     await _report(0.6, None)
-    assert ATTR_LAST_RESET not in hass.states.get(entity_id).attributes
+    assert (
+        SensorEntityStateAttribute.LAST_RESET
+        not in hass.states.get(entity_id).attributes
+    )
 
 
 async def test_stale_medium_entities_removed_on_setup(
