@@ -17,7 +17,6 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er, 
 from homeassistant.setup import async_setup_component
 
 TOOL_NAME = "zwave_js__get_network_status"
-LOCK_ENTITY = "lock.touchscreen_deadbolt"
 
 
 @pytest.fixture
@@ -279,7 +278,7 @@ async def test_node_by_device_id(
         pytest.param({}, {}, id="no_rssi"),
     ],
 )
-async def test_node_by_entity_id(
+async def test_node_rssi(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     client: MagicMock,
@@ -290,7 +289,7 @@ async def test_node_by_entity_id(
     rssi: dict[str, int],
     expected_rssi: dict[str, int],
 ) -> None:
-    """Test the node status of an always listening battery node by entity ID."""
+    """Test the node status of an always listening battery node."""
     _node_event(
         lock_schlage_be469,
         "statistics updated",
@@ -307,7 +306,7 @@ async def test_node_by_entity_id(
     api = await _async_get_api(hass, hass_admin_user, llm_context)
 
     result = await api.async_call_tool(
-        llm.ToolInput(TOOL_NAME, {"entity_id": LOCK_ENTITY})
+        llm.ToolInput(TOOL_NAME, {"device_id": lock_device.id})
     )
 
     assert result == llm.ToolResult(
@@ -339,7 +338,6 @@ async def test_node_by_entity_id(
 CHILD_DEVICE_ENTITY = "sensor.floor_thermostat_room_sensor_air_temperature"
 
 
-@pytest.mark.parametrize("argument", ["entity_id", "device_id"])
 async def test_child_device(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -349,7 +347,6 @@ async def test_child_device(
     integration: MockConfigEntry,
     hass_admin_user: MockUser,
     llm_context: llm.LLMContext,
-    argument: str,
 ) -> None:
     """Test an endpoint child device resolves to the main device of its node."""
     entity_entry = entity_registry.async_get(CHILD_DEVICE_ENTITY)
@@ -358,11 +355,10 @@ async def test_child_device(
     main_device = _device(device_registry, integration, client, climate_heatit_z_trm3)
     # The entity is on an endpoint child device, not on the main device
     assert entity_entry.device_id != main_device.id
-    child_ids = {"entity_id": CHILD_DEVICE_ENTITY, "device_id": entity_entry.device_id}
     api = await _async_get_api(hass, hass_admin_user, llm_context)
 
     result = await api.async_call_tool(
-        llm.ToolInput(TOOL_NAME, {argument: child_ids[argument]})
+        llm.ToolInput(TOOL_NAME, {"device_id": entity_entry.device_id})
     )
 
     assert not result.error
@@ -759,49 +755,16 @@ async def test_device_without_node(
 
 
 @pytest.mark.usefixtures("integration")
-async def test_unknown_entity(
-    hass: HomeAssistant,
-    hass_admin_user: MockUser,
-    llm_context: llm.LLMContext,
-) -> None:
-    """Test an entity that is not a Z-Wave entity gives an error result."""
-    api = await _async_get_api(hass, hass_admin_user, llm_context)
-
-    result = await api.async_call_tool(
-        llm.ToolInput(TOOL_NAME, {"entity_id": "light.unknown"})
-    )
-
-    assert result == llm.ToolResult(
-        data={"error": "Entity light.unknown is not a Z-Wave entity"}, error=True
-    )
-
-
-@pytest.mark.parametrize(
-    ("tool_args", "error"),
-    [
-        pytest.param(
-            {"device_id": "abc", "entity_id": LOCK_ENTITY},
-            "Give either device_id or entity_id, not both",
-            id="device_id_and_entity_id",
-        ),
-        pytest.param(
-            {"entity_id": "not an entity"},
-            "Entity ID not an entity is an invalid entity ID",
-            id="invalid_entity_id",
-        ),
-    ],
-)
-@pytest.mark.usefixtures("integration")
 async def test_invalid_input(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
     llm_context: llm.LLMContext,
-    tool_args: dict[str, str],
-    error: str,
 ) -> None:
     """Test invalid arguments give an error result."""
     api = await _async_get_api(hass, hass_admin_user, llm_context)
 
-    result = await api.async_call_tool(llm.ToolInput(TOOL_NAME, tool_args))
+    result = await api.async_call_tool(
+        llm.ToolInput(TOOL_NAME, {"entity_id": "lock.touchscreen_deadbolt"})
+    )
 
-    assert result == llm.ToolResult(data={"error": error}, error=True)
+    assert result == llm.ToolResult(data={"error": "not a valid option"}, error=True)

@@ -18,11 +18,7 @@ from zwave_js_server.model.value import get_value_id_str
 from homeassistant.components.llm import LLMTools
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import (
-    config_validation as cv,
-    device_registry as dr,
-    entity_registry as er,
-)
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
     LLMContext,
@@ -41,7 +37,6 @@ _MAINS_STATUS_STATES = {
     PowerManagementNotificationEvent.MAINS_STATUS_AC_MAINS_DISCONNECTED,
     PowerManagementNotificationEvent.MAINS_STATUS_AC_MAINS_RE_CONNECTED,
 }
-_EXCLUSIVE_MSG = "Give either device_id or entity_id, not both"
 
 
 def _error_result(error: str) -> ToolResult:
@@ -279,12 +274,12 @@ class GetNetworkStatusTool(Tool):
         "is unavailable or does not respond. Without arguments, return for each "
         "Z-Wave network the server connection, the server and driver versions, "
         "the controller status, node counts, and the dead nodes and nodes with an "
-        "incomplete interview. With a device_id or entity_id, return the status "
-        "of that node: whether it is alive, dead, asleep or awake, its interview, "
+        "incomplete interview. With a device_id, return the status of the node of "
+        "that device: whether it is alive, dead, asleep or awake, its interview, "
         "when it was last seen, its power source, and its signal and route "
-        "statistics. A node with an incomplete interview is not ready and needs "
-        "to be re-interviewed, unless its interview is in progress or waiting "
-        "for the node to wake up."
+        "statistics. Use search__search to find the device_id. A node with an "
+        "incomplete interview is not ready and needs to be re-interviewed, unless "
+        "its interview is in progress or waiting for the node to wake up."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -292,18 +287,10 @@ class GetNetworkStatusTool(Tool):
     integration = DOMAIN
     parameters = probatio.Schema(
         {
-            probatio.Exclusive(
+            probatio.Optional(
                 "device_id",
-                "node",
-                msg=_EXCLUSIVE_MSG,
                 description="The ID of a Z-Wave device to get the node status of.",
             ): cv.string,
-            probatio.Exclusive(
-                "entity_id",
-                "node",
-                msg=_EXCLUSIVE_MSG,
-                description="The ID of a Z-Wave entity to get the node status of.",
-            ): cv.entity_id,
         }
     )
 
@@ -316,17 +303,6 @@ class GetNetworkStatusTool(Tool):
             args = self.parameters(tool_input.tool_args)
         except probatio.Invalid as err:
             return _error_result(err.msg)
-        if "entity_id" in args:
-            entity_entry = er.async_get(hass).async_get(args["entity_id"])
-            if (
-                entity_entry is None
-                or entity_entry.platform != DOMAIN
-                or entity_entry.device_id is None
-            ):
-                return _error_result(
-                    f"Entity {args['entity_id']} is not a Z-Wave entity"
-                )
-            return self._node_result(hass, entity_entry.device_id)
         if "device_id" in args:
             return self._node_result(hass, args["device_id"])
         return ToolResult(
