@@ -141,7 +141,7 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
                 "expected": str(self.config_entry.unique_id),
                 "found": str(self.device.serial_number),
             }
-            self._async_create_issue("serial_mismatch", placeholders)
+            self._async_create_issue("serial_mismatch", placeholders, fixable=True)
             raise ConfigEntryError(
                 translation_domain=DOMAIN,
                 translation_key="serial_mismatch",
@@ -178,14 +178,18 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
         self._next_inverter_scan = dt_util.utcnow() + INVERTER_SCAN_INTERVAL
 
     def _async_create_issue(
-        self, key: str, placeholders: dict[str, str] | None = None
+        self,
+        key: str,
+        placeholders: dict[str, str] | None = None,
+        *,
+        fixable: bool = False,
     ) -> None:
         """Ask the user to fix a setup error."""
         ir.async_create_issue(
             self.hass,
             DOMAIN,
             issue_id(self.config_entry, key),
-            is_fixable=False,
+            is_fixable=fixable,
             severity=ir.IssueSeverity.ERROR,
             translation_key=key,
             translation_placeholders={"title": self.config_entry.title}

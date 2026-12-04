@@ -209,7 +209,17 @@
       "title": "{title} is not in E3/DC protocol mode"
     },
     "serial_mismatch": {
-      "description": "The device at the configured address has serial number {found}, not {expected}.\n\nIf the power station's IP address changed, reconfigure the entry with its new address.",
+      "fix_flow": {
+        "abort": {
+          "reconfigure": "Enter the power station's new address in the reconfiguration."
+        },
+        "step": {
+          "confirm": {
+            "description": "The device at the configured address has serial number {found}, not {expected}.\n\nIf the power station's IP address changed, submit to enter its new address.",
+            "title": "Another power station answers for {title}"
+          }
+        }
+      },
       "title": "Another power station answers for {title}"
     }
   }

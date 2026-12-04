@@ -197,10 +197,14 @@ async def test_lost_connection_makes_sensors_unavailable(
 
 
 @pytest.mark.parametrize(
-    ("break_setup", "key"),
+    ("break_setup", "key", "fixable"),
     [
-        pytest.param(_switch_to_sunspec, "not_e3dc", id="not_e3dc"),
-        pytest.param(_swap_power_station, "serial_mismatch", id="serial_mismatch"),
+        # The user switches the protocol on the power station
+        pytest.param(_switch_to_sunspec, "not_e3dc", False, id="not_e3dc"),
+        # The repair flow opens the reconfigure flow
+        pytest.param(
+            _swap_power_station, "serial_mismatch", True, id="serial_mismatch"
+        ),
     ],
 )
 @pytest.mark.usefixtures("mock_get_unit")
@@ -211,6 +215,7 @@ async def test_setup_error_raises_repair_issue(
     mock_unit: MockModbusUnit,
     break_setup: Callable[[MockModbusUnit], None],
     key: str,
+    fixable: bool,
 ) -> None:
     """Test a setup error the user has to fix raises a repair issue until it's fixed."""
     issue_id = f"{key}_{mock_config_entry.entry_id}"
@@ -223,7 +228,7 @@ async def test_setup_error_raises_repair_issue(
     assert issue is not None
     assert issue.translation_key == key
     assert issue.severity is ir.IssueSeverity.ERROR
-    assert not issue.is_fixable
+    assert issue.is_fixable is fixable
 
     # The original power station answers again, in E3/DC protocol mode
     seed_identity(mock_unit)
