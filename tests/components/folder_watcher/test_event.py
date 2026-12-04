@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import threading
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -136,7 +137,12 @@ async def test_renamed_samba_directory_remains_watched(
                 raise TimeoutError("Timed out waiting to release inotify")
         return original_read(fd, size)
 
-    with patch("watchdog.observers.inotify_c.os.read", side_effect=paused_read):
+    # Patch watchdog's private module reference, not the process-wide os.read.
+    with patch(
+        "watchdog.observers.inotify_c.os",
+        SimpleNamespace(**{**vars(os), "read": paused_read}),
+    ):
+        assert os.read is original_read
         try:
             (tmp_path / "wake-reader.txt").touch()
             assert await asyncio.to_thread(read_blocked.wait, 3), (
@@ -167,14 +173,23 @@ async def test_renamed_samba_directory_remains_watched(
         ("*.mp4", "/watched/day/recording.mp4", True),
         ("*.mp4", "/watched/day/recording.txt", False),
         ("day/*.mp4", "/watched/camera/day/recording.mp4", True),
+        ("media/*.mp4", "/media/recording.mp4", True),
+        ("media/*.mp4", "/watched/media/recording.mp4", True),
+        ("day/**/recording.mp4", "/watched/day/a/b/recording.mp4", False),
+        ("day/**/recording.mp4", "/watched/day/a/recording.mp4", True),
+        ("**", "/watched/day/recording.mp4", True),
+        ("**/*.mp4", "/watched/day/recording.mp4", True),
+        ("/watched/**/*.mp4", "/watched/recording.mp4", False),
+        ("/watched/**/*.mp4", "/watched/day/recording.mp4", True),
         ("/watched/*.mp4", "/watched/day/recording.mp4", False),
         ("/watched/*.mp4", "/watched/recording.mp4", True),
+        ("c:*.mp4", "/watched/day/c:recording.mp4", False),
     ],
 )
-async def test_patterns_preserve_recursive_matching(
+async def test_patterns_preserve_legacy_matching(
     hass: HomeAssistant, pattern: str, path: str, matches: bool
 ) -> None:
-    """Keep existing Folder Watcher pattern behavior with watchdog 7."""
+    """Match paths exactly as the previous watchdog release did."""
     seen_paths: list[str] = []
 
     @callback
@@ -188,22 +203,13 @@ async def test_patterns_preserve_recursive_matching(
     assert (path in seen_paths) is matches
 
 
-@pytest.mark.parametrize(
-    ("event_class", "expect_modified"),
-    [
-        (FileAttribEvent, True),
-        (FileModifiedEvent, True),
-        (DirAttribEvent, False),
-        (DirModifiedEvent, False),
-    ],
-)
-async def test_attribute_events_keep_modified_contract(
+@pytest.mark.parametrize("event_class", [FileAttribEvent, FileModifiedEvent])
+async def test_file_attribute_events_keep_modified_contract(
     hass: HomeAssistant,
     load_int: MockConfigEntry,
     entity_registry: er.EntityRegistry,
     tmp_path: Path,
     event_class: type[FileSystemEvent],
-    expect_modified: bool,
 ) -> None:
     """Keep the modified event contract for file metadata changes."""
     path = str(tmp_path / "20261102" / "recording.mp4")
@@ -217,18 +223,45 @@ async def test_attribute_events_keep_modified_contract(
     create_event_handler(["*"], hass, load_int.entry_id).dispatch(event_class(path))
     await hass.async_block_till_done()
 
-    assert len(events) == int(expect_modified)
-    if expect_modified:
-        assert events[0].data == {
-            "event_type": "modified",
-            "path": path,
-            "file": "recording.mp4",
-            "folder": str(tmp_path / "20261102"),
-        }
-        entries = er.async_entries_for_config_entry(entity_registry, load_int.entry_id)
-        assert len(entries) == 1
-        assert (state := hass.states.get(entries[0].entity_id))
-        assert state.attributes["event_type"] == "modified"
+    assert len(events) == 1
+    assert events[0].data == {
+        "event_type": "modified",
+        "path": path,
+        "file": "recording.mp4",
+        "folder": str(tmp_path / "20261102"),
+    }
+    entries = er.async_entries_for_config_entry(entity_registry, load_int.entry_id)
+    assert len(entries) == 1
+    assert (state := hass.states.get(entries[0].entity_id))
+    assert state.attributes["event_type"] == "modified"
+
+
+@pytest.mark.parametrize("event_class", [DirAttribEvent, DirModifiedEvent])
+async def test_directory_attribute_events_leave_entity_unchanged(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    tmp_path: Path,
+    event_class: type[FileSystemEvent],
+) -> None:
+    """Directory-only metadata changes must not generate HA events."""
+    entries = er.async_entries_for_config_entry(entity_registry, load_int.entry_id)
+    assert len(entries) == 1
+    state_before = hass.states.get(entries[0].entity_id)
+    events: list[Event] = []
+
+    @callback
+    def on_folder_event(event: Event) -> None:
+        events.append(event)
+
+    hass.bus.async_listen(DOMAIN, on_folder_event)
+    create_event_handler(["*"], hass, load_int.entry_id).dispatch(
+        event_class(str(tmp_path / "20261102"))
+    )
+    await hass.async_block_till_done()
+
+    assert not events
+    assert hass.states.get(entries[0].entity_id) == state_before
 
 
 @pytest.mark.parametrize(

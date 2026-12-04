@@ -77,20 +77,15 @@ class EventHandler(PatternMatchingEventHandler):
 
     def __init__(self, patterns: list[str], hass: HomeAssistant, entry_id: str) -> None:
         """Initialise the EventHandler."""
-        # watchdog 7 uses full_match() instead of match(), so relative globs
-        # would otherwise stop matching files in nested directories. Preserve
-        # Folder Watcher's existing suffix-matching semantics.
-        recursive_patterns = [
-            pattern
-            if PurePosixPath(pattern).is_absolute()
-            or PureWindowsPath(pattern).anchor
-            or pattern.startswith("**/")
-            else f"**/{pattern}"
-            for pattern in patterns
-        ]
-        super().__init__(patterns=recursive_patterns)
+        super().__init__(patterns=patterns)
         self.hass = hass
         self.entry_id = entry_id
+
+    @override
+    def is_included(self, path: str, *, base_path: str | None = None) -> bool:
+        """Preserve watchdog 6's suffix-based glob matching semantics."""
+        path_cls = PurePosixPath if self.case_sensitive else PureWindowsPath
+        return any(path_cls(path).match(pattern) for pattern in self.patterns or ["*"])
 
     def process(self, event: FileSystemEvent, moved: bool = False) -> None:
         """On Watcher event, fire HA event."""
@@ -128,7 +123,7 @@ class EventHandler(PatternMatchingEventHandler):
 
     @override
     def on_attrib(self, event: DirAttribEvent | FileAttribEvent) -> None:
-        """Preserve modified events for metadata changes under watchdog 7."""
+        """Report file attribute changes as modified events."""
         if not event.is_directory:
             self.process(FileModifiedEvent(event.src_path))
 
