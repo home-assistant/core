@@ -22,9 +22,6 @@ from homeassistant.components.group.const import GroupEntityStateAttribute
 from homeassistant.components.group.registry import GroupIntegrationRegistry
 from homeassistant.components.lock import LockState
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
     EVENT_HOMEASSISTANT_START,
     EVENT_STATE_CHANGED,
     SERVICE_RELOAD,
@@ -34,6 +31,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import Context, CoreState, HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -665,19 +663,21 @@ async def test_set_assumed_state_based_on_tracked(hass: HomeAssistant) -> None:
     )
 
     state = hass.states.get(test_group.entity_id)
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
-    hass.states.async_set("light.Bowl", STATE_ON, {ATTR_ASSUMED_STATE: True})
+    hass.states.async_set(
+        "light.Bowl", STATE_ON, {EntityStateAttribute.ASSUMED_STATE: True}
+    )
     await hass.async_block_till_done()
 
     state = hass.states.get(test_group.entity_id)
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     hass.states.async_set("light.Bowl", STATE_ON)
     await hass.async_block_till_done()
 
     state = hass.states.get(test_group.entity_id)
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 async def test_group_updated_after_device_tracker_zone_change(
@@ -962,8 +962,11 @@ async def test_modify_group(hass: HomeAssistant) -> None:
     assert group_state
 
     assert hass.states.async_entity_ids() == ["group.modify_group"]
-    assert group_state.attributes.get(ATTR_ICON) == "mdi:play"
-    assert group_state.attributes.get(ATTR_FRIENDLY_NAME) == "friendly_name"
+    assert group_state.attributes.get(EntityStateAttribute.ICON) == "mdi:play"
+    assert (
+        group_state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "friendly_name"
+    )
 
 
 async def test_setup(hass: HomeAssistant) -> None:
@@ -1010,14 +1013,14 @@ async def test_setup(hass: HomeAssistant) -> None:
         group_state.attributes["entity_id"]
     )
     assert group_state.attributes.get(GroupEntityStateAttribute.AUTO) is None
-    assert group_state.attributes.get(ATTR_ICON) == "mdi:work"
+    assert group_state.attributes.get(EntityStateAttribute.ICON) == "mdi:work"
     assert group_state.attributes.get(GroupEntityStateAttribute.ORDER) == 3
 
     group_state = hass.states.get(f"{group.DOMAIN}.test_group")
     assert group_state.state == STATE_UNKNOWN
     assert set(group_state.attributes["entity_id"]) == {"sensor.happy", "hello.world"}
     assert group_state.attributes.get(GroupEntityStateAttribute.AUTO) is None
-    assert group_state.attributes.get(ATTR_ICON) is None
+    assert group_state.attributes.get(EntityStateAttribute.ICON) is None
     assert group_state.attributes.get(GroupEntityStateAttribute.ORDER) == 0
 
 
