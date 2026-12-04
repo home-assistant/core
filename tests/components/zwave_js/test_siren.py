@@ -124,7 +124,7 @@ async def test_siren_default_tone_and_volume_entities(
     snapshot: SnapshotAssertion,
     entity_ids: list[str],
 ) -> None:
-    """Test the Sound Switch CC defaults still require the tone ID value."""
+    """Test the Sound Switch CC default tone selects and volume numbers are discovered."""
     for entity_id in entity_ids:
         assert entity_registry.async_get(entity_id) == snapshot(
             name=f"{entity_id}-entry"
