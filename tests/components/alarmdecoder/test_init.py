@@ -6,7 +6,7 @@ import threading
 from typing import Self
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from alarmdecoder.util import NoDeviceError
+from alarmdecoder.util import CommError, NoDeviceError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -134,13 +134,20 @@ async def test_setup_retries_without_version_reply(
     assert not mock_config_entry.update_listeners
 
 
+@pytest.mark.parametrize(
+    "error", [NoDeviceError, CommError("Error writing to device.")]
+)
 async def test_setup_retries_when_unreachable(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_controller: MagicMock,
+    error: Exception,
 ) -> None:
-    """Test setup gives up right away when the device can't be reached."""
-    mock_controller.open.side_effect = NoDeviceError
+    """Test setup gives up right away when connecting fails.
+
+    CommError is a connect that succeeded but whose first write failed.
+    """
+    mock_controller.open.side_effect = error
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -151,16 +158,20 @@ async def test_setup_retries_when_unreachable(
     assert not mock_config_entry.update_listeners
 
 
+@pytest.mark.parametrize(
+    "error", [NoDeviceError, CommError("Error writing to device.")]
+)
 async def test_reconnects_after_lost_connection(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_controller: MagicMock,
+    error: Exception,
 ) -> None:
     """Test every lost connection is retried until connected again."""
     await _async_setup_connected(hass, mock_config_entry, mock_controller)
     mock_controller.open.reset_mock()
     # The first reconnect attempt fails, the second one connects.
-    mock_controller.open.side_effect = [NoDeviceError, None, None]
+    mock_controller.open.side_effect = [error, None, None]
 
     mock_controller.on_close[0](None)
     await hass.async_block_till_done()

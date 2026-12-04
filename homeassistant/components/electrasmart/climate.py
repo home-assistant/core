@@ -19,9 +19,10 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -259,7 +260,7 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
         and this entity only supports a target temperature, so the value is
         always there.
         """
-        self._device.set_temperature(int(kwargs[ATTR_TEMPERATURE]))
+        self._device.set_temperature(int(kwargs[ClimateServiceArgument.TEMPERATURE]))
         await self._async_operate_electra_ac()
 
     def _update_device_attrs(self) -> None:

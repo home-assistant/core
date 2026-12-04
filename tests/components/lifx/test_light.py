@@ -49,8 +49,6 @@ from homeassistant.components.light import (
     ATTR_TRANSITION,
     ATTR_XY_COLOR,
     DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ColorMode,
     LightService,
     LightServiceArgument,
@@ -991,12 +989,15 @@ async def test_effect_stop_uses_compatible_public_firmware_api(
     ("domain", "service", "data"),
     [
         pytest.param(
-            LIGHT_DOMAIN, SERVICE_TURN_ON, {ATTR_BRIGHTNESS: 178}, id="brightness"
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 178},
+            id="brightness",
         ),
         pytest.param(
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_COLOR_TEMP_KELVIN: 3500},
+            LightService.TURN_ON,
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 3500},
             id="kelvin",
         ),
         pytest.param(
@@ -1032,18 +1033,18 @@ async def test_color_change_stops_a_firmware_effect(
 @pytest.mark.parametrize(
     ("running_effect", "service", "data"),
     [
-        pytest.param(FirmwareEffect.MORPH, SERVICE_TURN_ON, {}, id="turn_on"),
-        pytest.param(FirmwareEffect.MORPH, SERVICE_TURN_OFF, {}, id="turn_off"),
+        pytest.param(FirmwareEffect.MORPH, LightService.TURN_ON, {}, id="turn_on"),
+        pytest.param(FirmwareEffect.MORPH, LightService.TURN_OFF, {}, id="turn_off"),
         pytest.param(
             FirmwareEffect.MORPH,
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: LIFXService.EFFECT_PULSE},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: LIFXService.EFFECT_PULSE},
             id="new_effect",
         ),
         pytest.param(
             FirmwareEffect.OFF,
-            SERVICE_TURN_ON,
-            {ATTR_BRIGHTNESS: 178},
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 178},
             id="no_effect_running",
         ),
     ],
@@ -1060,7 +1061,7 @@ async def test_firmware_effect_not_stopped(
     await async_setup_lifx_entry(hass, device)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID, **data}, blocking=True
+        LIGHT_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID, **data}, blocking=True
     )
 
     device.set_effect.assert_not_awaited()
@@ -1281,9 +1282,14 @@ async def test_brightness_steps(
 @pytest.mark.parametrize(
     ("initial_power", "service", "data", "expected"),
     [
-        (65535, SERVICE_TURN_OFF, {ATTR_TRANSITION: 5}, (False, 5.0)),
-        (0, SERVICE_TURN_OFF, {ATTR_TRANSITION: 5}, (False, 0.0)),
-        (0, SERVICE_TURN_ON, {ATTR_TRANSITION: 5}, (True, 5.0)),
+        (
+            65535,
+            LightService.TURN_OFF,
+            {LightServiceArgument.TRANSITION: 5},
+            (False, 5.0),
+        ),
+        (0, LightService.TURN_OFF, {LightServiceArgument.TRANSITION: 5}, (False, 0.0)),
+        (0, LightService.TURN_ON, {LightServiceArgument.TRANSITION: 5}, (True, 5.0)),
     ],
 )
 async def test_power_transitions_use_seconds(
@@ -1301,7 +1307,7 @@ async def test_power_transitions_use_seconds(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **data},
         blocking=True,
     )
 
@@ -1439,12 +1445,18 @@ async def test_multizone_brightness_preserves_zone_colors(
     ("service_data", "expected"),
     [
         pytest.param(
-            {ATTR_HS_COLOR: (120.0, 50.0), ATTR_BRIGHTNESS: 128},
+            {
+                LightServiceArgument.HS_COLOR: (120.0, 50.0),
+                LightServiceArgument.BRIGHTNESS: 128,
+            },
             HSBK(120.0, 0.5, 128 / 255, 3500),
             id="color_and_brightness",
         ),
         pytest.param(
-            {ATTR_COLOR_TEMP_KELVIN: 2700, ATTR_BRIGHTNESS: 128},
+            {
+                LightServiceArgument.COLOR_TEMP_KELVIN: 2700,
+                LightServiceArgument.BRIGHTNESS: 128,
+            },
             HSBK(0.0, 0.0, 128 / 255, 2700),
             id="color_temp_and_brightness",
         ),
@@ -1536,9 +1548,14 @@ async def test_multizone_selection_outside_the_strip_writes_nothing(
 @pytest.mark.parametrize(
     ("service_data", "reads_expected"),
     [
-        pytest.param({ATTR_HS_COLOR: (120.0, 50.0)}, 1, id="partial_change_reads"),
         pytest.param(
-            {ATTR_HS_COLOR: (120.0, 50.0), ATTR_BRIGHTNESS: 128},
+            {LightServiceArgument.HS_COLOR: (120.0, 50.0)}, 1, id="partial_change_reads"
+        ),
+        pytest.param(
+            {
+                LightServiceArgument.HS_COLOR: (120.0, 50.0),
+                LightServiceArgument.BRIGHTNESS: 128,
+            },
             0,
             id="full_overwrite_skips_read",
         ),
@@ -2050,10 +2067,10 @@ async def test_effect_on_an_area_without_a_lifx_light_is_a_no_op(
             create_mock_light,
             "set_waveform_optional",
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_HS_COLOR: (120.0, 50.0)},
+            LightService.TURN_ON,
+            {LightServiceArgument.HS_COLOR: (120.0, 50.0)},
         ),
-        (create_mock_light, "set_power", LIGHT_DOMAIN, SERVICE_TURN_OFF, {}),
+        (create_mock_light, "set_power", LIGHT_DOMAIN, LightService.TURN_OFF, {}),
         (
             create_mock_multizone_light,
             "set_all_color_zones",
@@ -2065,8 +2082,8 @@ async def test_effect_on_an_area_without_a_lifx_light_is_a_no_op(
             create_mock_matrix_light,
             "set_matrix_colors",
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_HS_COLOR: (120.0, 50.0)},
+            LightService.TURN_ON,
+            {LightServiceArgument.HS_COLOR: (120.0, 50.0)},
         ),
         (
             create_mock_infrared_light,
