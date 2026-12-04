@@ -85,34 +85,51 @@ async def test_siren_entities(
 
 
 @pytest.mark.parametrize(
-    ("platforms", "property_name"),
+    ("platforms", "entity_ids"),
     [
-        pytest.param([Platform.SELECT], "defaultToneId", id="default_tone_select"),
-        pytest.param([Platform.NUMBER], "defaultVolume", id="default_volume_number"),
+        pytest.param(
+            [Platform.SELECT],
+            [
+                "select.indoor_siren_6_default_tone",
+                "select.indoor_siren_6_default_tone_2",
+                "select.indoor_siren_6_default_tone_3",
+                "select.indoor_siren_6_default_tone_4",
+                "select.indoor_siren_6_default_tone_5",
+                "select.indoor_siren_6_default_tone_6",
+                "select.indoor_siren_6_default_tone_7",
+                "select.indoor_siren_6_default_tone_8",
+            ],
+            id="default_tone_select",
+        ),
+        pytest.param(
+            [Platform.NUMBER],
+            [
+                "number.indoor_siren_6_default_volume",
+                "number.indoor_siren_6_default_volume_2",
+                "number.indoor_siren_6_default_volume_3",
+                "number.indoor_siren_6_default_volume_4",
+                "number.indoor_siren_6_default_volume_5",
+                "number.indoor_siren_6_default_volume_6",
+                "number.indoor_siren_6_default_volume_7",
+                "number.indoor_siren_6_default_volume_8",
+            ],
+            id="default_volume_number",
+        ),
     ],
 )
-@pytest.mark.usefixtures("aeotec_zw164_siren")
+@pytest.mark.usefixtures("aeotec_zw164_siren", "integration")
 async def test_siren_default_tone_and_volume_entities(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
-    integration: MockConfigEntry,
-    property_name: str,
+    entity_ids: list[str],
 ) -> None:
     """Test the Sound Switch CC defaults still require the tone ID value."""
-    entity_entries = [
-        entity_entry
-        for entity_entry in er.async_entries_for_config_entry(
-            entity_registry, integration.entry_id
+    for entity_id in entity_ids:
+        assert entity_registry.async_get(entity_id) == snapshot(
+            name=f"{entity_id}-entry"
         )
-        if entity_entry.unique_id.endswith(f"-{property_name}")
-    ]
-    assert len(entity_entries) == 8
-    for entity_entry in entity_entries:
-        assert entity_entry == snapshot(name=f"{entity_entry.entity_id}-entry")
-        state = hass.states.get(entity_entry.entity_id)
-        assert state
-        assert state == snapshot(name=f"{entity_entry.entity_id}-state")
+        assert hass.states.get(entity_id) == snapshot(name=f"{entity_id}-state")
 
 
 async def test_siren(
