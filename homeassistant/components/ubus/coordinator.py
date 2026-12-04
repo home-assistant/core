@@ -1031,6 +1031,11 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             ),
             self._signature_from_subentries(),
             self.consider_home(),
+            # The published presence's completeness: a router failure
+            # which changes no client map is visible only here, as the
+            # health tuple reads the stored outcomes, which flush at
+            # the drain's end.
+            presence.complete,
         )
 
     def consider_home(self) -> timedelta:

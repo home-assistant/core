@@ -5773,6 +5773,85 @@ async def test_failed_poll_counts_as_unreachable(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_away_tracker_unavailable_when_router_fails_mid_drain(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a stampless tracker goes unavailable at the failure's settle.
+
+    A router failing mid-drain keeps its failure out of the stored
+    outcomes, which the signature's health tuple reads and which
+    flush at the drain's end; the other router's stale view of the
+    client keeps the client map unchanged, so the published
+    presence's completeness is the signature's only change. Without
+    it in the signature the settle signals nothing, and a tracker no
+    router reports stays not_home on the stale completeness until
+    the slowest poll settles, instead of going unavailable on the
+    failure.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[
+            router_subentry_data(MOCK_CONFIG),
+            router_subentry_data(MOCK_HOST_CONFIG_B),
+        ],
+        pref_disable_polling=True,
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    phone = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert phone is not None
+    assert hass.states.get(phone).state == STATE_HOME
+
+    # The sighting ages past the window on the expiry signal, so the
+    # tracker is away on a complete presence: every router answers,
+    # both still holding their stale view of the phone.
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {"clients": {}}
+    freezer.tick(DEFAULT_CONSIDER_HOME + timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(phone).state == STATE_NOT_HOME
+
+    # A manual refresh polls both routers; one fails and settles
+    # while the other poll is still held.
+    assert await async_setup_component(hass, "homeassistant", {})
+    with HeldPolls(ubus) as held:
+        await hass.services.async_call(
+            "homeassistant",
+            "update_entity",
+            {"entity_id": phone},
+        )
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        held.fail(MOCK_HOST, UpdateFailed("the held poll failed"))
+        await held.settle(MOCK_HOST)
+        # The failure's settle publishes the incomplete presence; the
+        # tracker re-evaluates on that signal, before the other poll
+        # settles and the drain ends.
+        await _yield_until(
+            lambda: hass.states.get(phone).state == STATE_UNAVAILABLE,
+            "the failure's settle signalled nothing",
+        )
+        await held.settle(MOCK_HOST_B)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(phone).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
     ("hub_customizations", "legacy_customizations", "expected"),
     [
