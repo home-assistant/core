@@ -27,10 +27,9 @@ from homeassistant.components.template.media_player import (
     RESTORED_MEDIA_TEMPLATES,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -546,7 +545,7 @@ async def test_entity_picture(hass: HomeAssistant, style: ConfigurationStyle) ->
         hass, TEST_STATE_ENTITY_ID, "playing", {"media_image_url": "/local/art.png"}
     )
     state = hass.states.get(TEST_MEDIA_PLAYER.entity_id)
-    assert state.attributes[ATTR_ENTITY_PICTURE].startswith(
+    assert state.attributes[EntityStateAttribute.ENTITY_PICTURE].startswith(
         f"/api/media_player_proxy/{TEST_MEDIA_PLAYER.entity_id}?token="
     )
 
@@ -554,7 +553,10 @@ async def test_entity_picture(hass: HomeAssistant, style: ConfigurationStyle) ->
         hass, TEST_STATE_ENTITY_ID, "off", {"media_image_url": "/local/art.png"}
     )
     assert_state_and_attributes(
-        hass, TEST_MEDIA_PLAYER, "off", {ATTR_ENTITY_PICTURE: "/local/tv.png"}
+        hass,
+        TEST_MEDIA_PLAYER,
+        "off",
+        {EntityStateAttribute.ENTITY_PICTURE: "/local/tv.png"},
     )
 
 
@@ -592,7 +594,7 @@ async def test_media_image_relative_url(
     state = hass.states.get(TEST_MEDIA_PLAYER.entity_id)
     client = await hass_client_no_auth()
 
-    resp = await client.get(state.attributes[ATTR_ENTITY_PICTURE])
+    resp = await client.get(state.attributes[EntityStateAttribute.ENTITY_PICTURE])
     assert resp.status == HTTPStatus.OK
     assert await resp.read() == b"art"
     assert aioclient_mock.call_count == 1
@@ -632,7 +634,10 @@ async def test_supported_features(
     await setup_entity(hass, TEST_MEDIA_PLAYER, style, 1, config, STATE_TEMPLATE)
     await async_trigger(hass, TEST_STATE_ENTITY_ID, "on")
     assert_state_and_attributes(
-        hass, TEST_MEDIA_PLAYER, "on", {ATTR_SUPPORTED_FEATURES: expected_features}
+        hass,
+        TEST_MEDIA_PLAYER,
+        "on",
+        {EntityStateAttribute.SUPPORTED_FEATURES: expected_features},
     )
 
 
@@ -1477,7 +1482,7 @@ async def test_restore_media_metadata_trigger(hass: HomeAssistant) -> None:
         },
     )
     state = hass.states.get(TEST_MEDIA_PLAYER.entity_id)
-    assert state.attributes[ATTR_ENTITY_PICTURE].startswith(
+    assert state.attributes[EntityStateAttribute.ENTITY_PICTURE].startswith(
         f"/api/media_player_proxy/{TEST_MEDIA_PLAYER.entity_id}?token="
     )
 
