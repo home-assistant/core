@@ -141,7 +141,7 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
     @property
     @override
     def is_on(self) -> bool:
-        """Return true if effective monitoring is enabled for the camera."""
+        """Return true if effective monitoring is possible for the camera (power allows)."""
         return (
             self._monitoring and self.device.alim_status == NETATMO_ALIM_STATUS_ONLINE
         )
@@ -461,15 +461,6 @@ class NetatmoCamera(NetatmoBaseCamera):
 
     @property
     @override
-    def is_on(self) -> bool:
-        """Return true if effective monitoring is enabled for the camera (power also allows)."""
-        return (
-            self._is_monitoring
-            and self.device.alim_status == NETATMO_ALIM_STATUS_ONLINE
-        )
-
-    @property
-    @override
     def motion_detection_enabled(self) -> bool:
         """Return motion detection state derived directly from camera state."""
         return self.is_on
@@ -486,9 +477,7 @@ class NetatmoCamera(NetatmoBaseCamera):
     async def async_turn_off(self) -> None:
         """Turn off camera."""
         async with self._lock:
-            if self._override_on is False or (
-                self._override_on is None and self.device.monitoring is False
-            ):
+            if not self.is_on:
                 return
             try:
                 await self.device.async_monitoring_off()
@@ -501,7 +490,7 @@ class NetatmoCamera(NetatmoBaseCamera):
     async def async_turn_on(self) -> None:
         """Turn on camera."""
         async with self._lock:
-            if self._is_monitoring:
+            if not self.is_on:
                 return
             try:
                 await self.device.async_monitoring_on()
