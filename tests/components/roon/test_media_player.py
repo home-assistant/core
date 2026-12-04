@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 
-from homeassistant.components.media_player import ATTR_GROUP_MEMBERS
+from homeassistant.components.media_player import MediaPlayerEntityStateAttribute
 from homeassistant.components.roon.const import DOMAIN
 from homeassistant.const import (
     CONF_API_KEY,
@@ -59,7 +59,7 @@ async def test_group_members_follow_renamed_group_member(
         await hass.async_block_till_done()
 
     state = hass.states.get(LOUNGE_ENTITY_ID)
-    assert state.attributes[ATTR_GROUP_MEMBERS] == [
+    assert state.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS] == [
         KITCHEN_ENTITY_ID,
         LOUNGE_ENTITY_ID,
     ]
@@ -85,7 +85,7 @@ async def test_group_members_follow_renamed_group_member(
 
     for entity_id in (RENAMED_ENTITY_ID, LOUNGE_ENTITY_ID):
         state = hass.states.get(entity_id)
-        assert state.attributes[ATTR_GROUP_MEMBERS] == [
+        assert state.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS] == [
             RENAMED_ENTITY_ID,
             LOUNGE_ENTITY_ID,
         ]

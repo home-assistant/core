@@ -13,8 +13,8 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.sensor import ATTR_OPTIONS
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNKNOWN, Platform
+from homeassistant.components.sensor import SensorEntityCapabilityAttribute
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -133,7 +133,7 @@ async def test_ph_pump_status_options_per_relay_config(
     await hass.async_block_till_done()
     state = hass.states.get("sensor.neopool_ph_pump_status")
     assert state is not None
-    assert state.attributes[ATTR_OPTIONS] == expected_options
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == expected_options
 
 
 async def test_hidro_current_g_per_hour_mode(
@@ -154,7 +154,7 @@ async def test_hidro_current_g_per_hour_mode(
 
     state = hass.states.get("sensor.neopool_hydrolysis_intensity")
     assert state is not None
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "g/h"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "g/h"
 
 
 _CELL_RUNTIME_ENTITY_IDS: dict[str, str] = {

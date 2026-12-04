@@ -18,8 +18,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.liebherr.const import DOMAIN
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -68,7 +68,7 @@ async def test_light_state(
     assert state is not None
     assert state.state == STATE_ON
     # value=3, max=5 → brightness = ceil(3 * 255 / 5) = 153
-    assert state.attributes[ATTR_BRIGHTNESS] == 153
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 153
 
 
 @pytest.mark.parametrize(
@@ -210,7 +210,10 @@ async def test_light_state_updates(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_BRIGHTNESS) == expected_brightness
+    assert (
+        state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
+        == expected_brightness
+    )
 
 
 async def test_no_light_entity_without_control(

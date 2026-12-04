@@ -9,10 +9,10 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.nmap_tracker.const import DOMAIN, TRACKER_SCAN_INTERVAL
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     EVENT_HOMEASSISTANT_STARTED,
     STATE_HOME,
     STATE_NOT_HOME,
+    EntityStateAttribute,
 )
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -61,7 +61,10 @@ async def test_hostname_change_renames_device(
     assert device is not None
     assert device.name == "phone"
     assert device.connections == {(dr.CONNECTION_NETWORK_MAC, CLIENT_MAC)}
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_FRIENDLY_NAME] == "phone"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "phone"
+    )
 
     mock_port_scanner.scan.return_value = scan_result("laptop.lan")
     freezer.tick(timedelta(seconds=TRACKER_SCAN_INTERVAL))
@@ -70,7 +73,7 @@ async def test_hostname_change_renames_device(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_HOME
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "laptop"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "laptop"
     device = device_registry.async_get(device.id)
     assert device is not None
     assert device.name == "laptop"
@@ -81,7 +84,10 @@ async def test_hostname_change_renames_device(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_FRIENDLY_NAME] == "laptop"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "laptop"
+    )
     device = device_registry.async_get(device.id)
     assert device is not None
     assert device.name == "laptop"
@@ -109,7 +115,8 @@ async def test_client_without_hostname(
     assert device.name == "Vendor DD:EE:FF"
     assert device.connections == {(dr.CONNECTION_NETWORK_MAC, CLIENT_MAC)}
     assert (
-        hass.states.get(entity_id).attributes[ATTR_FRIENDLY_NAME] == "Vendor DD:EE:FF"
+        hass.states.get(entity_id).attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Vendor DD:EE:FF"
     )
 
 
@@ -143,7 +150,7 @@ async def test_startup_without_hostname_keeps_device_name(
 
     state = hass.states.get("device_tracker.laptop")
     assert state.state == STATE_HOME
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "laptop"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "laptop"
     device = device_registry.async_get(device.id)
     assert device is not None
     assert device.name == "laptop"
@@ -189,7 +196,7 @@ async def test_restoring_client_name_with_device(
 
     state = hass.states.get(RESTORED_ENTITY_ID)
     assert state.state == STATE_NOT_HOME
-    assert state.attributes[ATTR_FRIENDLY_NAME] == expected_name
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == expected_name
     device = device_registry.async_get(device.id)
     assert device is not None
     assert device.name == expected_name
@@ -216,7 +223,7 @@ async def test_restoring_client_name_without_device(
 
     state = hass.states.get(RESTORED_ENTITY_ID)
     assert state.state == STATE_NOT_HOME
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Old name"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Old name"
     entity_entry = entity_registry.async_get(RESTORED_ENTITY_ID)
     assert entity_entry is not None
     device = device_registry.async_get(entity_entry.device_id)

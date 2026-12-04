@@ -7,8 +7,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -102,7 +102,10 @@ async def test_light_update(
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state == STATE_ON
-    assert hass.states.get(entity_id).attributes[ATTR_BRIGHTNESS] == 255
+    assert (
+        hass.states.get(entity_id).attributes[LightEntityStateAttribute.BRIGHTNESS]
+        == 255
+    )
 
 
 async def test_light_transition(
@@ -251,7 +254,7 @@ async def test_light_state_published_without_waiting_for_a_report(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -285,7 +288,10 @@ async def test_a_later_report_wins_over_the_commanded_value(
         blocking=True,
     )
     await hass.async_block_till_done()
-    assert hass.states.get(entity_id).attributes[ATTR_BRIGHTNESS] == 128
+    assert (
+        hass.states.get(entity_id).attributes[LightEntityStateAttribute.BRIGHTNESS]
+        == 128
+    )
 
     # The controller says the zone actually landed on 100%.
     light.last_level.return_value = 100
@@ -293,4 +299,7 @@ async def test_a_later_report_wins_over_the_commanded_value(
     callback(light, None, None, None)
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).attributes[ATTR_BRIGHTNESS] == 255
+    assert (
+        hass.states.get(entity_id).attributes[LightEntityStateAttribute.BRIGHTNESS]
+        == 255
+    )

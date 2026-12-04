@@ -11,12 +11,7 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelService,
     AlarmControlPanelState,
 )
-from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
-    STATE_UNAVAILABLE,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_component, entity_registry as er
 
@@ -61,8 +56,11 @@ async def test_entity_registry(
 
     state = hass.states.get(PROSEGUR_ALARM_ENTITY)
 
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == f"Contract {CONTRACT}"
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == 3
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == f"Contract {CONTRACT}"
+    )
+    assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == 3
 
 
 async def test_connection_error(

@@ -8,16 +8,15 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverService,
 )
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_SUPPORTED_FEATURES,
     STATE_CLOSED,
     STATE_OPEN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -185,10 +184,10 @@ async def test_motor_cover_services(
     entity_id = "cover.test_area_test_motor"
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
     )
-    assert state.attributes[ATTR_ASSUMED_STATE] is True
+    assert state.attributes[EntityStateAttribute.ASSUMED_STATE] is True
     assert hass.states.get("switch.test_area_test_motor") is None
 
     await hass.services.async_call(
@@ -231,4 +230,4 @@ async def test_motor_cover_update(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100

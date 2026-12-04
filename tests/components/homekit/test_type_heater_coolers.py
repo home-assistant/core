@@ -16,25 +16,14 @@ import pytest
 from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_FAN_MODES,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_SWING_MODE,
-    ATTR_SWING_MODES,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
     FAN_MIDDLE,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -72,9 +61,9 @@ from homeassistant.components.homekit.type_heater_coolers import (
     HeaterCooler,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -106,12 +95,17 @@ async def test_heatercooler_basic(hass: HomeAssistant, hk_driver: HomeDriver) ->
     """Test basic HeaterCooler functionality."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.AUTO, HVACMode.OFF],
-        ATTR_MIN_TEMP: 10.0,
-        ATTR_MAX_TEMP: 30.0,
-        ATTR_TEMPERATURE: 20.0,
-        ATTR_CURRENT_TEMPERATURE: 18.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.AUTO,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.MIN_TEMP: 10.0,
+        ClimateEntityCapabilityAttribute.MAX_TEMP: 30.0,
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 18.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -147,11 +141,11 @@ async def test_heatercooler_basic(hass: HomeAssistant, hk_driver: HomeDriver) ->
     # The mode and range attributes must trigger an accessory reload so the
     # characteristic set stays in sync with the device.
     assert set(acc._reload_on_change_attrs) >= {
-        ATTR_MIN_TEMP,
-        ATTR_MAX_TEMP,
-        ATTR_FAN_MODES,
-        ATTR_SWING_MODES,
-        ATTR_HVAC_MODES,
+        ClimateEntityCapabilityAttribute.MIN_TEMP,
+        ClimateEntityCapabilityAttribute.MAX_TEMP,
+        ClimateEntityCapabilityAttribute.FAN_MODES,
+        ClimateEntityCapabilityAttribute.SWING_MODES,
+        ClimateEntityCapabilityAttribute.HVAC_MODES,
     }
 
 
@@ -161,18 +155,33 @@ async def test_heatercooler_with_fan_and_swing(
     """Test HeaterCooler with fan and swing mode support."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.FAN_MODE
             | ClimateEntityFeature.SWING_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.AUTO, HVACMode.OFF],
-        ATTR_FAN_MODES: [FAN_LOW, FAN_MIDDLE, FAN_MEDIUM, FAN_HIGH],
-        ATTR_SWING_MODES: ["off", "vertical", "horizontal", "both"],
-        ATTR_FAN_MODE: FAN_LOW,
-        ATTR_SWING_MODE: "off",
-        ATTR_TEMPERATURE: 22.0,
-        ATTR_CURRENT_TEMPERATURE: 20.0,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.AUTO,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.FAN_MODES: [
+            FAN_LOW,
+            FAN_MIDDLE,
+            FAN_MEDIUM,
+            FAN_HIGH,
+        ],
+        ClimateEntityCapabilityAttribute.SWING_MODES: [
+            "off",
+            "vertical",
+            "horizontal",
+            "both",
+        ],
+        ClimateEntityStateAttribute.FAN_MODE: FAN_LOW,
+        ClimateEntityStateAttribute.SWING_MODE: "off",
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.0,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 20.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -228,8 +237,8 @@ async def test_heatercooler_auto_target_backing_mode(
     """Test which range mode backs the HomeKit Auto target."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: hvac_modes,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: hvac_modes,
     }
 
     hass.states.async_set(entity_id, hvac_modes[0], base_attrs)
@@ -250,8 +259,12 @@ async def test_heatercooler_off_with_bundled_target_mode(
     """Test a target bundled with off is remembered for the next power on."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -293,8 +306,8 @@ async def test_heatercooler_off_with_unsupported_bundled_target(
     """Test an unsupported target bundled with off is put back on the tile."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.COOL, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.COOL, HVACMode.OFF],
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -322,8 +335,12 @@ async def test_heatercooler_rejected_mode_is_not_remembered(
     """Test a rejected mode write does not become the restore mode."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT, base_attrs)
@@ -367,8 +384,12 @@ async def test_heatercooler_modes_heat_cool_only_no_auto(
     """Test that Auto is not offered for entities without a range mode."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT, base_attrs)
@@ -394,11 +415,11 @@ async def test_heatercooler_cooling_only_no_heat_target(
     """Test a cooling-only entity does not expose the Heat target."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.COOL, HVACMode.OFF],
-        ATTR_FAN_MODES: ["low", "high"],
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.COOL, HVACMode.OFF],
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["low", "high"],
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -424,8 +445,12 @@ async def test_heatercooler_temperature_step(
     """Test HeaterCooler relies on the HomeKit default temperature step."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -448,12 +473,16 @@ async def test_heatercooler_fahrenheit(
     """Test HeaterCooler with Fahrenheit units."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_MIN_TEMP: 45.0,  # Fahrenheit
-        ATTR_MAX_TEMP: 95.0,  # Fahrenheit
-        ATTR_TEMPERATURE: 68.0,  # Fahrenheit
-        ATTR_CURRENT_TEMPERATURE: 65.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.MIN_TEMP: 45.0,  # Fahrenheit
+        ClimateEntityCapabilityAttribute.MAX_TEMP: 95.0,  # Fahrenheit
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 68.0,  # Fahrenheit
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 65.0,
     }
 
     hass.config.units = US_CUSTOMARY_SYSTEM
@@ -478,10 +507,14 @@ async def test_heatercooler_fahrenheit_default_temp_range(
     """Test the Celsius default range is not reconverted in Fahrenheit."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
         # No min/max temp, so the Celsius defaults (7/35) are used as-is
-        ATTR_TEMPERATURE: 68.0,
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 68.0,
     }
 
     hass.config.units = US_CUSTOMARY_SYSTEM
@@ -505,10 +538,15 @@ async def test_heatercooler_state_updates(
     """Test state updates from Home Assistant to HomeKit."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.AUTO, HVACMode.OFF],
-        ATTR_TEMPERATURE: 20.0,
-        ATTR_CURRENT_TEMPERATURE: 18.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.AUTO,
+            HVACMode.OFF,
+        ],
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 18.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -526,9 +564,9 @@ async def test_heatercooler_state_updates(
         HVACMode.HEAT,
         {
             **base_attrs,
-            ATTR_HVAC_ACTION: HVACAction.HEATING,
-            ATTR_TEMPERATURE: 22.0,
-            ATTR_CURRENT_TEMPERATURE: 19.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.HEATING,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 19.0,
         },
     )
     await hass.async_block_till_done()
@@ -546,9 +584,9 @@ async def test_heatercooler_state_updates(
         HVACMode.COOL,
         {
             **base_attrs,
-            ATTR_HVAC_ACTION: HVACAction.COOLING,
-            ATTR_TEMPERATURE: 18.0,
-            ATTR_CURRENT_TEMPERATURE: 21.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.COOLING,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 18.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 21.0,
         },
     )
     await hass.async_block_till_done()
@@ -565,8 +603,8 @@ async def test_heatercooler_state_updates(
         HVACMode.AUTO,
         {
             **base_attrs,
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
-            ATTR_TEMPERATURE: 20.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0,
         },
     )
     await hass.async_block_till_done()
@@ -582,16 +620,16 @@ async def test_heatercooler_dual_temperature_support(
     """Test HeaterCooler with dual temperature support (TARGET_TEMP_HIGH/LOW)."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.HEAT,
             HVACMode.COOL,
             HVACMode.HEAT_COOL,
             HVACMode.OFF,
         ],
-        ATTR_TARGET_TEMP_HIGH: 24.0,
-        ATTR_TARGET_TEMP_LOW: 18.0,
-        ATTR_CURRENT_TEMPERATURE: 21.0,
+        ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 24.0,
+        ClimateEntityStateAttribute.TARGET_TEMP_LOW: 18.0,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 21.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT_COOL, base_attrs)
@@ -612,8 +650,8 @@ async def test_heatercooler_dual_temperature_support(
         HVACMode.HEAT_COOL,
         {
             **base_attrs,
-            ATTR_TARGET_TEMP_HIGH: 26.0,
-            ATTR_TARGET_TEMP_LOW: 16.0,
+            ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 26.0,
+            ClimateEntityStateAttribute.TARGET_TEMP_LOW: 16.0,
         },
     )
     await hass.async_block_till_done()
@@ -628,12 +666,21 @@ async def test_heatercooler_fan_speed_updates(
     """Test fan speed updates."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_FAN_MODES: [FAN_LOW, FAN_MIDDLE, FAN_MEDIUM, FAN_HIGH],
-        ATTR_FAN_MODE: FAN_LOW,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.FAN_MODES: [
+            FAN_LOW,
+            FAN_MIDDLE,
+            FAN_MEDIUM,
+            FAN_HIGH,
+        ],
+        ClimateEntityStateAttribute.FAN_MODE: FAN_LOW,
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -655,7 +702,9 @@ async def test_heatercooler_fan_speed_updates(
 
     for fan_mode, expected_percentage in fan_speed_tests:
         hass.states.async_set(
-            entity_id, HVACMode.COOL, {**base_attrs, ATTR_FAN_MODE: fan_mode}
+            entity_id,
+            HVACMode.COOL,
+            {**base_attrs, ClimateEntityStateAttribute.FAN_MODE: fan_mode},
         )
         await hass.async_block_till_done()
         assert acc.char_speed.value == expected_percentage
@@ -669,15 +718,19 @@ async def test_heatercooler_no_swing_toggle_without_off_mode(
     # Routed through the fan speeds; the swing list has no off mode, so
     # the toggle's off write would be rejected by the entity
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.FAN_MODE
             | ClimateEntityFeature.SWING_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_FAN_MODES: [FAN_LOW, FAN_HIGH],
-        ATTR_SWING_MODES: ["vertical"],
-        ATTR_SWING_MODE: "vertical",
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.FAN_MODES: [FAN_LOW, FAN_HIGH],
+        ClimateEntityCapabilityAttribute.SWING_MODES: ["vertical"],
+        ClimateEntityStateAttribute.SWING_MODE: "vertical",
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -701,12 +754,21 @@ async def test_heatercooler_swing_mode_updates(
     """Test swing mode updates."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.SWING_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_SWING_MODES: ["off", "vertical", "horizontal", "both"],
-        ATTR_SWING_MODE: "off",
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.SWING_MODES: [
+            "off",
+            "vertical",
+            "horizontal",
+            "both",
+        ],
+        ClimateEntityStateAttribute.SWING_MODE: "off",
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -728,7 +790,9 @@ async def test_heatercooler_swing_mode_updates(
 
     for swing_mode, expected_value in swing_tests:
         hass.states.async_set(
-            entity_id, HVACMode.COOL, {**base_attrs, ATTR_SWING_MODE: swing_mode}
+            entity_id,
+            HVACMode.COOL,
+            {**base_attrs, ClimateEntityStateAttribute.SWING_MODE: swing_mode},
         )
         await hass.async_block_till_done()
         assert acc.char_swing.value == expected_value
@@ -740,8 +804,12 @@ async def test_heatercooler_unavailable_states(
     """Test handling of unavailable and unknown states."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -779,15 +847,15 @@ async def test_heatercooler_action_derivation(
     """Test action derivation when hvac_action is not provided."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.HEAT,
             HVACMode.COOL,
             HVACMode.HEAT_COOL,
             HVACMode.OFF,
         ],
-        ATTR_TEMPERATURE: 20.0,
-        ATTR_CURRENT_TEMPERATURE: 18.0,  # 2 degrees below target
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 18.0,  # 2 degrees below target
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT, base_attrs)
@@ -808,7 +876,7 @@ async def test_heatercooler_action_derivation(
         HVACMode.COOL,
         {
             **base_attrs,
-            ATTR_CURRENT_TEMPERATURE: 22.0,  # 2 degrees above target
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 22.0,  # 2 degrees above target
         },
     )
     await hass.async_block_till_done()
@@ -821,7 +889,7 @@ async def test_heatercooler_action_derivation(
         HVACMode.COOL,
         {
             **base_attrs,
-            ATTR_CURRENT_TEMPERATURE: 20.1,  # Within 0.25 delta
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 20.1,  # Within 0.25 delta
         },
     )
     await hass.async_block_till_done()
@@ -835,8 +903,13 @@ async def test_heatercooler_set_active_off(
     """Test setting active to off via HomeKit."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.AUTO, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.AUTO,
+            HVACMode.OFF,
+        ],
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT, base_attrs)
@@ -872,11 +945,11 @@ async def test_heatercooler_set_active_off_no_off_mode(
     """Test turning off an entity without an OFF mode issues no service call."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.COOL],  # no OFF mode
-        ATTR_FAN_MODES: ["low", "high"],
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.COOL],  # no OFF mode
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["low", "high"],
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -907,8 +980,8 @@ async def test_heatercooler_unsupported_target_mode_write_restored(
     """Test an unsupported target mode write restores the characteristic."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.COOL, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.COOL, HVACMode.OFF],
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -939,8 +1012,8 @@ async def test_heatercooler_unsupported_target_write_dry_only_entity(
     """Test the restore falls back to the default target for dry only entities."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.DRY, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.DRY, HVACMode.OFF],
     }
 
     hass.states.async_set(entity_id, HVACMode.DRY, base_attrs)
@@ -971,8 +1044,13 @@ async def test_heatercooler_set_active_on(
     """Test setting active to on via HomeKit."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.AUTO, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.AUTO,
+            HVACMode.OFF,
+        ],
     }
 
     # Start in OFF state
@@ -1007,11 +1085,11 @@ async def test_heatercooler_set_active_on_heat_only(
     """Test turning a heat-only entity on uses a supported mode."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF],
-        ATTR_FAN_MODES: ["low", "high"],
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF],
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["low", "high"],
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -1042,19 +1120,19 @@ async def test_heatercooler_power_on_with_thresholds_uses_activated_mode(
     """Test thresholds batched with Active on resolve against the new mode."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
         ),
-        ATTR_HVAC_MODES: [
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.HEAT,
             HVACMode.COOL,
             HVACMode.HEAT_COOL,
             HVACMode.OFF,
         ],
-        ATTR_TARGET_TEMP_HIGH: 24.0,
-        ATTR_TARGET_TEMP_LOW: 18.0,
-        ATTR_TEMPERATURE: None,
+        ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 24.0,
+        ClimateEntityStateAttribute.TARGET_TEMP_LOW: 18.0,
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: None,
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT_COOL, base_attrs)
@@ -1100,8 +1178,12 @@ async def test_heatercooler_double_off_does_not_corrupt_mode_memory(
     """Test repeated off writes never make off the restore mode."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -1139,9 +1221,12 @@ async def test_heatercooler_no_off_entity_applies_rest_of_batch(
     """Test a rejected off write does not drop the bundled writes."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL],  # no off
-        ATTR_TEMPERATURE: 20.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [  # no off
+            HVACMode.HEAT,
+            HVACMode.COOL,
+        ],
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -1186,8 +1271,8 @@ async def test_heatercooler_pending_mode_does_not_mask_target_reject(
     """Test an unsupported target is rejected while a mode is pending."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF],
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -1217,10 +1302,10 @@ async def test_heatercooler_range_only_one_sided_entity(
     """Test a range only entity with one sided modes gets range writes."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE_RANGE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF],
-        ATTR_TARGET_TEMP_HIGH: 22.0,
-        ATTR_TARGET_TEMP_LOW: 20.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE_RANGE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF],
+        ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 22.0,
+        ClimateEntityStateAttribute.TARGET_TEMP_LOW: 20.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT, base_attrs)
@@ -1254,8 +1339,8 @@ async def test_heatercooler_state_callback_during_write_wins(
     """Test a state reported during the call beats the queued mode values."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.HEAT,
             HVACMode.COOL,
             HVACMode.HEAT_COOL,
@@ -1291,9 +1376,13 @@ async def test_heatercooler_pending_mode_bridges_slow_state_updates(
     """Test an accepted mode stays effective until the entity reports it."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_TEMPERATURE: 20.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT, base_attrs)
@@ -1326,7 +1415,9 @@ async def test_heatercooler_pending_mode_bridges_slow_state_updates(
     # A mid transition update still reporting the old mode keeps the
     # bridge, the displayed target, and the restore mode
     hass.states.async_set(
-        entity_id, HVACMode.HEAT, {**base_attrs, ATTR_CURRENT_TEMPERATURE: 23.0}
+        entity_id,
+        HVACMode.HEAT,
+        {**base_attrs, ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 23.0},
     )
     await hass.async_block_till_done()
     assert acc._pending_mode == HVACMode.COOL
@@ -1345,9 +1436,13 @@ async def test_heatercooler_batch_resolves_after_prior_batch(
     """Test a batch sees the mode applied by the batch before it."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_TEMPERATURE: 20.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT, base_attrs)
@@ -1392,13 +1487,17 @@ async def test_heatercooler_failed_write_aborts_batch(
     """Test a rejected mode write aborts the rest of the batch."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_FAN_MODES: ["low", "high"],
-        ATTR_FAN_MODE: "low",
-        ATTR_TEMPERATURE: 20.0,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["low", "high"],
+        ClimateEntityStateAttribute.FAN_MODE: "low",
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -1444,9 +1543,13 @@ async def test_heatercooler_write_batches_are_serialized(
     """Test a second batch waits for the first to finish."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_TEMPERATURE: 20.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -1497,13 +1600,17 @@ async def test_heatercooler_set_chars_dispatch_order(
     """Test fan writes are dispatched after the mode and temperature writes."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_FAN_MODES: ["low", "high"],
-        ATTR_FAN_MODE: "low",
-        ATTR_TEMPERATURE: 20.0,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["low", "high"],
+        ClimateEntityStateAttribute.FAN_MODE: "low",
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -1551,8 +1658,13 @@ async def test_heatercooler_set_target_mode(
     """Test setting target heater cooler state via HomeKit."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.AUTO, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.AUTO,
+            HVACMode.OFF,
+        ],
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -1591,9 +1703,13 @@ async def test_heatercooler_set_temperature_single(
     """Test setting temperature for single-temperature entities."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_TEMPERATURE: 20.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT, base_attrs)
@@ -1634,15 +1750,15 @@ async def test_heatercooler_set_temperature_dual(
     """Test setting temperature for dual-temperature entities."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.HEAT,
             HVACMode.COOL,
             HVACMode.HEAT_COOL,
             HVACMode.OFF,
         ],
-        ATTR_TARGET_TEMP_HIGH: 24.0,
-        ATTR_TARGET_TEMP_LOW: 18.0,
+        ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 24.0,
+        ClimateEntityStateAttribute.TARGET_TEMP_LOW: 18.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT_COOL, base_attrs)
@@ -1683,19 +1799,19 @@ async def test_heatercooler_dual_capable_entity_in_single_mode(
     # Entities like ecobee publish the range keys even in heat or cool
     # mode, where only the single setpoint carries a value
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
         ),
-        ATTR_HVAC_MODES: [
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.HEAT,
             HVACMode.COOL,
             HVACMode.HEAT_COOL,
             HVACMode.OFF,
         ],
-        ATTR_TARGET_TEMP_HIGH: None,
-        ATTR_TARGET_TEMP_LOW: None,
-        ATTR_TEMPERATURE: 22.0,
+        ClimateEntityStateAttribute.TARGET_TEMP_HIGH: None,
+        ClimateEntityStateAttribute.TARGET_TEMP_LOW: None,
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT, base_attrs)
@@ -1750,10 +1866,10 @@ async def test_heatercooler_range_keys_without_range_capability(
     entity_id = "climate.test"
     # A contradictory device config: range keys without any range mode
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.COOL, HVACMode.OFF],
-        ATTR_TARGET_TEMP_HIGH: 24.0,
-        ATTR_TARGET_TEMP_LOW: 18.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.COOL, HVACMode.OFF],
+        ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 24.0,
+        ClimateEntityStateAttribute.TARGET_TEMP_LOW: 18.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -1785,12 +1901,21 @@ async def test_heatercooler_set_fan_speed(
     """Test setting fan speed via HomeKit."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_FAN_MODES: [FAN_LOW, FAN_MIDDLE, FAN_MEDIUM, FAN_HIGH],
-        ATTR_FAN_MODE: FAN_LOW,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.FAN_MODES: [
+            FAN_LOW,
+            FAN_MIDDLE,
+            FAN_MEDIUM,
+            FAN_HIGH,
+        ],
+        ClimateEntityStateAttribute.FAN_MODE: FAN_LOW,
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -1831,12 +1956,21 @@ async def test_heatercooler_set_swing_mode(
     """Test setting swing mode via HomeKit."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.SWING_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_SWING_MODES: ["off", "vertical", "horizontal", "both"],
-        ATTR_SWING_MODE: "off",
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.SWING_MODES: [
+            "off",
+            "vertical",
+            "horizontal",
+            "both",
+        ],
+        ClimateEntityStateAttribute.SWING_MODE: "off",
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -1877,12 +2011,16 @@ async def test_heatercooler_capitalized_fan_modes(
     """Test capitalized fan modes are sent back to the service unchanged."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_FAN_MODES: ["Auto", "Low", "Medium", "High"],
-        ATTR_FAN_MODE: "Low",
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["Auto", "Low", "Medium", "High"],
+        ClimateEntityStateAttribute.FAN_MODE: "Low",
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -1915,12 +2053,16 @@ async def test_heatercooler_capitalized_swing_modes(
     """Test capitalized swing modes are detected and preserved."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.SWING_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_SWING_MODES: ["Off", "On", "Both"],
-        ATTR_SWING_MODE: "Off",
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.SWING_MODES: ["Off", "On", "Both"],
+        ClimateEntityStateAttribute.SWING_MODE: "Off",
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -1950,7 +2092,9 @@ async def test_heatercooler_capitalized_swing_modes(
 
     # A capitalized current swing value still reads as on
     hass.states.async_set(
-        entity_id, HVACMode.COOL, {**base_attrs, ATTR_SWING_MODE: "On"}
+        entity_id,
+        HVACMode.COOL,
+        {**base_attrs, ClimateEntityStateAttribute.SWING_MODE: "On"},
     )
     await hass.async_block_till_done()
     assert acc.char_swing.value == 1
@@ -1962,10 +2106,14 @@ async def test_heatercooler_swing_mode_fallback(
     """Test swing mode fallback when no swing modes are available."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.SWING_MODE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_SWING_MODES: [],  # Empty swing modes
-        ATTR_SWING_MODE: None,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.SWING_MODE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.SWING_MODES: [],  # Empty swing modes
+        ClimateEntityStateAttribute.SWING_MODE: None,
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -1995,8 +2143,12 @@ async def test_heatercooler_fan_speed_no_fan_modes(
     """Test fan speed handling when no fan modes are available."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
         # No fan modes
     }
 
@@ -2027,8 +2179,12 @@ async def test_heatercooler_swing_mode_no_swing_attribute(
     """Test swing mode handling when swing_on_mode attribute is not available."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
         # No swing mode support
     }
 
@@ -2059,9 +2215,13 @@ async def test_heatercooler_single_temp_no_entity_state(
     """Test single temperature handling when entity state is not available."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_TEMPERATURE: 21.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 21.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -2190,15 +2350,15 @@ async def test_heatercooler_complex_temperature_selection(
     """Test single set point selection driven by threshold characteristic writes."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.HEAT,
             HVACMode.COOL,
             HVACMode.HEAT_COOL,
             HVACMode.AUTO,
             HVACMode.OFF,
         ],
-        ATTR_TEMPERATURE: current_temp,
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: current_temp,
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -2234,8 +2394,12 @@ async def test_heatercooler_target_state_unchanged_for_unusable_states(
     """Test the target state is left unchanged for states with no mapping."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -2270,10 +2434,10 @@ async def test_heatercooler_derive_action_edge_case(
         HVACMode.OFF,
     ]
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: features,
-        ATTR_HVAC_MODES: hvac_modes,
-        ATTR_TEMPERATURE: 21.0,
-        ATTR_CURRENT_TEMPERATURE: 20.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: features,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: hvac_modes,
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 21.0,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 20.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -2298,9 +2462,9 @@ async def test_heatercooler_derive_action_edge_case(
         entity_id,
         HVACMode.COOL,
         {
-            ATTR_SUPPORTED_FEATURES: features,
-            ATTR_HVAC_MODES: hvac_modes,
-            ATTR_CURRENT_TEMPERATURE: 20.0,
+            EntityStateAttribute.SUPPORTED_FEATURES: features,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: hvac_modes,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 20.0,
         },
     )
     await hass.async_block_till_done()
@@ -2310,7 +2474,11 @@ async def test_heatercooler_derive_action_edge_case(
     hass.states.async_set(
         entity_id,
         HVACMode.HEAT,
-        {**base_attrs, ATTR_TEMPERATURE: 20.0, ATTR_CURRENT_TEMPERATURE: 21.0},
+        {
+            **base_attrs,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 21.0,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_current_state.value == HC_IDLE
@@ -2322,8 +2490,8 @@ async def test_heatercooler_heat_cool_no_current_temp_diff(
     """Test HEAT_COOL mode temperature selection when no current temperature available."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.HEAT,
             HVACMode.COOL,
             HVACMode.HEAT_COOL,
@@ -2366,8 +2534,8 @@ async def test_heatercooler_derive_action_auto_without_thresholds(
     """Test auto mode action derivation without a target temperature range."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.AUTO, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.AUTO, HVACMode.OFF],
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -2380,7 +2548,9 @@ async def test_heatercooler_derive_action_auto_without_thresholds(
 
     # Without any setpoint the derived state is idle
     hass.states.async_set(
-        entity_id, HVACMode.AUTO, {**base_attrs, ATTR_CURRENT_TEMPERATURE: 21.1}
+        entity_id,
+        HVACMode.AUTO,
+        {**base_attrs, ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 21.1},
     )
     await hass.async_block_till_done()
     assert acc.char_current_state.value == HC_IDLE
@@ -2389,7 +2559,11 @@ async def test_heatercooler_derive_action_auto_without_thresholds(
     hass.states.async_set(
         entity_id,
         HVACMode.AUTO,
-        {**base_attrs, ATTR_TEMPERATURE: 21.0, ATTR_CURRENT_TEMPERATURE: 23.0},
+        {
+            **base_attrs,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 21.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 23.0,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_current_state.value == HC_COOLING
@@ -2397,7 +2571,11 @@ async def test_heatercooler_derive_action_auto_without_thresholds(
     hass.states.async_set(
         entity_id,
         HVACMode.AUTO,
-        {**base_attrs, ATTR_TEMPERATURE: 21.0, ATTR_CURRENT_TEMPERATURE: 19.0},
+        {
+            **base_attrs,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 21.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 19.0,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_current_state.value == HC_HEATING
@@ -2405,7 +2583,11 @@ async def test_heatercooler_derive_action_auto_without_thresholds(
     hass.states.async_set(
         entity_id,
         HVACMode.AUTO,
-        {**base_attrs, ATTR_TEMPERATURE: 21.0, ATTR_CURRENT_TEMPERATURE: 21.1},
+        {
+            **base_attrs,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 21.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 21.1,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_current_state.value == HC_IDLE
@@ -2417,8 +2599,13 @@ async def test_heatercooler_off_at_startup_activates_displayed_mode(
     """Test turning on an off-at-startup entity activates the displayed mode."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.AUTO, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.AUTO,
+            HVACMode.OFF,
+        ],
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -2456,8 +2643,8 @@ async def test_heatercooler_unrepresentable_mode_not_restored(
     """Test a mode without a HomeKit target is not restored by Active."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.COOL,
             HVACMode.DRY,
             HVACMode.OFF,
@@ -2494,8 +2681,13 @@ async def test_heatercooler_power_on_restores_last_active_mode(
     """Test going off keeps the last mode on the tile and power-on restores it."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.AUTO, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.AUTO,
+            HVACMode.OFF,
+        ],
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT, base_attrs)
@@ -2530,9 +2722,13 @@ async def test_heatercooler_cool_mode_ignores_heating_threshold(
     """Test a heating-threshold write is ignored for a single-setpoint cool entity."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_TEMPERATURE: 22.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -2558,9 +2754,13 @@ async def test_heatercooler_batched_mode_decides_setpoint_side(
     """Test a mode written in the same batch decides the setpoint side."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_TEMPERATURE: 22.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT, base_attrs)
@@ -2604,9 +2804,9 @@ async def test_heatercooler_fan_only_target_falls_back(
     """Test a fan-only entity maps Auto to its mode and hides the thresholds."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
-        ATTR_HVAC_MODES: [HVACMode.FAN_ONLY, HVACMode.OFF],
-        ATTR_FAN_MODES: ["low", "high"],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.FAN_ONLY, HVACMode.OFF],
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["low", "high"],
     }
 
     hass.states.async_set(entity_id, HVACMode.FAN_ONLY, base_attrs)
@@ -2634,9 +2834,9 @@ async def test_heatercooler_off_only_target_falls_back_to_off(
     """Test a degenerate off-only entity maps Auto to off, not an unsupported mode."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
-        ATTR_HVAC_MODES: [HVACMode.OFF],
-        ATTR_FAN_MODES: ["low", "high"],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.OFF],
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["low", "high"],
     }
 
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
@@ -2664,9 +2864,9 @@ async def test_heatercooler_derive_action_cooling_triggered(
         entity_id,
         HVACMode.AUTO,
         {
-            ATTR_HVAC_MODES: [HVACMode.AUTO, HVACMode.OFF],
-            ATTR_CURRENT_TEMPERATURE: 22.0,  # 2°C higher than target
-            ATTR_TARGET_TEMP_HIGH: 20.0,  # Target (becomes the target in _derive_action)
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.AUTO, HVACMode.OFF],
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 22.0,  # 2°C higher than target
+            ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 20.0,  # Target (becomes the target in _derive_action)
             # Note: No ATTR_HVAC_ACTION so _derive_action gets called
         },
     )
@@ -2688,10 +2888,14 @@ async def test_heatercooler_zero_min_temp_preserved(
     """Test a reported min temperature of 0 is used, not the default floor."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_MIN_TEMP: 0.0,
-        ATTR_MAX_TEMP: 30.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.MIN_TEMP: 0.0,
+        ClimateEntityCapabilityAttribute.MAX_TEMP: 30.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -2711,12 +2915,12 @@ async def test_heatercooler_reports_humidity_via_linked_sensor(
     """Test a reported current humidity is exposed via a linked sensor."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.COOL, HVACMode.OFF],
-        ATTR_FAN_MODES: ["low", "high"],
-        ATTR_CURRENT_HUMIDITY: 55,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.COOL, HVACMode.OFF],
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["low", "high"],
+        ClimateEntityStateAttribute.CURRENT_HUMIDITY: 55,
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -2738,7 +2942,9 @@ async def test_heatercooler_reports_humidity_via_linked_sensor(
     assert humidity_serv.get_characteristic(CHAR_NAME).value == "Climate Humidity"
 
     hass.states.async_set(
-        entity_id, HVACMode.COOL, {**base_attrs, ATTR_CURRENT_HUMIDITY: 60}
+        entity_id,
+        HVACMode.COOL,
+        {**base_attrs, ClimateEntityStateAttribute.CURRENT_HUMIDITY: 60},
     )
     await hass.async_block_till_done()
     assert acc.char_current_humidity.value == 60
@@ -2750,13 +2956,17 @@ async def test_heatercooler_custom_fan_modes_no_rotation_speed(
     """Test entities with only custom fan modes skip the rotation speed char."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
         # Non-standard names that do not intersect the predefined speeds
-        ATTR_FAN_MODES: ["quiet", "turbo"],
-        ATTR_FAN_MODE: "quiet",
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["quiet", "turbo"],
+        ClimateEntityStateAttribute.FAN_MODE: "quiet",
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -2779,12 +2989,16 @@ async def test_heatercooler_custom_swing_modes_no_swing_char(
     """Test entities with only custom swing modes skip the swing char."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.SWING_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_SWING_MODES: ["off", "custom"],
-        ATTR_SWING_MODE: "off",
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.SWING_MODES: ["off", "custom"],
+        ClimateEntityStateAttribute.SWING_MODE: "off",
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -2807,11 +3021,15 @@ async def test_heatercooler_derive_action_fahrenheit(
     entity_id = "climate.test"
     hass.config.units = US_CUSTOMARY_SYSTEM
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
         # hvac_action intentionally omitted so the action is derived
-        ATTR_TEMPERATURE: 68.0,
-        ATTR_CURRENT_TEMPERATURE: 72.0,
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 68.0,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 72.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -2830,7 +3048,11 @@ async def test_heatercooler_derive_action_fahrenheit(
     hass.states.async_set(
         entity_id,
         HVACMode.COOL,
-        {**base_attrs, ATTR_TEMPERATURE: 68.0, ATTR_CURRENT_TEMPERATURE: 68.2},
+        {
+            **base_attrs,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 68.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 68.2,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_current_state.value == HC_IDLE
@@ -2842,13 +3064,17 @@ async def test_heatercooler_derive_action_auto_with_thresholds(
     """Test derived action in auto mode using the target temperature range."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE_RANGE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT_COOL, HVACMode.AUTO, HVACMode.OFF],
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE_RANGE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT_COOL,
+            HVACMode.AUTO,
+            HVACMode.OFF,
+        ],
         # hvac_action intentionally omitted so the action is derived, and no
         # ATTR_TEMPERATURE so it falls back to the thresholds.
-        ATTR_TARGET_TEMP_HIGH: 24.0,
-        ATTR_TARGET_TEMP_LOW: 20.0,
-        ATTR_CURRENT_TEMPERATURE: 26.0,
+        ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 24.0,
+        ClimateEntityStateAttribute.TARGET_TEMP_LOW: 20.0,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 26.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.AUTO, base_attrs)
@@ -2867,7 +3093,7 @@ async def test_heatercooler_derive_action_auto_with_thresholds(
     hass.states.async_set(
         entity_id,
         HVACMode.AUTO,
-        {**base_attrs, ATTR_CURRENT_TEMPERATURE: 18.0},
+        {**base_attrs, ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 18.0},
     )
     await hass.async_block_till_done()
     assert acc.char_current_state.value == HC_HEATING
@@ -2876,7 +3102,7 @@ async def test_heatercooler_derive_action_auto_with_thresholds(
     hass.states.async_set(
         entity_id,
         HVACMode.AUTO,
-        {**base_attrs, ATTR_CURRENT_TEMPERATURE: 22.0},
+        {**base_attrs, ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 22.0},
     )
     await hass.async_block_till_done()
     assert acc.char_current_state.value == HC_IDLE
@@ -2888,13 +3114,17 @@ async def test_heatercooler_auto_fan_mode_linked_fan_service(
     """Test an auto fan mode exposes the fan through a linked fan service."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_FAN_MODES: ["auto", "low", "high"],
-        ATTR_FAN_MODE: "auto",
-        ATTR_HVAC_ACTION: HVACAction.COOLING,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["auto", "low", "high"],
+        ClimateEntityStateAttribute.FAN_MODE: "auto",
+        ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.COOLING,
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -2929,7 +3159,11 @@ async def test_heatercooler_auto_fan_mode_linked_fan_service(
     hass.states.async_set(
         entity_id,
         HVACMode.COOL,
-        {**base_attrs, ATTR_FAN_MODE: "high", ATTR_HVAC_ACTION: HVACAction.IDLE},
+        {
+            **base_attrs,
+            ClimateEntityStateAttribute.FAN_MODE: "high",
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_target_fan_state.value == 0
@@ -2984,8 +3218,8 @@ async def test_heatercooler_category(
     """Test the advertised category matches the device capabilities."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: hvac_modes,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: hvac_modes,
     }
 
     hass.states.async_set(entity_id, hvac_modes[0], base_attrs)
@@ -3001,12 +3235,16 @@ async def test_heatercooler_auto_fan_service_without_speeds(
     """Test auto plus on fan modes get a fan service without a speed slider."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_FAN_MODES: ["auto", "on"],
-        ATTR_FAN_MODE: "on",
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["auto", "on"],
+        ClimateEntityStateAttribute.FAN_MODE: "on",
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -3037,12 +3275,16 @@ async def test_heatercooler_fan_active_resets_without_off_mode(
     """Test a fan off write resets to on when the fan has no off mode."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_FAN_MODES: ["auto", "low", "high"],
-        ATTR_FAN_MODE: "low",
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["auto", "low", "high"],
+        ClimateEntityStateAttribute.FAN_MODE: "low",
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -3068,12 +3310,16 @@ async def test_heatercooler_fan_active_toggles_with_off_mode(
     """Test the fan active toggle maps to the fan off and on modes."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-        ATTR_FAN_MODES: ["auto", "off", "low", "high"],
-        ATTR_FAN_MODE: "low",
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT,
+            HVACMode.COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["auto", "off", "low", "high"],
+        ClimateEntityStateAttribute.FAN_MODE: "low",
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -3102,9 +3348,9 @@ async def test_heatercooler_cool_only_single_threshold(
     """Test a cool-only entity exposes only the cooling threshold."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.COOL, HVACMode.OFF],
-        ATTR_TEMPERATURE: 22.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.COOL, HVACMode.OFF],
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
@@ -3134,9 +3380,9 @@ async def test_heatercooler_heat_only_single_threshold(
     """Test a heat-only entity exposes only the heating threshold."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF],
-        ATTR_TEMPERATURE: 21.0,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF],
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 21.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.HEAT, base_attrs)
@@ -3166,12 +3412,12 @@ async def test_heatercooler_dry_only_keeps_both_thresholds(
     """Test a dry-only entity with a setpoint keeps both thresholds."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: (
+        EntityStateAttribute.SUPPORTED_FEATURES: (
             ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.SWING_MODE
         ),
-        ATTR_HVAC_MODES: [HVACMode.DRY, HVACMode.OFF],
-        ATTR_SWING_MODES: ["off", "vertical"],
-        ATTR_TEMPERATURE: 23.0,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.DRY, HVACMode.OFF],
+        ClimateEntityCapabilityAttribute.SWING_MODES: ["off", "vertical"],
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 23.0,
     }
 
     hass.states.async_set(entity_id, HVACMode.DRY, base_attrs)

@@ -19,8 +19,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_HUMIDITY,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
 )
@@ -34,7 +34,6 @@ from homeassistant.components.livisi.const import (
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -341,7 +340,9 @@ async def test_setup_entities_and_unload(
     await hass.async_block_till_done()
     climate_state = hass.states.get(climate_id)
     assert climate_state is not None
-    assert climate_state.attributes[ATTR_TEMPERATURE] == 23.0
+    assert (
+        climate_state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 23.0
+    )
     assert climate_state.state != STATE_UNAVAILABLE
 
     on_data(
@@ -367,7 +368,7 @@ async def test_setup_entities_and_unload(
     await hass.async_block_till_done()
     climate_state = hass.states.get(climate_id)
     assert climate_state is not None
-    assert climate_state.attributes[ATTR_CURRENT_HUMIDITY] == 50
+    assert climate_state.attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 50
     assert climate_state.state != STATE_UNAVAILABLE
 
     on_data(
@@ -562,7 +563,9 @@ async def test_climate_target_temperature_read_failure_recovery(
     climate_state = hass.states.get(climate_id)
     assert climate_state is not None
     assert climate_state.state != STATE_UNAVAILABLE
-    assert climate_state.attributes[ATTR_TEMPERATURE] == 21.0
+    assert (
+        climate_state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0
+    )
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     await hass.async_block_till_done()
