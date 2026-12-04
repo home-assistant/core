@@ -547,6 +547,23 @@ def is_rpc_channel_type_light(config: dict[str, Any], channel: int) -> bool:
     return cast(str, con_types[channel]).lower().startswith("light")
 
 
+def is_block_channel_type_socket(settings: dict[str, Any], block: Block) -> bool:
+    """Return true if block channel appliance type is set to socket."""
+    if TYPE_CHECKING:
+        assert block.channel is not None
+
+    app_type = settings["relays"][int(block.channel)].get("appliance_type")
+    return app_type is not None and app_type.lower() == "socket"
+
+
+def is_rpc_channel_type_socket(config: dict[str, Any], channel: int) -> bool:
+    """Return true if rpc channel consumption type is set to socket."""
+    con_types = config["sys"].get("ui_data", {}).get("consumption_types")
+    if con_types is None or len(con_types) <= channel:
+        return False
+    return cast(str, con_types[channel]).lower() == "socket"
+
+
 def is_rpc_thermostat_internal_actuator(status: dict[str, Any]) -> bool:
     """Return true if the thermostat uses an internal relay."""
     return cast(bool, status["sys"].get("relay_in_thermostat", False))
