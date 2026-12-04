@@ -449,6 +449,9 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
     `F`), but the hub reports the resulting state as `power`, `mode`, `temp`
     and `wind` status datapoints, which are used to keep the state in sync.
     The locally tracked state is restored after a restart until a push arrives.
+
+    TODO: move the IR command sequencing and datapoint reconciliation logic
+    into tuya-device-handlers (see Copilot review on PR #193477).
     """
 
     entity_description: TuyaClimateEntityDescription

@@ -8,6 +8,7 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     mock_restore_cache,
+    mock_restore_cache_with_extra_data,
     snapshot_platform,
 )
 from syrupy.assertion import SnapshotAssertion
@@ -812,3 +813,250 @@ async def test_infrared_ac_push_update_empty(
         state_after.attributes[ATTR_TEMPERATURE]
         == state_before.attributes[ATTR_TEMPERATURE]
     )
+
+
+@pytest.mark.parametrize("mock_device_code", [IR_AC_DEVICE_CODE])
+async def test_infrared_ac_cached_status_power_on(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Test cached device status initializes an already-running AC."""
+    mock_device.status = {"power": True, "mode": 2, "temp": 25, "wind": 2}
+
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    state = hass.states.get(IR_AC_ENTITY_ID)
+    assert state is not None
+    assert state.state == HVACMode.HEAT_COOL
+    assert state.attributes[ATTR_TEMPERATURE] == 25
+    assert state.attributes[ATTR_FAN_MODE] == "medium"
+
+
+@pytest.mark.parametrize("mock_device_code", [IR_AC_DEVICE_CODE])
+async def test_infrared_ac_cached_status_power_off_not_restored(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Test cached device status loads remembered settings when off (not restored)."""
+    mock_device.status = {"power": False, "mode": 1, "temp": 27, "wind": 3}
+
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    state = hass.states.get(IR_AC_ENTITY_ID)
+    assert state is not None
+    assert state.state == HVACMode.OFF
+    assert state.attributes[ATTR_TEMPERATURE] == 27
+    assert state.attributes[ATTR_FAN_MODE] == "high"
+
+    # Remembered settings are sent when the device is turned on
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: IR_AC_ENTITY_ID},
+        blocking=True,
+    )
+    assert mock_manager.send_commands.call_args_list == [
+        call(mock_device.id, [{"code": "PowerOn", "value": "PowerOn"}]),
+        call(mock_device.id, [{"code": "M", "value": 1}]),
+        call(mock_device.id, [{"code": "T", "value": 27}]),
+        call(mock_device.id, [{"code": "F", "value": 3}]),
+    ]
+
+
+@pytest.mark.parametrize("mock_device_code", [IR_AC_DEVICE_CODE])
+async def test_infrared_ac_cached_status_power_off_restored(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Test cached status does not overwrite restored local changes when off."""
+    mock_restore_cache(
+        hass,
+        [
+            State(
+                IR_AC_ENTITY_ID,
+                HVACMode.OFF,
+                {
+                    ATTR_TEMPERATURE: 24,
+                    ATTR_FAN_MODE: "low",
+                },
+            )
+        ],
+    )
+    mock_device.status = {"power": False, "mode": 1, "temp": 28, "wind": 3}
+
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    state = hass.states.get(IR_AC_ENTITY_ID)
+    assert state is not None
+    assert state.state == HVACMode.OFF
+    assert state.attributes[ATTR_TEMPERATURE] == 24
+    assert state.attributes[ATTR_FAN_MODE] == "low"
+
+    # Cached (heat) mode must not have overwritten the restored last-on mode
+    mock_manager.send_commands.reset_mock()
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: IR_AC_ENTITY_ID},
+        blocking=True,
+    )
+    assert mock_manager.send_commands.call_args_list[1] == call(
+        mock_device.id, [{"code": "M", "value": 0}]
+    )
+
+
+@pytest.mark.parametrize("mock_device_code", [IR_AC_DEVICE_CODE])
+async def test_infrared_ac_restore_off_state_extra_data(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Test persisted last-on mode is restored from extra data when off."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(
+                    IR_AC_ENTITY_ID,
+                    HVACMode.OFF,
+                    {
+                        ATTR_TEMPERATURE: 25,
+                        ATTR_FAN_MODE: "high",
+                    },
+                ),
+                {"last_on_hvac_mode": HVACMode.HEAT.value},
+            )
+        ],
+    )
+
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    state = hass.states.get(IR_AC_ENTITY_ID)
+    assert state is not None
+    assert state.state == HVACMode.OFF
+    assert state.attributes[ATTR_TEMPERATURE] == 25
+    assert state.attributes[ATTR_FAN_MODE] == "high"
+
+    # Turning on resumes the persisted heat mode
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: IR_AC_ENTITY_ID},
+        blocking=True,
+    )
+    assert mock_manager.send_commands.call_args_list == [
+        call(mock_device.id, [{"code": "PowerOn", "value": "PowerOn"}]),
+        call(mock_device.id, [{"code": "M", "value": 1}]),
+        call(mock_device.id, [{"code": "T", "value": 25}]),
+        call(mock_device.id, [{"code": "F", "value": 3}]),
+    ]
+
+
+@pytest.mark.parametrize("mock_device_code", [IR_AC_DEVICE_CODE])
+async def test_infrared_ac_set_temperature_with_hvac_mode(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Test set_temperature applies an included hvac_mode."""
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_TEMPERATURE,
+        {
+            ATTR_ENTITY_ID: IR_AC_ENTITY_ID,
+            ATTR_TEMPERATURE: 26,
+            ATTR_HVAC_MODE: HVACMode.COOL,
+        },
+        blocking=True,
+    )
+
+    assert mock_manager.send_commands.call_args_list == [
+        call(mock_device.id, [{"code": "PowerOn", "value": "PowerOn"}]),
+        call(mock_device.id, [{"code": "M", "value": 0}]),
+        call(mock_device.id, [{"code": "T", "value": 26}]),
+        call(mock_device.id, [{"code": "F", "value": 0}]),
+    ]
+
+    state = hass.states.get(IR_AC_ENTITY_ID)
+    assert state is not None
+    assert state.state == HVACMode.COOL
+    assert state.attributes[ATTR_TEMPERATURE] == 26
+
+
+@pytest.mark.parametrize("mock_device_code", [IR_AC_DEVICE_CODE])
+async def test_infrared_ac_push_mode_while_off(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+) -> None:
+    """Test a mode-only push while off updates the remembered mode only."""
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    mock_device.status = {"power": False, "mode": 1, "temp": 23, "wind": 0}
+    await notification_helper.async_send_device_update(mock_device, {"mode": 1})
+
+    state = hass.states.get(IR_AC_ENTITY_ID)
+    assert state is not None
+    assert state.state == HVACMode.OFF
+
+    # Remembered (heat) mode is sent when turned on
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: IR_AC_ENTITY_ID},
+        blocking=True,
+    )
+    assert mock_manager.send_commands.call_args_list[1] == call(
+        mock_device.id, [{"code": "M", "value": 1}]
+    )
+
+
+@pytest.mark.parametrize("mock_device_code", [IR_AC_DEVICE_CODE])
+async def test_infrared_ac_availability_update_preserves_settings(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+) -> None:
+    """Test availability-only updates do not overwrite remembered settings."""
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    # Turn on and set a remembered temperature
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: IR_AC_ENTITY_ID},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_TEMPERATURE,
+        {ATTR_ENTITY_ID: IR_AC_ENTITY_ID, ATTR_TEMPERATURE: 27},
+        blocking=True,
+    )
+    mock_manager.send_commands.reset_mock()
+
+    state_before = hass.states.get(IR_AC_ENTITY_ID)
+    assert state_before is not None
+    temp_before = state_before.attributes[ATTR_TEMPERATURE]
+
+    # Availability-only update (offline then online)
+    await notification_helper.async_mock_offline(mock_device)
+    await notification_helper.async_mock_online(mock_device)
+
+    state_after = hass.states.get(IR_AC_ENTITY_ID)
+    assert state_after is not None
+    assert state_after.attributes[ATTR_TEMPERATURE] == temp_before
