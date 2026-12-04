@@ -10,14 +10,12 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_XY_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
     LightService,
+    LightServiceArgument,
 )
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -60,17 +58,20 @@ async def setup_mock_light(
     ("data", "calls"),
     [
         ({}, [call(1, 1, 1)]),
-        ({ATTR_BRIGHTNESS: 255}, [call(1, 2, 100)]),
+        ({LightServiceArgument.BRIGHTNESS: 255}, [call(1, 2, 100)]),
         (
             {
-                ATTR_BRIGHTNESS: 255,
-                ATTR_COLOR_TEMP_KELVIN: 4300,
+                LightServiceArgument.BRIGHTNESS: 255,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 4300,
             },
             [call(1, 2, 100), call(1, 4, 4300)],
         ),
-        ({ATTR_HS_COLOR: (100, 100)}, [call(1, 1, 1), call(1, 3, 5635840)]),
         (
-            {ATTR_XY_COLOR: (0.3, 0.6)},
+            {LightServiceArgument.HS_COLOR: (100, 100)},
+            [call(1, 1, 1), call(1, 3, 5635840)],
+        ),
+        (
+            {LightServiceArgument.XY_COLOR: (0.3, 0.6)},
             [call(1, 1, 1), call(1, 3, 10223427)],
         ),
     ],

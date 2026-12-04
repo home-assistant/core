@@ -10,26 +10,21 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
     ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
     ATTR_HVAC_MODES,
     ATTR_PRESET_MODE,
     ATTR_PRESET_MODES,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_BOOST,
     PRESET_ECO,
     PRESET_NONE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ClimateEntityFeature,
+    ClimateService,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.components.homee.const import PRESET_MANUAL
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -214,48 +209,48 @@ async def test_current_preset_mode_alternate(
     ("service", "service_data", "expected"),
     [
         (
-            SERVICE_TURN_ON,
+            ClimateService.TURN_ON,
             {},
             (4, 3, 1),
         ),
         (
-            SERVICE_TURN_OFF,
+            ClimateService.TURN_OFF,
             {},
             (4, 3, 0),
         ),
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             (4, 3, 1),
         ),
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.OFF},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
             (4, 3, 0),
         ),
         (
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 20},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 20},
             (4, 1, 20),
         ),
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: PRESET_NONE},
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: PRESET_NONE},
             (4, 3, 1),
         ),
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: PRESET_ECO},
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: PRESET_ECO},
             (4, 3, 2),
         ),
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: PRESET_BOOST},
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: PRESET_BOOST},
             (4, 3, 3),
         ),
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: PRESET_MANUAL},
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: PRESET_MANUAL},
             (4, 3, 4),
         ),
     ],
@@ -276,7 +271,7 @@ async def test_climate_services(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "climate.test_thermostat_4", **service_data},
+        {TargetKey.ENTITY_ID: "climate.test_thermostat_4", **service_data},
         blocking=True,
     )
 
@@ -287,33 +282,33 @@ async def test_climate_services(
     ("service", "service_data", "expected"),
     [
         (
-            SERVICE_TURN_ON,
+            ClimateService.TURN_ON,
             {},
             (5, 3, 11),
         ),
         (
-            SERVICE_TURN_OFF,
+            ClimateService.TURN_OFF,
             {},
             (5, 3, 10),
         ),
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             (5, 3, 11),
         ),
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.OFF},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
             (5, 3, 10),
         ),
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: PRESET_NONE},
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: PRESET_NONE},
             (5, 3, 11),
         ),
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: PRESET_ECO},
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: PRESET_ECO},
             (5, 3, 12),
         ),
     ],
@@ -334,7 +329,7 @@ async def test_climate_services_alternate(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "climate.test_thermostat_5", **service_data},
+        {TargetKey.ENTITY_ID: "climate.test_thermostat_5", **service_data},
         blocking=True,
     )
 
