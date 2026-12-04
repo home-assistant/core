@@ -66,9 +66,7 @@ class KeyboardRemoteKeyEvent(EventEntity):
         else:
             self._attr_translation_key = "unnamed_key"
             self._attr_translation_placeholders = {"code": str(code)}
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)}, name=entry.title
-        )
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)})
 
     @property
     @override

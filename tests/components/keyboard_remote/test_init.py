@@ -17,6 +17,7 @@ from pytest_homeassistant.common import (
     async_capture_events,
     async_fire_time_changed,
 )
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
 from homeassistant.components.keyboard_remote import KeyboardRemoteManager
@@ -64,7 +65,7 @@ from homeassistant.core import (
     HomeAssistant,
     callback,
 )
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -1112,6 +1113,24 @@ async def test_migration_adds_the_exclusive_option(
     assert entry.minor_version == 3
     assert entry.options[CONF_EXCLUSIVE] is expected_exclusive
     assert kbd.grab.called is expected_exclusive
+
+
+async def test_device_is_registered(
+    hass: HomeAssistant,
+    fake_input: FakeInput,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test an entry has a device, also while no key has an entity."""
+    await _set_up(hass, fake_input, mock_config_entry)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, mock_config_entry.entry_id), mock_config_entry.entry_id
+        )
+        == snapshot
+    )
 
 
 async def test_migration_adds_the_keys_option(

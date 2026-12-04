@@ -13,13 +13,12 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.event import ButtonEventType, EventEntityStateAttribute
 from homeassistant.components.keyboard_remote.const import (
     CONF_KEYS,
-    DOMAIN,
     EVENT_KEYBOARD_REMOTE_COMMAND_RECEIVED,
     KEY_VALUE,
 )
 from homeassistant.const import EVENT_STATE_CHANGED, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import entity_registry as er
 
 from .conftest import (
     BTN_A,
@@ -71,17 +70,10 @@ async def kbd(
 async def test_entities(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test each selected key gets an event entity on the keyboard's device."""
-    assert (
-        device_registry.async_get_device_by_identifier(
-            (DOMAIN, mock_config_entry.entry_id), mock_config_entry.entry_id
-        )
-        == snapshot
-    )
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 

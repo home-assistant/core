@@ -20,7 +20,11 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    issue_registry as ir,
+)
 from homeassistant.helpers.start import async_at_start
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.hass_dict import HassKey
@@ -231,6 +235,11 @@ async def async_setup_entry(
 
     entry.runtime_data = DeviceHandler(hass, entry)
     manager.register_handler(entry.runtime_data)
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=entry.title,
+    )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     async def _async_start(_: HomeAssistant) -> None:
