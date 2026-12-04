@@ -1165,6 +1165,9 @@
       "total_absorption_particles": {
         "name": "Total absorption of particles"
       },
+      "total_apparent_power": {
+        "name": "Total apparent power"
+      },
       "total_cleaning_area": {
         "name": "Total cleaning area"
       },
@@ -1186,11 +1189,17 @@
       "total_power": {
         "name": "Total power"
       },
+      "total_power_factor": {
+        "name": "Total power factor"
+      },
       "total_production": {
         "name": "Total production"
       },
       "total_pv_power": {
         "name": "Total PV power"
+      },
+      "total_reactive_power": {
+        "name": "Total reactive power"
       },
       "total_volatile_organic_compound": {
         "name": "Total volatile organic compound"
