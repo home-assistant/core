@@ -319,3 +319,30 @@ def test_cheapest_window_dst_requires_full_coverage(
     )
 
     assert window is None
+
+
+def test_cheapest_window_tie_takes_earliest() -> None:
+    """Test the earliest of equally priced windows is selected."""
+    search_start = datetime(2025, 10, 1, 12, 0, tzinfo=UTC)
+    prices = [200.0, 900.0, 200.0, 900.0, 900.0, 900.0]
+    entries = [
+        DeliveryPeriodEntry(
+            start=search_start + timedelta(hours=index),
+            end=search_start + timedelta(hours=index + 1),
+            entry={"SE3": price},
+        )
+        for index, price in enumerate(prices)
+    ]
+
+    window = find_cheapest_window(
+        entries,
+        "SE3",
+        search_start,
+        search_start + timedelta(hours=6),
+        timedelta(hours=1),
+    )
+
+    assert window is not None
+    assert window.start == search_start
+    assert window.end == search_start + timedelta(hours=1)
+    assert window.average_price == pytest.approx(0.2)
