@@ -118,6 +118,7 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
         self._psutil = psutil_wrapper.psutil
         self._arguments = arguments
         self.boot_time: datetime | None = None
+        self.battery_missing = False
 
         self._initial_update: bool = True
         self.update_subscribers: dict[tuple[str, str], set[str]] = (
@@ -287,6 +288,7 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             try:
                 battery = self._psutil.sensors_battery()
                 _LOGGER.debug("battery: %s", battery)
+                self.battery_missing = battery is None
             except (FileNotFoundError, PermissionError) as err:
                 _LOGGER.debug("OS error when accessing battery sensors: %s", err)
             except AttributeError:

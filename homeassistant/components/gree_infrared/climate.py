@@ -288,11 +288,13 @@ class GreeAcClimateWithReceiver(GreeAcClimateEntity, InfraredReceiverConsumerEnt
 
     @override
     @callback
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Update state from a physical remote signal."""
         command = GreeAcCommand.from_raw_timings(signal.timings)
-        if command is None or not self._runtime_data.apply_received_command(command):
-            return
+        if command is None:
+            return False
+        if not self._runtime_data.apply_received_command(command):
+            return True
 
         state = self._runtime_data.ac_state
         self._attr_hvac_mode = (
@@ -301,3 +303,4 @@ class GreeAcClimateWithReceiver(GreeAcClimateEntity, InfraredReceiverConsumerEnt
         self._attr_fan_mode = _LIB_FAN_TO_HA[state.fan]
         self._attr_native_target_temperature = float(state.temperature)
         self.async_write_ha_state()
+        return True

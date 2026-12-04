@@ -22,28 +22,12 @@ from homeassistant.components.media_player import (
     ATTR_SOUND_MODE,
     ATTR_SOUND_MODE_LIST,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_UP,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
 )
 from homeassistant.components.nad_infrared.const import NADDeviceType
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -80,12 +64,20 @@ async def test_entities(
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_code"),
     [
-        (SERVICE_TURN_ON, {}, NADAmplifierCode.ON),
-        (SERVICE_TURN_OFF, {}, NADAmplifierCode.OFF),
-        (SERVICE_VOLUME_UP, {}, NADAmplifierCode.VOLUME_UP),
-        (SERVICE_VOLUME_DOWN, {}, NADAmplifierCode.VOLUME_DOWN),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": True}, NADAmplifierCode.MUTE),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": False}, NADAmplifierCode.MUTE),
+        (MediaPlayerService.TURN_ON, {}, NADAmplifierCode.ON),
+        (MediaPlayerService.TURN_OFF, {}, NADAmplifierCode.OFF),
+        (MediaPlayerService.VOLUME_UP, {}, NADAmplifierCode.VOLUME_UP),
+        (MediaPlayerService.VOLUME_DOWN, {}, NADAmplifierCode.VOLUME_DOWN),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {"is_volume_muted": True},
+            NADAmplifierCode.MUTE,
+        ),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {"is_volume_muted": False},
+            NADAmplifierCode.MUTE,
+        ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -100,7 +92,7 @@ async def test_media_player_action_sends_correct_code(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -425,11 +417,11 @@ async def test_turn_on_sends_nad_nec_frame(
 @pytest.mark.parametrize(
     ("service", "expected_code", "expected_state"),
     [
-        (SERVICE_MEDIA_PLAY, NADCDCode.PLAY, MediaPlayerState.PLAYING),
-        (SERVICE_MEDIA_PAUSE, NADCDCode.PAUSE, MediaPlayerState.PAUSED),
-        (SERVICE_MEDIA_STOP, NADCDCode.STOP, MediaPlayerState.IDLE),
-        (SERVICE_MEDIA_NEXT_TRACK, NADCDCode.SKIP_FORWARD, STATE_UNKNOWN),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, NADCDCode.SKIP_BACK, STATE_UNKNOWN),
+        (MediaPlayerService.MEDIA_PLAY, NADCDCode.PLAY, MediaPlayerState.PLAYING),
+        (MediaPlayerService.MEDIA_PAUSE, NADCDCode.PAUSE, MediaPlayerState.PAUSED),
+        (MediaPlayerService.MEDIA_STOP, NADCDCode.STOP, MediaPlayerState.IDLE),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, NADCDCode.SKIP_FORWARD, STATE_UNKNOWN),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, NADCDCode.SKIP_BACK, STATE_UNKNOWN),
     ],
 )
 @pytest.mark.parametrize("device_type", [NADDeviceType.CD_PLAYER], indirect=True)
@@ -445,7 +437,7 @@ async def test_cd_player_action_sends_correct_code(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: CD_PLAYER_ENTITY_ID},
+        {TargetKey.ENTITY_ID: CD_PLAYER_ENTITY_ID},
         blocking=True,
     )
 
@@ -458,9 +450,17 @@ async def test_cd_player_action_sends_correct_code(
 @pytest.mark.parametrize(
     ("service", "expected_code", "expected_state"),
     [
-        (SERVICE_MEDIA_PLAY, NADTapeCode.DECK_B_PLAY, MediaPlayerState.PLAYING),
-        (SERVICE_MEDIA_PAUSE, NADTapeCode.DECK_B_PAUSE, MediaPlayerState.PAUSED),
-        (SERVICE_MEDIA_STOP, NADTapeCode.DECK_B_STOP, MediaPlayerState.IDLE),
+        (
+            MediaPlayerService.MEDIA_PLAY,
+            NADTapeCode.DECK_B_PLAY,
+            MediaPlayerState.PLAYING,
+        ),
+        (
+            MediaPlayerService.MEDIA_PAUSE,
+            NADTapeCode.DECK_B_PAUSE,
+            MediaPlayerState.PAUSED,
+        ),
+        (MediaPlayerService.MEDIA_STOP, NADTapeCode.DECK_B_STOP, MediaPlayerState.IDLE),
     ],
 )
 @pytest.mark.parametrize("device_type", [NADDeviceType.CASSETTE_DECK], indirect=True)
@@ -476,7 +476,7 @@ async def test_cassette_deck_action_sends_correct_code(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: CASSETTE_DECK_ENTITY_ID},
+        {TargetKey.ENTITY_ID: CASSETTE_DECK_ENTITY_ID},
         blocking=True,
     )
 

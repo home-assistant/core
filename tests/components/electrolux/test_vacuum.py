@@ -15,14 +15,14 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.vacuum import (
     ATTR_FAN_SPEED,
     DOMAIN as VACUUM_DOMAIN,
-    SERVICE_CLEAN_AREA,
     SERVICE_PAUSE,
     SERVICE_RETURN_TO_BASE,
     SERVICE_SET_FAN_SPEED,
     SERVICE_START,
     SERVICE_STOP,
+    VacuumService,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
 from homeassistant.core import HomeAssistant, ServiceValidationError
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -657,8 +657,8 @@ async def test_clean_area(
 
     await hass.services.async_call(
         VACUUM_DOMAIN,
-        SERVICE_CLEAN_AREA,
-        {ATTR_ENTITY_ID: entity_id, "cleaning_area_id": ["area_id_1"]},
+        VacuumService.CLEAN_AREA,
+        {TargetKey.ENTITY_ID: entity_id, "cleaning_area_id": ["area_id_1"]},
         blocking=True,
     )
     assert appliances.send_command.mock_calls == [
@@ -719,8 +719,8 @@ async def test_clean_area_errors(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             VACUUM_DOMAIN,
-            SERVICE_CLEAN_AREA,
-            {ATTR_ENTITY_ID: entity_id, "cleaning_area_id": ["area_id_1"]},
+            VacuumService.CLEAN_AREA,
+            {TargetKey.ENTITY_ID: entity_id, "cleaning_area_id": ["area_id_1"]},
             blocking=True,
         )
     assert exc_info.value.translation_key == error_reason

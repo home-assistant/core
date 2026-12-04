@@ -27,18 +27,14 @@ from homeassistant.components.media_player import (
     SERVICE_MEDIA_PLAY,
     SERVICE_MEDIA_PREVIOUS_TRACK,
     SERVICE_MEDIA_STOP,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_UP,
+    MediaPlayerService,
     MediaPlayerState,
 )
 from homeassistant.components.sony_infrared.const import (
     DEFAULT_SIRC_REPEAT_COUNT,
     SonyDeviceType,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -80,13 +76,13 @@ async def test_entities(
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_code"),
     [
-        (SERVICE_TURN_ON, {}, SonyTVCode.POWER),
-        (SERVICE_TURN_OFF, {}, SonyTVCode.POWER),
-        (SERVICE_VOLUME_UP, {}, SonyTVCode.VOLUME_UP),
-        (SERVICE_VOLUME_DOWN, {}, SonyTVCode.VOLUME_DOWN),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": True}, SonyTVCode.MUTE),
-        (SERVICE_MEDIA_NEXT_TRACK, {}, SonyTVCode.CHANNEL_UP),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, {}, SonyTVCode.CHANNEL_DOWN),
+        (MediaPlayerService.TURN_ON, {}, SonyTVCode.POWER),
+        (MediaPlayerService.TURN_OFF, {}, SonyTVCode.POWER),
+        (MediaPlayerService.VOLUME_UP, {}, SonyTVCode.VOLUME_UP),
+        (MediaPlayerService.VOLUME_DOWN, {}, SonyTVCode.VOLUME_DOWN),
+        (MediaPlayerService.VOLUME_MUTE, {"is_volume_muted": True}, SonyTVCode.MUTE),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, {}, SonyTVCode.CHANNEL_UP),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, {}, SonyTVCode.CHANNEL_DOWN),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -101,7 +97,7 @@ async def test_tv_action_sends_correct_code(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TV_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: TV_ENTITY_ID, **service_data},
         blocking=True,
     )
 

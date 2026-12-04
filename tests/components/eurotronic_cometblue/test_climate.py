@@ -22,15 +22,13 @@ from homeassistant.components.climate import (
     PRESET_COMFORT,
     PRESET_ECO,
     PRESET_NONE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.eurotronic_cometblue.climate import MAX_TEMP, MIN_TEMP
 from homeassistant.components.eurotronic_cometblue.coordinator import SCAN_INTERVAL
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, Platform, TargetKey
+from homeassistant.const import ATTR_TEMPERATURE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -235,8 +233,8 @@ async def test_set_hvac_mode(
 @pytest.mark.parametrize(
     ("service", "expected_temperature"),
     [
-        (SERVICE_TURN_OFF, MIN_TEMP),
-        (SERVICE_TURN_ON, 17.0),
+        (ClimateService.TURN_OFF, MIN_TEMP),
+        (ClimateService.TURN_ON, 17.0),
     ],
 )
 async def test_turn_on_turn_off(
@@ -254,7 +252,7 @@ async def test_turn_on_turn_off(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
