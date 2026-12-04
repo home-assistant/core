@@ -10,10 +10,9 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -182,8 +181,11 @@ async def test_light_color_mode_attribute(
 
     state = hass.states.get("light.test_light_light_1")
     assert state is not None
-    assert state.attributes[ATTR_COLOR_MODE] == expected_color_mode
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == expected_color_temp
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == expected_color_mode
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN]
+        == expected_color_temp
+    )
 
 
 async def test_light_unsupported_color_mode_falls_back(
@@ -213,7 +215,7 @@ async def test_light_unsupported_color_mode_falls_back(
 
     state = hass.states.get("light.test_light_light_1")
     assert state is not None
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.HS
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.HS
 
 
 async def test_light_snapshot(

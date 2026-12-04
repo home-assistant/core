@@ -39,10 +39,10 @@ from homeassistant.components.home_connect.const import (
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_RESTORED,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -933,4 +933,4 @@ async def test_restore_option_entity(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    assert not state.attributes.get(ATTR_RESTORED)
+    assert not state.attributes.get(EntityStateAttribute.RESTORED)
