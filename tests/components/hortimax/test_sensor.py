@@ -15,12 +15,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -96,8 +91,8 @@ async def test_ph_has_a_device_class_but_no_unit(
     state = hass.states.get("sensor.valve_group_003_ph")
     assert state is not None
     assert state.state == "6.2"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.PH
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.PH
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
 
 
 @pytest.mark.usefixtures("mock_hortos_client")
