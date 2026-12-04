@@ -571,12 +571,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Pop up/Menu',
+    'object_id_base': 'Pop-up/Menu',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Pop up/Menu',
+    'original_name': 'Pop-up/Menu',
     'platform': 'sony_infrared',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -589,7 +589,7 @@
 # name: test_entities[button.sony_blu_ray_pop_up_menu-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Sony Blu-ray Pop up/Menu',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Sony Blu-ray Pop-up/Menu',
     }),
     'context': <ANY>,
     'entity_id': 'button.sony_blu_ray_pop_up_menu',
@@ -921,12 +921,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Top Menu',
+    'object_id_base': 'Top menu',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Top Menu',
+    'original_name': 'Top menu',
     'platform': 'sony_infrared',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -939,7 +939,7 @@
 # name: test_entities[button.sony_blu_ray_top_menu-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Sony Blu-ray Top Menu',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Sony Blu-ray Top menu',
     }),
     'context': <ANY>,
     'entity_id': 'button.sony_blu_ray_top_menu',
