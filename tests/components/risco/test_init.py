@@ -1,13 +1,21 @@
 """Tests for the Risco integration."""
 
+import asyncio
 from collections.abc import Callable
+from datetime import timedelta
 import logging
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
-from pyrisco import ConnectionLostError, OperationError, UnauthorizedError
+from freezegun.api import FrozenDateTimeFactory
+from pyrisco import (
+    CannotConnectError,
+    ConnectionLostError,
+    OperationError,
+    UnauthorizedError,
+)
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.risco.const import (
     CONF_COMMUNICATION_DELAY,
@@ -16,7 +24,13 @@ from homeassistant.components.risco.const import (
     TYPE_LOCAL,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_PIN, CONF_PORT, CONF_TYPE
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PIN,
+    CONF_PORT,
+    CONF_TYPE,
+    EVENT_HOMEASSISTANT_STOP,
+)
 from homeassistant.core import CoreState, HomeAssistant
 
 from .test_sensor import TEST_EVENTS
@@ -368,3 +382,147 @@ async def test_panel_problem_warns_without_reloading(
     assert records[0].exc_info is None
     assert str(error) in records[0].getMessage()
     assert "Error in Risco library" not in caplog.text
+
+
+async def test_stop_disconnects_from_panel(
+    hass: HomeAssistant,
+    two_zone_local: dict[int, Any],
+    setup_risco_local: MockConfigEntry,
+) -> None:
+    """Test stopping Home Assistant closes the panel session."""
+    disconnect_mock = cast(
+        AsyncMock, setup_risco_local.runtime_data.local_data.system.disconnect
+    )
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    disconnect_mock.assert_awaited_once()
+
+
+async def test_stop_after_unload_does_not_disconnect_again(
+    hass: HomeAssistant,
+    two_zone_local: dict[int, Any],
+    setup_risco_local: MockConfigEntry,
+) -> None:
+    """Test stopping Home Assistant after an unload does not disconnect again."""
+    disconnect_mock = cast(
+        AsyncMock, setup_risco_local.runtime_data.local_data.system.disconnect
+    )
+
+    assert await hass.config_entries.async_unload(setup_risco_local.entry_id)
+    await hass.async_block_till_done()
+    disconnect_mock.assert_awaited_once()
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    disconnect_mock.assert_awaited_once()
+
+
+async def test_unload_after_stop_logs_no_error(
+    hass: HomeAssistant,
+    two_zone_local: dict[int, Any],
+    setup_risco_local: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test unloading after Home Assistant stopped removes the listener cleanly."""
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_unload(setup_risco_local.entry_id)
+    await hass.async_block_till_done()
+
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+async def test_stop_during_connect_disconnects_from_panel(
+    hass: HomeAssistant, local_config_entry: MockConfigEntry
+) -> None:
+    """Test stopping Home Assistant while connecting stops the connection."""
+    connecting = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def _connect() -> None:
+        connecting.set()
+        await stopped.wait()
+        raise CannotConnectError("disconnect() was called while connecting")
+
+    async def _disconnect() -> None:
+        stopped.set()
+
+    with (
+        patch(
+            "homeassistant.components.risco.RiscoLocal.connect", side_effect=_connect
+        ),
+        patch(
+            "homeassistant.components.risco.RiscoLocal.disconnect",
+            side_effect=_disconnect,
+        ) as disconnect_mock,
+    ):
+        setup = hass.async_create_task(
+            hass.config_entries.async_setup(local_config_entry.entry_id)
+        )
+        await connecting.wait()
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await setup
+        await hass.async_block_till_done()
+
+        disconnect_mock.assert_awaited_once()
+        assert local_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_stop_cancelling_setup_retry_disconnects_from_panel(
+    hass: HomeAssistant,
+    local_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a stop that cancels a setup retry still disconnects from the panel."""
+    forwarding = asyncio.Event()
+
+    async def _forward(*args: Any) -> None:
+        forwarding.set()
+        await asyncio.Event().wait()
+
+    with (
+        patch(
+            "homeassistant.components.risco.RiscoLocal.connect",
+            side_effect=[CannotConnectError, None],
+        ),
+        patch(
+            "homeassistant.components.risco.RiscoLocal.disconnect"
+        ) as disconnect_mock,
+        patch.object(
+            hass.config_entries,
+            "async_forward_entry_setups",
+            side_effect=_forward,
+        ),
+    ):
+        await hass.config_entries.async_setup(local_config_entry.entry_id)
+        assert local_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass)
+        await forwarding.wait()
+        disconnect_mock.assert_not_called()
+
+        await hass.async_stop()
+
+        disconnect_mock.assert_awaited_once()
+        assert local_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+
+async def test_setup_while_stopping_does_not_connect(
+    hass: HomeAssistant, local_config_entry: MockConfigEntry
+) -> None:
+    """Test a setup started while Home Assistant stops does not connect."""
+    with patch("homeassistant.components.risco.RiscoLocal.connect") as connect_mock:
+        hass.set_state(CoreState.stopping)
+        try:
+            await hass.config_entries.async_setup(local_config_entry.entry_id)
+            await hass.async_block_till_done()
+        finally:
+            hass.set_state(CoreState.running)
+
+        connect_mock.assert_not_called()
+        assert local_config_entry.state is ConfigEntryState.SETUP_RETRY

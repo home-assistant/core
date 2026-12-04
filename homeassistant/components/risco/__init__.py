@@ -20,9 +20,10 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_TYPE,
     CONF_USERNAME,
+    EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -92,6 +93,18 @@ async def _async_setup_local_entry(
         data[CONF_PIN],
         communication_delay=data.get(CONF_COMMUNICATION_DELAY, 0),
         concurrency=concurrency,
+    )
+
+    if hass.is_stopping:
+        # A listener added now could miss the stop event.
+        raise ConfigEntryNotReady
+
+    async def _disconnect_at_stop(event: Event) -> None:
+        # Entries are not unloaded at shutdown; this also stops a connect() in progress.
+        await risco.disconnect()
+
+    entry.async_on_unload(
+        hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _disconnect_at_stop)
     )
 
     try:

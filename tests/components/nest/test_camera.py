@@ -20,7 +20,7 @@ from homeassistant.components import camera
 from homeassistant.components.camera import CameraState, StreamType
 from homeassistant.components.nest.const import DOMAIN
 from homeassistant.components.websocket_api import TYPE_RESULT
-from homeassistant.const import ATTR_FRIENDLY_NAME
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -236,7 +236,7 @@ async def test_camera_device(
     camera = hass.states.get("camera.my_camera")
     assert camera is not None
     assert camera.state == CameraState.STREAMING
-    assert camera.attributes.get(ATTR_FRIENDLY_NAME) == "My Camera"
+    assert camera.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "My Camera"
 
     entry = entity_registry.async_get("camera.my_camera")
     assert entry.unique_id == f"{DEVICE_ID}-camera"

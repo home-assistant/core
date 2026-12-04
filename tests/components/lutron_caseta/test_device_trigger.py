@@ -1,5 +1,9 @@
 """The tests for Lutron Caséta device triggers."""
 
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import probatio
 from pylutron_caseta import BUTTON_STATUS_PRESSED
 import pytest
 from pytest_homeassistant.common import (
@@ -32,8 +36,13 @@ from homeassistant.components.lutron_caseta.const import (
     DOMAIN,
     LUTRON_CASETA_BUTTON_EVENT,
 )
-from homeassistant.components.lutron_caseta.device_trigger import CONF_SUBTYPE
+from homeassistant.components.lutron_caseta.device_trigger import (
+    CONF_SUBTYPE,
+    TRIGGER_SCHEMA,
+    async_validate_trigger_config,
+)
 from homeassistant.components.lutron_caseta.models import LutronCasetaData
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_DEVICE_ID,
     CONF_DEVICE_ID,
@@ -43,7 +52,9 @@ from homeassistant.const import (
     CONF_TYPE,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, trigger as trigger_helper
+from homeassistant.helpers.script_variables import ScriptVariables
+from homeassistant.helpers.template import Template
 from homeassistant.setup import async_setup_component
 
 from . import MockBridge, async_setup_integration
@@ -691,3 +702,271 @@ async def test_if_fires_on_button_event_late_setup(
 
     assert len(service_calls) == 1
     assert service_calls[0].data["some"] == "test_trigger_button_press"
+
+
+async def _async_setup_unloaded_lutron_with_picos(hass: HomeAssistant) -> str:
+    """Set up a lutron bridge with picos and unload it again."""
+    config_entry_id = await _async_setup_lutron_with_picos(hass)
+    await hass.config_entries.async_unload(config_entry_id)
+    await hass.async_block_till_done()
+    return config_entry_id
+
+
+@pytest.mark.parametrize(
+    ("device", "subtypes"),
+    [
+        pytest.param(
+            MOCK_BUTTON_DEVICES[0], {"on", "stop", "off", "raise", "lower"}, id="pico"
+        ),
+        pytest.param(MOCK_BUTTON_DEVICES[1], {"Kitchen Pendants"}, id="keypad"),
+    ],
+)
+async def test_listed_triggers_pass_validation(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    device: dict[str, Any],
+    subtypes: set[str],
+) -> None:
+    """Test listed triggers pass the static schema and the dynamic validator."""
+    config_entry_id = await _async_setup_lutron_with_picos(hass)
+    dr_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, device["serial"]), config_entry_id
+    )
+    triggers = [
+        trigger
+        for trigger in await async_get_device_automations(
+            hass, DeviceAutomationType.TRIGGER, dr_device.id
+        )
+        if trigger[CONF_DOMAIN] == DOMAIN
+    ]
+    expected = [
+        {key: value for key, value in trigger.items() if key != "metadata"}
+        for trigger in triggers
+    ]
+
+    assert {trigger[CONF_SUBTYPE] for trigger in triggers} == subtypes
+    assert [TRIGGER_SCHEMA(trigger) for trigger in triggers] == expected
+    assert [
+        await async_validate_trigger_config(hass, trigger) for trigger in triggers
+    ] == expected
+
+
+@pytest.mark.parametrize(
+    ("extra", "key", "expected_type"),
+    [
+        pytest.param(
+            {"variables": {"a": 1, "b": "{{ 2 }}"}},
+            "variables",
+            ScriptVariables,
+            id="variables",
+        ),
+        pytest.param({"enabled": "{{ true }}"}, "enabled", Template, id="template"),
+        pytest.param({"enabled": False}, "enabled", bool, id="bool"),
+    ],
+)
+@pytest.mark.parametrize(
+    "device",
+    [
+        pytest.param(MOCK_BUTTON_DEVICES[0], id="pico"),
+        pytest.param(MOCK_BUTTON_DEVICES[1], id="keypad"),
+    ],
+)
+async def test_validate_trigger_base_options(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    device: dict[str, Any],
+    extra: dict[str, Any],
+    key: str,
+    expected_type: type,
+) -> None:
+    """Test base trigger options are validated once when the bridge is loaded."""
+    config_entry_id = await _async_setup_lutron_with_picos(hass)
+    dr_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, device["serial"]), config_entry_id
+    )
+    trigger = next(
+        trigger
+        for trigger in await async_get_device_automations(
+            hass, DeviceAutomationType.TRIGGER, dr_device.id
+        )
+        if trigger[CONF_DOMAIN] == DOMAIN
+    )
+
+    validated = await trigger_helper.async_validate_trigger_config(
+        hass, [trigger | extra]
+    )
+
+    assert isinstance(validated[0][key], expected_type)
+
+
+@pytest.mark.parametrize(
+    ("config", "error"),
+    [
+        pytest.param(
+            {CONF_TYPE: "invalid", CONF_SUBTYPE: "Kitchen Pendants"},
+            r"value must be one of \[.*\] at 'type'",
+            id="invalid_type",
+        ),
+        pytest.param(
+            {CONF_TYPE: "press"},
+            "required key not provided at 'subtype'",
+            id="no_subtype",
+        ),
+        pytest.param(
+            {CONF_TYPE: "press", CONF_SUBTYPE: 1},
+            "expected str at 'subtype'",
+            id="invalid_subtype",
+        ),
+    ],
+)
+def test_trigger_schema_rejects_invalid_trigger(
+    config: dict[str, str | int], error: str
+) -> None:
+    """Test the static schema rejects structurally invalid triggers."""
+    with pytest.raises(probatio.Invalid, match=error):
+        TRIGGER_SCHEMA(
+            {
+                CONF_PLATFORM: "device",
+                CONF_DOMAIN: DOMAIN,
+                CONF_DEVICE_ID: "abc",
+                **config,
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    ("async_setup_lutron", "expected_state"),
+    [
+        pytest.param(
+            _async_setup_lutron_with_picos, ConfigEntryState.LOADED, id="loaded"
+        ),
+        pytest.param(
+            _async_setup_unloaded_lutron_with_picos,
+            ConfigEntryState.NOT_LOADED,
+            id="not_loaded",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("device", "subtype"),
+    [
+        pytest.param(MOCK_BUTTON_DEVICES[0], "on", id="pico"),
+        pytest.param(MOCK_BUTTON_DEVICES[1], "Kitchen Pendants", id="keypad"),
+    ],
+)
+async def test_if_fires_on_button_event_config_entry_state(
+    hass: HomeAssistant,
+    service_calls: list[ServiceCall],
+    device_registry: dr.DeviceRegistry,
+    async_setup_lutron: Callable[[HomeAssistant], Awaitable[str]],
+    expected_state: ConfigEntryState,
+    device: dict[str, Any],
+    subtype: str,
+) -> None:
+    """Test a trigger is accepted and fires with the bridge loaded or not loaded."""
+    config_entry_id = await async_setup_lutron(hass)
+    config_entry = hass.config_entries.async_get_entry(config_entry_id)
+    assert config_entry.state is expected_state
+
+    dr_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, device["serial"]), config_entry_id
+    )
+    device_id = dr_device.id
+
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: [
+                {
+                    "trigger": {
+                        CONF_PLATFORM: "device",
+                        CONF_DOMAIN: DOMAIN,
+                        CONF_DEVICE_ID: device_id,
+                        CONF_TYPE: "press",
+                        CONF_SUBTYPE: subtype,
+                    },
+                    "action": {
+                        "service": "test.automation",
+                        "data_template": {"some": "test_trigger_button_press"},
+                    },
+                },
+            ]
+        },
+    )
+
+    hass.bus.async_fire(
+        LUTRON_CASETA_BUTTON_EVENT,
+        {
+            ATTR_ACTION: "press",
+            ATTR_DEVICE_ID: device_id,
+            ATTR_BUTTON_TYPE: subtype,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert len(service_calls) == 1
+    assert service_calls[0].data["some"] == "test_trigger_button_press"
+
+
+@pytest.mark.parametrize(
+    ("config", "error"),
+    [
+        pytest.param(
+            {CONF_TYPE: "invalid", CONF_SUBTYPE: "Kitchen Pendants"},
+            "value must be one of ['long_press', 'multi_tap', 'press', 'release'] "
+            "at 'trigger.type'. Got 'invalid'",
+            id="invalid_type",
+        ),
+        pytest.param(
+            {CONF_TYPE: "invalid", CONF_SUBTYPE: "unknown"},
+            "value must be one of ['long_press', 'multi_tap', 'press', 'release'] "
+            "at 'trigger.type'. Got 'invalid'",
+            id="invalid_type_unknown_subtype",
+        ),
+        pytest.param(
+            {CONF_TYPE: "press"},
+            "required key not provided at 'trigger.subtype'",
+            id="no_subtype",
+        ),
+    ],
+)
+async def test_invalid_trigger(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    device_registry: dr.DeviceRegistry,
+    config: dict[str, str],
+    error: str,
+) -> None:
+    """Test an invalid trigger is rejected."""
+    config_entry_id = await _async_setup_lutron_with_picos(hass)
+    dr_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, MOCK_BUTTON_DEVICES[1]["serial"]), config_entry_id
+    )
+
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: [
+                {
+                    "trigger": {
+                        CONF_PLATFORM: "device",
+                        CONF_DOMAIN: DOMAIN,
+                        CONF_DEVICE_ID: dr_device.id,
+                        **config,
+                    },
+                    "action": {
+                        "service": "test.automation",
+                        "data_template": {"some": "test_trigger_button_press"},
+                    },
+                },
+            ]
+        },
+    )
+
+    assert (
+        f"Unnamed automation failed to setup triggers and has been disabled: {error}"
+    ) in caplog.text
+    assert "Error setting up trigger" not in caplog.text
+    assert "KeyError" not in caplog.text

@@ -18,7 +18,7 @@ from pytest_homeassistant.components.common import (
 )
 
 from homeassistant.components.occupancy.condition import CONDITIONS
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 
 
@@ -74,13 +74,13 @@ def test_condition_target_support() -> None:
             condition="occupancy.is_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "occupancy"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "occupancy"},
         ),
         *parametrize_condition_states_any(
             condition="occupancy.is_not_detected",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "occupancy"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "occupancy"},
         ),
     ],
 )
@@ -118,13 +118,13 @@ async def test_occupancy_binary_sensor_condition_behavior_any(
             condition="occupancy.is_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "occupancy"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "occupancy"},
         ),
         *parametrize_condition_states_all(
             condition="occupancy.is_not_detected",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "occupancy"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "occupancy"},
         ),
     ],
 )
@@ -187,10 +187,10 @@ async def test_occupancy_condition_excludes_non_occupancy_device_class(
     hass.states.async_set(
         entity_id_occupancy,
         state_matching,
-        {ATTR_DEVICE_CLASS: "occupancy"},
+        {EntityStateAttribute.DEVICE_CLASS: "occupancy"},
     )
     hass.states.async_set(
-        entity_id_motion, state_matching, {ATTR_DEVICE_CLASS: "motion"}
+        entity_id_motion, state_matching, {EntityStateAttribute.DEVICE_CLASS: "motion"}
     )
     await hass.async_block_till_done()
 
@@ -208,7 +208,7 @@ async def test_occupancy_condition_excludes_non_occupancy_device_class(
     hass.states.async_set(
         entity_id_occupancy,
         state_non_matching,
-        {ATTR_DEVICE_CLASS: "occupancy"},
+        {EntityStateAttribute.DEVICE_CLASS: "occupancy"},
     )
     await hass.async_block_till_done()
 

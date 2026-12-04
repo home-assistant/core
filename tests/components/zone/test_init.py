@@ -9,6 +9,8 @@ from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant import setup
 from homeassistant.components import device_tracker, zone
+from homeassistant.components.device_tracker import DeviceTrackerEntityStateAttribute
+from homeassistant.components.person import PersonEntityStateAttribute
 from homeassistant.components.zone import DOMAIN, _zone_relation
 from homeassistant.components.zone.const import ZoneEntityStateAttribute, ZoneRelation
 from homeassistant.components.zone.services import ZoneService
@@ -782,8 +784,8 @@ async def test_import_config_entry(hass: HomeAssistant) -> None:
     assert state is not None
     assert state.attributes[EntityStateAttribute.LATITUDE] == 1
     assert state.attributes[EntityStateAttribute.LONGITUDE] == 2
-    assert state.attributes[zone.ATTR_RADIUS] == 3
-    assert state.attributes[zone.ATTR_PASSIVE] is False
+    assert state.attributes[ZoneEntityStateAttribute.RADIUS] == 3
+    assert state.attributes[ZoneEntityStateAttribute.PASSIVE] is False
     assert state.attributes[EntityStateAttribute.ICON] == "mdi:from-config-entry"
 
 
@@ -1134,12 +1136,12 @@ async def test_persons_and_device_trackers_tracked_independently(
     hass.states.async_set(
         "person.person1",
         "Test Zone",
-        {device_tracker.ATTR_IN_ZONES: ["zone.test_zone"]},
+        {PersonEntityStateAttribute.IN_ZONES: ["zone.test_zone"]},
     )
     hass.states.async_set(
         "device_tracker.tracker1",
         "Test Zone",
-        {device_tracker.ATTR_IN_ZONES: ["zone.test_zone"]},
+        {DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.test_zone"]},
     )
     await hass.async_block_till_done()
 
@@ -1158,12 +1160,12 @@ async def test_trackers_present_before_zone_setup(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "person.person1",
         "Test Zone",
-        {device_tracker.ATTR_IN_ZONES: ["zone.test_zone"]},
+        {PersonEntityStateAttribute.IN_ZONES: ["zone.test_zone"]},
     )
     hass.states.async_set(
         "device_tracker.tracker1",
         "Test Zone",
-        {device_tracker.ATTR_IN_ZONES: ["zone.test_zone"]},
+        {DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.test_zone"]},
     )
 
     info = {

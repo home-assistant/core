@@ -8,7 +8,6 @@ from typing import Any
 from unittest.mock import DEFAULT, AsyncMock, MagicMock, PropertyMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from jwt import encode
 from pyenphase import (
     Envoy,
     EnvoyAuthenticationError,
@@ -72,7 +71,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 from homeassistant.setup import async_setup_component
 
-from . import TOKEN_SIGNING_KEY, envoy_token, setup_integration
+from . import envoy_token, setup_integration
 
 GENERATOR_EXERCISE_DAY_ENTITY = "select.generator_1234_exercise_day"
 GENERATOR_EXERCISE_DURATION_ENTITY = "number.generator_1234_exercise_duration"
@@ -94,17 +93,12 @@ async def test_with_pre_v7_firmware(
     assert entity_state.state == "116"
 
 
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_token_in_config_file(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator with token provided from config."""
-    token = encode(
-        payload={"name": "envoy", "exp": 1907837780},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    token = envoy_token()
     entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id="45a36e55aaddb2007c5f6602e0c38e72",
@@ -126,18 +120,12 @@ async def test_token_in_config_file(
 
 
 @respx.mock
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_expired_token_in_config(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator with expired token provided from config."""
-    current_token = encode(
-        # some time in 2021
-        payload={"name": "envoy", "exp": 1627314600},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    current_token = envoy_token(-1)
 
     # mock envoy with expired token in config
     entry = MockConfigEntry(
@@ -332,18 +320,12 @@ async def test_coordinator_update_authentication_error(
     assert entity_state.state == STATE_UNAVAILABLE
 
 
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_coordinator_token_refresh_error(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator with expired token and failure to refresh."""
-    token = encode(
-        # some time in 2021
-        payload={"name": "envoy", "exp": 1627314600},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    token = envoy_token(-1)
     entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id="45a36e55aaddb2007c5f6602e0c38e72",
@@ -371,19 +353,12 @@ async def test_coordinator_token_refresh_error(
 
 
 @respx.mock
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_coordinator_first_update_auth_error(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator update error handling."""
-    current_token = encode(
-        # some time in future
-        payload={"name": "envoy", "exp": 1927314600},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
-
+    current_token = envoy_token()
     # mock envoy with expired token in config
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -863,18 +838,13 @@ async def test_coordinator_interface_information_mac_also_in_other_device(
     }
 
 
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_retry_timeout_settings(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test coordinator with token provided from config."""
-    token = encode(
-        payload={"name": "envoy", "exp": 1907837780},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    token = envoy_token()
     entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id="45a36e55aaddb2007c5f6602e0c38e72",
