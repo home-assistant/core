@@ -8,8 +8,8 @@ from homeassistant.components.homeassistant import (
     HomeAssistantService,
 )
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -38,7 +38,12 @@ async def test_select_entity(
     state = hass.states.get("select.genie_room_size")
     assert state
     assert state.state == str(diffuser.room_size_square_meter)
-    assert state.attributes[ATTR_OPTIONS] == ["15", "30", "60", "100"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "15",
+        "30",
+        "60",
+        "100",
+    ]
 
     entry = entity_registry.async_get("select.genie_room_size")
     assert entry

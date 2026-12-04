@@ -31,12 +31,12 @@ from homeassistant.components.switch import (
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -426,7 +426,7 @@ async def test_block_relay_device_class(
     await init_integration(hass, 1)
 
     assert (state := hass.states.get("switch.test_name_channel_1"))
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
 
 
 @pytest.mark.parametrize(
@@ -458,7 +458,7 @@ async def test_rpc_relay_device_class(
     await init_integration(hass, 2)
 
     assert (state := hass.states.get("switch.test_name_test_switch_0"))
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
 
 
 async def test_rpc_device_services(

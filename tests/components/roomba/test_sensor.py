@@ -10,10 +10,10 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.roomba.const import CONF_BLID, DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_HOST,
     CONF_PASSWORD,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfArea,
     UnitOfTime,
@@ -240,7 +240,10 @@ async def test_total_cleaned_area_keeps_square_meters_for_existing_entity(
         await hass.async_block_till_done()
 
     state = hass.states.get("sensor.test_roomba_total_cleaned_area")
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfArea.SQUARE_METERS
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfArea.SQUARE_METERS
+    )
     assert state.state == "6651.857664"
 
 
@@ -322,7 +325,9 @@ async def test_total_cleaning_time_keeps_hours_for_existing_entity(
         await hass.async_block_till_done()
 
     state = hass.states.get("sensor.test_roomba_total_cleaning_time")
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTime.HOURS
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfTime.HOURS
+    )
     assert state.state == "214.866666666667"
 
 

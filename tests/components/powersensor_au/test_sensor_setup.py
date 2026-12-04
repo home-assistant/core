@@ -28,9 +28,9 @@ from homeassistant.components.powersensor_au.const import (
     ROLE_WATER,
 )
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     EVENT_STATE_REPORTED,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfEnergy,
 )
@@ -398,7 +398,10 @@ async def test_energy_converted_from_joules(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "1.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfEnergy.KILO_WATT_HOUR
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )
 
 
 @pytest.mark.parametrize(

@@ -10,13 +10,13 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.hue_ble.const import EFFECT_SPEED
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_EFFECT,
     ATTR_XY_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
     ColorMode,
+    LightEntityStateAttribute,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID
@@ -66,7 +66,7 @@ async def test_light_control_basic(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 100
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 100
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -89,7 +89,7 @@ async def test_light_control_basic(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 50
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 50
     assert mock_light.power_state
 
     await hass.services.async_call(
@@ -102,7 +102,7 @@ async def test_light_control_basic(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 200
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 200
     assert mock_light.power_state
 
 
@@ -122,8 +122,8 @@ async def test_light_control_color_temp(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_COLOR_TEMP_KELVIN] == 4000
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4000
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
     assert mock_light.colour_temp == 250
 
     await hass.services.async_call(
@@ -136,8 +136,8 @@ async def test_light_control_color_temp(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_COLOR_TEMP_KELVIN] == 3003
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 3003
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
     assert mock_light.colour_temp == 333
 
 
@@ -158,8 +158,8 @@ async def test_light_control_color_xy(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_XY_COLOR] == (0.42, 0.365)
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert attributes[LightEntityStateAttribute.XY_COLOR] == (0.42, 0.365)
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
     assert mock_light.colour_xy == (0.0, 0.0)
 
     await hass.services.async_call(
@@ -172,8 +172,8 @@ async def test_light_control_color_xy(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_XY_COLOR] == (0.1, 0.1)
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.XY
+    assert attributes[LightEntityStateAttribute.XY_COLOR] == (0.1, 0.1)
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.XY
     assert mock_light.colour_xy == (0.1, 0.1)
 
 
@@ -197,8 +197,8 @@ async def test_light_control_effect_xy(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_EFFECT] == EFFECT_OFF
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert attributes[LightEntityStateAttribute.EFFECT] == EFFECT_OFF
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -214,9 +214,11 @@ async def test_light_control_effect_xy(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_EFFECT] == EffectType.CANDLE.name.lower()
-    assert attributes[ATTR_XY_COLOR] == (0.3, 0.3)
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.XY
+    assert (
+        attributes[LightEntityStateAttribute.EFFECT] == EffectType.CANDLE.name.lower()
+    )
+    assert attributes[LightEntityStateAttribute.XY_COLOR] == (0.3, 0.3)
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.XY
     assert mock_light.effect == (EffectType.CANDLE, EFFECT_SPEED)
     assert not mock_light.colour_temp_mode
 
@@ -233,9 +235,11 @@ async def test_light_control_effect_xy(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_EFFECT] == EffectType.CANDLE.name.lower()
-    assert attributes[ATTR_XY_COLOR] == (0.5, 0.5)
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.XY
+    assert (
+        attributes[LightEntityStateAttribute.EFFECT] == EffectType.CANDLE.name.lower()
+    )
+    assert attributes[LightEntityStateAttribute.XY_COLOR] == (0.5, 0.5)
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.XY
     assert mock_light.effect == (EffectType.CANDLE, EFFECT_SPEED)
     assert not mock_light.colour_temp_mode
 
@@ -260,8 +264,8 @@ async def test_light_control_effect_temp(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_EFFECT] == EFFECT_OFF
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert attributes[LightEntityStateAttribute.EFFECT] == EFFECT_OFF
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -273,8 +277,10 @@ async def test_light_control_effect_temp(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_EFFECT] == EffectType.COSMOS.name.lower()
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert (
+        attributes[LightEntityStateAttribute.EFFECT] == EffectType.COSMOS.name.lower()
+    )
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
     assert mock_light.effect == (EffectType.COSMOS, EFFECT_SPEED)
     assert mock_light.colour_temp_mode
 
@@ -298,9 +304,11 @@ async def test_light_control_effect_temp(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_EFFECT] == EffectType.CANDLE.name.lower()
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert attributes[ATTR_COLOR_TEMP_KELVIN] == 4000
+    assert (
+        attributes[LightEntityStateAttribute.EFFECT] == EffectType.CANDLE.name.lower()
+    )
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4000
     assert mock_light.effect == (EffectType.CANDLE, EFFECT_SPEED)
     assert mock_light.colour_temp_mode
 
@@ -325,8 +333,8 @@ async def test_light_bad_effect(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_EFFECT] == EFFECT_OFF
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert attributes[LightEntityStateAttribute.EFFECT] == EFFECT_OFF
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
@@ -343,5 +351,5 @@ async def test_light_bad_effect(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_EFFECT] == EFFECT_OFF
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert attributes[LightEntityStateAttribute.EFFECT] == EFFECT_OFF
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP

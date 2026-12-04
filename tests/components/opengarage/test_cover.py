@@ -8,8 +8,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverState,
 )
@@ -58,7 +58,10 @@ async def test_cover_position(
 
     state = hass.states.get("cover.garage_abcdef")
     assert state.state == expected_state
-    assert state.attributes[ATTR_CURRENT_POSITION] == expected_position
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION]
+        == expected_position
+    )
 
 
 @pytest.mark.parametrize(
@@ -84,7 +87,10 @@ async def test_cover_extended_door_states(
 
     state = hass.states.get("cover.garage_abcdef")
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == expected_position
+    assert (
+        state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION)
+        == expected_position
+    )
 
 
 @pytest.mark.parametrize(
@@ -213,7 +219,7 @@ async def test_cover_command_with_firmware_transition(
     await _simulate_door_state(hass, mock_opengarage, 0)
     state = hass.states.get("cover.garage_abcdef")
     assert state.state == STATE_CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
 
 async def test_cover_position_during_transition(
@@ -235,7 +241,7 @@ async def test_cover_position_during_transition(
 
     state = hass.states.get("cover.garage_abcdef")
     assert state.state == CoverState.OPENING
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -270,7 +276,9 @@ async def test_toggle_cover(
 
     state = hass.states.get("cover.garage_abcdef")
     assert state.state == initial_state
-    assert state.attributes[ATTR_CURRENT_POSITION] == initial_position
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == initial_position
+    )
 
     await hass.services.async_call(
         COVER_DOMAIN,
@@ -285,7 +293,9 @@ async def test_toggle_cover(
 
     state = hass.states.get("cover.garage_abcdef")
     assert state.state == final_state
-    assert state.attributes[ATTR_CURRENT_POSITION] == final_position
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == final_position
+    )
 
 
 async def test_toggle_does_not_reuse_stale_close_direction(
@@ -390,4 +400,6 @@ async def test_cover_command(
 
     state = hass.states.get("cover.garage_abcdef")
     assert state.state == final_state
-    assert state.attributes[ATTR_CURRENT_POSITION] == final_position
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == final_position
+    )

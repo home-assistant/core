@@ -26,7 +26,6 @@ from homeassistant.components.homeassistant import (
     HomeAssistantService,
 )
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityStateAttribute,
@@ -499,7 +498,7 @@ async def test_volume_level(hass: HomeAssistant, client: Mock, state_1: State) -
 
     state_1.get_volume.return_value = None
     data = await update(hass, client, MOCK_ENTITY_ID)
-    assert ATTR_MEDIA_VOLUME_LEVEL not in data.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL not in data.attributes
 
 
 @pytest.mark.parametrize(("volume", "call"), [(0.0, 0), (0.5, 50), (1.0, 99)])

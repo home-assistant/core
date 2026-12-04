@@ -9,21 +9,20 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_SOUND_MODE,
-    ATTR_SOUND_MODE_LIST,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     RepeatMode,
 )
 from homeassistant.components.smartthings.const import MAIN
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_PLAYING,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -352,7 +351,7 @@ async def test_vd_capability_select_source(
     state = hass.states.get("media_player.theater_tv_samsung_8_series_49")
     assert state is not None
     assert MediaPlayerEntityFeature.SELECT_SOURCE in MediaPlayerEntityFeature(
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     )
 
     await hass.services.async_call(
@@ -416,9 +415,9 @@ async def test_vd_capability_source_update(
     state = hass.states.get("media_player.theater_tv_samsung_8_series_49")
     assert state is not None
     assert MediaPlayerEntityFeature.SELECT_SOURCE in MediaPlayerEntityFeature(
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     )
-    assert state.attributes[ATTR_INPUT_SOURCE] == "hdmi1"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "hdmi1"
 
     # Update source to dtv
     await trigger_update(
@@ -432,7 +431,9 @@ async def test_vd_capability_source_update(
 
     state = hass.states.get("media_player.theater_tv_samsung_8_series_49")
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == "digital_tv"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "digital_tv"
+    )
 
 
 @pytest.mark.parametrize("device_fixture", ["hw_q80r_soundbar"])
@@ -544,7 +545,7 @@ async def test_select_sound_mode(
     )
     assert (
         hass.states.get("media_player.theater_soundbar_living").attributes[
-            ATTR_SOUND_MODE
+            MediaPlayerEntityStateAttribute.SOUND_MODE
         ]
         == "adaptive_sound"
     )
@@ -570,12 +571,16 @@ async def test_tv_sound_mode(
 
     state = hass.states.get("media_player.theater_tv_samsung_8_series_49")
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & (
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] & (
         MediaPlayerEntityFeature.SELECT_SOUND_MODE
     )
     # An unmapped name, like a localized one, passes through unchanged.
-    assert state.attributes[ATTR_SOUND_MODE_LIST] == ["standard", "amplify", "Kino"]
-    assert state.attributes[ATTR_SOUND_MODE] == "amplify"
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST] == [
+        "standard",
+        "amplify",
+        "Kino",
+    ]
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "amplify"
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
@@ -606,9 +611,9 @@ async def test_no_sound_mode_on_non_soundbar(
 
     state = hass.states.get("media_player.galaxy_home_mini")
     assert state is not None
-    assert ATTR_SOUND_MODE_LIST not in state.attributes
+    assert MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST not in state.attributes
     assert not (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         & MediaPlayerEntityFeature.SELECT_SOUND_MODE
     )
 

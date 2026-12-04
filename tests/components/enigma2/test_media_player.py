@@ -16,8 +16,8 @@ from pytest_homeassistant.common import (
 from homeassistant.components.enigma2.const import DOMAIN
 from homeassistant.components.enigma2.media_player import ATTR_MEDIA_CURRENTLY_RECORDING
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -275,7 +275,9 @@ async def test_update_volume(
     await hass.async_block_till_done()
 
     assert (
-        hass.states.get("media_player.1_1_1_1").attributes[ATTR_MEDIA_VOLUME_LEVEL]
+        hass.states.get("media_player.1_1_1_1").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
         > 0.99
     )
 
@@ -302,6 +304,6 @@ async def test_update_volume_none(
     await hass.async_block_till_done()
 
     assert (
-        ATTR_MEDIA_VOLUME_LEVEL
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
         not in hass.states.get("media_player.1_1_1_1").attributes
     )

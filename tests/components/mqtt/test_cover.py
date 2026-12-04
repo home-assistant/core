@@ -62,11 +62,11 @@ from homeassistant.components.mqtt.cover import (
 )
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
     CONF_VALUE_TEMPLATE,
     STATE_CLOSED,
     STATE_OPEN,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -103,7 +103,7 @@ async def test_state_via_state_topic(
 
     state = hass.states.get("cover.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", STATE_CLOSED)
 
@@ -149,7 +149,7 @@ async def test_opening_and_closing_state_via_custom_state_payload(
 
     state = hass.states.get("cover.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "34")
 
@@ -217,7 +217,7 @@ async def test_open_closed_state_from_position_optimistic(
 
     state = hass.states.get("cover.test")
     assert state.state == assert_state
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == position
 
 
@@ -278,7 +278,7 @@ async def test_open_closed_state_from_position_optimistic_alt_positions(
 
     state = hass.states.get("cover.test")
     assert state.state == assert_state
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == position
 
 
@@ -330,7 +330,7 @@ async def test_tilt_open_closed_toggle_optimistic(
     )
 
     state = hass.states.get("cover.test")
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert (
         state.attributes.get(CoverEntityStateAttribute.CURRENT_TILT_POSITION)
         == tilt_position
@@ -345,7 +345,7 @@ async def test_tilt_open_closed_toggle_optimistic(
     )
 
     state = hass.states.get("cover.test")
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert (
         state.attributes.get(CoverEntityStateAttribute.CURRENT_TILT_POSITION)
         == tilt_toggled_position
@@ -404,7 +404,7 @@ async def test_tilt_open_closed_toggle_optimistic_alt_positions(
     )
 
     state = hass.states.get("cover.test")
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert (
         state.attributes.get(CoverEntityStateAttribute.CURRENT_TILT_POSITION)
         == tilt_position
@@ -419,7 +419,7 @@ async def test_tilt_open_closed_toggle_optimistic_alt_positions(
     )
 
     state = hass.states.get("cover.test")
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert (
         state.attributes.get(CoverEntityStateAttribute.CURRENT_TILT_POSITION)
         == tilt_toggled_position
@@ -454,7 +454,7 @@ async def test_position_via_position_topic(
 
     state = hass.states.get("cover.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "get-position-topic", "0")
 
@@ -716,9 +716,9 @@ async def test_optimistic_flag(
     state = hass.states.get("cover.test")
     assert state.state == STATE_UNKNOWN
     if assumed_state:
-        assert ATTR_ASSUMED_STATE in state.attributes
+        assert EntityStateAttribute.ASSUMED_STATE in state.attributes
     else:
-        assert ATTR_ASSUMED_STATE not in state.attributes
+        assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -743,7 +743,7 @@ async def test_optimistic_state_change(
 
     state = hass.states.get("cover.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await hass.services.async_call(
         cover.DOMAIN,
@@ -825,7 +825,7 @@ async def test_optimistic_state_change_with_position(
 
     state = hass.states.get("cover.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) is None
 
     await hass.services.async_call(
@@ -2873,7 +2873,7 @@ async def test_state_and_position_topics_state_not_set_via_position_topic(
 
     state = hass.states.get("cover.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "OPEN")
 
@@ -2935,7 +2935,7 @@ async def test_set_state_via_position_using_stopped_state(
 
     state = hass.states.get("cover.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "OPEN")
 

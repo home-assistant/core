@@ -14,8 +14,8 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     UnitOfElectricPotential,
 )
@@ -111,7 +111,7 @@ async def test_ph_sensor_dynamic_unit(
 
     # pH sensor should not have unit_of_measurement (device class pH)
     ph_state = hass.states.get("sensor.pool_device_ph")
-    assert ATTR_UNIT_OF_MEASUREMENT not in ph_state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in ph_state.attributes
 
 
 async def test_sensor_entity_unavailable_no_coordinator_data(
@@ -159,7 +159,7 @@ async def test_sensor_unit_fallback_to_description(
     orp_state = hass.states.get("sensor.pool_device_orp")
     assert orp_state is not None
     assert (
-        orp_state.attributes[ATTR_UNIT_OF_MEASUREMENT]
+        orp_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
         == UnitOfElectricPotential.MILLIVOLT
     )
     assert orp_state.state == "718"
@@ -167,5 +167,5 @@ async def test_sensor_unit_fallback_to_description(
     # Test pH sensor - should have no unit (None in description)
     ph_state = hass.states.get("sensor.pool_device_ph")
     assert ph_state is not None
-    assert ATTR_UNIT_OF_MEASUREMENT not in ph_state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in ph_state.attributes
     assert ph_state.state == "6.8"

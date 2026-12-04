@@ -17,9 +17,8 @@ from pytest_homeassistant.components.infrared.common import MockInfraredEmitterE
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -140,7 +139,7 @@ async def test_mute(
     assert mock_infrared_emitter_entity.send_command_calls == [CromaTVCode.MUTE]
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is mute
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is mute
 
 
 @pytest.mark.parametrize("mute", [True, False])
@@ -168,7 +167,7 @@ async def test_repeated_mute_sends_each_time(
     ]
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is mute
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is mute
 
 
 @pytest.mark.parametrize(
@@ -283,7 +282,7 @@ async def test_select_source(
     assert mock_infrared_emitter_entity.send_command_calls == [expected_code]
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_INPUT_SOURCE] == source
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == source
 
 
 @pytest.mark.usefixtures("init_integration")

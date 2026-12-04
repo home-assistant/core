@@ -10,9 +10,8 @@ from aioesphomeapi import (
 )
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -59,8 +58,8 @@ async def test_cover_entity(
     state = hass.states.get("cover.test_my_cover")
     assert state is not None
     assert state.state == CoverState.OPENING
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
 
     await hass.services.async_call(
         COVER_DOMAIN,
@@ -271,5 +270,5 @@ async def test_cover_entity_without_position(
     state = hass.states.get("cover.test_my_cover")
     assert state is not None
     assert state.state == CoverState.OPENING
-    assert ATTR_CURRENT_TILT_POSITION not in state.attributes
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes

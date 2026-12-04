@@ -8,23 +8,7 @@ import pytest
 from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_FAN_MODES,
-    ATTR_HUMIDITY,
-    ATTR_HVAC_ACTION,
     ATTR_HVAC_MODE,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
-    ATTR_SWING_MODE,
-    ATTR_SWING_MODES,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    ATTR_TARGET_TEMP_STEP,
     DEFAULT_MAX_TEMP,
     DEFAULT_MIN_HUMIDITY,
     DEFAULT_MIN_TEMP,
@@ -38,7 +22,9 @@ from homeassistant.components.climate import (
     SWING_BOTH,
     SWING_HORIZONTAL,
     SWING_OFF,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -71,18 +57,17 @@ from homeassistant.components.homekit.type_thermostats import (
     WaterHeater,
 )
 from homeassistant.components.water_heater import (
-    ATTR_OPERATION_LIST,
     DOMAIN as WATER_HEATER_DOMAIN,
+    WaterHeaterCapabilityAttribute,
     WaterHeaterEntityFeature,
     WaterHeaterServiceArgument,
+    WaterHeaterStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
     EVENT_HOMEASSISTANT_START,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
     UnitOfTemperature,
 )
@@ -95,8 +80,8 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
     """Test if accessory and HA are updated accordingly."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_HVAC_MODES: [
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.HEAT,
             HVACMode.HEAT_COOL,
             HVACMode.FAN_ONLY,
@@ -143,9 +128,9 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
         HVACMode.HEAT,
         {
             **base_attrs,
-            ATTR_TEMPERATURE: 22.2,
-            ATTR_CURRENT_TEMPERATURE: 17.8,
-            ATTR_HVAC_ACTION: HVACAction.HEATING,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.2,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 17.8,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.HEATING,
         },
     )
     await hass.async_block_till_done()
@@ -160,9 +145,9 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
         HVACMode.HEAT,
         {
             **base_attrs,
-            ATTR_TEMPERATURE: 22.0,
-            ATTR_CURRENT_TEMPERATURE: 23.0,
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 23.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
         },
     )
     await hass.async_block_till_done()
@@ -177,9 +162,9 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
         HVACMode.HEAT,
         {
             **base_attrs,
-            ATTR_TEMPERATURE: 22.2,
-            ATTR_CURRENT_TEMPERATURE: 17.8,
-            ATTR_HVAC_ACTION: HVACAction.PREHEATING,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.2,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 17.8,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.PREHEATING,
         },
     )
     await hass.async_block_till_done()
@@ -194,9 +179,9 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
         HVACMode.HEAT,
         {
             **base_attrs,
-            ATTR_TEMPERATURE: 22.2,
-            ATTR_CURRENT_TEMPERATURE: 17.8,
-            ATTR_HVAC_ACTION: HVACAction.DEFROSTING,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.2,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 17.8,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.DEFROSTING,
         },
     )
     await hass.async_block_till_done()
@@ -211,9 +196,9 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
         HVACMode.FAN_ONLY,
         {
             **base_attrs,
-            ATTR_TEMPERATURE: 20.0,
-            ATTR_CURRENT_TEMPERATURE: 25.0,
-            ATTR_HVAC_ACTION: HVACAction.COOLING,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 25.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.COOLING,
         },
     )
     await hass.async_block_till_done()
@@ -228,9 +213,9 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
         HVACMode.COOL,
         {
             **base_attrs,
-            ATTR_TEMPERATURE: 20.0,
-            ATTR_CURRENT_TEMPERATURE: 19.0,
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 19.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
         },
     )
     await hass.async_block_till_done()
@@ -243,7 +228,11 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
     hass.states.async_set(
         entity_id,
         HVACMode.OFF,
-        {**base_attrs, ATTR_TEMPERATURE: 22.0, ATTR_CURRENT_TEMPERATURE: 18.0},
+        {
+            **base_attrs,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 18.0,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_target_temp.value == 22.0
@@ -257,9 +246,9 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
         HVACMode.AUTO,
         {
             **base_attrs,
-            ATTR_TEMPERATURE: 22.0,
-            ATTR_CURRENT_TEMPERATURE: 18.0,
-            ATTR_HVAC_ACTION: HVACAction.HEATING,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 18.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.HEATING,
         },
     )
     await hass.async_block_till_done()
@@ -274,9 +263,9 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
         HVACMode.HEAT_COOL,
         {
             **base_attrs,
-            ATTR_TEMPERATURE: 22.0,
-            ATTR_CURRENT_TEMPERATURE: 25.0,
-            ATTR_HVAC_ACTION: HVACAction.COOLING,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 25.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.COOLING,
         },
     )
     await hass.async_block_till_done()
@@ -291,9 +280,9 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
         HVACMode.AUTO,
         {
             **base_attrs,
-            ATTR_TEMPERATURE: 22.0,
-            ATTR_CURRENT_TEMPERATURE: 22.0,
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 22.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
         },
     )
     await hass.async_block_till_done()
@@ -308,9 +297,9 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
         HVACMode.FAN_ONLY,
         {
             **base_attrs,
-            ATTR_TEMPERATURE: 22.0,
-            ATTR_CURRENT_TEMPERATURE: 22.0,
-            ATTR_HVAC_ACTION: HVACAction.FAN,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 22.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.FAN,
         },
     )
     await hass.async_block_till_done()
@@ -325,9 +314,9 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
         HVACMode.DRY,
         {
             **base_attrs,
-            ATTR_TEMPERATURE: 22.0,
-            ATTR_CURRENT_TEMPERATURE: 22.0,
-            ATTR_HVAC_ACTION: HVACAction.DRYING,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 22.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.DRYING,
         },
     )
     await hass.async_block_till_done()
@@ -429,9 +418,9 @@ async def test_thermostat_auto(
     """Test if accessory and HA are updated accordingly."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE,
-        ATTR_HVAC_MODES: [
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.HEAT,
             HVACMode.HEAT_COOL,
             HVACMode.FAN_ONLY,
@@ -468,10 +457,10 @@ async def test_thermostat_auto(
         HVACMode.HEAT_COOL,
         {
             **base_attrs,
-            ATTR_TARGET_TEMP_HIGH: 22.0,
-            ATTR_TARGET_TEMP_LOW: 20.0,
-            ATTR_CURRENT_TEMPERATURE: 18.0,
-            ATTR_HVAC_ACTION: HVACAction.HEATING,
+            ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 22.0,
+            ClimateEntityStateAttribute.TARGET_TEMP_LOW: 20.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 18.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.HEATING,
         },
     )
     await hass.async_block_till_done()
@@ -487,10 +476,10 @@ async def test_thermostat_auto(
         HVACMode.COOL,
         {
             **base_attrs,
-            ATTR_TARGET_TEMP_HIGH: 23.0,
-            ATTR_TARGET_TEMP_LOW: 19.0,
-            ATTR_CURRENT_TEMPERATURE: 24.0,
-            ATTR_HVAC_ACTION: HVACAction.COOLING,
+            ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 23.0,
+            ClimateEntityStateAttribute.TARGET_TEMP_LOW: 19.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 24.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.COOLING,
         },
     )
     await hass.async_block_till_done()
@@ -506,10 +495,10 @@ async def test_thermostat_auto(
         HVACMode.AUTO,
         {
             **base_attrs,
-            ATTR_TARGET_TEMP_HIGH: 23.0,
-            ATTR_TARGET_TEMP_LOW: 19.0,
-            ATTR_CURRENT_TEMPERATURE: 21.0,
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 23.0,
+            ClimateEntityStateAttribute.TARGET_TEMP_LOW: 19.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 21.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
         },
     )
     await hass.async_block_till_done()
@@ -564,9 +553,9 @@ async def test_thermostat_mode_and_temp_change(
     """Test if accessory where the mode and temp change in the same call."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE,
-        ATTR_HVAC_MODES: [
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.HEAT,
             HVACMode.HEAT_COOL,
             HVACMode.FAN_ONLY,
@@ -603,10 +592,10 @@ async def test_thermostat_mode_and_temp_change(
         HVACMode.COOL,
         {
             **base_attrs,
-            ATTR_TARGET_TEMP_HIGH: 23.0,
-            ATTR_TARGET_TEMP_LOW: 19.0,
-            ATTR_CURRENT_TEMPERATURE: 21.0,
-            ATTR_HVAC_ACTION: HVACAction.COOLING,
+            ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 23.0,
+            ClimateEntityStateAttribute.TARGET_TEMP_LOW: 19.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 21.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.COOLING,
         },
     )
     await hass.async_block_till_done()
@@ -675,7 +664,7 @@ async def test_thermostat_humidity(
 ) -> None:
     """Test if accessory and HA are updated accordingly with humidity."""
     entity_id = "climate.test"
-    base_attrs = {ATTR_SUPPORTED_FEATURES: 4}
+    base_attrs = {EntityStateAttribute.SUPPORTED_FEATURES: 4}
     # support_auto = True
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
     await hass.async_block_till_done()
@@ -693,7 +682,11 @@ async def test_thermostat_humidity(
     hass.states.async_set(
         entity_id,
         HVACMode.HEAT_COOL,
-        {**base_attrs, ATTR_HUMIDITY: 65, ATTR_CURRENT_HUMIDITY: 40},
+        {
+            **base_attrs,
+            ClimateEntityStateAttribute.TARGET_HUMIDITY: 65,
+            ClimateEntityStateAttribute.CURRENT_HUMIDITY: 40,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_current_humidity.value == 40
@@ -702,7 +695,11 @@ async def test_thermostat_humidity(
     hass.states.async_set(
         entity_id,
         HVACMode.COOL,
-        {**base_attrs, ATTR_HUMIDITY: 35, ATTR_CURRENT_HUMIDITY: 70},
+        {
+            **base_attrs,
+            ClimateEntityStateAttribute.TARGET_HUMIDITY: 35,
+            ClimateEntityStateAttribute.CURRENT_HUMIDITY: 70,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_current_humidity.value == 70
@@ -746,7 +743,9 @@ async def test_thermostat_humidity_with_target_humidity(
     entity_id = "climate.test"
 
     # support_auto = True
-    hass.states.async_set(entity_id, HVACMode.OFF, {ATTR_CURRENT_HUMIDITY: 40})
+    hass.states.async_set(
+        entity_id, HVACMode.OFF, {ClimateEntityStateAttribute.CURRENT_HUMIDITY: 40}
+    )
     await hass.async_block_till_done()
     acc = Thermostat(hass, hk_driver, "Climate", entity_id, 1, None)
     hk_driver.add_accessory(acc)
@@ -755,7 +754,11 @@ async def test_thermostat_humidity_with_target_humidity(
     await hass.async_block_till_done()
 
     assert acc.char_current_humidity.value == 40
-    hass.states.async_set(entity_id, HVACMode.HEAT_COOL, {ATTR_CURRENT_HUMIDITY: 65})
+    hass.states.async_set(
+        entity_id,
+        HVACMode.HEAT_COOL,
+        {ClimateEntityStateAttribute.CURRENT_HUMIDITY: 65},
+    )
     await hass.async_block_till_done()
     assert acc.char_current_humidity.value == 65
 
@@ -766,11 +769,11 @@ async def test_thermostat_power_state(
     """Test if accessory and HA are updated accordingly."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: 4096,
-        ATTR_TEMPERATURE: 23.0,
-        ATTR_CURRENT_TEMPERATURE: 18.0,
-        ATTR_HVAC_ACTION: HVACAction.HEATING,
-        ATTR_HVAC_MODES: [
+        EntityStateAttribute.SUPPORTED_FEATURES: 4096,
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 23.0,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 18.0,
+        ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.HEATING,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.HEAT_COOL,
             HVACMode.COOL,
             HVACMode.AUTO,
@@ -799,9 +802,9 @@ async def test_thermostat_power_state(
         HVACMode.OFF,
         {
             **base_attrs,
-            ATTR_TEMPERATURE: 23.0,
-            ATTR_CURRENT_TEMPERATURE: 18.0,
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 23.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 18.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
         },
     )
     await hass.async_block_till_done()
@@ -813,9 +816,9 @@ async def test_thermostat_power_state(
         HVACMode.OFF,
         {
             **base_attrs,
-            ATTR_TEMPERATURE: 23.0,
-            ATTR_CURRENT_TEMPERATURE: 18.0,
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 23.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 18.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
         },
     )
     await hass.async_block_till_done()
@@ -882,7 +885,7 @@ async def test_thermostat_fahrenheit(
         entity_id,
         HVACMode.OFF,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
         },
     )
@@ -896,11 +899,11 @@ async def test_thermostat_fahrenheit(
         entity_id,
         HVACMode.HEAT_COOL,
         {
-            ATTR_TARGET_TEMP_HIGH: 75.2,
-            ATTR_TARGET_TEMP_LOW: 68.1,
-            ATTR_TEMPERATURE: 71.6,
-            ATTR_CURRENT_TEMPERATURE: 73.4,
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 75.2,
+            ClimateEntityStateAttribute.TARGET_TEMP_LOW: 68.1,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 71.6,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 73.4,
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE,
         },
     )
@@ -992,7 +995,12 @@ async def test_thermostat_get_temperature_range(hass: HomeAssistant, hk_driver) 
     acc = Thermostat(hass, hk_driver, "Climate", entity_id, 2, None)
 
     hass.states.async_set(
-        entity_id, HVACMode.OFF, {ATTR_MIN_TEMP: 20, ATTR_MAX_TEMP: 25}
+        entity_id,
+        HVACMode.OFF,
+        {
+            ClimateEntityCapabilityAttribute.MIN_TEMP: 20,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: 25,
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
@@ -1001,7 +1009,12 @@ async def test_thermostat_get_temperature_range(hass: HomeAssistant, hk_driver) 
 
     acc._unit = UnitOfTemperature.FAHRENHEIT
     hass.states.async_set(
-        entity_id, HVACMode.OFF, {ATTR_MIN_TEMP: 60, ATTR_MAX_TEMP: 70}
+        entity_id,
+        HVACMode.OFF,
+        {
+            ClimateEntityCapabilityAttribute.MIN_TEMP: 60,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: 70,
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
@@ -1014,7 +1027,12 @@ async def test_thermostat_get_temperature_range(hass: HomeAssistant, hk_driver) 
     # of expanding beyond them
     acc._unit = UnitOfTemperature.CELSIUS
     hass.states.async_set(
-        entity_id, HVACMode.OFF, {ATTR_MIN_TEMP: 20.11, ATTR_MAX_TEMP: 20.14}
+        entity_id,
+        HVACMode.OFF,
+        {
+            ClimateEntityCapabilityAttribute.MIN_TEMP: 20.11,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: 20.14,
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
@@ -1028,7 +1046,9 @@ async def test_thermostat_temperature_step_whole(
     """Test climate device with single digit precision."""
     entity_id = "climate.test"
 
-    hass.states.async_set(entity_id, HVACMode.OFF, {ATTR_TARGET_TEMP_STEP: 1})
+    hass.states.async_set(
+        entity_id, HVACMode.OFF, {ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 1}
+    )
     await hass.async_block_till_done()
     acc = Thermostat(hass, hk_driver, "Climate", entity_id, 1, None)
     hk_driver.add_accessory(acc)
@@ -1054,9 +1074,12 @@ async def test_thermostat_restore(
         "9012",
         suggested_object_id="all_info_set",
         capabilities={
-            ATTR_MIN_TEMP: 60,
-            ATTR_MAX_TEMP: 70,
-            ATTR_HVAC_MODES: [HVACMode.HEAT_COOL, HVACMode.OFF],
+            ClimateEntityCapabilityAttribute.MIN_TEMP: 60,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: 70,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                HVACMode.HEAT_COOL,
+                HVACMode.OFF,
+            ],
         },
         supported_features=0,
         original_device_class="mock-device-class",
@@ -1098,7 +1121,9 @@ async def test_thermostat_hvac_modes(hass: HomeAssistant, hk_driver) -> None:
     entity_id = "climate.test"
 
     hass.states.async_set(
-        entity_id, HVACMode.OFF, {ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF]}
+        entity_id,
+        HVACMode.OFF,
+        {ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF]},
     )
 
     await hass.async_block_till_done()
@@ -1136,7 +1161,7 @@ async def test_thermostat_hvac_modes_with_auto_heat_cool(
         entity_id,
         HVACMode.OFF,
         {
-            ATTR_HVAC_MODES: [
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
                 HVACMode.HEAT_COOL,
                 HVACMode.AUTO,
                 HVACMode.HEAT,
@@ -1203,7 +1228,13 @@ async def test_thermostat_hvac_modes_with_auto_no_heat_cool(
     hass.states.async_set(
         entity_id,
         HVACMode.HEAT,
-        {ATTR_HVAC_MODES: [HVACMode.AUTO, HVACMode.HEAT, HVACMode.OFF]},
+        {
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                HVACMode.AUTO,
+                HVACMode.HEAT,
+                HVACMode.OFF,
+            ]
+        },
     )
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
     await hass.async_block_till_done()
@@ -1260,7 +1291,9 @@ async def test_thermostat_hvac_modes_with_auto_only(
     entity_id = "climate.test"
 
     hass.states.async_set(
-        entity_id, HVACMode.AUTO, {ATTR_HVAC_MODES: [HVACMode.AUTO, HVACMode.OFF]}
+        entity_id,
+        HVACMode.AUTO,
+        {ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.AUTO, HVACMode.OFF]},
     )
 
     await hass.async_block_till_done()
@@ -1359,7 +1392,9 @@ async def test_thermostat_target_mode_correction_notifies_clients(
     """Notify the writing client when an unsupported mode is normalized."""
     entity_id = "climate.test"
     hass.states.async_set(
-        entity_id, initial_mode, {ATTR_HVAC_MODES: [HVACMode.OFF, HVACMode.AUTO]}
+        entity_id,
+        initial_mode,
+        {ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.OFF, HVACMode.AUTO]},
     )
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
     await hass.async_block_till_done()
@@ -1401,7 +1436,9 @@ async def test_thermostat_hvac_modes_with_heat_only(
     entity_id = "climate.test"
 
     hass.states.async_set(
-        entity_id, HVACMode.HEAT, {ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF]}
+        entity_id,
+        HVACMode.HEAT,
+        {ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF]},
     )
 
     await hass.async_block_till_done()
@@ -1454,7 +1491,9 @@ async def test_thermostat_hvac_modes_with_heat_only(
     await hass.async_block_till_done()
     assert acc.char_target_heat_cool.value == HC_HEAT_COOL_OFF
     hass.states.async_set(
-        entity_id, HVACMode.OFF, {ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF]}
+        entity_id,
+        HVACMode.OFF,
+        {ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF]},
     )
     await hass.async_block_till_done()
 
@@ -1481,7 +1520,9 @@ async def test_thermostat_hvac_modes_with_cool_only(
     entity_id = "climate.test"
 
     hass.states.async_set(
-        entity_id, HVACMode.COOL, {ATTR_HVAC_MODES: [HVACMode.COOL, HVACMode.OFF]}
+        entity_id,
+        HVACMode.COOL,
+        {ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.COOL, HVACMode.OFF]},
     )
 
     await hass.async_block_till_done()
@@ -1539,8 +1580,12 @@ async def test_thermostat_hvac_modes_with_heat_cool_only(
         entity_id,
         HVACMode.COOL,
         {
-            ATTR_CURRENT_TEMPERATURE: 30,
-            ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 30,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                HVACMode.HEAT,
+                HVACMode.COOL,
+                HVACMode.OFF,
+            ],
         },
     )
 
@@ -1626,7 +1671,9 @@ async def test_thermostat_hvac_modes_without_off(
     entity_id = "climate.test"
 
     hass.states.async_set(
-        entity_id, HVACMode.AUTO, {ATTR_HVAC_MODES: [HVACMode.AUTO, HVACMode.HEAT]}
+        entity_id,
+        HVACMode.AUTO,
+        {ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.AUTO, HVACMode.HEAT]},
     )
 
     await hass.async_block_till_done()
@@ -1664,7 +1711,7 @@ async def test_thermostat_without_target_temp_only_range(
     """Test a thermostat that only supports a range."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
     }
 
     # support_auto = True
@@ -1695,10 +1742,10 @@ async def test_thermostat_without_target_temp_only_range(
         HVACMode.HEAT_COOL,
         {
             **base_attrs,
-            ATTR_TARGET_TEMP_HIGH: 22.0,
-            ATTR_TARGET_TEMP_LOW: 20.0,
-            ATTR_CURRENT_TEMPERATURE: 18.0,
-            ATTR_HVAC_ACTION: HVACAction.HEATING,
+            ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 22.0,
+            ClimateEntityStateAttribute.TARGET_TEMP_LOW: 20.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 18.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.HEATING,
         },
     )
     await hass.async_block_till_done()
@@ -1714,10 +1761,10 @@ async def test_thermostat_without_target_temp_only_range(
         HVACMode.COOL,
         {
             **base_attrs,
-            ATTR_TARGET_TEMP_HIGH: 23.0,
-            ATTR_TARGET_TEMP_LOW: 19.0,
-            ATTR_CURRENT_TEMPERATURE: 24.0,
-            ATTR_HVAC_ACTION: HVACAction.COOLING,
+            ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 23.0,
+            ClimateEntityStateAttribute.TARGET_TEMP_LOW: 19.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 24.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.COOLING,
         },
     )
     await hass.async_block_till_done()
@@ -1733,10 +1780,10 @@ async def test_thermostat_without_target_temp_only_range(
         HVACMode.COOL,
         {
             **base_attrs,
-            ATTR_TARGET_TEMP_HIGH: 23.0,
-            ATTR_TARGET_TEMP_LOW: 19.0,
-            ATTR_CURRENT_TEMPERATURE: 21.0,
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 23.0,
+            ClimateEntityStateAttribute.TARGET_TEMP_LOW: 19.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 21.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
         },
     )
     await hass.async_block_till_done()
@@ -1778,11 +1825,11 @@ async def test_thermostat_without_target_temp_only_range(
         entity_id,
         HVACMode.HEAT,
         {
-            ATTR_TARGET_TEMP_HIGH: 23.0,
-            ATTR_TARGET_TEMP_LOW: 19.0,
-            ATTR_CURRENT_TEMPERATURE: 21.0,
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE_RANGE,
+            ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 23.0,
+            ClimateEntityStateAttribute.TARGET_TEMP_LOW: 19.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 21.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE_RANGE,
         },
     )
     await hass.async_block_till_done()
@@ -1855,8 +1902,8 @@ async def test_water_heater(
         HVACMode.HEAT,
         {
             ATTR_HVAC_MODE: HVACMode.HEAT,
-            ATTR_TEMPERATURE: 56.0,
-            ATTR_CURRENT_TEMPERATURE: 35.0,
+            WaterHeaterStateAttribute.TARGET_TEMPERATURE: 56.0,
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE: 35.0,
         },
     )
     await hass.async_block_till_done()
@@ -1906,7 +1953,7 @@ async def test_water_heater_off_mode_on_off(
     hass.states.async_set(
         entity_id,
         HVACMode.HEAT,
-        {ATTR_SUPPORTED_FEATURES: WaterHeaterEntityFeature.ON_OFF},
+        {EntityStateAttribute.SUPPORTED_FEATURES: WaterHeaterEntityFeature.ON_OFF},
     )
     await hass.async_block_till_done()
     acc = WaterHeater(hass, hk_driver, "WaterHeater", entity_id, 2, None)
@@ -1941,7 +1988,7 @@ async def test_water_heater_off_mode_on_off(
     hass.states.async_set(
         entity_id,
         "off",
-        {ATTR_SUPPORTED_FEATURES: WaterHeaterEntityFeature.ON_OFF},
+        {EntityStateAttribute.SUPPORTED_FEATURES: WaterHeaterEntityFeature.ON_OFF},
     )
     await hass.async_block_till_done()
     assert acc.char_target_heat_cool.value == HC_HEAT_COOL_OFF
@@ -1951,7 +1998,7 @@ async def test_water_heater_off_mode_on_off(
     hass.states.async_set(
         entity_id,
         HVACMode.HEAT,
-        {ATTR_SUPPORTED_FEATURES: WaterHeaterEntityFeature.ON_OFF},
+        {EntityStateAttribute.SUPPORTED_FEATURES: WaterHeaterEntityFeature.ON_OFF},
     )
     await hass.async_block_till_done()
     assert acc.char_target_heat_cool.value == HC_HEAT_COOL_HEAT
@@ -1968,8 +2015,8 @@ async def test_water_heater_off_mode_operation_mode(
         entity_id,
         HVACMode.HEAT,
         {
-            ATTR_SUPPORTED_FEATURES: WaterHeaterEntityFeature.OPERATION_MODE,
-            ATTR_OPERATION_LIST: ["off", "electric", "gas"],
+            EntityStateAttribute.SUPPORTED_FEATURES: WaterHeaterEntityFeature.OPERATION_MODE,
+            WaterHeaterCapabilityAttribute.OPERATION_LIST: ["off", "electric", "gas"],
         },
     )
     await hass.async_block_till_done()
@@ -2034,7 +2081,9 @@ async def test_water_heater_fahrenheit(
     acc.run()
     await hass.async_block_till_done()
 
-    hass.states.async_set(entity_id, HVACMode.HEAT, {ATTR_TEMPERATURE: 131})
+    hass.states.async_set(
+        entity_id, HVACMode.HEAT, {WaterHeaterStateAttribute.TARGET_TEMPERATURE: 131}
+    )
     await hass.async_block_till_done()
     assert acc.char_target_temp.value == 55.0
     assert acc.char_current_temp.value == 50
@@ -2066,7 +2115,12 @@ async def test_water_heater_get_temperature_range(
     acc = WaterHeater(hass, hk_driver, "WaterHeater", entity_id, 2, None)
 
     hass.states.async_set(
-        entity_id, HVACMode.HEAT, {ATTR_MIN_TEMP: 20, ATTR_MAX_TEMP: 25}
+        entity_id,
+        HVACMode.HEAT,
+        {
+            WaterHeaterCapabilityAttribute.MIN_TEMP: 20,
+            WaterHeaterCapabilityAttribute.MAX_TEMP: 25,
+        },
     )
     state = hass.states.get(entity_id)
     assert state
@@ -2075,7 +2129,12 @@ async def test_water_heater_get_temperature_range(
 
     acc._unit = UnitOfTemperature.FAHRENHEIT
     hass.states.async_set(
-        entity_id, HVACMode.OFF, {ATTR_MIN_TEMP: 60, ATTR_MAX_TEMP: 70}
+        entity_id,
+        HVACMode.OFF,
+        {
+            WaterHeaterCapabilityAttribute.MIN_TEMP: 60,
+            WaterHeaterCapabilityAttribute.MAX_TEMP: 70,
+        },
     )
     state = hass.states.get(entity_id)
     assert state
@@ -2099,7 +2158,10 @@ async def test_water_heater_restore(
         "generic",
         "9012",
         suggested_object_id="all_info_set",
-        capabilities={ATTR_MIN_TEMP: 60, ATTR_MAX_TEMP: 70},
+        capabilities={
+            WaterHeaterCapabilityAttribute.MIN_TEMP: 60,
+            WaterHeaterCapabilityAttribute.MAX_TEMP: 70,
+        },
         supported_features=0,
         original_device_class="mock-device-class",
     )
@@ -2141,9 +2203,9 @@ async def test_thermostat_with_no_modes_when_we_first_see(
     """Test if a thermostat that is not ready when we first see it."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE,
-        ATTR_HVAC_MODES: [],
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [],
     }
 
     # support_auto = True
@@ -2178,11 +2240,15 @@ async def test_thermostat_with_no_modes_when_we_first_see(
             HVACMode.HEAT_COOL,
             {
                 **base_attrs,
-                ATTR_TARGET_TEMP_HIGH: 22.0,
-                ATTR_TARGET_TEMP_LOW: 20.0,
-                ATTR_CURRENT_TEMPERATURE: 18.0,
-                ATTR_HVAC_ACTION: HVACAction.HEATING,
-                ATTR_HVAC_MODES: [HVACMode.HEAT_COOL, HVACMode.OFF, HVACMode.AUTO],
+                ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 22.0,
+                ClimateEntityStateAttribute.TARGET_TEMP_LOW: 20.0,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 18.0,
+                ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.HEATING,
+                ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                    HVACMode.HEAT_COOL,
+                    HVACMode.OFF,
+                    HVACMode.AUTO,
+                ],
             },
         )
         await hass.async_block_till_done()
@@ -2196,9 +2262,9 @@ async def test_thermostat_with_no_off_after_recheck(
     entity_id = "climate.test"
 
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE,
-        ATTR_HVAC_MODES: [],
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [],
     }
     # support_auto = True
     hass.states.async_set(
@@ -2232,11 +2298,14 @@ async def test_thermostat_with_no_off_after_recheck(
             HVACMode.HEAT_COOL,
             {
                 **base_attrs,
-                ATTR_TARGET_TEMP_HIGH: 22.0,
-                ATTR_TARGET_TEMP_LOW: 20.0,
-                ATTR_CURRENT_TEMPERATURE: 18.0,
-                ATTR_HVAC_ACTION: HVACAction.HEATING,
-                ATTR_HVAC_MODES: [HVACMode.HEAT_COOL, HVACMode.AUTO],
+                ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 22.0,
+                ClimateEntityStateAttribute.TARGET_TEMP_LOW: 20.0,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 18.0,
+                ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.HEATING,
+                ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                    HVACMode.HEAT_COOL,
+                    HVACMode.AUTO,
+                ],
             },
         )
         await hass.async_block_till_done()
@@ -2247,11 +2316,14 @@ async def test_thermostat_with_temp_clamps(hass: HomeAssistant, hk_driver) -> No
     """Test that temperatures are clamped to valid values to prevent homekit crash."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE,
-        ATTR_HVAC_MODES: [HVACMode.HEAT_COOL, HVACMode.AUTO],
-        ATTR_MAX_TEMP: 100,
-        ATTR_MIN_TEMP: 50,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT_COOL,
+            HVACMode.AUTO,
+        ],
+        ClimateEntityCapabilityAttribute.MAX_TEMP: 100,
+        ClimateEntityCapabilityAttribute.MIN_TEMP: 50,
     }
     hass.states.async_set(
         entity_id,
@@ -2282,10 +2354,10 @@ async def test_thermostat_with_temp_clamps(hass: HomeAssistant, hk_driver) -> No
         HVACMode.HEAT_COOL,
         {
             **base_attrs,
-            ATTR_TARGET_TEMP_HIGH: 822.0,
-            ATTR_TARGET_TEMP_LOW: 20.0,
-            ATTR_CURRENT_TEMPERATURE: 9918.0,
-            ATTR_HVAC_ACTION: HVACAction.HEATING,
+            ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 822.0,
+            ClimateEntityStateAttribute.TARGET_TEMP_LOW: 20.0,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 9918.0,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.HEATING,
         },
     )
     await hass.async_block_till_done()
@@ -2306,16 +2378,25 @@ async def test_thermostat_with_fan_modes_with_auto(
         entity_id,
         HVACMode.OFF,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
             | ClimateEntityFeature.FAN_MODE
             | ClimateEntityFeature.SWING_MODE,
-            ATTR_FAN_MODES: [FAN_AUTO, FAN_LOW, FAN_MEDIUM, FAN_HIGH],
-            ATTR_SWING_MODES: [SWING_BOTH, SWING_OFF, SWING_HORIZONTAL],
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
-            ATTR_FAN_MODE: FAN_AUTO,
-            ATTR_SWING_MODE: SWING_BOTH,
-            ATTR_HVAC_MODES: [
+            ClimateEntityCapabilityAttribute.FAN_MODES: [
+                FAN_AUTO,
+                FAN_LOW,
+                FAN_MEDIUM,
+                FAN_HIGH,
+            ],
+            ClimateEntityCapabilityAttribute.SWING_MODES: [
+                SWING_BOTH,
+                SWING_OFF,
+                SWING_HORIZONTAL,
+            ],
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.FAN_MODE: FAN_AUTO,
+            ClimateEntityStateAttribute.SWING_MODE: SWING_BOTH,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
                 HVACMode.HEAT,
                 HVACMode.HEAT_COOL,
                 HVACMode.FAN_ONLY,
@@ -2345,16 +2426,25 @@ async def test_thermostat_with_fan_modes_with_auto(
         entity_id,
         HVACMode.OFF,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
             | ClimateEntityFeature.FAN_MODE
             | ClimateEntityFeature.SWING_MODE,
-            ATTR_FAN_MODES: [FAN_AUTO, FAN_LOW, FAN_MEDIUM, FAN_HIGH],
-            ATTR_SWING_MODES: [SWING_BOTH, SWING_OFF, SWING_HORIZONTAL],
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
-            ATTR_FAN_MODE: FAN_LOW,
-            ATTR_SWING_MODE: SWING_BOTH,
-            ATTR_HVAC_MODES: [
+            ClimateEntityCapabilityAttribute.FAN_MODES: [
+                FAN_AUTO,
+                FAN_LOW,
+                FAN_MEDIUM,
+                FAN_HIGH,
+            ],
+            ClimateEntityCapabilityAttribute.SWING_MODES: [
+                SWING_BOTH,
+                SWING_OFF,
+                SWING_HORIZONTAL,
+            ],
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.FAN_MODE: FAN_LOW,
+            ClimateEntityStateAttribute.SWING_MODE: SWING_BOTH,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
                 HVACMode.HEAT,
                 HVACMode.HEAT_COOL,
                 HVACMode.FAN_ONLY,
@@ -2514,16 +2604,20 @@ async def test_thermostat_with_fan_modes_with_off(
         entity_id,
         HVACMode.COOL,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
             | ClimateEntityFeature.FAN_MODE
             | ClimateEntityFeature.SWING_MODE,
-            ATTR_FAN_MODES: [FAN_ON, FAN_OFF],
-            ATTR_SWING_MODES: [SWING_BOTH, SWING_OFF, SWING_HORIZONTAL],
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
-            ATTR_FAN_MODE: FAN_ON,
-            ATTR_SWING_MODE: SWING_BOTH,
-            ATTR_HVAC_MODES: [
+            ClimateEntityCapabilityAttribute.FAN_MODES: [FAN_ON, FAN_OFF],
+            ClimateEntityCapabilityAttribute.SWING_MODES: [
+                SWING_BOTH,
+                SWING_OFF,
+                SWING_HORIZONTAL,
+            ],
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.FAN_MODE: FAN_ON,
+            ClimateEntityStateAttribute.SWING_MODE: SWING_BOTH,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
                 HVACMode.HEAT,
                 HVACMode.HEAT_COOL,
                 HVACMode.FAN_ONLY,
@@ -2553,16 +2647,20 @@ async def test_thermostat_with_fan_modes_with_off(
         entity_id,
         HVACMode.COOL,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
             | ClimateEntityFeature.FAN_MODE
             | ClimateEntityFeature.SWING_MODE,
-            ATTR_FAN_MODES: [FAN_ON, FAN_OFF],
-            ATTR_SWING_MODES: [SWING_BOTH, SWING_OFF, SWING_HORIZONTAL],
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
-            ATTR_FAN_MODE: FAN_OFF,
-            ATTR_SWING_MODE: SWING_BOTH,
-            ATTR_HVAC_MODES: [
+            ClimateEntityCapabilityAttribute.FAN_MODES: [FAN_ON, FAN_OFF],
+            ClimateEntityCapabilityAttribute.SWING_MODES: [
+                SWING_BOTH,
+                SWING_OFF,
+                SWING_HORIZONTAL,
+            ],
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.FAN_MODE: FAN_OFF,
+            ClimateEntityStateAttribute.SWING_MODE: SWING_BOTH,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
                 HVACMode.HEAT,
                 HVACMode.HEAT_COOL,
                 HVACMode.FAN_ONLY,
@@ -2625,16 +2723,20 @@ async def test_thermostat_with_fan_modes_set_to_none(
         entity_id,
         HVACMode.OFF,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
             | ClimateEntityFeature.FAN_MODE
             | ClimateEntityFeature.SWING_MODE,
-            ATTR_FAN_MODES: None,
-            ATTR_SWING_MODES: [SWING_BOTH, SWING_OFF, SWING_HORIZONTAL],
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
-            ATTR_FAN_MODE: FAN_AUTO,
-            ATTR_SWING_MODE: SWING_BOTH,
-            ATTR_HVAC_MODES: [
+            ClimateEntityCapabilityAttribute.FAN_MODES: None,
+            ClimateEntityCapabilityAttribute.SWING_MODES: [
+                SWING_BOTH,
+                SWING_OFF,
+                SWING_HORIZONTAL,
+            ],
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.FAN_MODE: FAN_AUTO,
+            ClimateEntityStateAttribute.SWING_MODE: SWING_BOTH,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
                 HVACMode.HEAT,
                 HVACMode.HEAT_COOL,
                 HVACMode.FAN_ONLY,
@@ -2669,15 +2771,19 @@ async def test_thermostat_with_fan_modes_set_to_none_not_supported(
         entity_id,
         HVACMode.OFF,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
             | ClimateEntityFeature.SWING_MODE,
-            ATTR_FAN_MODES: None,
-            ATTR_SWING_MODES: [SWING_BOTH, SWING_OFF, SWING_HORIZONTAL],
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
-            ATTR_FAN_MODE: FAN_AUTO,
-            ATTR_SWING_MODE: SWING_BOTH,
-            ATTR_HVAC_MODES: [
+            ClimateEntityCapabilityAttribute.FAN_MODES: None,
+            ClimateEntityCapabilityAttribute.SWING_MODES: [
+                SWING_BOTH,
+                SWING_OFF,
+                SWING_HORIZONTAL,
+            ],
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.FAN_MODE: FAN_AUTO,
+            ClimateEntityStateAttribute.SWING_MODE: SWING_BOTH,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
                 HVACMode.HEAT,
                 HVACMode.HEAT_COOL,
                 HVACMode.FAN_ONLY,
@@ -2712,19 +2818,19 @@ async def test_thermostat_with_supported_features_target_temp_but_fan_mode_set(
         entity_id,
         HVACMode.OFF,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-            ATTR_MIN_TEMP: 44.6,
-            ATTR_MAX_TEMP: 95,
-            ATTR_PRESET_MODES: ["home", "away"],
-            ATTR_TEMPERATURE: 67,
-            ATTR_TARGET_TEMP_HIGH: None,
-            ATTR_TARGET_TEMP_LOW: None,
-            ATTR_FAN_MODE: FAN_AUTO,
-            ATTR_FAN_MODES: None,
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
-            ATTR_PRESET_MODE: "home",
-            ATTR_FRIENDLY_NAME: "Rec Room",
-            ATTR_HVAC_MODES: [
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+            ClimateEntityCapabilityAttribute.MIN_TEMP: 44.6,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: 95,
+            ClimateEntityCapabilityAttribute.PRESET_MODES: ["home", "away"],
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 67,
+            ClimateEntityStateAttribute.TARGET_TEMP_HIGH: None,
+            ClimateEntityStateAttribute.TARGET_TEMP_LOW: None,
+            ClimateEntityStateAttribute.FAN_MODE: FAN_AUTO,
+            ClimateEntityCapabilityAttribute.FAN_MODES: None,
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.PRESET_MODE: "home",
+            EntityStateAttribute.FRIENDLY_NAME: "Rec Room",
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
                 HVACMode.OFF,
                 HVACMode.HEAT,
             ],
@@ -2750,12 +2856,16 @@ async def test_thermostat_fan_state_with_preheating_and_defrosting(
         entity_id,
         HVACMode.HEAT,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.FAN_MODE,
-            ATTR_FAN_MODES: [FAN_AUTO, FAN_LOW, FAN_HIGH],
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
-            ATTR_FAN_MODE: FAN_AUTO,
-            ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+            ClimateEntityCapabilityAttribute.FAN_MODES: [FAN_AUTO, FAN_LOW, FAN_HIGH],
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.FAN_MODE: FAN_AUTO,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                HVACMode.HEAT,
+                HVACMode.COOL,
+                HVACMode.OFF,
+            ],
         },
     )
     await hass.async_block_till_done()
@@ -2774,12 +2884,16 @@ async def test_thermostat_fan_state_with_preheating_and_defrosting(
         entity_id,
         HVACMode.HEAT,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.FAN_MODE,
-            ATTR_FAN_MODES: [FAN_AUTO, FAN_LOW, FAN_HIGH],
-            ATTR_HVAC_ACTION: HVACAction.PREHEATING,
-            ATTR_FAN_MODE: FAN_AUTO,
-            ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+            ClimateEntityCapabilityAttribute.FAN_MODES: [FAN_AUTO, FAN_LOW, FAN_HIGH],
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.PREHEATING,
+            ClimateEntityStateAttribute.FAN_MODE: FAN_AUTO,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                HVACMode.HEAT,
+                HVACMode.COOL,
+                HVACMode.OFF,
+            ],
         },
     )
     await hass.async_block_till_done()
@@ -2790,12 +2904,16 @@ async def test_thermostat_fan_state_with_preheating_and_defrosting(
         entity_id,
         HVACMode.HEAT,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.FAN_MODE,
-            ATTR_FAN_MODES: [FAN_AUTO, FAN_LOW, FAN_HIGH],
-            ATTR_HVAC_ACTION: HVACAction.DEFROSTING,
-            ATTR_FAN_MODE: FAN_AUTO,
-            ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+            ClimateEntityCapabilityAttribute.FAN_MODES: [FAN_AUTO, FAN_LOW, FAN_HIGH],
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.DEFROSTING,
+            ClimateEntityStateAttribute.FAN_MODE: FAN_AUTO,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                HVACMode.HEAT,
+                HVACMode.COOL,
+                HVACMode.OFF,
+            ],
         },
     )
     await hass.async_block_till_done()
@@ -2806,12 +2924,16 @@ async def test_thermostat_fan_state_with_preheating_and_defrosting(
         entity_id,
         HVACMode.HEAT,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.FAN_MODE,
-            ATTR_FAN_MODES: [FAN_AUTO, FAN_LOW, FAN_HIGH],
-            ATTR_HVAC_ACTION: HVACAction.HEATING,
-            ATTR_FAN_MODE: FAN_AUTO,
-            ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+            ClimateEntityCapabilityAttribute.FAN_MODES: [FAN_AUTO, FAN_LOW, FAN_HIGH],
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.HEATING,
+            ClimateEntityStateAttribute.FAN_MODE: FAN_AUTO,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                HVACMode.HEAT,
+                HVACMode.COOL,
+                HVACMode.OFF,
+            ],
         },
     )
     await hass.async_block_till_done()
@@ -2821,12 +2943,16 @@ async def test_thermostat_fan_state_with_preheating_and_defrosting(
         entity_id,
         HVACMode.OFF,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.FAN_MODE,
-            ATTR_FAN_MODES: [FAN_AUTO, FAN_LOW, FAN_HIGH],
-            ATTR_HVAC_ACTION: HVACAction.OFF,
-            ATTR_FAN_MODE: FAN_AUTO,
-            ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
+            ClimateEntityCapabilityAttribute.FAN_MODES: [FAN_AUTO, FAN_LOW, FAN_HIGH],
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.OFF,
+            ClimateEntityStateAttribute.FAN_MODE: FAN_AUTO,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                HVACMode.HEAT,
+                HVACMode.COOL,
+                HVACMode.OFF,
+            ],
         },
     )
     await hass.async_block_till_done()
@@ -2837,19 +2963,19 @@ async def test_thermostat_handles_unknown_state(hass: HomeAssistant, hk_driver) 
     """Test a thermostat can handle unknown state."""
     entity_id = "climate.test"
     attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-        ATTR_MIN_TEMP: 44.6,
-        ATTR_MAX_TEMP: 95,
-        ATTR_PRESET_MODES: ["home", "away"],
-        ATTR_TEMPERATURE: 67,
-        ATTR_TARGET_TEMP_HIGH: None,
-        ATTR_TARGET_TEMP_LOW: None,
-        ATTR_FAN_MODE: FAN_AUTO,
-        ATTR_FAN_MODES: None,
-        ATTR_HVAC_ACTION: HVACAction.IDLE,
-        ATTR_PRESET_MODE: "home",
-        ATTR_FRIENDLY_NAME: "Rec Room",
-        ATTR_HVAC_MODES: [
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.MIN_TEMP: 44.6,
+        ClimateEntityCapabilityAttribute.MAX_TEMP: 95,
+        ClimateEntityCapabilityAttribute.PRESET_MODES: ["home", "away"],
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 67,
+        ClimateEntityStateAttribute.TARGET_TEMP_HIGH: None,
+        ClimateEntityStateAttribute.TARGET_TEMP_LOW: None,
+        ClimateEntityStateAttribute.FAN_MODE: FAN_AUTO,
+        ClimateEntityCapabilityAttribute.FAN_MODES: None,
+        ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
+        ClimateEntityStateAttribute.PRESET_MODE: "home",
+        EntityStateAttribute.FRIENDLY_NAME: "Rec Room",
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.OFF,
             HVACMode.HEAT,
         ],
@@ -2976,9 +3102,9 @@ async def test_thermostat_reversed_min_max(hass: HomeAssistant, hk_driver) -> No
     """Test reversed min/max temperatures."""
     entity_id = "climate.test"
     base_attrs = {
-        ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE,
-        ATTR_HVAC_MODES: [
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
             HVACMode.HEAT,
             HVACMode.HEAT_COOL,
             HVACMode.FAN_ONLY,
@@ -2986,8 +3112,8 @@ async def test_thermostat_reversed_min_max(hass: HomeAssistant, hk_driver) -> No
             HVACMode.OFF,
             HVACMode.AUTO,
         ],
-        ATTR_MAX_TEMP: DEFAULT_MAX_TEMP,
-        ATTR_MIN_TEMP: DEFAULT_MIN_TEMP,
+        ClimateEntityCapabilityAttribute.MAX_TEMP: DEFAULT_MAX_TEMP,
+        ClimateEntityCapabilityAttribute.MIN_TEMP: DEFAULT_MIN_TEMP,
     }
     # support_auto = True
     hass.states.async_set(
@@ -3022,13 +3148,18 @@ async def test_thermostat_with_capitalized_fan_modes(
         entity_id,
         HVACMode.OFF,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
             | ClimateEntityFeature.FAN_MODE,
-            ATTR_FAN_MODES: ["Auto", "Low", "Medium", "High"],
-            ATTR_HVAC_ACTION: HVACAction.IDLE,
-            ATTR_FAN_MODE: "Auto",
-            ATTR_HVAC_MODES: [
+            ClimateEntityCapabilityAttribute.FAN_MODES: [
+                "Auto",
+                "Low",
+                "Medium",
+                "High",
+            ],
+            ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
+            ClimateEntityStateAttribute.FAN_MODE: "Auto",
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
                 HVACMode.HEAT,
                 HVACMode.COOL,
                 HVACMode.OFF,
@@ -3094,8 +3225,8 @@ async def test_climate_base_fan_swing_guards(hass: HomeAssistant, hk_driver) -> 
         entity_id,
         HVACMode.HEAT,
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-            ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF],
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.HEAT, HVACMode.OFF],
         },
     )
     await hass.async_block_till_done()

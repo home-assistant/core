@@ -13,9 +13,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.marantz_rs232.media_player import INPUT_SOURCE_TO_HA
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MP_DOMAIN,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
@@ -205,8 +204,18 @@ async def test_volume_state(
     mock_receiver.main.volume = volume
     mock_receiver.multi_room_a.line_volume = volume
     receiver_update(V2007ReceiverState())
-    assert hass.states.get(MAIN).attributes.get(ATTR_MEDIA_VOLUME_LEVEL) == expected
-    assert hass.states.get(MULTI).attributes.get(ATTR_MEDIA_VOLUME_LEVEL) == expected
+    assert (
+        hass.states.get(MAIN).attributes.get(
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        )
+        == expected
+    )
+    assert (
+        hass.states.get(MULTI).attributes.get(
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        )
+        == expected
+    )
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -218,7 +227,10 @@ async def test_unknown_source(
     """Unrecognized sources have no selected input."""
     mock_receiver.main.input_source = None
     receiver_update(V2007ReceiverState())
-    assert ATTR_INPUT_SOURCE not in hass.states.get(MAIN).attributes
+    assert (
+        MediaPlayerEntityStateAttribute.INPUT_SOURCE
+        not in hass.states.get(MAIN).attributes
+    )
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -332,7 +344,12 @@ async def test_other_model_sources(
     mock_receiver.main.input_source = V2007Source(code)
     mock_receiver.multi_room_a.input_source = V2007Source(code)
     receiver_update(V2007ReceiverState())
-    assert hass.states.get(entity_id).attributes[ATTR_INPUT_SOURCE] == source
+    assert (
+        hass.states.get(entity_id).attributes[
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE
+        ]
+        == source
+    )
 
 
 @pytest.mark.parametrize(("power", "expected"), [(True, STATE_ON), (False, STATE_OFF)])

@@ -34,11 +34,10 @@ from homeassistant.components.icloud.const import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     CONF_PASSWORD,
     CONF_USERNAME,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -344,8 +343,8 @@ async def test_a_device_without_battery_still_reports_its_location(
     await _set_up_entry(hass)
 
     state = hass.states.get("device_tracker.mac_mini")
-    assert state.attributes[ATTR_LATITUDE] == LOCATION["latitude"]
-    assert state.attributes[ATTR_LONGITUDE] == LOCATION["longitude"]
+    assert state.attributes[EntityStateAttribute.LATITUDE] == LOCATION["latitude"]
+    assert state.attributes[EntityStateAttribute.LONGITUDE] == LOCATION["longitude"]
     assert ATTR_BATTERY not in state.attributes
     assert hass.states.get("sensor.mac_mini_battery") is None
 
@@ -495,14 +494,14 @@ async def test_a_device_that_stops_sharing_its_location_reads_unknown(
     await _set_up_entry(hass)
     state = hass.states.get("device_tracker.mac_mini")
     assert state.state != STATE_UNKNOWN
-    assert state.attributes[ATTR_LATITUDE] == LOCATION["latitude"]
+    assert state.attributes[EntityStateAttribute.LATITUDE] == LOCATION["latitude"]
 
     icloud_devices[0] = DEVICE_WITHOUT_BATTERY | {"location": location}
     await _poll(hass, freezer)
 
     state = hass.states.get("device_tracker.mac_mini")
     assert state.state == STATE_UNKNOWN
-    assert ATTR_LATITUDE not in state.attributes
+    assert EntityStateAttribute.LATITUDE not in state.attributes
 
 
 async def test_a_tracked_device_is_updated_even_when_it_reports_nothing(
