@@ -41,7 +41,7 @@ from homeassistant.components.conversation.default_agent import (
     _get_match_error_response,
 )
 from homeassistant.components.conversation.models import ConversationInput
-from homeassistant.components.cover import SERVICE_OPEN_COVER
+from homeassistant.components.cover import CoverService
 from homeassistant.components.homeassistant.exposed_entities import (
     async_get_assistant_settings,
 )
@@ -2998,7 +2998,7 @@ async def test_language_region(hass: HomeAssistant, init_components) -> None:
 async def test_non_default_response(hass: HomeAssistant, init_components) -> None:
     """Test intent response that is not the default."""
     hass.states.async_set("cover.front_door", "closed")
-    calls = async_mock_service(hass, "cover", SERVICE_OPEN_COVER)
+    calls = async_mock_service(hass, "cover", CoverService.OPEN)
 
     agent = async_get_agent(hass)
 
@@ -3342,7 +3342,7 @@ async def test_name_match_scope(
             "garage",
             {ATTR_DEVICE_CLASS: cover.CoverDeviceClass.GARAGE},
             "open the garage door",
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             id="device_class_name",
         ),
     ],

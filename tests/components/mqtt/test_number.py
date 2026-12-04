@@ -51,12 +51,8 @@ from homeassistant.components.mqtt.number import (
     MQTT_NUMBER_ATTRIBUTES_BLOCKED,
 )
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
@@ -192,8 +188,8 @@ async def test_native_value_validation(
     async_fire_mqtt_message(hass, "test/state_number", "23.5")
     state = hass.states.get("number.test_number")
     assert state is not None
-    assert state.attributes.get(ATTR_MIN) == 15
-    assert state.attributes.get(ATTR_MAX) == 28
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 15
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 28
     assert (
         state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
         == UnitOfTemperature.CELSIUS.value
@@ -204,8 +200,8 @@ async def test_native_value_validation(
     async_fire_mqtt_message(hass, "test/state_number", "29.5")
     state = hass.states.get("number.test_number")
     assert state is not None
-    assert state.attributes.get(ATTR_MIN) == 15
-    assert state.attributes.get(ATTR_MAX) == 28
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 15
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 28
     assert (
         state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
         == UnitOfTemperature.CELSIUS.value
@@ -223,8 +219,8 @@ async def test_native_value_validation(
     async_fire_mqtt_message(hass, "test/state_number", "24.5")
     state = hass.states.get("number.test_number")
     assert state is not None
-    assert state.attributes.get(ATTR_MIN) == 59.0
-    assert state.attributes.get(ATTR_MAX) == 82.4
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 59.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 82.4
     assert (
         state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
         == UnitOfTemperature.FAHRENHEIT.value
@@ -235,8 +231,8 @@ async def test_native_value_validation(
     async_fire_mqtt_message(hass, "test/state_number", "29.5")
     state = hass.states.get("number.test_number")
     assert state is not None
-    assert state.attributes.get(ATTR_MIN) == 59.0
-    assert state.attributes.get(ATTR_MAX) == 82.4
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 59.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 82.4
     assert (
         state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
         == UnitOfTemperature.FAHRENHEIT.value
@@ -929,8 +925,8 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         number.DOMAIN,
         DEFAULT_CONFIG,
-        SERVICE_SET_VALUE,
-        service_parameters={ATTR_VALUE: 45},
+        NumberService.SET_VALUE,
+        service_parameters={NumberServiceArgument.VALUE: 45},
         command_payload="45",
         state_payload="1",
     )
@@ -985,9 +981,9 @@ async def test_min_max_step_attributes(
     await mqtt_mock_entry()
 
     state = hass.states.get("number.test_number")
-    assert state.attributes.get(ATTR_MIN) == min_number
-    assert state.attributes.get(ATTR_MAX) == max_number
-    assert state.attributes.get(ATTR_STEP) == step
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == min_number
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == max_number
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == step
 
 
 @pytest.mark.parametrize(
@@ -1208,9 +1204,9 @@ async def test_mqtt_payload_out_of_range_error(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             "command_topic",
-            {ATTR_VALUE: "45"},
+            {NumberServiceArgument.VALUE: "45"},
             45,
             "command_template",
         ),

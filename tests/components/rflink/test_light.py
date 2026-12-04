@@ -8,15 +8,13 @@ control of RFLink switch devices.
 import pytest
 from pytest_homeassistant.common import mock_restore_cache
 
-from homeassistant.components.light import ATTR_BRIGHTNESS
-from homeassistant.components.rflink.entity import EVENT_BUTTON_PRESSED
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
+from homeassistant.components.light import (
+    ATTR_BRIGHTNESS,
+    LightService,
+    LightServiceArgument,
 )
+from homeassistant.components.rflink.entity import EVENT_BUTTON_PRESSED
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import CoreState, HomeAssistant, State, callback
 
 from .test_init import mock_rflink
@@ -102,7 +100,7 @@ async def test_default_setup(
 
     # test changing state from HA propagates to RFLink
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
     await hass.async_block_till_done()
     assert hass.states.get(f"{DOMAIN}.test").state == "off"
@@ -110,7 +108,7 @@ async def test_default_setup(
     assert protocol.send_command_ack.call_args_list[0][0][1] == "off"
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, LightService.TURN_ON, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
     await hass.async_block_till_done()
     assert hass.states.get(f"{DOMAIN}.test").state == "on"
@@ -120,7 +118,7 @@ async def test_default_setup(
     event_callback({"id": "newkaku_0_1", "command": "off"})
     await hass.async_block_till_done()
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: f"{DOMAIN}.newkaku_0_1"}
+        DOMAIN, LightService.TURN_ON, {TargetKey.ENTITY_ID: f"{DOMAIN}.newkaku_0_1"}
     )
     await hass.async_block_till_done()
 
@@ -132,8 +130,11 @@ async def test_default_setup(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: f"{DOMAIN}.newkaku_0_1", ATTR_BRIGHTNESS: 128},
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: f"{DOMAIN}.newkaku_0_1",
+            LightServiceArgument.BRIGHTNESS: 128,
+        },
     )
     await hass.async_block_till_done()
 
@@ -141,8 +142,11 @@ async def test_default_setup(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: f"{DOMAIN}.dim_test", ATTR_BRIGHTNESS: 128},
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: f"{DOMAIN}.dim_test",
+            LightServiceArgument.BRIGHTNESS: 128,
+        },
     )
     await hass.async_block_till_done()
 
@@ -212,7 +216,7 @@ async def test_signal_repetitions(
 
     # test if signal repetition is performed according to configuration
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
 
     # wait for commands and repetitions to finish
@@ -222,7 +226,7 @@ async def test_signal_repetitions(
 
     # test if default apply to configured devices
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.test1"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.test1"}
     )
 
     # wait for commands and repetitions to finish
@@ -237,7 +241,7 @@ async def test_signal_repetitions(
     await hass.async_block_till_done()
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.protocol_0_2"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.protocol_0_2"}
     )
 
     # wait for commands and repetitions to finish
@@ -266,10 +270,10 @@ async def test_signal_repetitions_alternation(
     _, _, protocol, _ = await mock_rflink(hass, config, DOMAIN, monkeypatch)
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.test1"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.test1"}
     )
 
     await hass.async_block_till_done()
@@ -298,12 +302,15 @@ async def test_signal_repetitions_cancelling(
     await hass.async_block_till_done()
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
     await hass.async_block_till_done()
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}, blocking=True
+        DOMAIN,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: f"{DOMAIN}.test"},
+        blocking=True,
     )
     await hass.async_block_till_done()
 
@@ -350,7 +357,7 @@ async def test_type_toggle(
 
     # test async_turn_off, must set state = 'on' ('off' + toggle)
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.toggle_test"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.toggle_test"}
     )
     await hass.async_block_till_done()
 
@@ -358,7 +365,7 @@ async def test_type_toggle(
 
     # test async_turn_on, must set state = 'off' (yes, sounds crazy)
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: f"{DOMAIN}.toggle_test"}
+        DOMAIN, LightService.TURN_ON, {TargetKey.ENTITY_ID: f"{DOMAIN}.toggle_test"}
     )
     await hass.async_block_till_done()
 

@@ -19,6 +19,7 @@ from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
@@ -119,7 +120,7 @@ class MockClimateEntity(ClimateEntity):
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the thermostat temperature."""
-        value = kwargs[ATTR_TEMPERATURE]
+        value = kwargs[ClimateServiceArgument.TEMPERATURE]
         self._attr_native_target_temperature = value
 
 

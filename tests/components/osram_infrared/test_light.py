@@ -285,6 +285,7 @@ async def test_light_availability_follows_ir_entity(
     )
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver_entity", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_off_code_updates_light_state(
@@ -306,6 +307,9 @@ async def test_receiver_off_code_updates_light_state(
 
     assert state is not None
     assert state.state == STATE_OFF
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == "2026-01-01T12:00:00.000+00:00"
 
 
 @pytest.mark.parametrize(
@@ -398,6 +402,9 @@ async def test_receiver_ignores_other_nec_addresses(
 
     assert state is not None
     assert state.state == STATE_UNKNOWN
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize("has_receiver_entity", [True])
@@ -416,6 +423,9 @@ async def test_receiver_ignores_non_nec_signals(
 
     assert state is not None
     assert state.state == STATE_UNKNOWN
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize("has_receiver_entity", [True])
@@ -477,6 +487,7 @@ async def test_receiver_on_like_codes_turn_light_on(
     assert state.state == STATE_ON
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver_entity", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_ignores_unknown_osram_command(
@@ -497,3 +508,6 @@ async def test_receiver_ignores_unknown_osram_command(
     state = hass.states.get("light.osram_light")
     assert state is not None
     assert state.state == STATE_UNKNOWN
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == "2026-01-01T12:00:00.000+00:00"

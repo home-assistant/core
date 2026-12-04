@@ -20,10 +20,7 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.components.smartthings.const import MAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_PLAYING,
     STATE_UNAVAILABLE,
@@ -61,8 +58,8 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("action", "command"),
     [
-        (SERVICE_TURN_ON, Command.ON),
-        (SERVICE_TURN_OFF, Command.OFF),
+        (MediaPlayerService.TURN_ON, Command.ON),
+        (MediaPlayerService.TURN_OFF, Command.OFF),
     ],
 )
 async def test_turn_on_off(
@@ -78,7 +75,7 @@ async def test_turn_on_off(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: "media_player.soundbar"},
+        {TargetKey.ENTITY_ID: "media_player.soundbar"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(

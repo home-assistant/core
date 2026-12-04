@@ -13,8 +13,8 @@ from homeassistant.components.cover import (
     CoverServiceArgument,
     CoverState,
 )
-from homeassistant.components.homeassistant import SERVICE_UPDATE_ENTITY
-from homeassistant.const import ATTR_ENTITY_ID, TargetKey
+from homeassistant.components.homeassistant import HomeAssistantService
+from homeassistant.const import CommonServiceArgument, TargetKey
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -59,8 +59,8 @@ async def test_update(
     await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: COVER_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: COVER_ENTITY_ID},
         blocking=True,
     )
 

@@ -17,7 +17,11 @@ from homeassistant.components.bluetooth import (
     async_address_present,
 )
 from homeassistant.components.oralb.const import DOMAIN
-from homeassistant.components.sensor import ATTR_OPTIONS
+from homeassistant.components.sensor import (
+    ATTR_OPTIONS,
+    ATTR_STATE_CLASS,
+    SensorStateClass,
+)
 from homeassistant.const import ATTR_ASSUMED_STATE, ATTR_FRIENDLY_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -55,6 +59,11 @@ async def test_sensors(hass: HomeAssistant) -> None:
     assert toothbrush_sensor.state == "running"
     assert toothbrush_sensor_attrs[ATTR_FRIENDLY_NAME] == "Triumph D36 48BE"
     assert ATTR_ASSUMED_STATE not in toothbrush_sensor_attrs
+
+    # The duration is the elapsed time of the current session and the brush
+    # resets it shortly after the session ends, so it is a measurement.
+    duration_sensor = hass.states.get("sensor.triumph_d36_48be_duration")
+    assert duration_sensor.attributes[ATTR_STATE_CLASS] is SensorStateClass.MEASUREMENT
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

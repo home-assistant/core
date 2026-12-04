@@ -5,10 +5,10 @@ from pytest_homeassistant.common import async_mock_service
 from homeassistant.components.cover import (
     ATTR_CURRENT_POSITION,
     ATTR_CURRENT_TILT_POSITION,
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverEntityFeature,
+    CoverService,
+    CoverServiceArgument,
     CoverState,
 )
 from homeassistant.components.homekit.const import (
@@ -30,14 +30,13 @@ from homeassistant.components.homekit.type_covers import (
     WindowCoveringBasic,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     EVENT_HOMEASSISTANT_START,
-    SERVICE_SET_COVER_TILT_POSITION,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -97,7 +96,7 @@ async def test_garage_door_open_close(
     acc.char_target_state.client_update_value(1)
     await hass.async_block_till_done()
     assert call_close_cover
-    assert call_close_cover[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_close_cover[0].data[TargetKey.ENTITY_ID] == entity_id
     assert acc.char_current_state.value == HK_DOOR_CLOSING
     assert acc.char_target_state.value == HK_DOOR_CLOSED
     assert len(events) == 1
@@ -116,7 +115,7 @@ async def test_garage_door_open_close(
     acc.char_target_state.client_update_value(0)
     await hass.async_block_till_done()
     assert call_open_cover
-    assert call_open_cover[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_open_cover[0].data[TargetKey.ENTITY_ID] == entity_id
     assert acc.char_current_state.value == HK_DOOR_OPENING
     assert acc.char_target_state.value == HK_DOOR_OPEN
     assert len(events) == 3
@@ -279,8 +278,8 @@ async def test_windowcovering_set_cover_position(
     acc.char_target_position.client_update_value(25)
     await hass.async_block_till_done()
     assert call_set_cover_position[0]
-    assert call_set_cover_position[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_cover_position[0].data[ATTR_POSITION] == 25
+    assert call_set_cover_position[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_cover_position[0].data[CoverServiceArgument.POSITION] == 25
     assert acc.char_current_position.value == 50
     assert acc.char_target_position.value == 25
     assert len(events) == 1
@@ -289,8 +288,8 @@ async def test_windowcovering_set_cover_position(
     acc.char_target_position.client_update_value(75)
     await hass.async_block_till_done()
     assert call_set_cover_position[1]
-    assert call_set_cover_position[1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_cover_position[1].data[ATTR_POSITION] == 75
+    assert call_set_cover_position[1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_cover_position[1].data[CoverServiceArgument.POSITION] == 75
     assert acc.char_current_position.value == 50
     assert acc.char_target_position.value == 75
     assert len(events) == 2
@@ -502,7 +501,7 @@ async def test_windowcovering_cover_set_tilt(
 
     # set from HomeKit
     call_set_tilt_position = async_mock_service(
-        hass, COVER_DOMAIN, SERVICE_SET_COVER_TILT_POSITION
+        hass, COVER_DOMAIN, CoverService.SET_TILT_POSITION
     )
 
     # HomeKit sets tilts between -90 and 90 (degrees), whereas
@@ -511,8 +510,8 @@ async def test_windowcovering_cover_set_tilt(
     acc.char_target_tilt.client_update_value(90)
     await hass.async_block_till_done()
     assert call_set_tilt_position[0]
-    assert call_set_tilt_position[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_tilt_position[0].data[ATTR_TILT_POSITION] == 100
+    assert call_set_tilt_position[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_tilt_position[0].data[CoverServiceArgument.TILT_POSITION] == 100
     assert acc.char_current_tilt.value == -90
     assert acc.char_target_tilt.value == 90
     assert len(events) == 1
@@ -521,8 +520,8 @@ async def test_windowcovering_cover_set_tilt(
     acc.char_target_tilt.client_update_value(45)
     await hass.async_block_till_done()
     assert call_set_tilt_position[1]
-    assert call_set_tilt_position[1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_tilt_position[1].data[ATTR_TILT_POSITION] == 75
+    assert call_set_tilt_position[1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_tilt_position[1].data[CoverServiceArgument.TILT_POSITION] == 75
     assert acc.char_current_tilt.value == -90
     assert acc.char_target_tilt.value == 45
     assert len(events) == 2
@@ -607,7 +606,7 @@ async def test_windowcovering_open_close(
     acc.char_target_position.client_update_value(25)
     await hass.async_block_till_done()
     assert call_close_cover
-    assert call_close_cover[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_close_cover[0].data[TargetKey.ENTITY_ID] == entity_id
     assert acc.char_current_position.value == 0
     assert acc.char_target_position.value == 0
     assert acc.char_position_state.value == 2
@@ -617,7 +616,7 @@ async def test_windowcovering_open_close(
     acc.char_target_position.client_update_value(90)
     await hass.async_block_till_done()
     assert call_open_cover[0]
-    assert call_open_cover[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_open_cover[0].data[TargetKey.ENTITY_ID] == entity_id
     assert acc.char_current_position.value == 100
     assert acc.char_target_position.value == 100
     assert acc.char_position_state.value == 2
@@ -627,7 +626,7 @@ async def test_windowcovering_open_close(
     acc.char_target_position.client_update_value(55)
     await hass.async_block_till_done()
     assert call_open_cover[1]
-    assert call_open_cover[1].data[ATTR_ENTITY_ID] == entity_id
+    assert call_open_cover[1].data[TargetKey.ENTITY_ID] == entity_id
     assert acc.char_current_position.value == 100
     assert acc.char_target_position.value == 100
     assert acc.char_position_state.value == 2
@@ -656,7 +655,7 @@ async def test_windowcovering_open_close_stop(
     acc.char_target_position.client_update_value(25)
     await hass.async_block_till_done()
     assert call_close_cover
-    assert call_close_cover[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_close_cover[0].data[TargetKey.ENTITY_ID] == entity_id
     assert acc.char_current_position.value == 0
     assert acc.char_target_position.value == 0
     assert acc.char_position_state.value == 2
@@ -666,7 +665,7 @@ async def test_windowcovering_open_close_stop(
     acc.char_target_position.client_update_value(90)
     await hass.async_block_till_done()
     assert call_open_cover
-    assert call_open_cover[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_open_cover[0].data[TargetKey.ENTITY_ID] == entity_id
     assert acc.char_current_position.value == 100
     assert acc.char_target_position.value == 100
     assert acc.char_position_state.value == 2
@@ -676,7 +675,7 @@ async def test_windowcovering_open_close_stop(
     acc.char_target_position.client_update_value(55)
     await hass.async_block_till_done()
     assert call_stop_cover
-    assert call_stop_cover[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_stop_cover[0].data[TargetKey.ENTITY_ID] == entity_id
     assert acc.char_current_position.value == 50
     assert acc.char_target_position.value == 50
     assert acc.char_position_state.value == 2
@@ -712,7 +711,7 @@ async def test_windowcovering_open_close_with_position_and_stop(
     acc.char_hold_position.client_update_value(1)
     await hass.async_block_till_done()
     assert call_stop_cover
-    assert call_stop_cover[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_stop_cover[0].data[TargetKey.ENTITY_ID] == entity_id
     assert acc.char_hold_position.value == 1
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None

@@ -30,7 +30,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.intesis_modbus.const import CONF_HAS_VANE, DOMAIN
 from homeassistant.components.intesis_modbus.coordinator import SCAN_INTERVAL
@@ -40,6 +40,7 @@ from homeassistant.const import (
     ATTR_TEMPERATURE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     Platform,
     TargetKey,
 )
@@ -349,8 +350,8 @@ async def test_manual_update_polls_the_gateway(
     mock_connection.for_unit(1).holding[1] = 4
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {TargetKey.ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done(wait_background_tasks=True)

@@ -18,13 +18,12 @@ from homeassistant.components.bryant_evolution.climate import SCAN_INTERVAL
 from homeassistant.components.climate import (
     ATTR_FAN_MODE,
     ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
     ClimateService,
+    ClimateServiceArgument,
     HVACAction,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -68,8 +67,8 @@ async def test_set_temperature_mode_cool(
     # Make the call, modifting the mock client to throw an exception on
     # read to ensure that the update is visible iff we call
     # async_update_ha_state.
-    data = {ATTR_TEMPERATURE: 70}
-    data[ATTR_ENTITY_ID] = "climate.system_1_zone_1"
+    data = {ClimateServiceArgument.TEMPERATURE: 70}
+    data[TargetKey.ENTITY_ID] = "climate.system_1_zone_1"
     client.read_cooling_setpoint.side_effect = Exception("fake failure")
     await hass.services.async_call(
         CLIMATE_DOMAIN, ClimateService.SET_TEMPERATURE, data, blocking=True
@@ -99,7 +98,7 @@ async def test_set_temperature_mode_heat(
     # read to ensure that the update is visible iff we call
     # async_update_ha_state.
     data = {"temperature": 65}
-    data[ATTR_ENTITY_ID] = "climate.system_1_zone_1"
+    data[TargetKey.ENTITY_ID] = "climate.system_1_zone_1"
     client.read_heating_setpoint.side_effect = Exception("fake failure")
     await hass.services.async_call(
         CLIMATE_DOMAIN, ClimateService.SET_TEMPERATURE, data, blocking=True
@@ -134,7 +133,7 @@ async def test_set_temperature_mode_heat_cool(
     mock_client.read_heating_setpoint.side_effect = Exception("fake failure")
     mock_client.read_cooling_setpoint.side_effect = Exception("fake failure")
     data = {"target_temp_low": 70, "target_temp_high": 80}
-    data[ATTR_ENTITY_ID] = "climate.system_1_zone_1"
+    data[TargetKey.ENTITY_ID] = "climate.system_1_zone_1"
     await hass.services.async_call(
         CLIMATE_DOMAIN, ClimateService.SET_TEMPERATURE, data, blocking=True
     )
@@ -158,8 +157,8 @@ async def test_set_fan_mode(
         # read to ensure that the update is visible iff we call
         # async_update_ha_state.
         mock_client.read_fan_mode.side_effect = Exception("fake failure")
-        data = {ATTR_FAN_MODE: mode}
-        data[ATTR_ENTITY_ID] = "climate.system_1_zone_1"
+        data = {ClimateServiceArgument.FAN_MODE: mode}
+        data[TargetKey.ENTITY_ID] = "climate.system_1_zone_1"
         await hass.services.async_call(
             CLIMATE_DOMAIN, ClimateService.SET_FAN_MODE, data, blocking=True
         )
@@ -186,8 +185,8 @@ async def test_set_hvac_mode(
     # Make the call, modifting the mock client to throw an exception on
     # read to ensure that the update is visible iff we call
     # async_update_ha_state.
-    data = {ATTR_HVAC_MODE: hvac_mode}
-    data[ATTR_ENTITY_ID] = "climate.system_1_zone_1"
+    data = {ClimateServiceArgument.HVAC_MODE: hvac_mode}
+    data[TargetKey.ENTITY_ID] = "climate.system_1_zone_1"
     mock_client.read_hvac_mode.side_effect = Exception("fake failure")
     await hass.services.async_call(
         CLIMATE_DOMAIN, ClimateService.SET_HVAC_MODE, data, blocking=True

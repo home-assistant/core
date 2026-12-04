@@ -18,7 +18,6 @@ from homeassistant.components.light import (
     ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_HS_COLOR,
-    ATTR_TRANSITION,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
     LightService,
@@ -26,9 +25,6 @@ from homeassistant.components.light import (
 )
 from homeassistant.components.smartthings.const import MAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -77,7 +73,7 @@ async def test_all_entities(
             ],
         ),
         (
-            {ATTR_COLOR_TEMP_KELVIN: 4000},
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 4000},
             [
                 call(
                     "cb958955-b015-498c-9e62-fc0c51abd054",
@@ -95,7 +91,7 @@ async def test_all_entities(
             ],
         ),
         (
-            {ATTR_HS_COLOR: [350, 90]},
+            {LightServiceArgument.HS_COLOR: [350, 90]},
             [
                 call(
                     "cb958955-b015-498c-9e62-fc0c51abd054",
@@ -113,7 +109,7 @@ async def test_all_entities(
             ],
         ),
         (
-            {ATTR_BRIGHTNESS: 50},
+            {LightServiceArgument.BRIGHTNESS: 50},
             [
                 call(
                     "cb958955-b015-498c-9e62-fc0c51abd054",
@@ -125,7 +121,7 @@ async def test_all_entities(
             ],
         ),
         (
-            {ATTR_BRIGHTNESS: 50, ATTR_TRANSITION: 3},
+            {LightServiceArgument.BRIGHTNESS: 50, LightServiceArgument.TRANSITION: 3},
             [
                 call(
                     "cb958955-b015-498c-9e62-fc0c51abd054",
@@ -173,7 +169,7 @@ async def test_turn_on_light(
             ],
         ),
         (
-            {ATTR_TRANSITION: 3},
+            {LightServiceArgument.TRANSITION: 3},
             [
                 call(
                     "cb958955-b015-498c-9e62-fc0c51abd054",
@@ -493,8 +489,8 @@ async def test_availability_at_start(
 @pytest.mark.parametrize(
     ("service", "command"),
     [
-        (SERVICE_TURN_ON, Command.ON),
-        (SERVICE_TURN_OFF, Command.OFF),
+        (LightService.TURN_ON, Command.ON),
+        (LightService.TURN_OFF, Command.OFF),
     ],
 )
 async def test_lamp_with_switch(
@@ -510,7 +506,7 @@ async def test_lamp_with_switch(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "light.range_hood_light"},
+        {TargetKey.ENTITY_ID: "light.range_hood_light"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -573,7 +569,7 @@ async def test_lamp_component_with_brightness(
 @pytest.mark.parametrize("device_fixture", ["da_ks_range_0101x"])
 @pytest.mark.parametrize(
     ("service", "argument"),
-    [(SERVICE_TURN_ON, "extraHigh"), (SERVICE_TURN_OFF, "off")],
+    [(LightService.TURN_ON, "extraHigh"), (LightService.TURN_OFF, "off")],
 )
 async def test_lamp_without_switch(
     hass: HomeAssistant,
@@ -588,7 +584,7 @@ async def test_lamp_without_switch(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "light.vulcan_light"},
+        {TargetKey.ENTITY_ID: "light.vulcan_light"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -685,7 +681,7 @@ async def test_lamp_unknown_brightness(
 @pytest.mark.parametrize("device_fixture", ["da_ks_hood_01001"])
 @pytest.mark.parametrize(
     ("service", "argument"),
-    [(SERVICE_TURN_ON, "high"), (SERVICE_TURN_OFF, "off")],
+    [(LightService.TURN_ON, "high"), (LightService.TURN_OFF, "off")],
 )
 async def test_lamp_switch_not_used_when_off_in_supported_levels(
     hass: HomeAssistant,
@@ -709,7 +705,7 @@ async def test_lamp_switch_not_used_when_off_in_supported_levels(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "light.range_hood_light"},
+        {TargetKey.ENTITY_ID: "light.range_hood_light"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(

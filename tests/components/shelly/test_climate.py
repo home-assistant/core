@@ -25,13 +25,11 @@ from homeassistant.components.climate import (
     ATTR_CURRENT_TEMPERATURE,
     ATTR_FAN_MODE,
     ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
     ATTR_HVAC_MODES,
     ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_LOW,
     PRESET_NONE,
-    SERVICE_SET_HVAC_MODE,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -51,9 +49,7 @@ from homeassistant.components.shelly.const import (
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_TEMPERATURE,
-    SERVICE_TURN_ON,
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
@@ -1164,8 +1160,11 @@ async def test_blu_trv_climate_set_temperature(
 @pytest.mark.parametrize(
     ("service", "data"),
     [
-        (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.HEAT}),
-        (SERVICE_TURN_ON, {}),
+        (
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+        ),
+        (ClimateService.TURN_ON, {}),
     ],
 )
 async def test_blu_trv_climate_heat_mode(
@@ -1181,7 +1180,7 @@ async def test_blu_trv_climate_heat_mode(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "climate.trv_name", **data},
+        {TargetKey.ENTITY_ID: "climate.trv_name", **data},
         blocking=True,
     )
 

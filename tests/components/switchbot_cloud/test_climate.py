@@ -12,7 +12,6 @@ from switchbot_api import Device, Remote, SmartRadiatorThermostatCommands, Switc
 
 from homeassistant.components.climate import (
     ATTR_FAN_MODE,
-    ATTR_HVAC_MODE,
     ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
     ClimateService,
@@ -140,13 +139,16 @@ async def test_air_conditioner_set_temperature(
     ("service_data", "expected_command", "expected_state"),
     [
         pytest.param(
-            {ATTR_TEMPERATURE: 27, ATTR_HVAC_MODE: HVACMode.DRY},
+            {
+                ClimateServiceArgument.TEMPERATURE: 27,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.DRY,
+            },
             "27,3,1,on",
             HVACMode.DRY,
             id="with_hvac_mode",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 27},
+            {ClimateServiceArgument.TEMPERATURE: 27},
             "27,4,1,off",
             HVACMode.OFF,
             id="without_hvac_mode",

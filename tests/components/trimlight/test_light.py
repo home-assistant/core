@@ -26,15 +26,7 @@ from homeassistant.components.light import (
     LightServiceArgument,
 )
 from homeassistant.components.trimlight.const import SCAN_INTERVAL
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -65,8 +57,8 @@ async def test_light(
 @pytest.mark.parametrize(
     ("service", "on", "initial_is_on", "expected_state"),
     [
-        pytest.param(SERVICE_TURN_ON, True, False, STATE_ON, id="on"),
-        pytest.param(SERVICE_TURN_OFF, False, True, STATE_OFF, id="off"),
+        pytest.param(LightService.TURN_ON, True, False, STATE_ON, id="on"),
+        pytest.param(LightService.TURN_OFF, False, True, STATE_OFF, id="off"),
     ],
 )
 async def test_turn_on_off(
@@ -80,7 +72,7 @@ async def test_turn_on_off(
     assert hass.states.get(ENTITY_ID).state != expected_state
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        LIGHT_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
 
     mock_trimlight.set_light_state.assert_awaited_once_with(

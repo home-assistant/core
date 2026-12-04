@@ -8,17 +8,13 @@ import pytest
 from wiim.exceptions import WiimRequestException
 
 from homeassistant.components.select import (
-    ATTR_CYCLE,
     ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_LAST,
-    SERVICE_SELECT_NEXT,
     SelectService,
     SelectServiceArgument,
 )
 from homeassistant.components.wiim.const import DOMAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityCategory,
@@ -179,15 +175,15 @@ async def test_select_cycle_and_last(
     """Cycle through selectable outputs and select the last real output."""
     await setup_integration(hass, mock_config_entry)
     for service, service_data, expected in (
-        (SERVICE_SELECT_NEXT, {ATTR_CYCLE: True}, "Optical Out"),
-        (SERVICE_SELECT_NEXT, {ATTR_CYCLE: True}, "Line Out"),
-        (SERVICE_SELECT_LAST, {}, "Optical Out"),
+        (SelectService.SELECT_NEXT, {SelectServiceArgument.CYCLE: True}, "Optical Out"),
+        (SelectService.SELECT_NEXT, {SelectServiceArgument.CYCLE: True}, "Line Out"),
+        (SelectService.SELECT_LAST, {}, "Optical Out"),
     ):
         await hass.services.async_call(
             SELECT_DOMAIN,
             service,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
+                TargetKey.ENTITY_ID: ENTITY_ID,
                 **service_data,
             },
             blocking=True,

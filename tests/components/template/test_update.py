@@ -14,6 +14,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import template, update
 from homeassistant.components.template.update import DEFAULT_NAME, SCRIPT_FIELDS
+from homeassistant.components.update import UpdateService
 from homeassistant.const import (
     ATTR_ENTITY_PICTURE,
     ATTR_ICON,
@@ -406,7 +407,7 @@ async def test_install_action(hass: HomeAssistant, calls: list[ServiceCall]) -> 
 
     await hass.services.async_call(
         update.DOMAIN,
-        update.SERVICE_INSTALL,
+        UpdateService.INSTALL,
         {"entity_id": TEST_UPDATE.entity_id},
         blocking=True,
     )
@@ -423,7 +424,7 @@ async def test_install_action(hass: HomeAssistant, calls: list[ServiceCall]) -> 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             update.DOMAIN,
-            update.SERVICE_INSTALL,
+            UpdateService.INSTALL,
             {"entity_id": TEST_UPDATE.entity_id},
             blocking=True,
         )
@@ -796,7 +797,7 @@ async def test_supported_features(
 
     await hass.services.async_call(
         update.DOMAIN,
-        update.SERVICE_INSTALL,
+        UpdateService.INSTALL,
         {"entity_id": TEST_UPDATE.entity_id, **action_data},
         blocking=True,
     )

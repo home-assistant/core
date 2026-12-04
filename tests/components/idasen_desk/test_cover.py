@@ -10,18 +10,12 @@ from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.cover import (
     ATTR_CURRENT_POSITION,
-    ATTR_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverService,
+    CoverServiceArgument,
     CoverState,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_STOP_COVER,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import ATTR_DEVICE_CLASS, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -56,11 +50,21 @@ async def test_cover_available(
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_state", "expected_position"),
     [
-        (SERVICE_SET_COVER_POSITION, {ATTR_POSITION: 100}, CoverState.OPEN, 100),
-        (SERVICE_SET_COVER_POSITION, {ATTR_POSITION: 0}, CoverState.CLOSED, 0),
-        (SERVICE_OPEN_COVER, {}, CoverState.OPEN, 100),
-        (SERVICE_CLOSE_COVER, {}, CoverState.CLOSED, 0),
-        (SERVICE_STOP_COVER, {}, CoverState.OPEN, 60),
+        (
+            CoverService.SET_POSITION,
+            {CoverServiceArgument.POSITION: 100},
+            CoverState.OPEN,
+            100,
+        ),
+        (
+            CoverService.SET_POSITION,
+            {CoverServiceArgument.POSITION: 0},
+            CoverState.CLOSED,
+            0,
+        ),
+        (CoverService.OPEN, {}, CoverState.OPEN, 100),
+        (CoverService.CLOSE, {}, CoverState.CLOSED, 0),
+        (CoverService.STOP, {}, CoverState.OPEN, 60),
     ],
 )
 async def test_cover_services(
@@ -97,10 +101,10 @@ async def test_cover_services(
 @pytest.mark.parametrize(
     ("service", "service_data", "mock_method_name"),
     [
-        (SERVICE_SET_COVER_POSITION, {ATTR_POSITION: 100}, "move_to"),
-        (SERVICE_OPEN_COVER, {}, "move_up"),
-        (SERVICE_CLOSE_COVER, {}, "move_down"),
-        (SERVICE_STOP_COVER, {}, "stop"),
+        (CoverService.SET_POSITION, {CoverServiceArgument.POSITION: 100}, "move_to"),
+        (CoverService.OPEN, {}, "move_up"),
+        (CoverService.CLOSE, {}, "move_down"),
+        (CoverService.STOP, {}, "stop"),
     ],
 )
 async def test_cover_services_exception(

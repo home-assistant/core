@@ -25,11 +25,8 @@ from homeassistant.components.water_heater import (
     WaterHeaterServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -193,8 +190,8 @@ async def test_set_operation_to_off(
 @pytest.mark.parametrize(
     ("service", "command"),
     [
-        (SERVICE_TURN_ON, Command.ON),
-        (SERVICE_TURN_OFF, Command.OFF),
+        (WaterHeaterService.TURN_ON, Command.ON),
+        (WaterHeaterService.TURN_OFF, Command.OFF),
     ],
 )
 async def test_turn_on_off(
@@ -211,7 +208,7 @@ async def test_turn_on_off(
         WATER_HEATER_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: "water_heater.warmepumpe",
+            TargetKey.ENTITY_ID: "water_heater.warmepumpe",
         },
         blocking=True,
     )

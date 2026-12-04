@@ -16,23 +16,23 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.climate import (
     ATTR_FAN_MODE,
     ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
     ATTR_MAX_TEMP,
     ATTR_MIN_TEMP,
     ATTR_SWING_MODE,
     ATTR_TARGET_TEMP_HIGH,
     ATTR_TARGET_TEMP_LOW,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.components.mitsubishi_comfort.const import DEFAULT_SCAN_INTERVAL
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     ATTR_TEMPERATURE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -315,7 +315,10 @@ async def test_set_hvac_mode(
     await hass.services.async_call(
         "climate",
         "set_hvac_mode",
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.HEAT},
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
         blocking=True,
     )
 
@@ -335,7 +338,10 @@ async def test_set_hvac_mode_failed_raises_and_keeps_state(
         await hass.services.async_call(
             "climate",
             "set_hvac_mode",
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.HEAT},
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+            },
             blocking=True,
         )
 
@@ -358,7 +364,10 @@ async def test_set_hvac_mode_unmapped_returns(
         await hass.services.async_call(
             "climate",
             "set_hvac_mode",
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.HEAT},
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+            },
             blocking=True,
         )
 
@@ -378,7 +387,7 @@ async def test_set_temperature_cool_mode(
     await hass.services.async_call(
         "climate",
         "set_temperature",
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 22.0},
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 22.0},
         blocking=True,
     )
 
@@ -402,7 +411,7 @@ async def test_set_temperature_heat_mode(
     await hass.services.async_call(
         "climate",
         "set_temperature",
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 20.0},
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 20.0},
         blocking=True,
     )
 
@@ -430,9 +439,9 @@ async def test_set_temperature_high_low(
         "climate",
         "set_temperature",
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_TARGET_TEMP_HIGH: 25.0,
-            ATTR_TARGET_TEMP_LOW: 19.0,
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.TARGET_TEMP_HIGH: 25.0,
+            ClimateServiceArgument.TARGET_TEMP_LOW: 19.0,
         },
         blocking=True,
     )
@@ -469,7 +478,7 @@ async def test_set_temperature_failed_raises_and_keeps_state(
         await hass.services.async_call(
             "climate",
             "set_temperature",
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 22.0},
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 22.0},
             blocking=True,
         )
 
@@ -494,9 +503,9 @@ async def test_set_temperature_range_failed_raises(
             "climate",
             "set_temperature",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_TARGET_TEMP_HIGH: 25.0,
-                ATTR_TARGET_TEMP_LOW: 19.0,
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.TARGET_TEMP_HIGH: 25.0,
+                ClimateServiceArgument.TARGET_TEMP_LOW: 19.0,
             },
             blocking=True,
         )
@@ -521,7 +530,7 @@ async def test_set_temperature_no_applicable_setpoint(
         await hass.services.async_call(
             "climate",
             "set_temperature",
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 22.0},
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 22.0},
             blocking=True,
         )
 
@@ -557,7 +566,7 @@ async def test_set_temperature_in_auto_mode(
     await hass.services.async_call(
         "climate",
         "set_temperature",
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 22.0},
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 22.0},
         blocking=True,
     )
 
@@ -577,7 +586,7 @@ async def test_set_fan_mode(
     await hass.services.async_call(
         "climate",
         "set_fan_mode",
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_FAN_MODE: "quiet"},
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.FAN_MODE: "quiet"},
         blocking=True,
     )
 
@@ -594,7 +603,7 @@ async def test_set_fan_mode_unknown(
         await hass.services.async_call(
             "climate",
             "set_fan_mode",
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_FAN_MODE: "turbo"},
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.FAN_MODE: "turbo"},
             blocking=True,
         )
 
@@ -614,7 +623,7 @@ async def test_set_fan_mode_unmapped_returns(
         await hass.services.async_call(
             "climate",
             "set_fan_mode",
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_FAN_MODE: "quiet"},
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.FAN_MODE: "quiet"},
             blocking=True,
         )
 
@@ -633,7 +642,7 @@ async def test_set_fan_mode_failed_raises_and_keeps_state(
         await hass.services.async_call(
             "climate",
             "set_fan_mode",
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_FAN_MODE: "quiet"},
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.FAN_MODE: "quiet"},
             blocking=True,
         )
 
@@ -654,7 +663,7 @@ async def test_set_swing_mode(
     await hass.services.async_call(
         "climate",
         "set_swing_mode",
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_SWING_MODE: "swing"},
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.SWING_MODE: "swing"},
         blocking=True,
     )
 
@@ -671,7 +680,10 @@ async def test_set_swing_mode_unknown(
         await hass.services.async_call(
             "climate",
             "set_swing_mode",
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_SWING_MODE: "unknown_direction"},
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.SWING_MODE: "unknown_direction",
+            },
             blocking=True,
         )
 
@@ -691,7 +703,10 @@ async def test_set_swing_mode_unmapped_returns(
         await hass.services.async_call(
             "climate",
             "set_swing_mode",
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_SWING_MODE: "horizontal"},
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.SWING_MODE: "horizontal",
+            },
             blocking=True,
         )
 
@@ -710,7 +725,10 @@ async def test_set_swing_mode_failed_raises_and_keeps_state(
         await hass.services.async_call(
             "climate",
             "set_swing_mode",
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_SWING_MODE: "swing"},
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.SWING_MODE: "swing",
+            },
             blocking=True,
         )
 
@@ -729,7 +747,7 @@ async def test_turn_off(
     await hass.services.async_call(
         "climate",
         "turn_off",
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -749,7 +767,7 @@ async def test_turn_off_failed_raises(
         await hass.services.async_call(
             "climate",
             "turn_off",
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 
@@ -771,7 +789,10 @@ async def test_optimistic_mode_cleared_on_refresh(
     await hass.services.async_call(
         "climate",
         "set_hvac_mode",
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.HEAT},
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == HVACMode.HEAT
@@ -794,7 +815,7 @@ async def test_optimistic_setpoint_cleared_on_refresh(
     await hass.services.async_call(
         "climate",
         "set_temperature",
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 22.0},
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 22.0},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).attributes[ATTR_TEMPERATURE] == 22.0
@@ -817,7 +838,7 @@ async def test_optimistic_fan_speed_cleared_on_refresh(
     await hass.services.async_call(
         "climate",
         "set_fan_mode",
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_FAN_MODE: "quiet"},
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.FAN_MODE: "quiet"},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).attributes[ATTR_FAN_MODE] == "quiet"
@@ -840,7 +861,7 @@ async def test_optimistic_swing_cleared_on_refresh(
     await hass.services.async_call(
         "climate",
         "set_swing_mode",
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_SWING_MODE: "swing"},
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.SWING_MODE: "swing"},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).attributes[ATTR_SWING_MODE] == "swing"
@@ -869,9 +890,9 @@ async def test_optimistic_temp_high_low_in_auto(
         "climate",
         "set_temperature",
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_TARGET_TEMP_HIGH: 26.0,
-            ATTR_TARGET_TEMP_LOW: 18.0,
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.TARGET_TEMP_HIGH: 26.0,
+            ClimateServiceArgument.TARGET_TEMP_LOW: 18.0,
         },
         blocking=True,
     )

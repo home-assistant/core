@@ -19,15 +19,16 @@ from homeassistant.components.light import (
     ATTR_XY_COLOR,
     SCAN_INTERVAL,
     ColorMode,
+    LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_FRIENDLY_NAME,
     ATTR_SUPPORTED_FEATURES,
     CONF_ADDRESS,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_component import async_update_entity
@@ -131,7 +132,7 @@ async def test_light_turn_on(hass: HomeAssistant, mock_light: MagicMock) -> None
     await hass.services.async_call(
         "light",
         "turn_on",
-        {ATTR_ENTITY_ID: "light.bedroom"},
+        {TargetKey.ENTITY_ID: "light.bedroom"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -141,7 +142,7 @@ async def test_light_turn_on(hass: HomeAssistant, mock_light: MagicMock) -> None
     await hass.services.async_call(
         "light",
         "turn_on",
-        {ATTR_ENTITY_ID: "light.bedroom", ATTR_BRIGHTNESS: 50},
+        {TargetKey.ENTITY_ID: "light.bedroom", LightServiceArgument.BRIGHTNESS: 50},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -151,7 +152,10 @@ async def test_light_turn_on(hass: HomeAssistant, mock_light: MagicMock) -> None
     await hass.services.async_call(
         "light",
         "turn_on",
-        {ATTR_ENTITY_ID: "light.bedroom", ATTR_RGBW_COLOR: (255, 128, 64, 32)},
+        {
+            TargetKey.ENTITY_ID: "light.bedroom",
+            LightServiceArgument.RGBW_COLOR: (255, 128, 64, 32),
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -163,7 +167,10 @@ async def test_light_turn_on(hass: HomeAssistant, mock_light: MagicMock) -> None
     await hass.services.async_call(
         "light",
         "turn_on",
-        {ATTR_ENTITY_ID: "light.bedroom", ATTR_RGB_COLOR: (64, 128, 255)},
+        {
+            TargetKey.ENTITY_ID: "light.bedroom",
+            LightServiceArgument.RGB_COLOR: (64, 128, 255),
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -175,7 +182,7 @@ async def test_light_turn_on(hass: HomeAssistant, mock_light: MagicMock) -> None
     await hass.services.async_call(
         "light",
         "turn_on",
-        {ATTR_ENTITY_ID: "light.bedroom", ATTR_HS_COLOR: (50, 50)},
+        {TargetKey.ENTITY_ID: "light.bedroom", LightServiceArgument.HS_COLOR: (50, 50)},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -188,7 +195,7 @@ async def test_light_turn_off(hass: HomeAssistant, mock_light: MagicMock) -> Non
     await hass.services.async_call(
         "light",
         "turn_off",
-        {ATTR_ENTITY_ID: "light.bedroom"},
+        {TargetKey.ENTITY_ID: "light.bedroom"},
         blocking=True,
     )
     await hass.async_block_till_done()

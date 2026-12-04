@@ -33,19 +33,6 @@ from homeassistant.components.media_player import (
     ATTR_MEDIA_VOLUME_LEVEL,
     ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PLAY_PAUSE,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     MediaPlayerDeviceClass,
     MediaPlayerEntityFeature,
     MediaPlayerService,
@@ -55,7 +42,6 @@ from homeassistant.components.media_player import (
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
     ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
     ATTR_FRIENDLY_NAME,
     ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
@@ -254,37 +240,47 @@ async def test_media_player_state(
 @pytest.mark.parametrize(
     ("service", "service_data", "method", "call_args"),
     [
-        (SERVICE_TURN_ON, {}, "turn_on", ()),
-        (SERVICE_TURN_OFF, {}, "turn_off", ()),
-        (SERVICE_VOLUME_SET, {ATTR_MEDIA_VOLUME_LEVEL: 0.5}, "volume_level", (50,)),
-        (SERVICE_VOLUME_UP, {}, "volume_up", ()),
-        (SERVICE_VOLUME_DOWN, {}, "volume_down", ()),
-        (SERVICE_VOLUME_MUTE, {ATTR_MEDIA_VOLUME_MUTED: True}, "volume_mute", ()),
-        (SERVICE_MEDIA_PLAY, {}, "play", ()),
-        (SERVICE_MEDIA_PAUSE, {}, "pause", ()),
-        (SERVICE_MEDIA_PLAY_PAUSE, {}, "pause", ()),
-        (SERVICE_MEDIA_STOP, {}, "stop", ()),
+        (MediaPlayerService.TURN_ON, {}, "turn_on", ()),
+        (MediaPlayerService.TURN_OFF, {}, "turn_off", ()),
         (
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "HDMI 2"},
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
+            "volume_level",
+            (50,),
+        ),
+        (MediaPlayerService.VOLUME_UP, {}, "volume_up", ()),
+        (MediaPlayerService.VOLUME_DOWN, {}, "volume_down", ()),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
+            "volume_mute",
+            (),
+        ),
+        (MediaPlayerService.MEDIA_PLAY, {}, "play", ()),
+        (MediaPlayerService.MEDIA_PAUSE, {}, "pause", ()),
+        (MediaPlayerService.MEDIA_PLAY_PAUSE, {}, "pause", ()),
+        (MediaPlayerService.MEDIA_STOP, {}, "stop", ()),
+        (
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "HDMI 2"},
             "set_play_content",
             ("extInput:hdmi?port=2",),
         ),
         (
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "hdmi 1"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "hdmi 1"},
             "set_play_content",
             ("extInput:hdmi?port=1",),
         ),
         (
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "hdmi"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "hdmi"},
             "set_play_content",
             ("extInput:hdmi?port=2",),
         ),
         (
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "extInput:hdmi?port=2"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "extInput:hdmi?port=2"},
             "set_play_content",
             ("extInput:hdmi?port=2",),
         ),
@@ -305,7 +301,7 @@ async def test_services(
     await hass.services.async_call(
         MP_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -315,16 +311,16 @@ async def test_services(
 @pytest.mark.parametrize(
     ("playing_info", "service", "method"),
     [
-        (CHANNEL_PLAYING_INFO, SERVICE_MEDIA_NEXT_TRACK, "channel_up"),
-        (CHANNEL_PLAYING_INFO, SERVICE_MEDIA_PREVIOUS_TRACK, "channel_down"),
+        (CHANNEL_PLAYING_INFO, MediaPlayerService.MEDIA_NEXT_TRACK, "channel_up"),
+        (CHANNEL_PLAYING_INFO, MediaPlayerService.MEDIA_PREVIOUS_TRACK, "channel_down"),
         (
             {"uri": "extInput:hdmi?port=1", "title": "HDMI 1"},
-            SERVICE_MEDIA_NEXT_TRACK,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
             "next_track",
         ),
         (
             {"uri": "extInput:hdmi?port=1", "title": "HDMI 1"},
-            SERVICE_MEDIA_PREVIOUS_TRACK,
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
             "previous_track",
         ),
     ],
@@ -342,7 +338,7 @@ async def test_next_previous_track(
     await init_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
-        MP_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        MP_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
 
     getattr(mock_braviatv_client, method).assert_called_once()

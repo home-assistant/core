@@ -60,6 +60,7 @@ async def test_create_entry_region(
     assert result["data"] == {
         CONF_REGION_IDENTIFIER: "807111000",
     }
+    assert result["result"].unique_id == "807111000"
 
 
 async def test_create_entry_gps(
@@ -137,6 +138,7 @@ async def test_create_entry_gps(
     assert result["data"] == {
         CONF_REGION_DEVICE_TRACKER: registry_entry.id,
     }
+    assert result["result"].unique_id == registry_entry.id
 
 
 async def test_config_flow_already_configured(

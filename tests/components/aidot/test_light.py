@@ -17,10 +17,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.aidot.coordinator import UPDATE_DEVICE_LIST_INTERVAL
 from homeassistant.components.light import (
-    ATTR_COLOR_TEMP_KELVIN,
     ATTR_EFFECT,
     ATTR_EFFECT_LIST,
-    ATTR_RGBW_COLOR,
     LightEntityFeature,
     LightService,
     LightServiceArgument,
@@ -268,13 +266,13 @@ async def test_effect_state_update(
     ("color_data", "applied_call", "ignored_call"),
     [
         pytest.param(
-            {ATTR_RGBW_COLOR: (0, 0, 255, 0)},
+            {LightServiceArgument.RGBW_COLOR: (0, 0, 255, 0)},
             "async_set_rgbw",
             "async_set_cct",
             id="rgbw",
         ),
         pytest.param(
-            {ATTR_COLOR_TEMP_KELVIN: 3000},
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 3000},
             "async_set_cct",
             "async_set_rgbw",
             id="color_temp",

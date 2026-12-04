@@ -40,6 +40,7 @@ from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoC
 
 from homeassistant.components import switch
 from homeassistant.components.mqtt.const import DOMAIN
+from homeassistant.components.switch import SwitchService
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
     ATTR_DEVICE_CLASS,
@@ -658,7 +659,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         switch.DOMAIN,
         DEFAULT_CONFIG,
-        switch.SERVICE_TURN_ON,
+        SwitchService.TURN_ON,
     )
 
 
@@ -666,14 +667,14 @@ async def test_entity_debug_info_message(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            switch.SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "command_topic",
             None,
             "ON",
             None,
         ),
         (
-            switch.SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "command_topic",
             None,
             "OFF",

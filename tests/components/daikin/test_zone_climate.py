@@ -7,12 +7,10 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.climate import (
     ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
     ATTR_HVAC_MODES,
     ATTR_MAX_TEMP,
     ATTR_MIN_TEMP,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_HVAC_MODE,
     ClimateEntityFeature,
     ClimateService,
     ClimateServiceArgument,
@@ -22,13 +20,9 @@ from homeassistant.components.climate import (
 from homeassistant.components.daikin.const import DOMAIN, KEY_MAC
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     ATTR_TEMPERATURE,
     CONF_HOST,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -384,7 +378,7 @@ async def test_zone_climate_properties(
     ),
     [
         pytest.param(
-            SERVICE_TURN_ON,
+            ClimateService.TURN_ON,
             "0",
             "1",
             HVACMode.COOL,
@@ -394,7 +388,7 @@ async def test_zone_climate_properties(
             id="climate-turn-on",
         ),
         pytest.param(
-            SERVICE_TURN_OFF,
+            ClimateService.TURN_OFF,
             "1",
             "0",
             HVACMode.OFF,
@@ -404,7 +398,7 @@ async def test_zone_climate_properties(
             id="climate-turn-off",
         ),
         pytest.param(
-            SERVICE_TOGGLE,
+            ClimateService.TOGGLE,
             "1",
             "0",
             HVACMode.OFF,
@@ -414,7 +408,7 @@ async def test_zone_climate_properties(
             id="climate-toggle-off",
         ),
         pytest.param(
-            SERVICE_TOGGLE,
+            ClimateService.TOGGLE,
             "1",
             "0",
             HVACMode.OFF,
@@ -424,23 +418,23 @@ async def test_zone_climate_properties(
             id="climate-toggle-zone-on-main-off",
         ),
         pytest.param(
-            SERVICE_SET_HVAC_MODE,
+            ClimateService.SET_HVAC_MODE,
             "0",
             "1",
             HVACMode.HEAT,
             STATE_ON,
             "hot",
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             id="hvac-mode-turn-on",
         ),
         pytest.param(
-            SERVICE_SET_HVAC_MODE,
+            ClimateService.SET_HVAC_MODE,
             "1",
             "0",
             HVACMode.OFF,
             STATE_OFF,
             "hot",
-            {ATTR_HVAC_MODE: HVACMode.OFF},
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
             id="hvac-mode-turn-off",
         ),
     ],
@@ -478,7 +472,7 @@ async def test_zone_climate_power_controls(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: climate_entity_id, **service_data},
+        {TargetKey.ENTITY_ID: climate_entity_id, **service_data},
         blocking=True,
     )
 

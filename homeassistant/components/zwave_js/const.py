@@ -4,11 +4,15 @@ from enum import StrEnum
 import logging
 
 from awesomeversion import AwesomeVersion
+from zwave_js_server.const import CommandClass
+from zwave_js_server.const.command_class.lock import CURRENT_MODE_PROPERTY
 from zwave_js_server.const.command_class.window_covering import (
     WindowCoveringPropertyKey,
 )
 
 from homeassistant.const import APPLICATION_NAME, __version__ as HA_VERSION
+
+from .models import ValueType, ZWaveValueDiscoverySchema
 
 LR_ADDON_VERSION = AwesomeVersion("0.5.0")
 ESPHOME_ADDON_VERSION = AwesomeVersion("0.24.0")
@@ -274,3 +278,12 @@ class ZWaveJSServiceArgument(StrEnum):
     PARAMETERS = "parameters"
     NOTIFICATION_TYPE = "notification_type"
     NOTIFICATION_EVENT = "notification_event"
+
+
+# Discovery value schemas used by more than one platform
+
+DOOR_LOCK_CURRENT_MODE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.DOOR_LOCK},
+    property={CURRENT_MODE_PROPERTY},
+    type={ValueType.NUMBER},
+)

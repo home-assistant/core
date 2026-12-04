@@ -21,7 +21,6 @@ from homeassistant.components.light import (
     ATTR_MAX_COLOR_TEMP_KELVIN,
     ATTR_MIN_COLOR_TEMP_KELVIN,
     ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
     LightService,
@@ -362,10 +361,18 @@ async def test_turn_off(
     ("transition", "transition_payload"),
     [
         pytest.param({}, {}, id="no_transition"),
-        pytest.param({ATTR_TRANSITION: 0}, {"5712": 0}, id="transition_0"),
-        pytest.param({ATTR_TRANSITION: 0.5}, {"5712": 5}, id="transition_0.5"),
-        pytest.param({ATTR_TRANSITION: 1}, {"5712": 10}, id="transition_1"),
-        pytest.param({ATTR_TRANSITION: 1.5}, {"5712": 15}, id="transition_1.5"),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 0}, {"5712": 0}, id="transition_0"
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 0.5}, {"5712": 5}, id="transition_0.5"
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 1}, {"5712": 10}, id="transition_1"
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 1.5}, {"5712": 15}, id="transition_1.5"
+        ),
     ],
 )
 @pytest.mark.parametrize(
@@ -374,7 +381,7 @@ async def test_turn_off(
         pytest.param(
             "bulb_ws",
             "light.test_ws",
-            {ATTR_COLOR_TEMP_KELVIN: 4000},
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 4000},
             [{"3311": [{"5711": 250}]}],
             {"5851": 200},
             id="ikea_white_spectrum",
@@ -382,7 +389,7 @@ async def test_turn_off(
         pytest.param(
             "bulb_ws_philips",
             "light.test_ws",
-            {ATTR_COLOR_TEMP_KELVIN: 4000},
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 4000},
             [],
             {"5851": 200, "5711": 250},
             id="philips_white_spectrum",
@@ -390,7 +397,7 @@ async def test_turn_off(
         pytest.param(
             "bulb_cws",
             "light.test_cws",
-            {ATTR_HS_COLOR: [0, 100]},
+            {LightServiceArgument.HS_COLOR: [0, 100]},
             [],
             {"5851": 200, "5707": 0, "5708": 65279},
             id="ikea_color",
@@ -440,13 +447,25 @@ async def test_turn_on_commands(
     ("transition", "light_payload"),
     [
         pytest.param({}, {"5850": 0}, id="no_transition"),
-        pytest.param({ATTR_TRANSITION: 0}, {"5851": 0, "5712": 0}, id="transition_0"),
         pytest.param(
-            {ATTR_TRANSITION: 0.5}, {"5851": 0, "5712": 5}, id="transition_0.5"
+            {LightServiceArgument.TRANSITION: 0},
+            {"5851": 0, "5712": 0},
+            id="transition_0",
         ),
-        pytest.param({ATTR_TRANSITION: 1}, {"5851": 0, "5712": 10}, id="transition_1"),
         pytest.param(
-            {ATTR_TRANSITION: 1.5}, {"5851": 0, "5712": 15}, id="transition_1.5"
+            {LightServiceArgument.TRANSITION: 0.5},
+            {"5851": 0, "5712": 5},
+            id="transition_0.5",
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 1},
+            {"5851": 0, "5712": 10},
+            id="transition_1",
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 1.5},
+            {"5851": 0, "5712": 15},
+            id="transition_1.5",
         ),
     ],
 )

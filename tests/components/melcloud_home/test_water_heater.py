@@ -21,23 +21,14 @@ from homeassistant.components.melcloud_home.const import DOMAIN
 from homeassistant.components.water_heater import (
     ATTR_MAX_TEMP,
     ATTR_MIN_TEMP,
-    ATTR_OPERATION_MODE,
     ATTR_TARGET_TEMP_STEP,
     DOMAIN as WATER_HEATER_DOMAIN,
-    SERVICE_SET_OPERATION_MODE,
-    SERVICE_SET_TEMPERATURE,
     STATE_HEAT_PUMP,
     STATE_HIGH_DEMAND,
     WaterHeaterService,
     WaterHeaterServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    STATE_OFF,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -122,11 +113,13 @@ async def test_set_operation_mode(
     ("service", "service_data"),
     [
         pytest.param(
-            SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: 55}, id="set_temperature"
+            WaterHeaterService.SET_TEMPERATURE,
+            {WaterHeaterServiceArgument.TEMPERATURE: 55},
+            id="set_temperature",
         ),
         pytest.param(
-            SERVICE_SET_OPERATION_MODE,
-            {ATTR_OPERATION_MODE: STATE_HIGH_DEMAND},
+            WaterHeaterService.SET_OPERATION_MODE,
+            {WaterHeaterServiceArgument.OPERATION_MODE: STATE_HIGH_DEMAND},
             id="set_operation_mode",
         ),
     ],
@@ -155,7 +148,7 @@ async def test_action_exceptions(
         await hass.services.async_call(
             WATER_HEATER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+            {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
             blocking=True,
         )
 

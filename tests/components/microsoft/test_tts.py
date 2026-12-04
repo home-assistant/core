@@ -11,10 +11,16 @@ from requests.exceptions import ConnectionError as RequestsConnectionError, HTTP
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import tts
-from homeassistant.components.media_player import ATTR_MEDIA_CONTENT_ID
+from homeassistant.components.media_player import MediaPlayerServiceArgument
 from homeassistant.components.microsoft.const import DOMAIN
 from homeassistant.components.microsoft.tts import SUPPORTED_LANGUAGES
-from homeassistant.const import ATTR_ENTITY_ID, CONF_API_KEY, CONF_PLATFORM
+from homeassistant.components.tts import TextToSpeechServiceArgument
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_PLATFORM,
+    CommonServiceArgument,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError, ServiceNotFound
 from homeassistant.helpers import (
@@ -102,8 +108,11 @@ async def test_entities(
         pytest.param({}, ENTITY_SPEAK_KWARGS, id="entry_options"),
         pytest.param(
             {
-                tts.ATTR_LANGUAGE: "de-de",
-                tts.ATTR_OPTIONS: {"gender": "Male", "type": "ConradNeural"},
+                TextToSpeechServiceArgument.LANGUAGE: "de-de",
+                TextToSpeechServiceArgument.OPTIONS: {
+                    "gender": "Male",
+                    "type": "ConradNeural",
+                },
             },
             ENTITY_SPEAK_KWARGS
             | {"language": "de-de", "gender": "Male", "voiceType": "ConradNeural"},
@@ -124,9 +133,9 @@ async def test_tts_speak(
         tts.DOMAIN,
         "speak",
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            tts.ATTR_MEDIA_PLAYER_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-            tts.ATTR_MESSAGE: MESSAGE,
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            TextToSpeechServiceArgument.MESSAGE: MESSAGE,
             **service_data,
         },
         blocking=True,
@@ -135,7 +144,9 @@ async def test_tts_speak(
     assert len(service_calls) == 2
     assert (
         await retrieve_media(
-            hass, hass_client, service_calls[1].data[ATTR_MEDIA_CONTENT_ID]
+            hass,
+            hass_client,
+            service_calls[1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
         )
         == HTTPStatus.OK
     )
@@ -277,7 +288,10 @@ async def test_yaml_import_failed(
         ),
         pytest.param(
             {},
-            {tts.ATTR_LANGUAGE: "en-gb", tts.ATTR_OPTIONS: {"type": "AbbiNeural"}},
+            {
+                TextToSpeechServiceArgument.LANGUAGE: "en-gb",
+                TextToSpeechServiceArgument.OPTIONS: {"type": "AbbiNeural"},
+            },
             None,
             HTTPStatus.OK,
             LEGACY_SPEAK_KWARGS | {"language": "en-gb", "voiceType": "AbbiNeural"},
@@ -293,7 +307,10 @@ async def test_yaml_import_failed(
         ),
         pytest.param(
             {"service_name": "microsoft_say"},
-            {tts.ATTR_LANGUAGE: "fa-ir", tts.ATTR_OPTIONS: {"type": "DilaraNeural"}},
+            {
+                TextToSpeechServiceArgument.LANGUAGE: "fa-ir",
+                TextToSpeechServiceArgument.OPTIONS: {"type": "DilaraNeural"},
+            },
             None,
             HTTPStatus.OK,
             LEGACY_SPEAK_KWARGS | {"language": "fa-ir", "voiceType": "DilaraNeural"},
@@ -328,8 +345,8 @@ async def test_legacy_service_say(
         tts.DOMAIN,
         "microsoft_say",
         {
-            ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-            tts.ATTR_MESSAGE: MESSAGE,
+            CommonServiceArgument.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            TextToSpeechServiceArgument.MESSAGE: MESSAGE,
             **service_data,
         },
         blocking=True,
@@ -338,7 +355,9 @@ async def test_legacy_service_say(
     assert len(service_calls) == 2
     assert (
         await retrieve_media(
-            hass, hass_client, service_calls[1].data[ATTR_MEDIA_CONTENT_ID]
+            hass,
+            hass_client,
+            service_calls[1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
         )
         == expected_status
     )
@@ -374,7 +393,10 @@ async def test_legacy_invalid_language(
         await hass.services.async_call(
             tts.DOMAIN,
             "microsoft_say",
-            {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, tts.ATTR_MESSAGE: MESSAGE},
+            {
+                CommonServiceArgument.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+                TextToSpeechServiceArgument.MESSAGE: MESSAGE,
+            },
             blocking=True,
         )
 

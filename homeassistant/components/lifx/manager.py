@@ -147,7 +147,7 @@ class LIFXManager:
 
     @staticmethod
     async def hsbk_from_service_data(
-        device: Light, service_data: Mapping[str, object]
+        device: Light, service_data: Mapping[str, Any]
     ) -> HSBK | None:
         """Merge the requested color components onto a device's current color."""
         changes = parse_hsbk_changes(**service_data)

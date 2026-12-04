@@ -39,7 +39,7 @@ from uiprotect.data.public_devices import (
 from uiprotect.exceptions import ClientError, GlobalAlarmManagerError
 from uiprotect.websocket import WebsocketState
 
-from homeassistant.components.select import ATTR_OPTIONS
+from homeassistant.components.select import ATTR_OPTIONS, SelectServiceArgument
 from homeassistant.components.unifiprotect.const import DEFAULT_ATTRIBUTION, DOMAIN
 from homeassistant.components.unifiprotect.select import (
     CAMERA_SELECTS,
@@ -51,11 +51,10 @@ from homeassistant.components.unifiprotect.select import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_ATTRIBUTION,
-    ATTR_ENTITY_ID,
-    ATTR_OPTION,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -482,7 +481,10 @@ async def test_select_set_option_light_motion(
         await hass.services.async_call(
             "select",
             "select_option",
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: LIGHT_MODE_OFF},
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                SelectServiceArgument.OPTION: LIGHT_MODE_OFF,
+            },
             blocking=True,
         )
 
@@ -567,7 +569,7 @@ async def test_select_set_option_light_camera(
         await hass.services.async_call(
             "select",
             "select_option",
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: camera.name},
+            {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: camera.name},
             blocking=True,
         )
 
@@ -576,7 +578,10 @@ async def test_select_set_option_light_camera(
         await hass.services.async_call(
             "select",
             "select_option",
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: "Not Paired"},
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                SelectServiceArgument.OPTION: "Not Paired",
+            },
             blocking=True,
         )
 
@@ -601,7 +606,7 @@ async def test_select_set_option_camera_recording(
         await hass.services.async_call(
             "select",
             "select_option",
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: "never"},
+            {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "never"},
             blocking=True,
         )
 
@@ -667,7 +672,7 @@ async def test_select_set_option_camera_ir(
         await hass.services.async_call(
             "select",
             "select_option",
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: option},
+            {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: option},
             blocking=True,
         )
 
@@ -699,7 +704,7 @@ async def test_select_set_option_camera_doorbell_custom(
         await hass.services.async_call(
             "select",
             "select_option",
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: message},
+            {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: message},
             blocking=True,
         )
 
@@ -732,8 +737,8 @@ async def test_select_set_option_camera_doorbell_unifi(
             "select",
             "select_option",
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_OPTION: "LEAVE PACKAGE AT DOOR",
+                TargetKey.ENTITY_ID: entity_id,
+                SelectServiceArgument.OPTION: "LEAVE PACKAGE AT DOOR",
             },
             blocking=True,
         )
@@ -765,8 +770,8 @@ async def test_select_set_option_camera_doorbell_default(
             "select",
             "select_option",
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_OPTION: "Default Message (Welcome)",
+                TargetKey.ENTITY_ID: entity_id,
+                SelectServiceArgument.OPTION: "Default Message (Welcome)",
             },
             blocking=True,
         )
@@ -808,7 +813,7 @@ async def test_select_set_option_camera_hdr_mode(
         await hass.services.async_call(
             "select",
             "select_option",
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: option},
+            {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: option},
             blocking=True,
         )
 
@@ -836,7 +841,10 @@ async def test_select_set_option_viewer(
         await hass.services.async_call(
             "select",
             "select_option",
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: liveview.name},
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                SelectServiceArgument.OPTION: liveview.name,
+            },
             blocking=True,
         )
 
@@ -926,7 +934,7 @@ async def test_select_ptz_patrol_start(
     await hass.services.async_call(
         "select",
         "select_option",
-        {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: "Patrol 1"},
+        {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "Patrol 1"},
         blocking=True,
     )
     public.ptz_patrol_start.assert_awaited_once_with(0)
@@ -946,7 +954,7 @@ async def test_select_ptz_patrol_stop(
     await hass.services.async_call(
         "select",
         "select_option",
-        {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: "stop"},
+        {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "stop"},
         blocking=True,
     )
     public.ptz_patrol_stop.assert_awaited_once_with()
@@ -968,7 +976,7 @@ async def test_select_ptz_patrol_client_error(
         await hass.services.async_call(
             "select",
             "select_option",
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: "Patrol 1"},
+            {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "Patrol 1"},
             blocking=True,
         )
 
@@ -1225,7 +1233,10 @@ async def test_select_nvr_arm_profile_duplicate_names_select_option(
     await hass.services.async_call(
         "select",
         "select_option",
-        {ATTR_ENTITY_ID: ARM_PROFILE_ENTITY_ID, ATTR_OPTION: "Home (222222)"},
+        {
+            TargetKey.ENTITY_ID: ARM_PROFILE_ENTITY_ID,
+            SelectServiceArgument.OPTION: "Home (222222)",
+        },
         blocking=True,
     )
 
@@ -1251,7 +1262,10 @@ async def test_select_nvr_arm_profile_select_option(
     await hass.services.async_call(
         "select",
         "select_option",
-        {ATTR_ENTITY_ID: ARM_PROFILE_ENTITY_ID, ATTR_OPTION: "Away (p2)"},
+        {
+            TargetKey.ENTITY_ID: ARM_PROFILE_ENTITY_ID,
+            SelectServiceArgument.OPTION: "Away (p2)",
+        },
         blocking=True,
     )
 
@@ -1279,7 +1293,10 @@ async def test_select_nvr_arm_profile_global_alarm_error(
         await hass.services.async_call(
             "select",
             "select_option",
-            {ATTR_ENTITY_ID: ARM_PROFILE_ENTITY_ID, ATTR_OPTION: "Home (p1)"},
+            {
+                TargetKey.ENTITY_ID: ARM_PROFILE_ENTITY_ID,
+                SelectServiceArgument.OPTION: "Home (p1)",
+            },
             blocking=True,
         )
     assert exc_info.value.translation_key == "global_alarm_manager"
@@ -1425,7 +1442,7 @@ async def test_public_only_select_end_to_end(
     await hass.services.async_call(
         "select",
         "select_option",
-        {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: option},
+        {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: option},
         blocking=True,
     )
     args, kwargs = setter_call
@@ -1596,7 +1613,7 @@ async def test_public_only_select_nvr_arm_profile(
     await hass.services.async_call(
         "select",
         "select_option",
-        {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: "Home (p1)"},
+        {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "Home (p1)"},
         blocking=True,
     )
     ufp_public_only.api.set_current_arm_profile_public.assert_awaited_once_with("p1")

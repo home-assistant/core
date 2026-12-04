@@ -21,17 +21,12 @@ from homeassistant.components.media_player import (
     ATTR_INPUT_SOURCE_LIST,
     ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_UP,
     MediaPlayerEntityFeature,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -97,12 +92,20 @@ async def test_select_source_feature_matches_model(
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_code"),
     [
-        (SERVICE_TURN_ON, {}, MarantzAudioCode.POWER_ON),
-        (SERVICE_TURN_OFF, {}, MarantzAudioCode.POWER_OFF),
-        (SERVICE_VOLUME_UP, {}, MarantzAudioCode.VOLUME_UP),
-        (SERVICE_VOLUME_DOWN, {}, MarantzAudioCode.VOLUME_DOWN),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": True}, MarantzAudioCode.MUTE_ON),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": False}, MarantzAudioCode.MUTE_OFF),
+        (MediaPlayerService.TURN_ON, {}, MarantzAudioCode.POWER_ON),
+        (MediaPlayerService.TURN_OFF, {}, MarantzAudioCode.POWER_OFF),
+        (MediaPlayerService.VOLUME_UP, {}, MarantzAudioCode.VOLUME_UP),
+        (MediaPlayerService.VOLUME_DOWN, {}, MarantzAudioCode.VOLUME_DOWN),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {"is_volume_muted": True},
+            MarantzAudioCode.MUTE_ON,
+        ),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {"is_volume_muted": False},
+            MarantzAudioCode.MUTE_OFF,
+        ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -117,7 +120,7 @@ async def test_media_player_action_sends_correct_code(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
         blocking=True,
     )
 

@@ -17,7 +17,7 @@ from homeassistant.components.esphome.coordinator import REFRESH_INTERVAL
 from homeassistant.components.esphome.update import KEY_UPDATE_LOCK
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.update import (
     ATTR_IN_PROGRESS,
@@ -27,11 +27,11 @@ from homeassistant.components.update import (
     UpdateService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    CommonServiceArgument,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -548,8 +548,8 @@ async def test_generic_device_update_entity_has_update(
     assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 50
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 

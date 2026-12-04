@@ -10,17 +10,13 @@ from tuya_device_handlers.device_wrapper.light import ColorTempWrapper
 from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
     ATTR_MAX_COLOR_TEMP_KELVIN,
     ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_WHITE,
     DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    LightService,
+    LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -55,9 +51,9 @@ async def test_platform_setup_and_discovery(
         (
             "dj_mki13ie507rlry4r",
             "light.garage_light",
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_WHITE: True,
+                LightServiceArgument.WHITE: True,
             },
             [
                 {"code": "switch_led", "value": True},
@@ -68,9 +64,9 @@ async def test_platform_setup_and_discovery(
         (
             "dj_mki13ie507rlry4r",
             "light.garage_light",
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_BRIGHTNESS: 150,
+                LightServiceArgument.BRIGHTNESS: 150,
             },
             [
                 {"code": "switch_led", "value": True},
@@ -80,23 +76,10 @@ async def test_platform_setup_and_discovery(
         (
             "dj_mki13ie507rlry4r",
             "light.garage_light",
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_WHITE: True,
-                ATTR_BRIGHTNESS: 150,
-            },
-            [
-                {"code": "switch_led", "value": True},
-                {"code": "work_mode", "value": "white"},
-                {"code": "bright_value_v2", "value": 592},
-            ],
-        ),
-        (
-            "dj_mki13ie507rlry4r",
-            "light.garage_light",
-            SERVICE_TURN_ON,
-            {
-                ATTR_WHITE: 150,
+                LightServiceArgument.WHITE: True,
+                LightServiceArgument.BRIGHTNESS: 150,
             },
             [
                 {"code": "switch_led", "value": True},
@@ -107,10 +90,23 @@ async def test_platform_setup_and_discovery(
         (
             "dj_mki13ie507rlry4r",
             "light.garage_light",
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_BRIGHTNESS: 255,
-                ATTR_HS_COLOR: (10.1, 20.2),
+                LightServiceArgument.WHITE: 150,
+            },
+            [
+                {"code": "switch_led", "value": True},
+                {"code": "work_mode", "value": "white"},
+                {"code": "bright_value_v2", "value": 592},
+            ],
+        ),
+        (
+            "dj_mki13ie507rlry4r",
+            "light.garage_light",
+            LightService.TURN_ON,
+            {
+                LightServiceArgument.BRIGHTNESS: 255,
+                LightServiceArgument.HS_COLOR: (10.1, 20.2),
             },
             [
                 {"code": "switch_led", "value": True},
@@ -121,17 +117,17 @@ async def test_platform_setup_and_discovery(
         (
             "dj_mki13ie507rlry4r",
             "light.garage_light",
-            SERVICE_TURN_OFF,
+            LightService.TURN_OFF,
             {},
             [{"code": "switch_led", "value": False}],
         ),
         (
             "dj_ilddqqih3tucdk68",
             "light.ieskas",
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_BRIGHTNESS: 255,
-                ATTR_COLOR_TEMP_KELVIN: 5000,
+                LightServiceArgument.BRIGHTNESS: 255,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 5000,
             },
             [
                 {"code": "switch_led", "value": True},
@@ -160,7 +156,7 @@ async def test_action(
         LIGHT_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             **service_data,
         },
         blocking=True,

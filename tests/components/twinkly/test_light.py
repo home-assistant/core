@@ -17,8 +17,6 @@ from ttls.client import TwinklyError
 from homeassistant.components.light import (
     ATTR_EFFECT,
     ATTR_EFFECT_LIST,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
     LightEntityFeature,
@@ -317,8 +315,8 @@ async def test_turn_on_with_current_movie_in_movie_mode(
 @pytest.mark.parametrize(
     ("led_profile", "data"),
     [
-        ("RGBW", {ATTR_RGBW_COLOR: (128, 64, 32, 0)}),
-        ("RGB", {ATTR_RGB_COLOR: (128, 64, 32)}),
+        ("RGBW", {LightServiceArgument.RGBW_COLOR: (128, 64, 32, 0)}),
+        ("RGB", {LightServiceArgument.RGB_COLOR: (128, 64, 32)}),
     ],
 )
 async def test_turn_on_with_color_and_current_movie(
@@ -381,8 +379,8 @@ async def test_turn_on_with_no_effect(
 @pytest.mark.parametrize(
     ("data"),
     [
-        {ATTR_RGBW_COLOR: (128, 64, 32, 0)},
-        {ATTR_RGB_COLOR: (128, 64, 32)},
+        {LightServiceArgument.RGBW_COLOR: (128, 64, 32, 0)},
+        {LightServiceArgument.RGB_COLOR: (128, 64, 32)},
     ],
 )
 async def test_turn_on_with_missing_effect(

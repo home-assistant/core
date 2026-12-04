@@ -9,18 +9,12 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
     ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_MODE,
     ATTR_PRESET_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_AWAY,
     PRESET_COMFORT,
     PRESET_ECO,
     PRESET_NONE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -30,7 +24,7 @@ from homeassistant.components.nobo_hub.const import (
     DOMAIN,
     OVERRIDE_TYPE_NOW,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -242,20 +236,23 @@ async def test_set_temperature_updates_zone(
     ("service", "service_data", "mock_attr", "expected_key"),
     [
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             "async_create_override",
             "set_hvac_mode_failed",
         ),
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: PRESET_COMFORT},
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: PRESET_COMFORT},
             "async_create_override",
             "set_preset_mode_failed",
         ),
         (
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TARGET_TEMP_LOW: 17, ATTR_TARGET_TEMP_HIGH: 21},
+            ClimateService.SET_TEMPERATURE,
+            {
+                ClimateServiceArgument.TARGET_TEMP_LOW: 17,
+                ClimateServiceArgument.TARGET_TEMP_HIGH: 21,
+            },
             "async_update_zone",
             "set_temperature_failed",
         ),
@@ -277,7 +274,7 @@ async def test_climate_action_wraps_library_error(
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: CLIMATE_ENTITY, **service_data},
+            {TargetKey.ENTITY_ID: CLIMATE_ENTITY, **service_data},
             blocking=True,
         )
     assert exc_info.value.translation_domain == DOMAIN

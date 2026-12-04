@@ -17,15 +17,19 @@ from homeassistant.components.homekit.const import (
     SERV_STATELESS_PROGRAMMABLE_SWITCH,
 )
 from homeassistant.components.homekit.type_locks import Lock
-from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockState
+from homeassistant.components.lock import (
+    DOMAIN as LOCK_DOMAIN,
+    LockServiceArgument,
+    LockState,
+)
 from homeassistant.const import (
     ATTR_CODE,
     ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -113,8 +117,8 @@ async def test_lock_unlock(hass: HomeAssistant, hk_driver, events: list[Event]) 
     acc.char_target_state.client_update_value(1)
     await hass.async_block_till_done()
     assert call_lock
-    assert call_lock[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_lock[0].data[ATTR_CODE] == code
+    assert call_lock[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_lock[0].data[LockServiceArgument.CODE] == code
     assert acc.char_target_state.value == 1
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
@@ -122,8 +126,8 @@ async def test_lock_unlock(hass: HomeAssistant, hk_driver, events: list[Event]) 
     acc.char_target_state.client_update_value(0)
     await hass.async_block_till_done()
     assert call_unlock
-    assert call_unlock[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_unlock[0].data[ATTR_CODE] == code
+    assert call_unlock[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_unlock[0].data[LockServiceArgument.CODE] == code
     assert acc.char_target_state.value == 0
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is None
@@ -146,8 +150,8 @@ async def test_no_code(
     acc.char_target_state.client_update_value(1)
     await hass.async_block_till_done()
     assert call_lock
-    assert call_lock[0].data[ATTR_ENTITY_ID] == entity_id
-    assert ATTR_CODE not in call_lock[0].data
+    assert call_lock[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert LockServiceArgument.CODE not in call_lock[0].data
     assert acc.char_target_state.value == 1
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None

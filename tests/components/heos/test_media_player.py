@@ -37,10 +37,7 @@ from homeassistant.components.media_player import (
     ATTR_GROUP_MEMBERS,
     ATTR_INPUT_SOURCE,
     ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
     ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_ENQUEUE,
     ATTR_MEDIA_POSITION,
     ATTR_MEDIA_POSITION_UPDATED_AT,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
@@ -1162,12 +1159,12 @@ async def test_play_media_playlist(
     await hass.config_entries.async_setup(config_entry.entry_id)
     playlist = playlists[0]
     service_data = {
-        ATTR_ENTITY_ID: "media_player.test_player",
-        ATTR_MEDIA_CONTENT_TYPE: MediaType.PLAYLIST,
-        ATTR_MEDIA_CONTENT_ID: playlist.name,
+        TargetKey.ENTITY_ID: "media_player.test_player",
+        MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.PLAYLIST,
+        MediaPlayerServiceArgument.MEDIA_CONTENT_ID: playlist.name,
     }
     if enqueue is not None:
-        service_data[ATTR_MEDIA_ENQUEUE] = enqueue
+        service_data[MediaPlayerServiceArgument.ENQUEUE] = enqueue
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         MediaPlayerService.PLAY_MEDIA,

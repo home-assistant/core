@@ -25,13 +25,7 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.components.samsung_infrared.const import DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    STATE_ON,
-    TargetKey,
-    UnitOfTemperature,
-)
+from homeassistant.const import ATTR_TEMPERATURE, STATE_ON, TargetKey, UnitOfTemperature
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.util.unit_system import (
@@ -551,7 +545,7 @@ async def test_samsung_infrared_climate_turn_on_after_restart_resumes_last_mode(
         await hass.services.async_call(
             "climate",
             "turn_on",
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 

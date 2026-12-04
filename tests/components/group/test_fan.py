@@ -9,14 +9,11 @@ from pytest_homeassistant.common import assert_setup_component, get_fixture_path
 
 from homeassistant import config as hass_config
 from homeassistant.components.fan import (
-    ATTR_DIRECTION,
-    ATTR_OSCILLATING,
-    ATTR_PERCENTAGE,
-    ATTR_PERCENTAGE_STEP,
     DIRECTION_FORWARD,
     DIRECTION_REVERSE,
     DOMAIN as FAN_DOMAIN,
     FanEntityFeature,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
@@ -236,7 +233,7 @@ async def test_attributes(hass: HomeAssistant) -> None:
         STATE_ON,
         {
             ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
-            ATTR_PERCENTAGE: 50,
+            FanEntityStateAttribute.PERCENTAGE: 50,
         },
     )
     await hass.async_block_till_done()
@@ -245,8 +242,8 @@ async def test_attributes(hass: HomeAssistant) -> None:
     assert state.state == STATE_ON
     assert ATTR_ASSUMED_STATE not in state.attributes
     assert state.attributes[ATTR_SUPPORTED_FEATURES] == FanEntityFeature.SET_SPEED
-    assert ATTR_PERCENTAGE in state.attributes
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert FanEntityStateAttribute.PERCENTAGE in state.attributes
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
     assert ATTR_ASSUMED_STATE not in state.attributes
 
     # Add Entity with a different speed should not set assumed state
@@ -255,7 +252,7 @@ async def test_attributes(hass: HomeAssistant) -> None:
         STATE_ON,
         {
             ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
-            ATTR_PERCENTAGE: 75,
+            FanEntityStateAttribute.PERCENTAGE: 75,
         },
     )
     await hass.async_block_till_done()
@@ -263,7 +260,7 @@ async def test_attributes(hass: HomeAssistant) -> None:
     state = hass.states.get(FAN_GROUP)
     assert state.state == STATE_ON
     assert ATTR_ASSUMED_STATE not in state.attributes
-    assert state.attributes[ATTR_PERCENTAGE] == int((50 + 75) / 2)
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == int((50 + 75) / 2)
 
 
 @pytest.mark.parametrize("config_count", [(CONFIG_FULL_SUPPORT, 2)])
@@ -276,9 +273,9 @@ async def test_direction_oscillating(hass: HomeAssistant) -> None:
         STATE_ON,
         {
             ATTR_SUPPORTED_FEATURES: FULL_SUPPORT_FEATURES,
-            ATTR_OSCILLATING: True,
-            ATTR_DIRECTION: DIRECTION_FORWARD,
-            ATTR_PERCENTAGE: 50,
+            FanEntityStateAttribute.OSCILLATING: True,
+            FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
+            FanEntityStateAttribute.PERCENTAGE: 50,
         },
     )
     hass.states.async_set(
@@ -286,9 +283,9 @@ async def test_direction_oscillating(hass: HomeAssistant) -> None:
         STATE_ON,
         {
             ATTR_SUPPORTED_FEATURES: FULL_SUPPORT_FEATURES,
-            ATTR_OSCILLATING: True,
-            ATTR_DIRECTION: DIRECTION_FORWARD,
-            ATTR_PERCENTAGE: 50,
+            FanEntityStateAttribute.OSCILLATING: True,
+            FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
+            FanEntityStateAttribute.PERCENTAGE: 50,
         },
     )
     await hass.async_block_till_done()
@@ -299,10 +296,10 @@ async def test_direction_oscillating(hass: HomeAssistant) -> None:
     assert state.attributes[ATTR_ENTITY_ID] == [*FULL_FAN_ENTITY_IDS]
     assert ATTR_ASSUMED_STATE not in state.attributes
     assert state.attributes[ATTR_SUPPORTED_FEATURES] == FULL_SUPPORT_FEATURES
-    assert ATTR_PERCENTAGE in state.attributes
-    assert state.attributes[ATTR_PERCENTAGE] == 50
-    assert state.attributes[ATTR_OSCILLATING] is True
-    assert state.attributes[ATTR_DIRECTION] == DIRECTION_FORWARD
+    assert FanEntityStateAttribute.PERCENTAGE in state.attributes
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.OSCILLATING] is True
+    assert state.attributes[FanEntityStateAttribute.DIRECTION] == DIRECTION_FORWARD
     assert ATTR_ASSUMED_STATE not in state.attributes
 
     # Add Entity with a different direction should not set assumed state
@@ -311,9 +308,9 @@ async def test_direction_oscillating(hass: HomeAssistant) -> None:
         STATE_ON,
         {
             ATTR_SUPPORTED_FEATURES: FULL_SUPPORT_FEATURES,
-            ATTR_OSCILLATING: True,
-            ATTR_DIRECTION: DIRECTION_REVERSE,
-            ATTR_PERCENTAGE: 50,
+            FanEntityStateAttribute.OSCILLATING: True,
+            FanEntityStateAttribute.DIRECTION: DIRECTION_REVERSE,
+            FanEntityStateAttribute.PERCENTAGE: 50,
         },
     )
     await hass.async_block_till_done()
@@ -321,9 +318,9 @@ async def test_direction_oscillating(hass: HomeAssistant) -> None:
     state = hass.states.get(FAN_GROUP)
     assert state.state == STATE_ON
     assert ATTR_ASSUMED_STATE not in state.attributes
-    assert ATTR_PERCENTAGE in state.attributes
-    assert state.attributes[ATTR_PERCENTAGE] == 50
-    assert state.attributes[ATTR_OSCILLATING] is True
+    assert FanEntityStateAttribute.PERCENTAGE in state.attributes
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.OSCILLATING] is True
 
     # Now that everything is the same, no longer assumed state
 
@@ -332,19 +329,19 @@ async def test_direction_oscillating(hass: HomeAssistant) -> None:
         STATE_ON,
         {
             ATTR_SUPPORTED_FEATURES: FULL_SUPPORT_FEATURES,
-            ATTR_OSCILLATING: True,
-            ATTR_DIRECTION: DIRECTION_REVERSE,
-            ATTR_PERCENTAGE: 50,
+            FanEntityStateAttribute.OSCILLATING: True,
+            FanEntityStateAttribute.DIRECTION: DIRECTION_REVERSE,
+            FanEntityStateAttribute.PERCENTAGE: 50,
         },
     )
     await hass.async_block_till_done()
 
     state = hass.states.get(FAN_GROUP)
     assert state.state == STATE_ON
-    assert ATTR_PERCENTAGE in state.attributes
-    assert state.attributes[ATTR_PERCENTAGE] == 50
-    assert state.attributes[ATTR_OSCILLATING] is True
-    assert state.attributes[ATTR_DIRECTION] == DIRECTION_REVERSE
+    assert FanEntityStateAttribute.PERCENTAGE in state.attributes
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.OSCILLATING] is True
+    assert state.attributes[FanEntityStateAttribute.DIRECTION] == DIRECTION_REVERSE
     assert ATTR_ASSUMED_STATE not in state.attributes
 
     hass.states.async_set(
@@ -352,9 +349,9 @@ async def test_direction_oscillating(hass: HomeAssistant) -> None:
         STATE_ON,
         {
             ATTR_SUPPORTED_FEATURES: FULL_SUPPORT_FEATURES,
-            ATTR_OSCILLATING: False,
-            ATTR_DIRECTION: DIRECTION_FORWARD,
-            ATTR_PERCENTAGE: 50,
+            FanEntityStateAttribute.OSCILLATING: False,
+            FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
+            FanEntityStateAttribute.PERCENTAGE: 50,
         },
     )
     hass.states.async_set(
@@ -362,19 +359,19 @@ async def test_direction_oscillating(hass: HomeAssistant) -> None:
         STATE_ON,
         {
             ATTR_SUPPORTED_FEATURES: FULL_SUPPORT_FEATURES,
-            ATTR_OSCILLATING: False,
-            ATTR_DIRECTION: DIRECTION_FORWARD,
-            ATTR_PERCENTAGE: 50,
+            FanEntityStateAttribute.OSCILLATING: False,
+            FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
+            FanEntityStateAttribute.PERCENTAGE: 50,
         },
     )
     await hass.async_block_till_done()
 
     state = hass.states.get(FAN_GROUP)
     assert state.state == STATE_ON
-    assert ATTR_PERCENTAGE in state.attributes
-    assert state.attributes[ATTR_PERCENTAGE] == 50
-    assert state.attributes[ATTR_OSCILLATING] is False
-    assert state.attributes[ATTR_DIRECTION] == DIRECTION_FORWARD
+    assert FanEntityStateAttribute.PERCENTAGE in state.attributes
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.OSCILLATING] is False
+    assert state.attributes[FanEntityStateAttribute.DIRECTION] == DIRECTION_FORWARD
     assert ATTR_ASSUMED_STATE not in state.attributes
 
 
@@ -441,12 +438,16 @@ async def test_service_calls(hass: HomeAssistant) -> None:
         blocking=True,
     )
     living_room_fan_state = hass.states.get(LIVING_ROOM_FAN_ENTITY_ID)
-    assert living_room_fan_state.attributes[ATTR_PERCENTAGE] == 66
+    assert living_room_fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 66
     percentage_full_fan_state = hass.states.get(PERCENTAGE_FULL_FAN_ENTITY_ID)
-    assert percentage_full_fan_state.attributes[ATTR_PERCENTAGE] == 66
+    assert (
+        percentage_full_fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 66
+    )
     fan_group_state = hass.states.get(FAN_GROUP)
-    assert fan_group_state.attributes[ATTR_PERCENTAGE] == 66
-    assert fan_group_state.attributes[ATTR_PERCENTAGE_STEP] == 100 / 3
+    assert fan_group_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 66
+    assert (
+        fan_group_state.attributes[FanEntityStateAttribute.PERCENTAGE_STEP] == 100 / 3
+    )
 
     await hass.services.async_call(
         FAN_DOMAIN, FanService.TURN_OFF, {TargetKey.ENTITY_ID: FAN_GROUP}, blocking=True
@@ -462,11 +463,13 @@ async def test_service_calls(hass: HomeAssistant) -> None:
         blocking=True,
     )
     living_room_fan_state = hass.states.get(LIVING_ROOM_FAN_ENTITY_ID)
-    assert living_room_fan_state.attributes[ATTR_PERCENTAGE] == 100
+    assert living_room_fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 100
     percentage_full_fan_state = hass.states.get(PERCENTAGE_FULL_FAN_ENTITY_ID)
-    assert percentage_full_fan_state.attributes[ATTR_PERCENTAGE] == 100
+    assert (
+        percentage_full_fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 100
+    )
     fan_group_state = hass.states.get(FAN_GROUP)
-    assert fan_group_state.attributes[ATTR_PERCENTAGE] == 100
+    assert fan_group_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 100
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -485,11 +488,14 @@ async def test_service_calls(hass: HomeAssistant) -> None:
         blocking=True,
     )
     living_room_fan_state = hass.states.get(LIVING_ROOM_FAN_ENTITY_ID)
-    assert living_room_fan_state.attributes[ATTR_OSCILLATING] is True
+    assert living_room_fan_state.attributes[FanEntityStateAttribute.OSCILLATING] is True
     percentage_full_fan_state = hass.states.get(PERCENTAGE_FULL_FAN_ENTITY_ID)
-    assert percentage_full_fan_state.attributes[ATTR_OSCILLATING] is True
+    assert (
+        percentage_full_fan_state.attributes[FanEntityStateAttribute.OSCILLATING]
+        is True
+    )
     fan_group_state = hass.states.get(FAN_GROUP)
-    assert fan_group_state.attributes[ATTR_OSCILLATING] is True
+    assert fan_group_state.attributes[FanEntityStateAttribute.OSCILLATING] is True
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -498,11 +504,16 @@ async def test_service_calls(hass: HomeAssistant) -> None:
         blocking=True,
     )
     living_room_fan_state = hass.states.get(LIVING_ROOM_FAN_ENTITY_ID)
-    assert living_room_fan_state.attributes[ATTR_OSCILLATING] is False
+    assert (
+        living_room_fan_state.attributes[FanEntityStateAttribute.OSCILLATING] is False
+    )
     percentage_full_fan_state = hass.states.get(PERCENTAGE_FULL_FAN_ENTITY_ID)
-    assert percentage_full_fan_state.attributes[ATTR_OSCILLATING] is False
+    assert (
+        percentage_full_fan_state.attributes[FanEntityStateAttribute.OSCILLATING]
+        is False
+    )
     fan_group_state = hass.states.get(FAN_GROUP)
-    assert fan_group_state.attributes[ATTR_OSCILLATING] is False
+    assert fan_group_state.attributes[FanEntityStateAttribute.OSCILLATING] is False
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -514,11 +525,20 @@ async def test_service_calls(hass: HomeAssistant) -> None:
         blocking=True,
     )
     living_room_fan_state = hass.states.get(LIVING_ROOM_FAN_ENTITY_ID)
-    assert living_room_fan_state.attributes[ATTR_DIRECTION] == DIRECTION_FORWARD
+    assert (
+        living_room_fan_state.attributes[FanEntityStateAttribute.DIRECTION]
+        == DIRECTION_FORWARD
+    )
     percentage_full_fan_state = hass.states.get(PERCENTAGE_FULL_FAN_ENTITY_ID)
-    assert percentage_full_fan_state.attributes[ATTR_DIRECTION] == DIRECTION_FORWARD
+    assert (
+        percentage_full_fan_state.attributes[FanEntityStateAttribute.DIRECTION]
+        == DIRECTION_FORWARD
+    )
     fan_group_state = hass.states.get(FAN_GROUP)
-    assert fan_group_state.attributes[ATTR_DIRECTION] == DIRECTION_FORWARD
+    assert (
+        fan_group_state.attributes[FanEntityStateAttribute.DIRECTION]
+        == DIRECTION_FORWARD
+    )
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -530,11 +550,20 @@ async def test_service_calls(hass: HomeAssistant) -> None:
         blocking=True,
     )
     living_room_fan_state = hass.states.get(LIVING_ROOM_FAN_ENTITY_ID)
-    assert living_room_fan_state.attributes[ATTR_DIRECTION] == DIRECTION_REVERSE
+    assert (
+        living_room_fan_state.attributes[FanEntityStateAttribute.DIRECTION]
+        == DIRECTION_REVERSE
+    )
     percentage_full_fan_state = hass.states.get(PERCENTAGE_FULL_FAN_ENTITY_ID)
-    assert percentage_full_fan_state.attributes[ATTR_DIRECTION] == DIRECTION_REVERSE
+    assert (
+        percentage_full_fan_state.attributes[FanEntityStateAttribute.DIRECTION]
+        == DIRECTION_REVERSE
+    )
     fan_group_state = hass.states.get(FAN_GROUP)
-    assert fan_group_state.attributes[ATTR_DIRECTION] == DIRECTION_REVERSE
+    assert (
+        fan_group_state.attributes[FanEntityStateAttribute.DIRECTION]
+        == DIRECTION_REVERSE
+    )
 
 
 async def test_nested_group(hass: HomeAssistant) -> None:

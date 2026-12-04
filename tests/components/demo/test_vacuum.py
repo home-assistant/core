@@ -15,20 +15,18 @@ from homeassistant.components.demo.vacuum import (
     FAN_SPEEDS,
 )
 from homeassistant.components.vacuum import (
-    ATTR_COMMAND,
     ATTR_FAN_SPEED,
     ATTR_FAN_SPEED_LIST,
-    ATTR_PARAMS,
     DOMAIN as VACUUM_DOMAIN,
-    SERVICE_SEND_COMMAND,
-    SERVICE_SET_FAN_SPEED,
     VacuumActivity,
+    VacuumService,
+    VacuumServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     CONF_PLATFORM,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -184,7 +182,9 @@ async def test_unsupported_methods(hass: HomeAssistant) -> None:
 async def test_services(hass: HomeAssistant) -> None:
     """Test vacuum services."""
     # Test send_command
-    send_command_calls = async_mock_service(hass, VACUUM_DOMAIN, SERVICE_SEND_COMMAND)
+    send_command_calls = async_mock_service(
+        hass, VACUUM_DOMAIN, VacuumService.SEND_COMMAND
+    )
 
     params = {"rotate": 150, "speed": 20}
     await common.async_send_command(
@@ -194,22 +194,24 @@ async def test_services(hass: HomeAssistant) -> None:
     call = send_command_calls[-1]
 
     assert call.domain == VACUUM_DOMAIN
-    assert call.service == SERVICE_SEND_COMMAND
-    assert call.data[ATTR_ENTITY_ID] == ENTITY_VACUUM_BASIC
-    assert call.data[ATTR_COMMAND] == "test_command"
-    assert call.data[ATTR_PARAMS] == params
+    assert call.service == VacuumService.SEND_COMMAND
+    assert call.data[TargetKey.ENTITY_ID] == ENTITY_VACUUM_BASIC
+    assert call.data[VacuumServiceArgument.COMMAND] == "test_command"
+    assert call.data[VacuumServiceArgument.PARAMS] == params
 
     # Test set fan speed
-    set_fan_speed_calls = async_mock_service(hass, VACUUM_DOMAIN, SERVICE_SET_FAN_SPEED)
+    set_fan_speed_calls = async_mock_service(
+        hass, VACUUM_DOMAIN, VacuumService.SET_FAN_SPEED
+    )
 
     await common.async_set_fan_speed(hass, FAN_SPEEDS[0], ENTITY_VACUUM_COMPLETE)
     assert len(set_fan_speed_calls) == 1
     call = set_fan_speed_calls[-1]
 
     assert call.domain == VACUUM_DOMAIN
-    assert call.service == SERVICE_SET_FAN_SPEED
-    assert call.data[ATTR_ENTITY_ID] == ENTITY_VACUUM_COMPLETE
-    assert call.data[ATTR_FAN_SPEED] == FAN_SPEEDS[0]
+    assert call.service == VacuumService.SET_FAN_SPEED
+    assert call.data[TargetKey.ENTITY_ID] == ENTITY_VACUUM_COMPLETE
+    assert call.data[VacuumServiceArgument.FAN_SPEED] == FAN_SPEEDS[0]
 
 
 async def test_set_fan_speed(hass: HomeAssistant) -> None:

@@ -120,6 +120,11 @@ from pytest_homeassistant.components.mqtt.common import (
 from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
 from homeassistant.components import light
+from homeassistant.components.light import (
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightService,
+)
 from homeassistant.components.mqtt.const import DOMAIN
 from homeassistant.components.mqtt.light.schema_basic import (
     MQTT_LIGHT_ATTRIBUTES_BLOCKED,
@@ -368,9 +373,12 @@ async def test_controlling_state_with_unknown_color_mode(
     )
     state = hass.states.get("light.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(light.ATTR_COLOR_TEMP_KELVIN) is None
-    assert state.attributes.get(light.ATTR_BRIGHTNESS) is None
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == light.ColorMode.UNKNOWN
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN) is None
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) is None
+    assert (
+        state.attributes.get(LightEntityStateAttribute.COLOR_MODE)
+        == light.ColorMode.UNKNOWN
+    )
 
     # Send complete light state
     async_fire_mqtt_message(
@@ -382,9 +390,12 @@ async def test_controlling_state_with_unknown_color_mode(
     state = hass.states.get("light.test")
     assert state.state == STATE_ON
 
-    assert state.attributes.get(light.ATTR_COLOR_TEMP_KELVIN) == 5208
-    assert state.attributes.get(light.ATTR_BRIGHTNESS) == 50
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == light.ColorMode.COLOR_TEMP
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN) == 5208
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 50
+    assert (
+        state.attributes.get(LightEntityStateAttribute.COLOR_MODE)
+        == light.ColorMode.COLOR_TEMP
+    )
 
 
 @pytest.mark.parametrize(
@@ -483,9 +494,9 @@ async def test_brightness_only(
 
     state = hass.states.get("light.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == [
-        light.ColorMode.BRIGHTNESS
-    ]
+    assert state.attributes.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [light.ColorMode.BRIGHTNESS]
     expected_features = (
         light.LightEntityFeature.FLASH | light.LightEntityFeature.TRANSITION
     )
@@ -647,9 +658,9 @@ async def test_color_temp_only(
 
     state = hass.states.get("light.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == [
-        light.ColorMode.COLOR_TEMP
-    ]
+    assert state.attributes.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [light.ColorMode.COLOR_TEMP]
     expected_features = (
         light.LightEntityFeature.FLASH | light.LightEntityFeature.TRANSITION
     )
@@ -711,7 +722,10 @@ async def test_controlling_state_color_temp_kelvin(
     state = hass.states.get("light.test")
     assert state.state == STATE_UNKNOWN
     color_modes = [light.ColorMode.COLOR_TEMP, light.ColorMode.HS]
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
     expected_features = (
         light.LightEntityFeature.EFFECT
         | light.LightEntityFeature.FLASH
@@ -2271,7 +2285,10 @@ async def test_invalid_values(
     state = hass.states.get("light.test")
     assert state.state == STATE_UNKNOWN
     color_modes = [light.ColorMode.COLOR_TEMP, light.ColorMode.HS]
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
     expected_features = (
         light.LightEntityFeature.FLASH | light.LightEntityFeature.TRANSITION
     )
@@ -2702,7 +2719,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         light.DOMAIN,
         DEFAULT_CONFIG,
-        light.SERVICE_TURN_ON,
+        LightService.TURN_ON,
         command_payload='{"state":"ON"}',
         state_payload='{"state":"ON"}',
     )
@@ -2791,7 +2808,7 @@ async def test_min_max_kelvin(
     ("service", "topic", "parameters", "payload", "template", "tpl_par", "tpl_output"),
     [
         (
-            light.SERVICE_TURN_ON,
+            LightService.TURN_ON,
             "command_topic",
             None,
             '{"state":"ON"}',
@@ -2800,7 +2817,7 @@ async def test_min_max_kelvin(
             None,
         ),
         (
-            light.SERVICE_TURN_OFF,
+            LightService.TURN_OFF,
             "command_topic",
             None,
             '{"state":"OFF"}',

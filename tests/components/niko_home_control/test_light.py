@@ -11,8 +11,9 @@ from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
     LightService,
+    LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -38,10 +39,13 @@ async def test_entities(
 @pytest.mark.parametrize(
     ("light_id", "data", "set_brightness"),
     [
-        (0, {ATTR_ENTITY_ID: "light.room_light"}, None),
+        (0, {TargetKey.ENTITY_ID: "light.room_light"}, None),
         (
             1,
-            {ATTR_ENTITY_ID: "light.room_dimmable_light", ATTR_BRIGHTNESS: 50},
+            {
+                TargetKey.ENTITY_ID: "light.room_dimmable_light",
+                LightServiceArgument.BRIGHTNESS: 50,
+            },
             50,
         ),
     ],

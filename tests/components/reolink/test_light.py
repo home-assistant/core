@@ -150,8 +150,8 @@ async def test_light_turn_on(
     ("exception", "service_data"),
     [
         (ReolinkError("Test error"), {}),
-        (ReolinkError("Test error"), {ATTR_BRIGHTNESS: 51}),
-        (InvalidParameterError("Test error"), {ATTR_BRIGHTNESS: 51}),
+        (ReolinkError("Test error"), {LightServiceArgument.BRIGHTNESS: 51}),
+        (InvalidParameterError("Test error"), {LightServiceArgument.BRIGHTNESS: 51}),
     ],
 )
 async def test_light_turn_on_errors(

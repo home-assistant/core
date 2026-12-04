@@ -18,6 +18,7 @@ from pytest_homeassistant.components.mqtt.common import (
 from pytest_homeassistant.typing import MqttMockHAClientGenerator
 
 from homeassistant.components import mqtt, sensor
+from homeassistant.components.mqtt import MqttService
 from homeassistant.components.mqtt.const import DOMAIN
 from homeassistant.components.mqtt.models import DATA_MQTT
 from homeassistant.components.mqtt.sensor import DEFAULT_NAME as DEFAULT_SENSOR_NAME
@@ -26,7 +27,6 @@ from homeassistant.const import (
     ATTR_FRIENDLY_NAME,
     EVENT_HOMEASSISTANT_STARTED,
     EVENT_STATE_CHANGED,
-    SERVICE_RELOAD,
 )
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers import (
@@ -1362,7 +1362,7 @@ async def test_cleanup_previous_device_after_yaml_reload(
         }
     }
     with patch("homeassistant.config.load_yaml_config_file", return_value=new_config):
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, {}, blocking=True)
+        await hass.services.async_call(DOMAIN, MqttService.RELOAD, {}, blocking=True)
         await hass.async_block_till_done()
 
     device_b = device_registry.async_get_device_by_identifier(

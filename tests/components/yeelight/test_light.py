@@ -26,17 +26,14 @@ from yeelight.main import _MODEL_SPECS
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_MODE,
     ATTR_EFFECT,
-    ATTR_TRANSITION,
     FLASH_LONG,
     FLASH_SHORT,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ColorMode,
     LightEntityFeature,
     LightService,
@@ -85,7 +82,6 @@ from homeassistant.components.yeelight.services import (
     YeelightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     CONF_NAME,
     STATE_OFF,
@@ -358,8 +354,8 @@ async def test_services(hass: HomeAssistant, caplog: pytest.LogCaptureFixture) -
 
     # turn_on nightlight
     await _async_test_service(
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_NIGHTLIGHT},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_NIGHTLIGHT},
         "async_turn_on",
         payload={
             "duration": DEFAULT_TRANSITION,
@@ -373,8 +369,11 @@ async def test_services(hass: HomeAssistant, caplog: pytest.LogCaptureFixture) -
     assert hass.states.get(ENTITY_LIGHT).state != STATE_UNAVAILABLE
     # turn_off
     await _async_test_service(
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_LIGHT, ATTR_TRANSITION: transition},
+        LightService.TURN_OFF,
+        {
+            TargetKey.ENTITY_ID: ENTITY_LIGHT,
+            LightServiceArgument.TRANSITION: transition,
+        },
         "async_turn_off",
         domain="light",
         payload={"duration": transition * 1000, "light_type": LightType.Main},
@@ -506,8 +505,8 @@ async def test_services(hass: HomeAssistant, caplog: pytest.LogCaptureFixture) -
     mocked_bulb.available = True
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_LIGHT},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_LIGHT},
         blocking=True,
     )
     assert hass.states.get(ENTITY_LIGHT).state == STATE_OFF
@@ -1424,8 +1423,8 @@ async def test_ambilight_without_color_mode(
     mocked_bulb.last_properties["bg_lmode"] = "2"
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ambilight_entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ambilight_entity_id},
         blocking=True,
     )
     state = hass.states.get(ambilight_entity_id)

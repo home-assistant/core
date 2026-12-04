@@ -13,19 +13,10 @@ from homeassistant.components.humidifier import (
     ATTR_MIN_HUMIDITY,
     DOMAIN as HUMIDITY_DOMAIN,
     MODE_AWAY,
-    SERVICE_SET_HUMIDITY,
-    SERVICE_SET_MODE,
+    HumidifierService,
+    HumidifierServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_MODE,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    Platform,
-)
+from homeassistant.const import ATTR_MODE, STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -77,8 +68,11 @@ async def test_set_target_humidity_bad_attr(hass: HomeAssistant) -> None:
     with pytest.raises(probatio.Invalid):
         await hass.services.async_call(
             HUMIDITY_DOMAIN,
-            SERVICE_SET_HUMIDITY,
-            {ATTR_HUMIDITY: None, ATTR_ENTITY_ID: ENTITY_DEHUMIDIFIER},
+            HumidifierService.SET_HUMIDITY,
+            {
+                HumidifierServiceArgument.HUMIDITY: None,
+                TargetKey.ENTITY_ID: ENTITY_DEHUMIDIFIER,
+            },
             blocking=True,
         )
     await hass.async_block_till_done()
@@ -94,8 +88,11 @@ async def test_set_target_humidity(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         HUMIDITY_DOMAIN,
-        SERVICE_SET_HUMIDITY,
-        {ATTR_HUMIDITY: 64, ATTR_ENTITY_ID: ENTITY_DEHUMIDIFIER},
+        HumidifierService.SET_HUMIDITY,
+        {
+            HumidifierServiceArgument.HUMIDITY: 64,
+            TargetKey.ENTITY_ID: ENTITY_DEHUMIDIFIER,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -108,8 +105,11 @@ async def test_set_hold_mode_away(hass: HomeAssistant) -> None:
     """Test setting the hold mode away."""
     await hass.services.async_call(
         HUMIDITY_DOMAIN,
-        SERVICE_SET_MODE,
-        {ATTR_MODE: MODE_AWAY, ATTR_ENTITY_ID: ENTITY_HYGROSTAT},
+        HumidifierService.SET_MODE,
+        {
+            HumidifierServiceArgument.MODE: MODE_AWAY,
+            TargetKey.ENTITY_ID: ENTITY_HYGROSTAT,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -122,8 +122,8 @@ async def test_set_hold_mode_eco(hass: HomeAssistant) -> None:
     """Test setting the hold mode eco."""
     await hass.services.async_call(
         HUMIDITY_DOMAIN,
-        SERVICE_SET_MODE,
-        {ATTR_MODE: "eco", ATTR_ENTITY_ID: ENTITY_HYGROSTAT},
+        HumidifierService.SET_MODE,
+        {HumidifierServiceArgument.MODE: "eco", TargetKey.ENTITY_ID: ENTITY_HYGROSTAT},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -136,8 +136,8 @@ async def test_turn_on(hass: HomeAssistant) -> None:
     """Test turn on device."""
     await hass.services.async_call(
         HUMIDITY_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_DEHUMIDIFIER},
+        HumidifierService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_DEHUMIDIFIER},
         blocking=True,
     )
     state = hass.states.get(ENTITY_DEHUMIDIFIER)
@@ -146,8 +146,8 @@ async def test_turn_on(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         HUMIDITY_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_DEHUMIDIFIER},
+        HumidifierService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_DEHUMIDIFIER},
         blocking=True,
     )
     state = hass.states.get(ENTITY_DEHUMIDIFIER)
@@ -159,8 +159,8 @@ async def test_turn_off(hass: HomeAssistant) -> None:
     """Test turn off device."""
     await hass.services.async_call(
         HUMIDITY_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_DEHUMIDIFIER},
+        HumidifierService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_DEHUMIDIFIER},
         blocking=True,
     )
     state = hass.states.get(ENTITY_DEHUMIDIFIER)
@@ -169,8 +169,8 @@ async def test_turn_off(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         HUMIDITY_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_DEHUMIDIFIER},
+        HumidifierService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_DEHUMIDIFIER},
         blocking=True,
     )
     state = hass.states.get(ENTITY_DEHUMIDIFIER)
@@ -182,8 +182,8 @@ async def test_toggle(hass: HomeAssistant) -> None:
     """Test toggle device."""
     await hass.services.async_call(
         HUMIDITY_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_DEHUMIDIFIER},
+        HumidifierService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_DEHUMIDIFIER},
         blocking=True,
     )
     state = hass.states.get(ENTITY_DEHUMIDIFIER)
@@ -191,8 +191,8 @@ async def test_toggle(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         HUMIDITY_DOMAIN,
-        SERVICE_TOGGLE,
-        {ATTR_ENTITY_ID: ENTITY_DEHUMIDIFIER},
+        HumidifierService.TOGGLE,
+        {TargetKey.ENTITY_ID: ENTITY_DEHUMIDIFIER},
         blocking=True,
     )
     state = hass.states.get(ENTITY_DEHUMIDIFIER)
@@ -200,8 +200,8 @@ async def test_toggle(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         HUMIDITY_DOMAIN,
-        SERVICE_TOGGLE,
-        {ATTR_ENTITY_ID: ENTITY_DEHUMIDIFIER},
+        HumidifierService.TOGGLE,
+        {TargetKey.ENTITY_ID: ENTITY_DEHUMIDIFIER},
         blocking=True,
     )
     state = hass.states.get(ENTITY_DEHUMIDIFIER)

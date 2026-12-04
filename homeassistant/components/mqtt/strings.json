@@ -129,7 +129,7 @@
         "cover_tilt_status_template_must_be_used_with_tilt_status_topic": "The tilt value template must be used with the tilt status topic",
         "cover_value_template_must_be_used_with_state_topic": "The value template must be used with the state topic option",
         "empty_list_not_allowed": "Empty list is not allowed. Add at least one item",
-        "fan_preset_mode_reset_in_preset_modes_list": "Payload \"reset preset mode\" is not a valid as a preset mode",
+        "fan_preset_mode_reset_in_preset_modes_list": "The reset preset mode payload must not be included in the preset modes list",
         "fan_speed_range_max_must_be_greater_than_speed_range_min": "Speed range max must be greater than speed range min",
         "invalid_input": "Invalid value",
         "invalid_regular_expression": "Must be a valid regular expression",

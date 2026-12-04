@@ -10,7 +10,7 @@ from pytest_homeassistant.common import get_fixture_path
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant import config as hass_config
-from homeassistant.components.homeassistant import SERVICE_UPDATE_ENTITY
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.rest import DOMAIN
 from homeassistant.components.rest.services import RestService
 from homeassistant.components.sensor import (
@@ -34,6 +34,7 @@ from homeassistant.const import (
     CONTENT_TYPE_JSON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     UnitOfInformation,
     UnitOfTemperature,
 )
@@ -383,8 +384,8 @@ async def test_setup_get(
     assert hass.states.get("sensor.foo").state == "123"
     await hass.services.async_call(
         "homeassistant",
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "sensor.foo"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "sensor.foo"},
         blocking=True,
     )
     await hass.async_block_till_done()

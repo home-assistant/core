@@ -12,13 +12,10 @@ from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_TEMP_KELVIN,
     DOMAIN as LIGHT_DOMAIN,
+    LightService,
+    LightServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -58,28 +55,28 @@ async def test_light(
             "hood",
             "light.ceiling_hood_light",
             {"lightIntensity": 0},
-            {ATTR_BRIGHTNESS: 50},
+            {LightServiceArgument.BRIGHTNESS: 50},
             [{"lightIntensity": 20}],
         ),
         (
             "hood",
             "light.ceiling_hood_light",
             {"lightIntensity": 70},
-            {ATTR_BRIGHTNESS: 50},
+            {LightServiceArgument.BRIGHTNESS: 50},
             [{"lightIntensity": 20}],
         ),
         (
             "hood",
             "light.ceiling_hood_light",
             {"lightIntensity": 70},
-            {ATTR_COLOR_TEMP_KELVIN: 4000},
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 4000},
             [{"lightColorTemperature": 42}],
         ),
         (
             "hood",
             "light.ceiling_hood_light",
             {"lightIntensity": 0},
-            {ATTR_COLOR_TEMP_KELVIN: 4000},
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 4000},
             [{"lightIntensity": 70}, {"lightColorTemperature": 42}],
         ),
         (
@@ -123,8 +120,8 @@ async def test_turn_on(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id} | data,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id} | data,
         blocking=True,
     )
     assert appliances.send_command.mock_calls == [
@@ -183,8 +180,8 @@ async def test_turn_off(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: entity_id} | data,
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id} | data,
         blocking=True,
     )
     assert appliances.send_command.mock_calls == [

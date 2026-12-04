@@ -13,23 +13,22 @@ from homeassistant.components.number import (
     ATTR_MAX,
     ATTR_MIN,
     ATTR_STEP,
-    ATTR_VALUE as NUMBER_ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE as NUMBER_SERVICE_SET_VALUE,
     NumberEntityCapabilityAttribute,
+    NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.components.template import DOMAIN
 from homeassistant.components.template.const import CONF_PICTURE
 from homeassistant.components.template.number import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_ENTITY_PICTURE,
     ATTR_ICON,
-    CONF_ENTITY_ID,
     CONF_ICON,
     CONF_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -236,8 +235,8 @@ async def test_template_number(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        NUMBER_SERVICE_SET_VALUE,
-        {CONF_ENTITY_ID: TEST_NUMBER.entity_id, NUMBER_ATTR_VALUE: 2},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: TEST_NUMBER.entity_id, NumberServiceArgument.VALUE: 2},
         blocking=True,
     )
 
@@ -380,8 +379,8 @@ async def test_optimistic(hass: HomeAssistant) -> None:
     """Test configuration with optimistic state."""
     await hass.services.async_call(
         number.DOMAIN,
-        number.SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: TEST_NUMBER.entity_id, "value": 4},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: TEST_NUMBER.entity_id, "value": 4},
         blocking=True,
     )
 
@@ -390,8 +389,8 @@ async def test_optimistic(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         number.DOMAIN,
-        number.SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: TEST_NUMBER.entity_id, "value": 2},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: TEST_NUMBER.entity_id, "value": 2},
         blocking=True,
     )
 
@@ -421,8 +420,8 @@ async def test_not_optimistic(hass: HomeAssistant) -> None:
     """Test optimistic yaml option set to false."""
     await hass.services.async_call(
         number.DOMAIN,
-        number.SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: TEST_NUMBER.entity_id, "value": 4},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: TEST_NUMBER.entity_id, "value": 4},
         blocking=True,
     )
 
@@ -525,8 +524,8 @@ async def test_empty_action_config(hass: HomeAssistant) -> None:
     """Test configuration with empty script."""
     await hass.services.async_call(
         number.DOMAIN,
-        number.SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: TEST_NUMBER.entity_id, "value": 4},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: TEST_NUMBER.entity_id, "value": 4},
         blocking=True,
     )
 

@@ -9,6 +9,7 @@ from homeassistant.components.cover import (
     ATTR_CURRENT_POSITION,
     ATTR_CURRENT_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverDeviceClass,
     CoverEntityCapabilityAttribute,
     CoverEntityFeature,
     CoverService,
@@ -22,6 +23,7 @@ from . import (
     MockBridge,
     MockBridgeWithOpenCloseStopCover,
     MockBridgeWithTiltOnlyBlind,
+    MockBridgeWithTriathlonTiltOnlyBlind,
     async_setup_integration,
 )
 
@@ -450,3 +452,64 @@ async def test_tilt_only_blind_toggle_tilt(
     )
 
     instance.set_tilt.assert_called_once_with("806", sent_tilt)
+
+
+async def test_triathlon_tilt_only_blind_uses_tilt_not_level(
+    hass: HomeAssistant,
+) -> None:
+    """Test a Triathlon tilt only blind is a tilt blind, not a shade.
+
+    TriathlonTiltOnlyWoodBlind (e.g. QSFC-EDU-B-J) has no lift, so the
+    bridge rejects GoToLevel with 405 MethodNotAllowed. It must be set up
+    as a tilt only blind and driven with GoToTilt, never set_value.
+    """
+    instance = MockBridgeWithTriathlonTiltOnlyBlind()
+    instance.set_tilt = AsyncMock()
+    instance.set_value = AsyncMock()
+
+    def factory(*args: Any, **kwargs: Any) -> MockBridge:
+        """Return the mock bridge instance."""
+        return instance
+
+    await async_setup_integration(hass, factory)
+    cover_entity_id = "cover.basement_bedroom_basement_bedroom_wood_blind"
+
+    state = hass.states.get(cover_entity_id)
+
+    assert state is not None
+    assert state.state == CoverState.CLOSED
+    assert state.attributes["device_class"] == CoverDeviceClass.BLIND
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+        CoverEntityFeature.OPEN_TILT
+        | CoverEntityFeature.CLOSE_TILT
+        | CoverEntityFeature.SET_TILT_POSITION
+    )
+    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert ATTR_CURRENT_POSITION not in state.attributes
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.OPEN_TILT,
+        {TargetKey.ENTITY_ID: cover_entity_id},
+        blocking=True,
+    )
+    instance.set_tilt.assert_called_once_with("806", 50)
+    instance.set_value.assert_not_called()
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.CLOSE_TILT,
+        {TargetKey.ENTITY_ID: cover_entity_id},
+        blocking=True,
+    )
+    instance.set_tilt.assert_called_with("806", 0)
+    instance.set_value.assert_not_called()
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.SET_TILT_POSITION,
+        {TargetKey.ENTITY_ID: cover_entity_id, "tilt_position": 25},
+        blocking=True,
+    )
+    instance.set_tilt.assert_called_with("806", 25)
+    instance.set_value.assert_not_called()
