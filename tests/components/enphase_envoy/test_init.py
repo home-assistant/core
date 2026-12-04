@@ -242,6 +242,8 @@ async def test_almost_expired_token_with_manual_token(
     [
         pytest.param(["manual", 25], True, id="token_expiring"),
         pytest.param(["manual", 365], False, id="token_fresh"),
+        # The entry switched from manual to automatic token entry
+        pytest.param(["auto", 365], False, id="automatic_token"),
     ],
     indirect=["config_entry"],
 )
@@ -252,17 +254,21 @@ async def test_legacy_token_repair_issue_removed(
     issue_registry: ir.IssueRegistry,
     expected_issue: bool,
 ) -> None:
-    """Test the token repair issue keyed by envoy serial is removed."""
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
+    """Test stale token repair issues are removed, including those keyed by serial."""
+    for issue_id in (
         f"{TOKEN_REPAIR_ID}_1234",
-        is_fixable=False,
-        is_persistent=True,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="token_expiry",
-        translation_placeholders={"token_lifetime": "25", "name": "Envoy 1234"},
-    )
+        f"{TOKEN_REPAIR_ID}_{config_entry.entry_id}",
+    ):
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="token_expiry",
+            translation_placeholders={"token_lifetime": "25", "name": "Envoy 1234"},
+        )
     mock_envoy.auth = EnvoyTokenAuth(
         "127.0.0.1",
         token=config_entry.data[CONF_TOKEN],

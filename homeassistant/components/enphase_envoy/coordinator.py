@@ -146,15 +146,17 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             fresh,
             self.manual_token,
         )
-        if not fresh:
-            if not self.manual_token:
+        if not self.manual_token:
+            # The entry may have used manual token entry before
+            self._async_delete_token_repair_issue()
+            if not fresh:
                 self.config_entry.async_create_background_task(
                     self.hass,
                     self._async_try_refresh_token(),
                     f"{self.name} token refresh",
                 )
-                return
-
+            return
+        if not fresh:
             # User configured manual token entry, warn for upcoming expiry by issuing a repair
             _LOGGER.debug(
                 "Create repair issue for %s token expiry in %s days",
@@ -178,8 +180,6 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 learn_more_url="https://www.home-assistant.io/integrations/enphase_envoy",
                 config_entry_id=self.config_entry.entry_id,
             )
-            return
-        if not self.manual_token:
             return
         # remove any repair that warned user to refresh manual token
         self._async_delete_token_repair_issue()
