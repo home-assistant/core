@@ -1,7 +1,10 @@
 """Test for a Home Assistant bridge that changes climate features at runtime."""
 
-from homeassistant.components.climate import ATTR_SWING_MODES, ClimateEntityFeature
-from homeassistant.const import ATTR_SUPPORTED_FEATURES
+from homeassistant.components.climate import (
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityFeature,
+)
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -28,10 +31,10 @@ async def test_cover_add_feature_at_runtime(
 
     climate_state = hass.states.get("climate.89_living_room")
     assert (
-        climate_state.attributes[ATTR_SUPPORTED_FEATURES]
+        climate_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is ClimateEntityFeature.TURN_OFF | ClimateEntityFeature.TURN_ON
     )
-    assert ATTR_SWING_MODES not in climate_state.attributes
+    assert ClimateEntityCapabilityAttribute.SWING_MODES not in climate_state.attributes
 
     climate = entity_registry.async_get("climate.89_living_room")
     assert climate.unique_id == "00:00:00:00:00:00_1233851541_169"
@@ -44,9 +47,12 @@ async def test_cover_add_feature_at_runtime(
 
     climate_state = hass.states.get("climate.89_living_room")
     assert (
-        climate_state.attributes[ATTR_SUPPORTED_FEATURES]
+        climate_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is ClimateEntityFeature.SWING_MODE
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.TURN_ON
     )
-    assert climate_state.attributes[ATTR_SWING_MODES] == ["off", "vertical"]
+    assert climate_state.attributes[ClimateEntityCapabilityAttribute.SWING_MODES] == [
+        "off",
+        "vertical",
+    ]
