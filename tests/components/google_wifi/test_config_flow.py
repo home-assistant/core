@@ -262,6 +262,16 @@ async def test_user_invalid_host(
     assert result["errors"] == {"base": "invalid_host"}
     assert len(mock_setup_entry.mock_calls) == 0
 
+    with patch(
+        "homeassistant.components.google_wifi.config_flow.GoogleWifiAPI.async_update",
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_HOST: "192.168.86.1"},
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
 
 @pytest.mark.parametrize(("exception", "error"), ROUTER_ERRORS)
 @pytest.mark.usefixtures("mock_setup_entry")
