@@ -1,37 +1,40 @@
 """YoLink DataUpdateCoordinator."""
 
 import asyncio
+from collections.abc import Awaitable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 import logging
 from typing import Any, override
 
-from yolink.client_request import ClientRequest
+from yolink.abstract_client import YoLinkClinet
 from yolink.device import YoLinkDevice
-from yolink.exception import YoLinkAuthFailError, YoLinkClientError
-from yolink.home_manager import YoLinkHome
+from yolink.exception import (
+    YoLinkAuthFailError,
+    YoLinkClientError,
+    YoLinkConnectionError,
+)
 from yolink.model import BRDP
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from homeassistant.util import dt as dt_util
 
-from .const import ATTR_DEVICE_STATE, ATTR_LORA_INFO, DOMAIN, YOLINK_OFFLINE_TIME
+from .const import ATTR_DEVICE_STATE, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
 
 @dataclass
-class YoLinkHomeStore:
-    """YoLink home store."""
+class YoLinkEntryData:
+    """Runtime data for a YoLink config entry."""
 
-    home_instance: YoLinkHome
+    client: YoLinkClinet
     device_coordinators: dict[str, YoLinkCoordinator]
 
 
-type YoLinkConfigEntry = ConfigEntry[YoLinkHomeStore]
+type YoLinkConfigEntry = ConfigEntry[YoLinkEntryData]
 
 
 class YoLinkCoordinator(DataUpdateCoordinator[dict]):
@@ -61,8 +64,11 @@ class YoLinkCoordinator(DataUpdateCoordinator[dict]):
         )
         self.device = device
         self.paired_device = paired_device
-        self.dev_online = True
-        self.dev_net_type = None
+
+    @callback
+    def async_handle_report(self, data: dict[str, Any]) -> None:
+        """Update the coordinator from a device report."""
+        self.async_set_updated_data(data)
 
     @override
     async def _async_update_data(self) -> dict:
@@ -71,49 +77,37 @@ class YoLinkCoordinator(DataUpdateCoordinator[dict]):
             async with asyncio.timeout(10):
                 device_state_resp = await self.device.fetch_state()
                 device_state = device_state_resp.data.get(ATTR_DEVICE_STATE)
-                device_reporttime = device_state_resp.data.get("reportAt")
-                if device_reporttime is not None:
-                    rpt_time_delta = (
-                        dt_util.utcnow().replace(tzinfo=None)
-                        - datetime.strptime(device_reporttime, "%Y-%m-%dT%H:%M:%S.%fZ")
-                    ).total_seconds()
-                    self.dev_online = rpt_time_delta < YOLINK_OFFLINE_TIME
                 if self.paired_device is not None and device_state is not None:
-                    paried_device_state_resp = await self.paired_device.fetch_state()
-                    paried_device_state = paried_device_state_resp.data.get(
+                    paired_device_state_resp = await self.paired_device.fetch_state()
+                    paired_device_state = paired_device_state_resp.data.get(
                         ATTR_DEVICE_STATE
                     )
                     if (
-                        paried_device_state is not None
-                        and ATTR_DEVICE_STATE in paried_device_state
+                        paired_device_state is not None
+                        and ATTR_DEVICE_STATE in paired_device_state
                     ):
-                        device_state[ATTR_DEVICE_STATE] = paried_device_state[
+                        device_state[ATTR_DEVICE_STATE] = paired_device_state[
                             ATTR_DEVICE_STATE
                         ]
         except YoLinkAuthFailError as yl_auth_err:
             raise ConfigEntryAuthFailed from yl_auth_err
-        except YoLinkClientError as yl_client_err:
+        except (YoLinkConnectionError, YoLinkClientError) as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="device_status_failed",
-                translation_placeholders={"device_id": self.device.device_id},
-            ) from yl_client_err
+                translation_placeholders={"device_id": self.device.id},
+            ) from err
         if device_state is not None:
-            dev_lora_info = device_state.get(ATTR_LORA_INFO)
-            if dev_lora_info is not None:
-                self.dev_net_type = dev_lora_info.get("devNetType")
             return device_state
         return {}
 
-    async def call_device(self, request: ClientRequest) -> dict[str, Any]:
-        """Call device api."""
+    async def async_execute(self, command: Awaitable[BRDP]) -> dict[str, Any]:
+        """Execute a device command and handle API errors."""
         try:
-            # call_device will check result, fail by raise YoLinkClientError
-            resp: BRDP = await self.device.call_device(request)
+            response = await command
         except YoLinkAuthFailError as yl_auth_err:
             self.config_entry.async_start_reauth(self.hass)
             raise HomeAssistantError(yl_auth_err) from yl_auth_err
-        except YoLinkClientError as yl_client_err:
-            raise HomeAssistantError(yl_client_err) from yl_client_err
-        else:
-            return resp.data
+        except (YoLinkConnectionError, YoLinkClientError) as err:
+            raise HomeAssistantError(err) from err
+        return response.data

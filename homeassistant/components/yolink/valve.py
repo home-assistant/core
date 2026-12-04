@@ -2,9 +2,8 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, override
+from typing import Any, cast, override
 
-from yolink.client_request import ClientRequest
 from yolink.const import (
     ATTR_DEVICE_MODEL_A,
     ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER,
@@ -13,6 +12,13 @@ from yolink.const import (
     ATTR_DEVICE_WATER_METER_CONTROLLER,
 )
 from yolink.device import YoLinkDevice
+from yolink.device_feature import DeviceFeature
+from yolink.devices import (
+    YoLinkSprinkler,
+    YoLinkSprinklerV2,
+    YoLinkWaterMeterController,
+    YoLinkWaterMeterMultiController,
+)
 
 from homeassistant.components.valve import (
     ValveDeviceClass,
@@ -24,7 +30,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DEV_MODEL_WATER_METER_YS5007, DOMAIN
+from .const import DOMAIN
 from .coordinator import YoLinkConfigEntry, YoLinkCoordinator
 from .entity import YoLinkEntity
 
@@ -44,11 +50,12 @@ class YoLinkValveEntityDescription(ValveEntityDescription):
 
 def sprinkler_valve_available(device: YoLinkDevice, data: dict[str, Any]) -> bool:
     """Check if sprinkler valve is available."""
-    if device.device_type == ATTR_DEVICE_SPRINKLER_V2:
+    if device.type == ATTR_DEVICE_SPRINKLER_V2:
         return True
-    if (state := data.get("state")) is not None:
-        if (mode := state.get("mode")) is not None:
-            return mode == "manual"
+    if (state := data.get("state")) is not None and (
+        mode := state.get("mode")
+    ) is not None:
+        return mode == "manual"
     return False
 
 
@@ -59,8 +66,8 @@ DEVICE_TYPES: tuple[YoLinkValveEntityDescription, ...] = (
         device_class=ValveDeviceClass.WATER,
         value=lambda value: value != "open" if value is not None else None,
         exists_fn=lambda device: (
-            device.device_type == ATTR_DEVICE_WATER_METER_CONTROLLER
-            and not device.device_model_name.startswith(DEV_MODEL_WATER_METER_YS5007)
+            device.type == ATTR_DEVICE_WATER_METER_CONTROLLER
+            and device.supports_any_feature(DeviceFeature.VALVE)
         ),
         should_update_entity=lambda value: value is not None,
     ),
@@ -70,7 +77,8 @@ DEVICE_TYPES: tuple[YoLinkValveEntityDescription, ...] = (
         device_class=ValveDeviceClass.WATER,
         value=lambda value: value != "open" if value is not None else None,
         exists_fn=lambda device: (
-            device.device_type == ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER
+            device.type == ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER
+            and device.supports_any_feature(DeviceFeature.VALVE)
         ),
         should_update_entity=lambda value: value is not None,
         channel_index=0,
@@ -81,7 +89,8 @@ DEVICE_TYPES: tuple[YoLinkValveEntityDescription, ...] = (
         device_class=ValveDeviceClass.WATER,
         value=lambda value: value != "open" if value is not None else None,
         exists_fn=lambda device: (
-            device.device_type == ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER
+            device.type == ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER
+            and device.supports_any_feature(DeviceFeature.VALVE)
         ),
         should_update_entity=lambda value: value is not None,
         channel_index=1,
@@ -92,19 +101,13 @@ DEVICE_TYPES: tuple[YoLinkValveEntityDescription, ...] = (
         device_class=ValveDeviceClass.WATER,
         value=lambda value: value is False if value is not None else None,
         exists_fn=lambda device: (
-            device.device_type in [ATTR_DEVICE_SPRINKLER, ATTR_DEVICE_SPRINKLER_V2]
+            device.type in (ATTR_DEVICE_SPRINKLER, ATTR_DEVICE_SPRINKLER_V2)
+            and device.supports_any_feature(DeviceFeature.VALVE)
         ),
         should_update_entity=lambda value: value is not None,
         is_available=sprinkler_valve_available,
     ),
 )
-
-DEVICE_TYPE = [
-    ATTR_DEVICE_WATER_METER_CONTROLLER,
-    ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER,
-    ATTR_DEVICE_SPRINKLER,
-    ATTR_DEVICE_SPRINKLER_V2,
-]
 
 
 async def async_setup_entry(
@@ -114,16 +117,11 @@ async def async_setup_entry(
 ) -> None:
     """Set up YoLink valve from a config entry."""
     device_coordinators = config_entry.runtime_data.device_coordinators
-    valve_device_coordinators = [
-        device_coordinator
-        for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.device_type in DEVICE_TYPE
-    ]
     async_add_entities(
-        YoLinkValveEntity(config_entry, valve_device_coordinator, description)
-        for valve_device_coordinator in valve_device_coordinators
+        YoLinkValveEntity(config_entry, device_coordinator, description)
+        for device_coordinator in device_coordinators.values()
         for description in DEVICE_TYPES
-        if description.exists_fn(valve_device_coordinator.device)
+        if description.exists_fn(device_coordinator.device)
     )
 
 
@@ -144,9 +142,7 @@ class YoLinkValveEntity(YoLinkEntity, ValveEntity):
             ValveEntityFeature.OPEN | ValveEntityFeature.CLOSE
         )
         self.entity_description = description
-        self._attr_unique_id = (
-            f"{coordinator.device.device_id} {self.entity_description.key}"
-        )
+        self._attr_unique_id = self._unique_id(f" {self.entity_description.key}")
 
     @callback
     @override
@@ -165,48 +161,36 @@ class YoLinkValveEntity(YoLinkEntity, ValveEntity):
             self._attr_available = False
         self.async_write_ha_state()
 
-    async def _async_invoke_device(self, state: str) -> None:
-        """Call setState api to change valve state."""
+    async def _async_set_valve(self, opened: bool) -> None:
+        """Change valve state."""
+        device = self.coordinator.device
         if (
-            self.coordinator.device.is_support_mode_switching()
-            and self.coordinator.dev_net_type == ATTR_DEVICE_MODEL_A
+            device.is_support_mode_switching()
+            and device.current_net_type == ATTR_DEVICE_MODEL_A
         ):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="valve_inoperable_currently"
             )
-        if (
-            self.coordinator.device.device_type
-            == ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER
-        ):
-            channel_index = self.entity_description.channel_index
-            if channel_index is not None:
-                await self.call_device(
-                    ClientRequest("setState", {"valves": {str(channel_index): state}})
-                )
-        if self.coordinator.device.device_type == ATTR_DEVICE_SPRINKLER:
-            await self.call_device(
-                ClientRequest(
-                    "setManualWater", {"state": "start" if state == "open" else "stop"}
-                )
-            )
-        if self.coordinator.device.device_type == ATTR_DEVICE_SPRINKLER_V2:
-            await self.call_device(
-                ClientRequest("setState", {"running": state == "open"})
-            )
+        if (channel := self.entity_description.channel_index) is not None:
+            multi_meter = cast(YoLinkWaterMeterMultiController, device)
+            await self.coordinator.async_execute(multi_meter.set_valve(channel, opened))
         else:
-            await self.call_device(ClientRequest("setState", {"valve": state}))
-        self._attr_is_closed = state == "close"
+            valve = cast(
+                YoLinkSprinkler | YoLinkSprinklerV2 | YoLinkWaterMeterController, device
+            )
+            await self.coordinator.async_execute(valve.set_valve(opened))
+        self._attr_is_closed = not opened
         self.async_write_ha_state()
 
     @override
     async def async_open_valve(self) -> None:
         """Open the valve."""
-        await self._async_invoke_device("open")
+        await self._async_set_valve(True)
 
     @override
     async def async_close_valve(self) -> None:
         """Close valve."""
-        await self._async_invoke_device("close")
+        await self._async_set_valve(False)
 
     @property
     @override

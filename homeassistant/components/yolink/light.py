@@ -1,9 +1,9 @@
 """YoLink Dimmer."""
 
-from typing import Any, override
+from typing import Any, cast, override
 
-from yolink.client_request import ClientRequest
-from yolink.const import ATTR_DEVICE_DIMMER
+from yolink.device_feature import DeviceFeature
+from yolink.devices import YoLinkDimmer
 
 from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant, callback
@@ -23,7 +23,7 @@ async def async_setup_entry(
     entities = [
         YoLinkDimmerEntity(config_entry, device_coordinator)
         for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.device_type == ATTR_DEVICE_DIMMER
+        if device_coordinator.device.supports_any_feature(DeviceFeature.DIMMER)
     ]
     async_add_entities(entities)
 
@@ -42,7 +42,7 @@ class YoLinkDimmerEntity(YoLinkEntity, LightEntity):
     ) -> None:
         """Init YoLink Dimmer entity."""
         super().__init__(config_entry, coordinator)
-        self._attr_unique_id = f"{coordinator.device.device_id}"
+        self._attr_unique_id = self._unique_id()
 
     @callback
     @override
@@ -57,11 +57,15 @@ class YoLinkDimmerEntity(YoLinkEntity, LightEntity):
 
     async def toggle_light_state(self, state: str, brightness: int | None) -> None:
         """Toggle light state."""
-        params: dict[str, Any] = {"state": state}
+        device = cast(YoLinkDimmer, self.coordinator.device)
+        await self.coordinator.async_execute(
+            device.set_state(
+                state,
+                round(brightness / 255, 2) * 100 if brightness is not None else None,
+            )
+        )
         if brightness is not None:
             self._attr_brightness = brightness
-            params["brightness"] = round(brightness / 255, 2) * 100
-        await self.call_device(ClientRequest("setState", params))
         self._attr_is_on = state == "open"
         self.async_write_ha_state()
 

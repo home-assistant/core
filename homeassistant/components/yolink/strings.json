@@ -130,6 +130,9 @@
     "invalid_config_entry": {
       "message": "Config entry not found or not loaded!"
     },
+    "invalid_speaker_hub": {
+      "message": "Select a YoLink SpeakerHub to play audio."
+    },
     "valve_inoperable_currently": {
       "message": "The Valve cannot be operated currently."
     }
