@@ -49,7 +49,6 @@ from homeassistant.components.webostv.media_player import (
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     CONF_CLIENT_SECRET,
     ENTITY_MATCH_NONE,
@@ -256,7 +255,7 @@ async def test_button(hass: HomeAssistant, client) -> None:
     await setup_webostv(hass)
 
     data = {
-        ATTR_ENTITY_ID: ENTITY_ID,
+        TargetKey.ENTITY_ID: ENTITY_ID,
         WebOsTvServiceArgument.BUTTON: "test",
     }
     await hass.services.async_call(DOMAIN, WebOsTvService.BUTTON, data, True)
@@ -280,7 +279,7 @@ async def test_command(
     }
 
     data = {
-        ATTR_ENTITY_ID: ENTITY_ID,
+        TargetKey.ENTITY_ID: ENTITY_ID,
         WebOsTvServiceArgument.COMMAND: "audio/getVolume",
     }
     response = await hass.services.async_call(
@@ -296,7 +295,7 @@ async def test_command_with_optional_arg(hass: HomeAssistant, client) -> None:
     await setup_webostv(hass)
 
     data = {
-        ATTR_ENTITY_ID: ENTITY_ID,
+        TargetKey.ENTITY_ID: ENTITY_ID,
         WebOsTvServiceArgument.COMMAND: "test",
         WebOsTvServiceArgument.PAYLOAD: {"target": "https://www.google.com"},
     }
@@ -320,7 +319,7 @@ async def test_select_sound_output(
     }
 
     data = {
-        ATTR_ENTITY_ID: ENTITY_ID,
+        TargetKey.ENTITY_ID: ENTITY_ID,
         WebOsTvServiceArgument.SOUND_OUTPUT: "external_speaker",
     }
     response = await hass.services.async_call(
@@ -439,7 +438,7 @@ async def test_service_entity_id_none(hass: HomeAssistant, client) -> None:
     await setup_webostv(hass)
 
     data = {
-        ATTR_ENTITY_ID: ENTITY_MATCH_NONE,
+        TargetKey.ENTITY_ID: ENTITY_MATCH_NONE,
         WebOsTvServiceArgument.SOUND_OUTPUT: "external_speaker",
     }
     await hass.services.async_call(

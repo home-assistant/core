@@ -27,11 +27,11 @@ from homeassistant.components.template.media_player import (
     RESTORED_MEDIA_TEMPLATES,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_ENTITY_PICTURE,
     ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
@@ -94,7 +94,7 @@ async def _async_call_media_player(hass: HomeAssistant, service: str) -> None:
     await hass.services.async_call(
         media_player.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
         blocking=True,
     )
 
@@ -405,7 +405,7 @@ async def test_media_position_updated_at_optimistic_play(
     await hass.services.async_call(
         media_player.DOMAIN,
         "media_pause",
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
         blocking=True,
     )
 
@@ -413,7 +413,7 @@ async def test_media_position_updated_at_optimistic_play(
     await hass.services.async_call(
         media_player.DOMAIN,
         "media_play",
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
         blocking=True,
     )
     assert_state_and_attributes(
@@ -768,7 +768,7 @@ async def test_actions(
     await hass.services.async_call(
         media_player.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **service_data},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **service_data},
         blocking=True,
     )
     assert_action(TEST_MEDIA_PLAYER, calls, 1, action, **expected_variables)
@@ -808,7 +808,7 @@ async def test_volume_step_falls_back_to_volume_set(
     await hass.services.async_call(
         media_player.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
         blocking=True,
     )
     assert_action(TEST_MEDIA_PLAYER, calls, 1, "volume_set")
@@ -845,7 +845,7 @@ async def test_optimistic_state(
     await hass.services.async_call(
         media_player.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
         blocking=True,
     )
     assert_action(TEST_MEDIA_PLAYER, calls, 1, service)
@@ -869,7 +869,7 @@ async def test_state_template_is_not_optimistic(
     await hass.services.async_call(
         media_player.DOMAIN,
         "media_play",
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
         blocking=True,
     )
     assert_action(TEST_MEDIA_PLAYER, calls, 1, "media_play")
@@ -964,7 +964,7 @@ async def test_optimistic_attributes(
     await hass.services.async_call(
         media_player.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **service_data},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **service_data},
         blocking=True,
     )
     assert_action(TEST_MEDIA_PLAYER, calls, 1, action)
@@ -1060,7 +1060,7 @@ async def test_templated_attributes_are_not_optimistic(
     await hass.services.async_call(
         media_player.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **service_data},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **service_data},
         blocking=True,
     )
     assert_action(TEST_MEDIA_PLAYER, calls, 1, action)
@@ -1323,7 +1323,7 @@ async def test_restore_state_is_saved(
         await hass.services.async_call(
             media_player.DOMAIN,
             service,
-            {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **data},
+            {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **data},
             blocking=True,
         )
 
