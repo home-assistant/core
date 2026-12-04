@@ -1,0 +1,89 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "This stop is already configured.",
+      "api_parse_error": "Error parsing the Bizkaibus response.",
+      "cannot_connect": "Failed to connect to Bizkaibus.",
+      "import_updated": "The existing stop was updated.",
+      "invalid_line_id": "The line identifier is not valid.",
+      "invalid_stop_id": "The stop identifier is not valid.",
+      "no_lines": "No bus lines serve this stop.",
+      "stop_not_found": "The stop was not found."
+    },
+    "error": {
+      "api_parse_error": "Error parsing the Bizkaibus response.",
+      "cannot_connect": "Failed to connect to Bizkaibus.",
+      "invalid_stop_id": "The stop identifier is not valid.",
+      "no_lines": "No bus lines serve this stop.",
+      "stop_not_found": "The stop was not found."
+    },
+    "flow_title": "Adding Bizkaibus integration",
+    "step": {
+      "import": {
+        "data": {
+          "stop_id": "Stop identifier (4 digits)"
+        },
+        "data_description": {
+          "stop_id": "The bus stop ID to monitor."
+        },
+        "description": "Import a stop to monitor.",
+        "title": "Import stop"
+      },
+      "lines": {
+        "data": {
+          "line_ids": "Bus lines",
+          "stop_id": "Stop identifier (4 digits)"
+        },
+        "data_description": {
+          "line_ids": "Select the bus lines to monitor for this stop.",
+          "stop_id": "The bus stop ID to monitor."
+        },
+        "description": "Choose the bus lines to monitor for this stop.",
+        "title": "Select lines"
+      },
+      "user": {
+        "data": {
+          "stop_id": "Stop identifier (4 digits)"
+        },
+        "data_description": {
+          "stop_id": "The bus stop ID to monitor."
+        },
+        "description": "Enter the stop identifier you want to monitor.",
+        "title": "Configure stop"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "nearest_arrival": {
+        "state_attributes": {
+          "next_arrival": {
+            "name": "Next arrival"
+          }
+        }
+      }
+    }
+  },
+  "issues": {
+    "deprecated_yaml_import_issue_api_parse_error": {
+      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because Bizkaibus returned an invalid response. Restart Home Assistant to retry the import, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services.",
+      "title": "[%key:component::bizkaibus::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    },
+    "deprecated_yaml_import_issue_cannot_connect": {
+      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because Bizkaibus could not be reached. Restart Home Assistant to retry the import, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services.",
+      "title": "Bizkaibus YAML import failed"
+    },
+    "deprecated_yaml_import_issue_invalid_line_id": {
+      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because the line does not serve the stop. Check the line in your YAML configuration, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services.",
+      "title": "[%key:component::bizkaibus::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    },
+    "deprecated_yaml_import_issue_no_lines": {
+      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because no bus lines serve the stop. Restart Home Assistant to retry the import, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services.",
+      "title": "[%key:component::bizkaibus::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    },
+    "deprecated_yaml_import_issue_stop_not_found": {
+      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because the stop was not found. Check the stop in your YAML configuration, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services.",
+      "title": "[%key:component::bizkaibus::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    }
+  }
+}
