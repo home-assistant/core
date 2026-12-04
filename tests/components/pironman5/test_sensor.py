@@ -62,6 +62,8 @@ async def test_sensor_values(
         pytest.param("invalid", id="string"),
         pytest.param(math.nan, id="nan"),
         pytest.param(math.inf, id="infinite"),
+        pytest.param(10**400, id="positive-overflow"),
+        pytest.param(-(10**400), id="negative-overflow"),
     ],
 )
 async def test_invalid_sensor_value(

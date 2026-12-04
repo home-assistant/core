@@ -14,12 +14,33 @@ from homeassistant.data_entry_flow import FlowResultType
 from .const import MAC, USER_INPUT
 
 
-@pytest.mark.usefixtures("mock_client")
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        pytest.param(
+            {"id": "pironman5-max", "name": "Pironman 5 Max"},
+            id="explicit-id",
+        ),
+        pytest.param(
+            {"model": "pironman5-max", "name": "Pironman 5 Max"},
+            id="normalized-model-without-id",
+        ),
+        pytest.param(
+            {"name": "Pironman 5 Max"},
+            id="explicit-model-name",
+        ),
+    ],
+)
 async def test_user_flow(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
+    mock_client: MagicMock,
+    metadata: dict[str, str],
 ) -> None:
-    """Test successful configuration."""
+    """Test successful configuration with supported metadata."""
+    mock_client.async_get_device_metadata.return_value = PironmanDeviceInfo.from_api(
+        metadata
+    )
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -89,6 +110,24 @@ async def test_user_flow(
             ),
             "unsupported_device",
             id="unsupported-device",
+        ),
+        pytest.param(
+            "async_get_device_metadata",
+            PironmanDeviceInfo.from_api({"name": "Pironman 5"}),
+            "unsupported_device",
+            id="ambiguous-model",
+        ),
+        pytest.param(
+            "async_get_device_metadata",
+            PironmanDeviceInfo.from_api({"id": "pironman5-pro-max"}),
+            "unsupported_device",
+            id="unsupported-pro-max",
+        ),
+        pytest.param(
+            "async_get_data",
+            {"cpu_temperature": 10**400},
+            "invalid_data",
+            id="overflow-only",
         ),
     ],
 )

@@ -53,7 +53,7 @@ class PironmanConfigFlow(ConfigFlow, domain=DOMAIN):
                 else:
                     if identity is None:
                         errors["base"] = "missing_identity"
-                    elif metadata.model_id != "pironman5-max":
+                    elif metadata.model != "max":
                         errors["base"] = "unsupported_device"
                     elif not has_measurements(data):
                         errors["base"] = "invalid_data"

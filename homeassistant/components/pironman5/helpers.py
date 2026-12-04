@@ -12,12 +12,14 @@ SUPPORTED_MEASUREMENTS = (
 
 def measurement(value: object) -> float | int | None:
     """Return a finite numeric measurement."""
-    if (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    ):
-        return value
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+
+    try:
+        if math.isfinite(value):
+            return value
+    except OverflowError:
+        return None
 
     return None
 
