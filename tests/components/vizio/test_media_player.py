@@ -24,18 +24,6 @@ from homeassistant.components.media_player import (
     ATTR_MEDIA_VOLUME_MUTED,
     ATTR_SOUND_MODE,
     DOMAIN as MP_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_SELECT_SOUND_MODE,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     MediaPlayerDeviceClass,
     MediaPlayerEntityFeature,
     MediaPlayerService,
@@ -453,38 +441,43 @@ async def test_services(
     """Test all Vizio media player entity services."""
     await _test_setup_tv(hass, mock_tv_config_entry, True)
 
-    await _test_service(hass, MP_DOMAIN, "power_on", SERVICE_TURN_ON, None)
-    await _test_service(hass, MP_DOMAIN, "power_off", SERVICE_TURN_OFF, None)
+    await _test_service(hass, MP_DOMAIN, "power_on", MediaPlayerService.TURN_ON, None)
+    await _test_service(hass, MP_DOMAIN, "power_off", MediaPlayerService.TURN_OFF, None)
     await _test_service(
         hass,
         MP_DOMAIN,
         "mute",
-        SERVICE_VOLUME_MUTE,
-        {ATTR_MEDIA_VOLUME_MUTED: True},
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
     )
     await _test_service(
         hass,
         MP_DOMAIN,
         "unmute",
-        SERVICE_VOLUME_MUTE,
-        {ATTR_MEDIA_VOLUME_MUTED: False},
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: False},
     )
     await _test_service(
         hass,
         MP_DOMAIN,
         "set_input",
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: "USB"},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: "USB"},
         "USB",
     )
     await _test_service(
-        hass, MP_DOMAIN, "volume_up", SERVICE_VOLUME_UP, None, steps=DEFAULT_VOLUME_STEP
+        hass,
+        MP_DOMAIN,
+        "volume_up",
+        MediaPlayerService.VOLUME_UP,
+        None,
+        steps=DEFAULT_VOLUME_STEP,
     )
     await _test_service(
         hass,
         MP_DOMAIN,
         "volume_down",
-        SERVICE_VOLUME_DOWN,
+        MediaPlayerService.VOLUME_DOWN,
         None,
         steps=DEFAULT_VOLUME_STEP,
     )
@@ -492,34 +485,39 @@ async def test_services(
         hass,
         MP_DOMAIN,
         "set_volume",
-        SERVICE_VOLUME_SET,
-        {ATTR_MEDIA_VOLUME_LEVEL: 1},
+        MediaPlayerService.VOLUME_SET,
+        {MediaPlayerServiceArgument.VOLUME_LEVEL: 1},
         100,  # TV max volume is 100
     )
     await _test_service(
         hass,
         MP_DOMAIN,
         "set_volume",
-        SERVICE_VOLUME_SET,
-        {ATTR_MEDIA_VOLUME_LEVEL: 0.35},
+        MediaPlayerService.VOLUME_SET,
+        {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.35},
         35,  # Absolute set does not depend on the previously known level
     )
     await _test_service(
         hass,
         MP_DOMAIN,
         "set_volume",
-        SERVICE_VOLUME_SET,
-        {ATTR_MEDIA_VOLUME_LEVEL: 0},
+        MediaPlayerService.VOLUME_SET,
+        {MediaPlayerServiceArgument.VOLUME_LEVEL: 0},
         0,
-    )
-    await _test_service(
-        hass, MP_DOMAIN, "send_key", SERVICE_MEDIA_NEXT_TRACK, None, RemoteKey.CH_UP
     )
     await _test_service(
         hass,
         MP_DOMAIN,
         "send_key",
-        SERVICE_MEDIA_PREVIOUS_TRACK,
+        MediaPlayerService.MEDIA_NEXT_TRACK,
+        None,
+        RemoteKey.CH_UP,
+    )
+    await _test_service(
+        hass,
+        MP_DOMAIN,
+        "send_key",
+        MediaPlayerService.MEDIA_PREVIOUS_TRACK,
         None,
         RemoteKey.CH_DOWN,
     )
@@ -527,8 +525,8 @@ async def test_services(
         hass,
         MP_DOMAIN,
         "set_setting",
-        SERVICE_SELECT_SOUND_MODE,
-        {ATTR_SOUND_MODE: "Music"},
+        MediaPlayerService.SELECT_SOUND_MODE,
+        {MediaPlayerServiceArgument.SOUND_MODE: "Music"},
         "audio",
         "eq",
         "Music",
@@ -556,10 +554,15 @@ async def test_services(
         "Music",
     )
     await _test_service(
-        hass, MP_DOMAIN, "send_key", SERVICE_MEDIA_PLAY, None, RemoteKey.PLAY
+        hass, MP_DOMAIN, "send_key", MediaPlayerService.MEDIA_PLAY, None, RemoteKey.PLAY
     )
     await _test_service(
-        hass, MP_DOMAIN, "send_key", SERVICE_MEDIA_PAUSE, None, RemoteKey.PAUSE
+        hass,
+        MP_DOMAIN,
+        "send_key",
+        MediaPlayerService.MEDIA_PAUSE,
+        None,
+        RemoteKey.PAUSE,
     )
 
 
@@ -578,7 +581,12 @@ async def test_options_update(
     assert config_entry.options == {CONF_VOLUME_STEP: VOLUME_STEP}
     await hass.async_block_till_done()
     await _test_service(
-        hass, MP_DOMAIN, "volume_up", SERVICE_VOLUME_UP, None, steps=VOLUME_STEP
+        hass,
+        MP_DOMAIN,
+        "volume_up",
+        MediaPlayerService.VOLUME_UP,
+        None,
+        steps=VOLUME_STEP,
     )
 
 
@@ -653,8 +661,8 @@ async def test_setup_with_apps(
         hass,
         MP_DOMAIN,
         "launch_app",
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: CURRENT_APP},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: CURRENT_APP},
         CURRENT_APP,
     )
 
@@ -744,16 +752,16 @@ async def test_setup_with_apps_additional_apps_config(
         hass,
         MP_DOMAIN,
         "launch_app",
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: "Netflix"},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: "Netflix"},
         "Netflix",
     )
     await _test_service(
         hass,
         MP_DOMAIN,
         "launch_app_config",
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: CURRENT_APP},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: CURRENT_APP},
         CUSTOM_CONFIG_OBJ,
     )
 

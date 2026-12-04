@@ -10,13 +10,12 @@ from homeassistant.components.media_player import (
     ATTR_INPUT_SOURCE,
     ATTR_MEDIA_ALBUM_NAME,
     ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
     ATTR_MEDIA_DURATION,
     ATTR_MEDIA_TITLE,
     ATTR_MEDIA_TRACK,
     ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.components.soundtouch.const import DOMAIN
 from homeassistant.components.soundtouch.media_player import (
@@ -364,8 +363,8 @@ async def test_play_media(
         "play_media",
         {
             "entity_id": DEVICE_1_ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: "PLAYLIST",
-            ATTR_MEDIA_CONTENT_ID: 1,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "PLAYLIST",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: 1,
         },
         True,
     )
@@ -380,8 +379,8 @@ async def test_play_media(
         "play_media",
         {
             "entity_id": DEVICE_1_ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: "PLAYLIST",
-            ATTR_MEDIA_CONTENT_ID: 2,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "PLAYLIST",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: 2,
         },
         True,
     )
@@ -404,8 +403,8 @@ async def test_play_media_url(
         "play_media",
         {
             "entity_id": DEVICE_1_ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: "MUSIC",
-            ATTR_MEDIA_CONTENT_ID: "http://fqdn/file.mp3",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "MUSIC",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://fqdn/file.mp3",
         },
         True,
     )
@@ -426,7 +425,7 @@ async def test_select_source_aux(
     await hass.services.async_call(
         "media_player",
         "select_source",
-        {"entity_id": DEVICE_1_ENTITY_ID, ATTR_INPUT_SOURCE: "AUX"},
+        {"entity_id": DEVICE_1_ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "AUX"},
         True,
     )
     assert device1_requests_mock_select.call_count == 1
@@ -446,7 +445,10 @@ async def test_select_source_bluetooth(
     await hass.services.async_call(
         "media_player",
         "select_source",
-        {"entity_id": DEVICE_1_ENTITY_ID, ATTR_INPUT_SOURCE: "BLUETOOTH"},
+        {
+            "entity_id": DEVICE_1_ENTITY_ID,
+            MediaPlayerServiceArgument.SOURCE: "BLUETOOTH",
+        },
         True,
     )
     assert device1_requests_mock_select.call_count == 1
@@ -468,7 +470,7 @@ async def test_select_source_invalid_source(
         "select_source",
         {
             "entity_id": DEVICE_1_ENTITY_ID,
-            ATTR_INPUT_SOURCE: "SOMETHING_UNSUPPORTED",
+            MediaPlayerServiceArgument.SOURCE: "SOMETHING_UNSUPPORTED",
         },
         True,
     )

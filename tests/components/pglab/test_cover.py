@@ -4,12 +4,7 @@ from pytest_homeassistant.common import async_fire_mqtt_message
 from pytest_homeassistant.typing import MqttMockHAClient
 
 from homeassistant.components import cover
-from homeassistant.components.cover import (
-    DOMAIN as COVER_DOMAIN,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
-    SERVICE_STOP_COVER,
-)
+from homeassistant.components.cover import DOMAIN as COVER_DOMAIN, CoverService
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
     STATE_CLOSED,
@@ -142,19 +137,19 @@ async def test_cover_mqtt_state_by_calling_service(
 
     # Call HA covers services and verify that the MQTT messages are sent correctly
 
-    await call_service(hass, "cover.test_shutter_0", SERVICE_OPEN_COVER)
+    await call_service(hass, "cover.test_shutter_0", CoverService.OPEN)
     mqtt_mock.async_publish.assert_called_once_with(
         "pglab/test/shutter/0/set", "OPEN", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
 
-    await call_service(hass, "cover.test_shutter_0", SERVICE_STOP_COVER)
+    await call_service(hass, "cover.test_shutter_0", CoverService.STOP)
     mqtt_mock.async_publish.assert_called_once_with(
         "pglab/test/shutter/0/set", "STOP", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
 
-    await call_service(hass, "cover.test_shutter_0", SERVICE_CLOSE_COVER)
+    await call_service(hass, "cover.test_shutter_0", CoverService.CLOSE)
     mqtt_mock.async_publish.assert_called_once_with(
         "pglab/test/shutter/0/set", "CLOSE", 0, False, message_expiry_interval=None
     )

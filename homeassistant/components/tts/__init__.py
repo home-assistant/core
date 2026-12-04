@@ -83,7 +83,11 @@ from .services import async_setup_services
 
 __all__ = [
     "ATTR_AUDIO_OUTPUT",
+    "ATTR_CACHE",
+    "ATTR_LANGUAGE",
     "ATTR_MEDIA_PLAYER_ENTITY_ID",
+    "ATTR_MESSAGE",
+    "ATTR_OPTIONS",
     "ATTR_PREFERRED_BITRATE",
     "ATTR_PREFERRED_FORMAT",
     "ATTR_PREFERRED_SAMPLE_BYTES",
@@ -1811,17 +1815,17 @@ class TextToSpeechUrlView(HomeAssistantView):
         except ValueError:
             return self.json_message("Invalid JSON specified", HTTPStatus.BAD_REQUEST)
         if (not data.get("engine_id") and not data.get(ATTR_PLATFORM)) or not data.get(
-            ATTR_MESSAGE
+            "message"
         ):
             return self.json_message(
                 "Must specify platform and message", HTTPStatus.BAD_REQUEST
             )
 
         engine = data.get("engine_id") or data[ATTR_PLATFORM]
-        message = data[ATTR_MESSAGE]
-        use_file_cache = data.get(ATTR_CACHE)
-        language = data.get(ATTR_LANGUAGE)
-        options = data.get(ATTR_OPTIONS)
+        message = data["message"]
+        use_file_cache = data.get("cache")
+        language = data.get("language")
+        options = data.get("options")
 
         try:
             stream = self.manager.async_create_result_stream(
