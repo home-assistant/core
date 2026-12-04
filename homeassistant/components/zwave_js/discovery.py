@@ -19,7 +19,6 @@ from zwave_js_server.const.command_class.color_switch import CURRENT_COLOR_PROPE
 from zwave_js_server.const.command_class.meter import (
     RESET_PROPERTY as RESET_METER_PROPERTY,
 )
-from zwave_js_server.const.command_class.protection import LOCAL_PROPERTY, RF_PROPERTY
 from zwave_js_server.const.command_class.sound_switch import (
     DEFAULT_TONE_ID_PROPERTY,
     DEFAULT_VOLUME_PROPERTY,
@@ -623,21 +622,6 @@ DISCOVERY_SCHEMAS = [
         assumed_state=True,
         entity_registry_enabled_default=False,
     ),
-    # Merten 507801 Connect Roller Shutter.
-    # Disable endpoint 2, as it has no practical function. CC: Protection
-    ZWaveDiscoverySchema(
-        platform=Platform.SELECT,
-        manufacturer_id={0x007A},
-        product_id={0x0001},
-        product_type={0x8003},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.PROTECTION},
-            property={LOCAL_PROPERTY, RF_PROPERTY},
-            endpoint={2},
-            type={ValueType.NUMBER},
-        ),
-        entity_registry_enabled_default=False,
-    ),
     # ZVIDAR Z-CM-V01 (SmartWings/Deyi WM25L/V Z-Wave Motor for Roller Shade)
     ZWaveDiscoverySchema(
         platform=Platform.COVER,
@@ -1183,16 +1167,6 @@ DISCOVERY_SCHEMAS = [
             type={ValueType.NUMBER},
         ),
         required_values=[SIREN_TONE_SCHEMA],
-    ),
-    # select
-    # protection CC
-    ZWaveDiscoverySchema(
-        platform=Platform.SELECT,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.PROTECTION},
-            property={LOCAL_PROPERTY, RF_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
     ),
     # button
     # Notification CC idle
