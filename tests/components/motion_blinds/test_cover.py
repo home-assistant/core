@@ -16,11 +16,7 @@ from homeassistant.components.cover import (
     CoverServiceArgument,
 )
 from homeassistant.components.motion_blinds.const import DEFAULT_INTERFACE, DOMAIN
-from homeassistant.const import (
-    CONF_API_KEY,
-    CONF_HOST,
-    TargetKey,
-)
+from homeassistant.const import CONF_API_KEY, CONF_HOST, TargetKey
 from homeassistant.core import HomeAssistant
 
 TEST_HOST = "1.2.3.4"
