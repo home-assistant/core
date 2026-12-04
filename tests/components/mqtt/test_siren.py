@@ -48,11 +48,11 @@ from homeassistant.components.siren import (
 )
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
-    ATTR_ENTITY_ID,
     ENTITY_MATCH_ALL,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 
@@ -65,7 +65,7 @@ async def async_turn_on(
     hass: HomeAssistant, entity_id: str, parameters: dict[str, Any]
 ) -> None:
     """Turn all or specified siren on."""
-    data = {ATTR_ENTITY_ID: entity_id} if entity_id else {}
+    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else {}
     data.update(parameters)
 
     await hass.services.async_call(
@@ -77,7 +77,7 @@ async def async_turn_off(
     hass: HomeAssistant, entity_id: str = ENTITY_MATCH_ALL
 ) -> None:
     """Turn all or specified siren off."""
-    data = {ATTR_ENTITY_ID: entity_id} if entity_id else {}
+    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else {}
 
     await hass.services.async_call(
         siren.DOMAIN, SirenService.TURN_OFF, data, blocking=True
