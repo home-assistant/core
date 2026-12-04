@@ -21,15 +21,11 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    CONF_IP_ADDRESS,
-    PRECISION_WHOLE,
-    UnitOfTemperature,
-)
+from homeassistant.const import CONF_IP_ADDRESS, PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -239,7 +235,7 @@ class ClimateAehW4a1(ClimateEntity):
                 "AC at %s is off, could not set temperature", self._attr_unique_id
             )
             return
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
             _LOGGER.debug("Setting temp of %s to %s", self._attr_unique_id, temp)
             if self._attr_preset_mode != PRESET_NONE:
                 await self.async_set_preset_mode(PRESET_NONE)

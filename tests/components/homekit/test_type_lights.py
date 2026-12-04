@@ -18,7 +18,6 @@ from homeassistant.components.homekit.type_lights import (
 )
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_PCT,
     ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_HS_COLOR,
@@ -28,18 +27,18 @@ from homeassistant.components.light import (
     ATTR_RGBW_COLOR,
     ATTR_RGBWW_COLOR,
     ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_WHITE,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     EVENT_HOMEASSISTANT_START,
     PERCENTAGE,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -100,7 +99,7 @@ async def test_light_basic(hass: HomeAssistant, hk_driver, events: list[Event]) 
     acc.char_on.client_update_value(1)
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "Set state to 1"
 
@@ -117,7 +116,7 @@ async def test_light_basic(hass: HomeAssistant, hk_driver, events: list[Event]) 
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "Set state to 0"
 
@@ -178,8 +177,8 @@ async def test_light_brightness(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_BRIGHTNESS_PCT] == 20
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 20
     assert len(events) == 1
     assert (
         events[-1].data[ATTR_VALUE] == f"Set state to 1, brightness at 20{PERCENTAGE}"
@@ -200,8 +199,8 @@ async def test_light_brightness(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[1]
-    assert call_turn_on[1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[1].data[ATTR_BRIGHTNESS_PCT] == 40
+    assert call_turn_on[1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 40
     assert len(events) == 2
     assert (
         events[-1].data[ATTR_VALUE] == f"Set state to 1, brightness at 40{PERCENTAGE}"
@@ -222,7 +221,7 @@ async def test_light_brightness(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 3
     assert events[-1].data[ATTR_VALUE] == f"Set state to 0, brightness at 0{PERCENTAGE}"
 
@@ -240,7 +239,7 @@ async def test_light_brightness(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 4
     assert events[-1].data[ATTR_VALUE] == f"Set state to 0, brightness at 0{PERCENTAGE}"
 
@@ -332,8 +331,8 @@ async def test_light_color_temperature(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_COLOR_TEMP_KELVIN] == 4000
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 4000
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "color temperature at 250"
 
@@ -422,9 +421,9 @@ async def test_light_color_temperature_and_rgb_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_BRIGHTNESS_PCT] == 20
-    assert call_turn_on[0].data[ATTR_COLOR_TEMP_KELVIN] == 4000
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 20
+    assert call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 4000
 
     assert len(events) == 1
     assert (
@@ -447,7 +446,7 @@ async def test_light_color_temperature_and_rgb_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[1]
-    assert call_turn_on[1].data[ATTR_HS_COLOR] == (30, 50)
+    assert call_turn_on[1].data[LightServiceArgument.HS_COLOR] == (30, 50)
 
     assert events[-1].data[ATTR_VALUE] == "set color at (30, 50)"
 
@@ -466,7 +465,7 @@ async def test_light_color_temperature_and_rgb_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[2]
-    assert call_turn_on[2].data[ATTR_HS_COLOR] == (30, 20)
+    assert call_turn_on[2].data[LightServiceArgument.HS_COLOR] == (30, 20)
 
     assert events[-1].data[ATTR_VALUE] == "set color at (30, 20)"
 
@@ -497,7 +496,7 @@ async def test_light_color_temperature_and_rgb_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[3]
-    assert call_turn_on[3].data[ATTR_COLOR_TEMP_KELVIN] == 3125
+    assert call_turn_on[3].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3125
     assert events[-1].data[ATTR_VALUE] == "color temperature at 320"
 
     # Generate a conflict by setting color temp then saturation
@@ -527,7 +526,7 @@ async def test_light_color_temperature_and_rgb_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[4]
-    assert call_turn_on[4].data[ATTR_HS_COLOR] == (80, 35)
+    assert call_turn_on[4].data[LightServiceArgument.HS_COLOR] == (80, 35)
     assert events[-1].data[ATTR_VALUE] == "set color at (80, 35)"
 
     # Set from HASS
@@ -620,9 +619,9 @@ async def test_light_invalid_hs_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_BRIGHTNESS_PCT] == 20
-    assert call_turn_on[0].data[ATTR_COLOR_TEMP_KELVIN] == 4000
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 20
+    assert call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 4000
 
     assert len(events) == 1
     assert (
@@ -645,7 +644,7 @@ async def test_light_invalid_hs_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[1]
-    assert call_turn_on[1].data[ATTR_HS_COLOR] == (30, 50)
+    assert call_turn_on[1].data[LightServiceArgument.HS_COLOR] == (30, 50)
 
     assert events[-1].data[ATTR_VALUE] == "set color at (30, 50)"
 
@@ -664,7 +663,7 @@ async def test_light_invalid_hs_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[2]
-    assert call_turn_on[2].data[ATTR_HS_COLOR] == (30, 20)
+    assert call_turn_on[2].data[LightServiceArgument.HS_COLOR] == (30, 20)
 
     assert events[-1].data[ATTR_VALUE] == "set color at (30, 20)"
 
@@ -695,7 +694,7 @@ async def test_light_invalid_hs_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[3]
-    assert call_turn_on[3].data[ATTR_COLOR_TEMP_KELVIN] == 3125
+    assert call_turn_on[3].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3125
     assert events[-1].data[ATTR_VALUE] == "color temperature at 320"
 
     # Generate a conflict by setting color temp then saturation
@@ -725,7 +724,7 @@ async def test_light_invalid_hs_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[4]
-    assert call_turn_on[4].data[ATTR_HS_COLOR] == (80, 35)
+    assert call_turn_on[4].data[LightServiceArgument.HS_COLOR] == (80, 35)
     assert events[-1].data[ATTR_VALUE] == "set color at (80, 35)"
 
     # Set from HASS
@@ -1007,8 +1006,8 @@ async def test_light_rgb_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_HS_COLOR] == (145, 75)
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[LightServiceArgument.HS_COLOR] == (145, 75)
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
 
@@ -1060,7 +1059,10 @@ async def test_light_restore(
                 ATTR_BRIGHTNESS: 255,
                 ATTR_COLOR_MODE: ColorMode.RGBW,
             },
-            {ATTR_HS_COLOR: (145, 75), ATTR_BRIGHTNESS_PCT: 25},
+            {
+                LightServiceArgument.HS_COLOR: (145, 75),
+                LightServiceArgument.BRIGHTNESS_PCT: 25,
+            },
         ),
         (
             [ColorMode.COLOR_TEMP, ColorMode.RGBWW],
@@ -1071,7 +1073,10 @@ async def test_light_restore(
                 ATTR_BRIGHTNESS: 255,
                 ATTR_COLOR_MODE: ColorMode.RGBWW,
             },
-            {ATTR_HS_COLOR: (145, 75), ATTR_BRIGHTNESS_PCT: 25},
+            {
+                LightServiceArgument.HS_COLOR: (145, 75),
+                LightServiceArgument.BRIGHTNESS_PCT: 25,
+            },
         ),
     ],
 )
@@ -1130,8 +1135,8 @@ async def test_light_rgb_with_color_temp(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_HS_COLOR] == (145, 75)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.HS_COLOR] == (145, 75)
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
@@ -1160,7 +1165,7 @@ async def test_light_rgb_with_color_temp(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
     for k, v in turn_on_props_with_brightness.items():
         assert call_turn_on[-1].data[k] == v
     assert len(events) == 2
@@ -1180,7 +1185,7 @@ async def test_light_rgb_with_color_temp(
                 ATTR_BRIGHTNESS: 255,
                 ATTR_COLOR_MODE: ColorMode.RGBW,
             },
-            {ATTR_RGBW_COLOR: (0, 0, 0, 191)},
+            {LightServiceArgument.RGBW_COLOR: (0, 0, 0, 191)},
         ),
         (
             [ColorMode.RGBWW],
@@ -1191,7 +1196,7 @@ async def test_light_rgb_with_color_temp(
                 ATTR_BRIGHTNESS: 255,
                 ATTR_COLOR_MODE: ColorMode.RGBWW,
             },
-            {ATTR_RGBWW_COLOR: (0, 0, 0, 165, 26)},
+            {LightServiceArgument.RGBWW_COLOR: (0, 0, 0, 165, 26)},
         ),
     ],
 )
@@ -1249,7 +1254,7 @@ async def test_light_rgbwx_with_color_temp_and_brightness(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
     for k, v in turn_on_props_with_brightness.items():
         assert call_turn_on[-1].data[k] == v
     assert len(events) == 1
@@ -1318,8 +1323,8 @@ async def test_light_rgb_or_w_lights(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_HS_COLOR] == (145, 75)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.HS_COLOR] == (145, 75)
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
@@ -1343,8 +1348,8 @@ async def test_light_rgb_or_w_lights(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_WHITE] == round(25 * 255 / 100)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.WHITE] == round(25 * 255 / 100)
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "brightness at 25%, color temperature at 153"
     assert acc.char_brightness.value == 25
@@ -1444,8 +1449,8 @@ async def test_light_rgb_with_white_switch_to_temp(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_HS_COLOR] == (145, 75)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.HS_COLOR] == (145, 75)
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
@@ -1463,8 +1468,8 @@ async def test_light_rgb_with_white_switch_to_temp(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_COLOR_TEMP_KELVIN] == 2000
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 2000
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "color temperature at 500"
     assert acc.char_brightness.value == 100
@@ -1560,8 +1565,8 @@ async def test_light_rgbww_with_color_temp_conversion(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_HS_COLOR] == (145, 75)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.HS_COLOR] == (145, 75)
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
@@ -1580,8 +1585,8 @@ async def test_light_rgbww_with_color_temp_conversion(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_RGBWW_COLOR] == (0, 0, 0, 220, 35)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.RGBWW_COLOR] == (0, 0, 0, 220, 35)
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "color temperature at 200"
     assert acc.char_brightness.value == 100
@@ -1614,8 +1619,8 @@ async def test_light_rgbww_with_color_temp_conversion(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_BRIGHTNESS_PCT] == 100
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 100
     assert len(events) == 3
     assert events[-1].data[ATTR_VALUE] == "brightness at 100%"
     assert acc.char_brightness.value == 100
@@ -1684,8 +1689,8 @@ async def test_light_rgbw_with_color_temp_conversion(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_HS_COLOR] == (145, 75)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.HS_COLOR] == (145, 75)
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
@@ -1704,8 +1709,8 @@ async def test_light_rgbw_with_color_temp_conversion(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_RGBW_COLOR] == (0, 0, 0, 255)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.RGBW_COLOR] == (0, 0, 0, 255)
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "color temperature at 153"
     assert acc.char_brightness.value == 100
@@ -1786,9 +1791,9 @@ async def test_light_set_brightness_and_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_BRIGHTNESS_PCT] == 20
-    assert call_turn_on[0].data[ATTR_HS_COLOR] == (145, 75)
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 20
+    assert call_turn_on[0].data[LightServiceArgument.HS_COLOR] == (145, 75)
 
     assert len(events) == 1
     assert (
@@ -1888,9 +1893,9 @@ async def test_light_set_brightness_and_color_temp(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_BRIGHTNESS_PCT] == 20
-    assert call_turn_on[0].data[ATTR_COLOR_TEMP_KELVIN] == 4000
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 20
+    assert call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 4000
 
     assert len(events) == 1
     assert (

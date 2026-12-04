@@ -13,18 +13,17 @@ from homeassistant.components.bond.const import DOMAIN
 from homeassistant.components.bond.fan import PRESET_MODE_BREEZE
 from homeassistant.components.bond.services import BondService
 from homeassistant.components.fan import (
-    ATTR_DIRECTION,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DIRECTION_FORWARD,
     DIRECTION_REVERSE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityCapabilityAttribute,
     FanEntityFeature,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
     NotValidPresetModeError,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES, TargetKey
+from homeassistant.const import ATTR_ENTITY_ID, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -56,11 +55,11 @@ async def turn_fan_on(
     preset_mode: str | None = None,
 ) -> None:
     """Turn the fan on at the specified speed."""
-    service_data = {ATTR_ENTITY_ID: fan_id}
+    service_data = {TargetKey.ENTITY_ID: fan_id}
     if preset_mode:
-        service_data[fan.ATTR_PRESET_MODE] = preset_mode
+        service_data[fan.FanServiceArgument.PRESET_MODE] = preset_mode
     if percentage is not None:
-        service_data[fan.ATTR_PERCENTAGE] = percentage
+        service_data[fan.FanServiceArgument.PERCENTAGE] = percentage
     await hass.services.async_call(
         FAN_DOMAIN,
         FanService.TURN_ON,
@@ -209,8 +208,13 @@ async def test_turn_on_fan_preset_mode(hass: HomeAssistant) -> None:
         props={"max_speed": 6},
     )
     state = hass.states.get("fan.name_1")
-    assert state.attributes[ATTR_PRESET_MODES] == [PRESET_MODE_BREEZE]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & FanEntityFeature.PRESET_MODE
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == [
+        PRESET_MODE_BREEZE
+    ]
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & FanEntityFeature.PRESET_MODE
+    )
 
     with patch_bond_action() as mock_set_preset_mode, patch_bond_device_state():
         await turn_fan_on(hass, "fan.name_1", preset_mode=PRESET_MODE_BREEZE)
@@ -275,7 +279,8 @@ async def test_turn_on_fan_with_off_with_breeze(hass: HomeAssistant) -> None:
     )
 
     assert (
-        hass.states.get("fan.name_1").attributes[ATTR_PRESET_MODE] == PRESET_MODE_BREEZE
+        hass.states.get("fan.name_1").attributes[FanEntityStateAttribute.PRESET_MODE]
+        == PRESET_MODE_BREEZE
     )
 
     with patch_bond_action() as mock_actions, patch_bond_device_state():
@@ -438,7 +443,10 @@ async def test_update_reports_direction_forward(hass: HomeAssistant) -> None:
         async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
         await hass.async_block_till_done()
 
-    assert hass.states.get("fan.name_1").attributes[ATTR_DIRECTION] == DIRECTION_FORWARD
+    assert (
+        hass.states.get("fan.name_1").attributes[FanEntityStateAttribute.DIRECTION]
+        == DIRECTION_FORWARD
+    )
 
 
 async def test_update_reports_direction_reverse(hass: HomeAssistant) -> None:
@@ -449,7 +457,10 @@ async def test_update_reports_direction_reverse(hass: HomeAssistant) -> None:
         async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
         await hass.async_block_till_done()
 
-    assert hass.states.get("fan.name_1").attributes[ATTR_DIRECTION] == DIRECTION_REVERSE
+    assert (
+        hass.states.get("fan.name_1").attributes[FanEntityStateAttribute.DIRECTION]
+        == DIRECTION_REVERSE
+    )
 
 
 async def test_set_fan_direction(hass: HomeAssistant) -> None:

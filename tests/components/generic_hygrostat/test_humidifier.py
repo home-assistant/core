@@ -24,6 +24,7 @@ from homeassistant.components.generic_hygrostat.const import (
 from homeassistant.components.generic_hygrostat.humidifier import (
     GenericHygrostatExtraStoredData,
 )
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.humidifier import (
     ATTR_HUMIDITY,
     DOMAIN as HUMIDIFIER_DOMAIN,
@@ -35,8 +36,6 @@ from homeassistant.components.humidifier import (
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_MODE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -76,6 +75,47 @@ async def test_setup_missing_conf(hass: HomeAssistant) -> None:
     with assert_setup_component(0):
         await async_setup_component(hass, "humidifier", {"humidifier": config})
         await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("device_class", ["humidifier", "dehumidifier"])
+@pytest.mark.parametrize("is_on", [False, True])
+@pytest.mark.parametrize("core_state", [CoreState.starting, CoreState.running])
+async def test_action_from_existing_output_state(
+    hass: HomeAssistant, device_class: str, is_on: bool, core_state: CoreState
+) -> None:
+    """Initialize action from an unchanged output during startup or reload."""
+    calls = await _setup_switch(hass, is_on)
+    humidity = 41 if is_on == (device_class == "humidifier") else 43
+    _setup_sensor(hass, humidity)
+    hass.set_state(core_state)
+    mock_restore_cache(hass, [State(ENTITY, STATE_ON, {ATTR_HUMIDITY: 42})])
+
+    assert await async_setup_component(
+        hass,
+        HUMIDIFIER_DOMAIN,
+        {
+            HUMIDIFIER_DOMAIN: {
+                "platform": "generic_hygrostat",
+                "name": "test",
+                "humidifier": ENT_SWITCH,
+                "target_sensor": ENT_SENSOR,
+                "device_class": device_class,
+                "target_humidity": 42,
+                "initial_state": True,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY)
+    assert state is not None
+    expected = "idle"
+    if is_on:
+        expected = "humidifying" if device_class == "humidifier" else "drying"
+    assert state.attributes["action"] == expected
+    assert state.attributes[ATTR_HUMIDITY] == 42
+    assert hass.states.get(ENT_SWITCH).state == (STATE_ON if is_on else STATE_OFF)
+    assert calls == []
 
 
 async def test_valid_conf(hass: HomeAssistant) -> None:
@@ -538,7 +578,7 @@ async def test_set_target_humidity_humidifier_on(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -559,7 +599,7 @@ async def test_set_target_humidity_humidifier_off(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -599,7 +639,7 @@ async def test_humidity_change_humidifier_on_outside_tolerance(
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -639,7 +679,7 @@ async def test_humidity_change_humidifier_off_outside_tolerance(
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -676,7 +716,7 @@ async def test_operation_mode_humidify(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -690,8 +730,8 @@ async def _setup_switch(hass: HomeAssistant, is_on: bool) -> list[ServiceCall]:
         """Log service calls."""
         calls.append(call)
 
-    hass.services.async_register(ha.DOMAIN, SERVICE_TURN_ON, log_call)
-    hass.services.async_register(ha.DOMAIN, SERVICE_TURN_OFF, log_call)
+    hass.services.async_register(ha.DOMAIN, HomeAssistantService.TURN_ON, log_call)
+    hass.services.async_register(ha.DOMAIN, HomeAssistantService.TURN_OFF, log_call)
 
     await hass.async_block_till_done()
     return calls
@@ -737,7 +777,7 @@ async def test_set_target_humidity_dry_off(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
     assert hass.states.get(ENTITY).attributes.get("action") == "drying"
 
@@ -796,7 +836,7 @@ async def test_operation_mode_dry(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -809,7 +849,7 @@ async def test_set_target_humidity_dry_on(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -822,7 +862,7 @@ async def test_init_ignores_tolerance(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -847,7 +887,7 @@ async def test_set_humidity_change_dry_off_outside_tolerance(
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -870,7 +910,7 @@ async def test_humidity_change_dry_on_outside_tolerance(hass: HomeAssistant) -> 
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -890,7 +930,7 @@ async def test_running_when_operating_mode_is_off_2(hass: HomeAssistant) -> None
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
     assert hass.states.get(ENTITY).attributes.get("action") == "off"
 
@@ -968,7 +1008,7 @@ async def test_humidity_change_dry_trigger_on_long_enough(hass: HomeAssistant) -
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1002,7 +1042,7 @@ async def test_humidity_change_dry_trigger_off_long_enough(hass: HomeAssistant) 
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1023,7 +1063,7 @@ async def test_mode_change_dry_trigger_off_not_long_enough(hass: HomeAssistant) 
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == "homeassistant"
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1053,7 +1093,7 @@ async def test_mode_change_dry_trigger_on_not_long_enough(hass: HomeAssistant) -
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == "homeassistant"
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1127,7 +1167,7 @@ async def test_humidity_change_humidifier_trigger_on_long_enough(
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1148,7 +1188,7 @@ async def test_humidity_change_humidifier_trigger_off_long_enough(
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1172,7 +1212,7 @@ async def test_mode_change_humidifier_trigger_off_not_long_enough(
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == "homeassistant"
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1209,7 +1249,7 @@ async def test_mode_change_humidifier_trigger_on_not_long_enough(
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == "homeassistant"
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1255,7 +1295,7 @@ async def test_humidity_change_dry_trigger_on_long_enough_3(
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1276,7 +1316,7 @@ async def test_humidity_change_dry_trigger_off_long_enough_3(
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1363,7 +1403,7 @@ async def test_humidity_change_humidifier_trigger_on_long_enough_2(
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1384,7 +1424,7 @@ async def test_humidity_change_humidifier_trigger_off_long_enough_2(
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1439,7 +1479,7 @@ async def test_float_tolerance_values_2(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 

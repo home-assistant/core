@@ -2,17 +2,22 @@
 
 from unittest.mock import MagicMock
 
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass
 from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
 
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
+from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
+from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNKNOWN, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .common import replace_value_of_zwave_value
+from .common import SCHLAGE_BE469_LOCK_ENTITY, replace_value_of_zwave_value
 
 DEFAULT_TONE_SELECT_ENTITY = "select.indoor_siren_6_default_tone_2"
 PROTECTION_SELECT_ENTITY = "select.family_room_combo_local_protection_state"
@@ -211,6 +216,98 @@ async def test_protection_select(
     assert state.state == STATE_UNKNOWN
 
 
+@pytest.mark.parametrize(
+    ("value_property", "entity_id"),
+    [
+        pytest.param(
+            "local", "select.smart_switch_7_local_protection_state", id="local"
+        ),
+        pytest.param("rf", "select.smart_switch_7_rf_protection_state", id="rf"),
+        pytest.param("exclusiveControlNodeId", None, id="exclusive_control_node_id"),
+        pytest.param("timeout", None, id="timeout"),
+    ],
+)
+async def test_protection_select_discovery(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    aeotec_smart_switch_7: Node,
+    integration: MockConfigEntry,
+    value_property: str,
+    entity_id: str | None,
+) -> None:
+    """Test Protection CC selects are created only for the local and RF values."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{aeotec_smart_switch_7.node_id}"
+        f"-{CommandClass.PROTECTION}-0-{value_property}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(SELECT_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
+
+
+async def test_protection_select_entity(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    aeotec_smart_switch_7: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a Protection CC select is a config entity enabled by default."""
+    entity_id = "select.smart_switch_7_rf_protection_state"
+    entry = entity_registry.async_get(entity_id)
+    assert entry
+    assert entry.entity_category is EntityCategory.CONFIG
+    assert entry.disabled_by is None
+    assert hass.states.get(entity_id)
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "unique_id_suffix", "disabled_by"),
+    [
+        pytest.param(
+            "select.connect_roller_shutter_local_protection_state",
+            "117-1-local",
+            None,
+            id="endpoint_1_local",
+        ),
+        pytest.param(
+            "select.connect_roller_shutter_rf_protection_state",
+            "117-1-rf",
+            None,
+            id="endpoint_1_rf",
+        ),
+        pytest.param(
+            "select.connect_roller_shutter_local_protection_state_2",
+            "117-2-local",
+            er.RegistryEntryDisabler.INTEGRATION,
+            id="endpoint_2_local",
+        ),
+        pytest.param(
+            "select.connect_roller_shutter_rf_protection_state_2",
+            "117-2-rf",
+            er.RegistryEntryDisabler.INTEGRATION,
+            id="endpoint_2_rf",
+        ),
+    ],
+)
+async def test_merten_507801_protection_select(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    merten_507801: Node,
+    integration: MockConfigEntry,
+    entity_id: str,
+    unique_id_suffix: str,
+    disabled_by: er.RegistryEntryDisabler | None,
+) -> None:
+    """Test Merten 507801 endpoint 2 Protection selects are disabled by default."""
+    entry = entity_registry.async_get(entity_id)
+    assert entry
+    assert entry.unique_id.endswith(f".{merten_507801.node_id}-{unique_id_suffix}")
+    assert entry.entity_category is EntityCategory.CONFIG
+    assert entry.disabled_by is disabled_by
+
+
 async def test_multilevel_switch_select(
     hass: HomeAssistant, client, fortrezz_ssa1_siren, integration
 ) -> None:
@@ -350,3 +447,108 @@ async def test_lock_popp_electric_strike_lock_control_select(
         "property": "targetMode",
     }
     assert args["value"] == 1
+
+
+SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY = "select.touchscreen_deadbolt_current_lock_mode"
+
+
+@pytest.mark.parametrize(
+    ("lock_node", "select_entity_id", "lock_entity_id"),
+    [
+        pytest.param(
+            "lock_schlage_be469",
+            SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY,
+            SCHLAGE_BE469_LOCK_ENTITY,
+            id="schlage_be469",
+        ),
+        pytest.param(
+            "lock_august_pro",
+            "select.august_smart_lock_pro_3rd_gen_current_lock_mode",
+            "lock.august_smart_lock_pro_3rd_gen",
+            id="august_pro",
+        ),
+        pytest.param(
+            "lock_id_lock_as_id150",
+            "select.z_wave_module_for_id_lock_150_and_101_current_lock_mode",
+            "lock.z_wave_module_for_id_lock_150_and_101",
+            id="id_lock_as_id150",
+        ),
+        pytest.param(
+            "lock_popp_electric_strike_lock_control",
+            "select.node_62_current_lock_mode",
+            "lock.node_62",
+            id="popp_electric_strike",
+        ),
+        pytest.param(
+            "lock_home_connect_620",
+            "select.shed_door_lock_current_lock_mode",
+            "lock.shed_door_lock",
+            id="home_connect_620",
+        ),
+    ],
+    indirect=["lock_node"],
+)
+async def test_door_lock_mode_select_count(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    lock_node: Node,
+    integration: MockConfigEntry,
+    select_entity_id: str,
+    lock_entity_id: str,
+) -> None:
+    """Test each Door Lock CC node gets one current lock mode select and a lock."""
+    entries = [
+        entry
+        for entry in entity_registry.entities.values()
+        if entry.domain == SELECT_DOMAIN
+        and f".{lock_node.node_id}-{CommandClass.DOOR_LOCK}-" in entry.unique_id
+    ]
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry.entity_id == select_entity_id
+    assert entry.unique_id.endswith(f".{lock_node.node_id}-98-0-currentMode")
+    assert entry.original_name == "Current lock mode"
+    assert entry.entity_category is EntityCategory.CONFIG
+    assert entry.disabled_by is None
+    assert hass.states.get(select_entity_id)
+
+    lock_entry = entity_registry.async_get(lock_entity_id)
+    assert lock_entry
+    assert lock_entry.domain == LOCK_DOMAIN
+    assert lock_entry.unique_id == entry.unique_id
+    assert hass.states.get(lock_entity_id)
+
+
+async def test_door_lock_mode_select_value_updated(
+    hass: HomeAssistant,
+    lock_schlage_be469: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the current lock mode select state follows value updates."""
+    node = lock_schlage_be469
+    state = hass.states.get(SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY)
+    assert state
+    assert state.state == "Unsecured"
+
+    event = Event(
+        type="value updated",
+        data={
+            "source": "node",
+            "event": "value updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Door Lock",
+                "commandClass": 98,
+                "endpoint": 0,
+                "property": "currentMode",
+                "newValue": 255,
+                "prevValue": 0,
+                "propertyName": "currentMode",
+            },
+        },
+    )
+    node.receive_event(event)
+
+    state = hass.states.get(SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY)
+    assert state
+    assert state.state == "Secured"

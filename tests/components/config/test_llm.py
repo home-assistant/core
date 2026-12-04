@@ -3039,12 +3039,16 @@ async def test_get_area_settings(
     hass.states.async_set(
         "sensor.kitchen_temperature", "21", {"device_class": "temperature"}
     )
+    hass.states.async_set(
+        "binary_sensor.kitchen_occupancy", "on", {"device_class": "occupancy"}
+    )
     area = area_registry.async_create(
         "Kitchen",
         aliases={"Cooking room", "Cookhouse"},
         floor_id=floor.floor_id,
         icon="mdi:stove",
         labels={label.label_id},
+        occupancy_entity_id="binary_sensor.kitchen_occupancy",
         temperature_entity_id="sensor.kitchen_temperature",
     )
 
@@ -3063,6 +3067,7 @@ async def test_get_area_settings(
                 "labels": [label.label_id],
                 "temperature_entity_id": "sensor.kitchen_temperature",
                 "humidity_entity_id": None,
+                "occupancy_entity_id": "binary_sensor.kitchen_occupancy",
             }
         }
     )
@@ -3085,6 +3090,9 @@ async def test_update_area_settings(
     floor = floor_registry.async_create("Ground floor")
     label = label_registry.async_create("Heating")
     hass.states.async_set("sensor.kitchen_humidity", "40", {"device_class": "humidity"})
+    hass.states.async_set(
+        "binary_sensor.kitchen_motion", "on", {"device_class": "motion"}
+    )
     area = area_registry.async_create("Kitchen", aliases={"Cookhouse"})
 
     tool = area_tools["config__update_area_settings"]
@@ -3100,6 +3108,7 @@ async def test_update_area_settings(
                 "icon": "mdi:stove",
                 "labels": [label.label_id],
                 "humidity_entity_id": "sensor.kitchen_humidity",
+                "occupancy_entity_id": "binary_sensor.kitchen_motion",
             },
         ),
         llm_context,
@@ -3115,6 +3124,7 @@ async def test_update_area_settings(
                 "labels": [label.label_id],
                 "temperature_entity_id": None,
                 "humidity_entity_id": "sensor.kitchen_humidity",
+                "occupancy_entity_id": "binary_sensor.kitchen_motion",
             }
         }
     )
@@ -3130,6 +3140,7 @@ async def test_update_area_settings(
                 "icon": None,
                 "labels": [],
                 "humidity_entity_id": None,
+                "occupancy_entity_id": None,
             },
         ),
         llm_context,
@@ -3142,6 +3153,7 @@ async def test_update_area_settings(
     assert area.icon is None
     assert area.labels == set()
     assert area.humidity_entity_id is None
+    assert area.occupancy_entity_id is None
 
 
 @pytest.mark.parametrize(
@@ -3166,6 +3178,11 @@ async def test_update_area_settings(
             {"area_id": "kitchen", "temperature_entity_id": "sensor.unknown"},
             "Entity sensor.unknown does not exist",
             id="unknown_temperature_sensor",
+        ),
+        pytest.param(
+            {"area_id": "kitchen", "occupancy_entity_id": "binary_sensor.unknown"},
+            "Entity binary_sensor.unknown does not exist",
+            id="unknown_occupancy_sensor",
         ),
     ],
 )
@@ -3216,6 +3233,7 @@ async def test_create_area(
                 "labels": [],
                 "temperature_entity_id": None,
                 "humidity_entity_id": None,
+                "occupancy_entity_id": None,
             }
         }
     )

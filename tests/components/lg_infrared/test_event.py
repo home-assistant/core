@@ -73,6 +73,10 @@ async def test_event_fires(
     assert state.state == now.isoformat(timespec="milliseconds")
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == expected_event_type
 
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == now.isoformat(timespec="milliseconds")
+
 
 @pytest.mark.usefixtures("init_integration")
 async def test_event_ignores_other_nec_addresses(
@@ -91,6 +95,10 @@ async def test_event_ignores_other_nec_addresses(
     assert state.state == STATE_UNKNOWN
     assert state.attributes.get(EventEntityStateAttribute.EVENT_TYPE) is None
 
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == STATE_UNKNOWN
+
 
 @pytest.mark.usefixtures("init_integration")
 async def test_event_ignores_non_nec_signals(
@@ -107,6 +115,10 @@ async def test_event_ignores_non_nec_signals(
     assert state is not None
     assert state.state == STATE_UNKNOWN
     assert state.attributes.get(EventEntityStateAttribute.EVENT_TYPE) is None
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == STATE_UNKNOWN
 
 
 @pytest.mark.usefixtures("init_integration")

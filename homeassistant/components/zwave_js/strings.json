@@ -396,8 +396,26 @@
     "access_control_not_supported": {
       "message": "Access control is not supported on this device"
     },
+    "addon_install_in_progress": {
+      "message": "The Z-Wave JS app is being installed. Home Assistant will set up the integration once the app is running."
+    },
+    "addon_invalid_server_version": {
+      "message": "Z-Wave JS Server version {server_version} in the Z-Wave JS app is not compatible with this version of Home Assistant. Home Assistant will update the app if an update is available, and set up the integration once the update has finished."
+    },
+    "addon_not_installed": {
+      "message": "The Z-Wave JS app is not installed. Home Assistant is installing and starting the app, and will set up the integration once the app is running."
+    },
+    "addon_not_running": {
+      "message": "The Z-Wave JS app is not running. Home Assistant is starting the app, and will set up the integration once the app is running."
+    },
     "addon_stop_failed": {
       "message": "Failed to stop the Z-Wave JS app"
+    },
+    "addon_task_in_progress": {
+      "message": "The Z-Wave JS app is being installed, updated or started. Home Assistant will set up the integration once this has finished."
+    },
+    "addon_update_in_progress": {
+      "message": "The Z-Wave JS app is being updated. Home Assistant will set up the integration once the update has finished."
     },
     "clear_lock_usercode_failed": {
       "message": "Unable to clear lock usercode on lock {entity_id} code_slot {code_slot}: {error}"
@@ -506,6 +524,10 @@
     },
     "deprecated_legacy_door_tilt_state": {
       "description": "The binary sensor `{entity_id}` is deprecated because it has been replaced with the binary sensor `{replacement_entity_id}`.\n\nThe entity was found in the following automations or scripts:\n{items}\n\nPlease update the above automations or scripts to use the binary sensor `{replacement_entity_id}` and disable the binary sensor `{entity_id}` and then restart Home Assistant, to fix this issue.\n\nNote that `{replacement_entity_id}` is on only when the door or window is tilted.",
+      "title": "Deprecation: {entity_name}"
+    },
+    "deprecated_mains_disconnected": {
+      "description": "The binary sensor `{entity_id}` is deprecated and will be removed in Home Assistant 2027.7. It has been replaced with the binary sensor `{replacement_entity_id}`.\n\nThe entity was found in the following automations or scripts:\n{items}\n\nPlease update the above automations or scripts to use the binary sensor `{replacement_entity_id}` and disable the binary sensor `{entity_id}` and then restart Home Assistant, to fix this issue.\n\nNote that `{replacement_entity_id}` has the opposite state: it is on when AC mains power is connected and off when it is disconnected. Invert the triggers and conditions that use `{entity_id}` when you replace it.",
       "title": "Deprecation: {entity_name}"
     },
     "deprecated_ping_action": {
