@@ -941,8 +941,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
 
             outcomes[outcome.host.subentry_id] = outcome
             # The trackers refresh at every settle instead of waiting
-            # for the fleet's slowest wave.
-            self.async_set_updated_data(self._compute_presence(outcomes))
+            # for the fleet's slowest wave. Publish the data directly,
+            # not via async_set_updated_data, which would re-arm the
+            # interval per settle, queueing full-fleet polls behind
+            # the refresh lock during an overrun.
+            self.data = self._compute_presence(outcomes)
+            self.async_update_listeners()
             self.async_signal_clients_updated()
 
         # A subentry may have been added, removed or rehosted while the
