@@ -2,8 +2,11 @@
 
 from typing import override
 
-from homeassistant.components.binary_sensor import BinarySensorEntity
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.components.binary_sensor import (
+    BinarySensorEntity,
+    BinarySensorEntityDescription,
+)
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import SamsungTVConfigEntry, SamsungTVDataUpdateCoordinator
@@ -11,6 +14,11 @@ from .entity import SamsungTVEntity
 
 # Coordinator is used to centralize the data updates
 PARALLEL_UPDATES = 0
+
+ART_MODE_DESCRIPTION = BinarySensorEntityDescription(
+    key="art_mode",
+    translation_key="art_mode",
+)
 
 
 async def async_setup_entry(
@@ -20,45 +28,44 @@ async def async_setup_entry(
 ) -> None:
     """Set up the SamsungTV binary sensors from a config entry."""
     coordinator = entry.runtime_data
-    if coordinator.bridge.supports_art_mode:
-        async_add_entities([SamsungTVArtModeBinarySensor(coordinator=coordinator)])
-        return
 
     if not coordinator.bridge.art_mode_support_unknown:
+        if coordinator.bridge.supports_art_mode:
+            async_add_entities(
+                [SamsungTVArtModeBinarySensor(coordinator, ART_MODE_DESCRIPTION)]
+            )
         return
 
-    # Frame support is only known once device info was read, which fails
-    # while the TV is unreachable, so add the sensor when it shows up later.
-    remove_listener: CALLBACK_TYPE | None = None
+    # The TV was unreachable during setup, so its device info (which tells us
+    # whether it is a Frame) is not known yet. Wait for the first update that
+    # has it, then add the sensor if the TV supports art mode.
+    added: set[str] = set()
 
     @callback
     def _async_add_when_supported() -> None:
-        nonlocal remove_listener
-        if remove_listener is None or coordinator.bridge.art_mode_support_unknown:
+        if added or coordinator.bridge.art_mode_support_unknown:
             return
-        remove_listener()
-        remove_listener = None
+        added.add(ART_MODE_DESCRIPTION.key)
         if coordinator.bridge.supports_art_mode:
-            async_add_entities([SamsungTVArtModeBinarySensor(coordinator=coordinator)])
+            async_add_entities(
+                [SamsungTVArtModeBinarySensor(coordinator, ART_MODE_DESCRIPTION)]
+            )
 
-    @callback
-    def _async_remove_listener() -> None:
-        if remove_listener is not None:
-            remove_listener()
-
-    remove_listener = coordinator.async_add_listener(_async_add_when_supported)
-    entry.async_on_unload(_async_remove_listener)
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_when_supported))
 
 
 class SamsungTVArtModeBinarySensor(SamsungTVEntity, BinarySensorEntity):
     """Binary sensor showing whether a Frame TV is in art mode."""
 
-    _attr_translation_key = "art_mode"
-
-    def __init__(self, *, coordinator: SamsungTVDataUpdateCoordinator) -> None:
+    def __init__(
+        self,
+        coordinator: SamsungTVDataUpdateCoordinator,
+        description: BinarySensorEntityDescription,
+    ) -> None:
         """Initialize the art mode binary sensor."""
         super().__init__(coordinator=coordinator)
-        self._attr_unique_id = f"{self._attr_unique_id}_art_mode"
+        self.entity_description = description
+        self._attr_unique_id = f"{self._attr_unique_id}_{description.key}"
         self._attr_is_on = coordinator.art_mode
 
     @property
