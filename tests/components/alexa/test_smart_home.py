@@ -26,15 +26,9 @@ from homeassistant.components.climate import (
 from homeassistant.components.cover import CoverDeviceClass, CoverEntityFeature
 from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.components.vacuum import VacuumEntityFeature
-from homeassistant.components.valve import SERVICE_STOP_VALVE, ValveEntityFeature
+from homeassistant.components.valve import ValveEntityFeature, ValveService
 from homeassistant.components.water_heater import WaterHeaterCapabilityAttribute
-from homeassistant.const import (
-    SERVICE_CLOSE_VALVE,
-    SERVICE_OPEN_VALVE,
-    STATE_UNKNOWN,
-    TargetKey,
-    UnitOfTemperature,
-)
+from homeassistant.const import STATE_UNKNOWN, TargetKey, UnitOfTemperature
 from homeassistant.core import Context, Event, HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.helpers import entity_registry as er, entityfilter
@@ -2522,7 +2516,7 @@ async def test_valve_position_range(
     assert properties["name"] == "rangeValue"
     assert properties["namespace"] == "Alexa.RangeController"
     assert properties["value"] == 100
-    assert call.service == SERVICE_OPEN_VALVE
+    assert call.service == ValveService.OPEN
 
     call, msg = await assert_request_calls_service(
         "Alexa.RangeController",
@@ -2537,7 +2531,7 @@ async def test_valve_position_range(
     assert properties["name"] == "rangeValue"
     assert properties["namespace"] == "Alexa.RangeController"
     assert properties["value"] == 0
-    assert call.service == SERVICE_CLOSE_VALVE
+    assert call.service == ValveService.CLOSE
 
     await assert_range_changes(
         hass,
@@ -2617,7 +2611,7 @@ async def test_stop_valve(
         instance="valve.stop",
     )
     assert call.data["entity_id"] == "valve.test"
-    assert call.service == SERVICE_STOP_VALVE
+    assert call.service == ValveService.STOP
 
 
 async def assert_percentage_changes(

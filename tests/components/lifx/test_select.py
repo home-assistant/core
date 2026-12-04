@@ -11,13 +11,13 @@ import pytest
 from homeassistant.components.lifx import DOMAIN
 from homeassistant.components.lifx.const import LIFXService, LIFXServiceArgument
 from homeassistant.components.lifx.util import THEME_OPTIONS, THEME_SELECT_OPTIONS
-from homeassistant.components.select import ATTR_OPTIONS, DOMAIN as SELECT_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    EVENT_HOMEASSISTANT_STARTED,
-    STATE_UNKNOWN,
-    TargetKey,
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
+    SelectService,
+    SelectServiceArgument,
 )
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, STATE_UNKNOWN, TargetKey
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -71,12 +71,15 @@ async def test_theme_select(
     state = hass.states.get(THEME_ENTITY_ID)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_OPTIONS] == THEME_SELECT_OPTIONS
+    assert (
+        state.attributes[SelectEntityCapabilityAttribute.OPTIONS]
+        == THEME_SELECT_OPTIONS
+    )
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        "select_option",
-        {ATTR_ENTITY_ID: THEME_ENTITY_ID, "option": "intense"},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: THEME_ENTITY_ID, SelectServiceArgument.OPTION: "intense"},
         blocking=True,
     )
 
@@ -114,8 +117,8 @@ async def test_theme_select_accepts_a_renamed_theme(
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        "select_option",
-        {ATTR_ENTITY_ID: THEME_ENTITY_ID, "option": alias},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: THEME_ENTITY_ID, SelectServiceArgument.OPTION: alias},
         blocking=True,
     )
 
@@ -179,7 +182,7 @@ async def test_mood_select_applies_and_shows_the_library_record(
     state = hass.states.get(MOOD_ENTITY_ID)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_OPTIONS] == THEME_OPTIONS
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == THEME_OPTIONS
 
     async def apply_mood(theme: Theme) -> None:
         record_paint(device, "mood", theme.slug)
@@ -187,8 +190,8 @@ async def test_mood_select_applies_and_shows_the_library_record(
     device.apply_mood.side_effect = apply_mood
     await hass.services.async_call(
         SELECT_DOMAIN,
-        "select_option",
-        {ATTR_ENTITY_ID: MOOD_ENTITY_ID, "option": "dream"},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: MOOD_ENTITY_ID, SelectServiceArgument.OPTION: "dream"},
         blocking=True,
     )
 
@@ -256,8 +259,8 @@ async def test_picking_one_select_blanks_the_other_at_once(
     getattr(device, method).side_effect = paint
     await hass.services.async_call(
         SELECT_DOMAIN,
-        "select_option",
-        {ATTR_ENTITY_ID: option_entity_id, "option": option},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: option_entity_id, SelectServiceArgument.OPTION: option},
         blocking=True,
     )
 
@@ -334,8 +337,8 @@ async def test_mood_select_refreshes_the_light(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        "select_option",
-        {ATTR_ENTITY_ID: MOOD_ENTITY_ID, "option": "dream"},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: MOOD_ENTITY_ID, SelectServiceArgument.OPTION: "dream"},
         blocking=True,
     )
 
@@ -371,8 +374,8 @@ async def test_infrared_brightness(
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        "select_option",
-        {ATTR_ENTITY_ID: entity_id, "option": option},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: option},
         blocking=True,
     )
     device.set_infrared.assert_awaited_once_with(level)
@@ -418,8 +421,8 @@ async def test_select_library_error_becomes_home_assistant_error(
     with pytest.raises(HomeAssistantError, match="device unreachable"):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            "select_option",
-            {ATTR_ENTITY_ID: entity_id, "option": option},
+            SelectService.SELECT_OPTION,
+            {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: option},
             blocking=True,
         )
 
@@ -436,8 +439,11 @@ async def test_infrared_select_library_error_becomes_home_assistant_error(
     with pytest.raises(HomeAssistantError, match="device unreachable"):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            "select_option",
-            {ATTR_ENTITY_ID: INFRARED_SELECT_ENTITY_ID, "option": "50%"},
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: INFRARED_SELECT_ENTITY_ID,
+                SelectServiceArgument.OPTION: "50%",
+            },
             blocking=True,
         )
 

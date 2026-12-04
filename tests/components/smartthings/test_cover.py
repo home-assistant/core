@@ -17,9 +17,6 @@ from homeassistant.components.cover import (
 from homeassistant.components.smartthings.const import MAIN
 from homeassistant.const import (
     ATTR_BATTERY_LEVEL,
-    ATTR_ENTITY_ID,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
     STATE_OPEN,
     STATE_OPENING,
     STATE_UNAVAILABLE,
@@ -54,8 +51,8 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("action", "command"),
     [
-        (SERVICE_OPEN_COVER, Command.OPEN),
-        (SERVICE_CLOSE_COVER, Command.CLOSE),
+        (CoverService.OPEN, Command.OPEN),
+        (CoverService.CLOSE, Command.CLOSE),
     ],
 )
 async def test_cover_open_close(
@@ -71,7 +68,7 @@ async def test_cover_open_close(
     await hass.services.async_call(
         COVER_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: "cover.curtain_1a"},
+        {TargetKey.ENTITY_ID: "cover.curtain_1a"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(

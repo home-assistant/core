@@ -27,16 +27,11 @@ from homeassistant.components.media_player import (
     ATTR_MEDIA_TITLE,
     ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -172,11 +167,11 @@ async def test_set_volume(hass: HomeAssistant, mock_client: MagicMock) -> None:
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_MEDIA_PLAY, "async_media_play"),
-        (SERVICE_MEDIA_PAUSE, "async_media_pause"),
-        (SERVICE_MEDIA_STOP, "async_media_stop"),
-        (SERVICE_MEDIA_NEXT_TRACK, "async_media_next_track"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "async_media_previous_track"),
+        (MediaPlayerService.MEDIA_PLAY, "async_media_play"),
+        (MediaPlayerService.MEDIA_PAUSE, "async_media_pause"),
+        (MediaPlayerService.MEDIA_STOP, "async_media_stop"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "async_media_next_track"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "async_media_previous_track"),
     ],
 )
 async def test_transport(
@@ -184,7 +179,7 @@ async def test_transport(
 ) -> None:
     """Test the transport actions reach the hub."""
     await hass.services.async_call(
-        MEDIA_PLAYER_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        MEDIA_PLAYER_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
     getattr(mock_client, method).assert_awaited_once()
 

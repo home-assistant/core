@@ -227,11 +227,8 @@ async def async_validate_trigger_config(
 
     trigger_type = config[CONF_TYPE]
     if get_trigger_platform_from_type(trigger_type) == VALUE_UPDATED_PLATFORM_TYPE:
-        try:
-            node = async_get_node_from_device_id(hass, config[CONF_DEVICE_ID])
-            get_zwave_value_from_config(node, config)
-        except probatio.Invalid as err:
-            raise InvalidDeviceAutomationConfig(err.msg) from err
+        node = async_get_node_from_device_id(hass, config[CONF_DEVICE_ID])
+        get_zwave_value_from_config(node, config)
 
         # On an endpoint child device, the configured endpoint must be one the child
         # covers. The capabilities form already pins this, but a manually authored

@@ -68,7 +68,8 @@ async def test_image_from_media_image(
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         title="Random Image",
-        data={
+        version=2,
+        options={
             "media": [
                 {"media_content_id": camera_id, "media_content_type": "image/jpeg"}
             ]
@@ -99,7 +100,8 @@ async def test_image_from_media_image_error(hass: HomeAssistant) -> None:
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         title="Random Image",
-        data={
+        version=2,
+        options={
             "media": [
                 {"media_content_id": camera_id, "media_content_type": "image/jpeg"}
             ]

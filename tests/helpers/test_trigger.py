@@ -1294,13 +1294,18 @@ async def test_legacy_platform_new_style_config_error_paths(
         ),
         pytest.param(
             {"platform": "test", "option_2": 2},
+            [([0, "option_1"], "required key not provided at '[0].option_1'")],
+            id="missing_field",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_2": 2}},
             [
                 (
                     [0, "options", "option_1"],
                     "required key not provided at '[0].options.option_1'",
                 )
             ],
-            id="missing_field",
+            id="missing_field_in_options",
         ),
         pytest.param(
             {"platform": "test", "options": {"option_1": "value_1", "option_2": "x"}},
