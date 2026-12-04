@@ -8,8 +8,8 @@ import pytest
 from wiim.exceptions import WiimRequestException
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -72,7 +72,10 @@ async def test_setup(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == expected
-    assert state.attributes[ATTR_OPTIONS] == ["Line Out", "Optical Out"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "Line Out",
+        "Optical Out",
+    ]
     registry_entry = entity_registry.async_get(ENTITY_ID)
     assert registry_entry is not None
     assert registry_entry.entity_category is EntityCategory.CONFIG
@@ -112,7 +115,10 @@ async def test_initial_read_failure_recovers_from_event(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_OPTIONS] == ["Line Out", "Optical Out"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "Line Out",
+        "Optical Out",
+    ]
     mock_wiim_device.get_audio_output_hw_mode.assert_awaited_once_with()
     mock_wiim_device.output_mode = "Optical Out"
     await fire_general_update(hass, mock_wiim_device)
@@ -260,7 +266,7 @@ async def test_output_event(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == expected
-    assert state.attributes[ATTR_OPTIONS] == expected_options
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == expected_options
     mock_wiim_device.get_audio_output_hw_mode.assert_awaited_once_with()
 
 
