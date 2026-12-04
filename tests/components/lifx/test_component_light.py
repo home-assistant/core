@@ -17,10 +17,8 @@ from homeassistant.components.lifx.const import LIFXService, LIFXServiceArgument
 from homeassistant.components.lifx.light import LIFXComponentLight
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_STEP_PCT,
     ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
     ATTR_EFFECT_LIST,
     ATTR_HS_COLOR,
     DOMAIN as LIGHT_DOMAIN,
@@ -28,7 +26,7 @@ from homeassistant.components.light import (
     LightService,
     LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -134,7 +132,10 @@ async def _call(
 ) -> None:
     """Call an action on one component entity."""
     await hass.services.async_call(
-        domain, service, {ATTR_ENTITY_ID: entity_id_for(key), **data}, blocking=True
+        domain,
+        service,
+        {TargetKey.ENTITY_ID: entity_id_for(key), **data},
+        blocking=True,
     )
 
 
@@ -635,7 +636,7 @@ async def test_stopping_a_software_effect_can_fail(
         pytest.param(False, {}, 0, 0, id="nothing-to-do-while-off"),
         pytest.param(
             False,
-            {ATTR_BRIGHTNESS_STEP_PCT: 20},
+            {LightServiceArgument.BRIGHTNESS_STEP_PCT: 20},
             0,
             1,
             id="brightness-step-while-off",
@@ -771,9 +772,15 @@ async def test_set_state_forwards_a_firmware_effect(
     await _setup_components(hass, entity_registry, factory, keys)
     calls = async_mock_service(hass, DOMAIN, effect)
 
-    await _call(hass, DOMAIN, LIFXService.SET_STATE, keys[0], **{ATTR_EFFECT: effect})
+    await _call(
+        hass,
+        DOMAIN,
+        LIFXService.SET_STATE,
+        keys[0],
+        **{LightServiceArgument.EFFECT: effect},
+    )
 
-    assert [call.data[ATTR_ENTITY_ID] for call in calls] == [MAIN_ENTITY_ID]
+    assert [call.data[TargetKey.ENTITY_ID] for call in calls] == [MAIN_ENTITY_ID]
 
 
 @pytest.mark.parametrize(
@@ -781,7 +788,7 @@ async def test_set_state_forwards_a_firmware_effect(
     [
         pytest.param(
             LIFXService.SET_STATE,
-            {ATTR_EFFECT: LIFXService.EFFECT_PULSE},
+            {LightServiceArgument.EFFECT: LIFXService.EFFECT_PULSE},
             "component_software_effect",
             id="software-effect",
         ),
