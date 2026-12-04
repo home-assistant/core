@@ -7,10 +7,11 @@ from homeassistant.components.climate import (
     DEFAULT_MIN_TEMP,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, CONF_NAME, UnitOfTemperature
+from homeassistant.const import CONF_NAME, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -103,8 +104,10 @@ class LightwaveTrv(ClimateEntity):
     @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set TRV target temperature."""
-        if ATTR_TEMPERATURE in kwargs:
-            self._attr_native_target_temperature = kwargs[ATTR_TEMPERATURE]
+        if ClimateServiceArgument.TEMPERATURE in kwargs:
+            self._attr_native_target_temperature = kwargs[
+                ClimateServiceArgument.TEMPERATURE
+            ]
             self._inhibit = self._attr_native_target_temperature
         self._lwlink.set_temperature(
             self._device_id, self._attr_native_target_temperature, self._attr_name

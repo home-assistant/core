@@ -19,7 +19,7 @@ from homeassistant.util.percentage import (
 
 from .common import is_fan, is_purifier, rgetattr
 from .const import (
-    VS_DEVICES,
+    DOMAIN,
     VS_DISCOVERY,
     VS_FAN_MODE_AUTO,
     VS_FAN_MODE_ECO,
@@ -68,7 +68,9 @@ async def async_setup_entry(
         )
 
     config_entry.async_on_unload(
-        async_dispatcher_connect(hass, VS_DISCOVERY.format(VS_DEVICES), discover)
+        async_dispatcher_connect(
+            hass, VS_DISCOVERY.format(config_entry.entry_id), discover
+        )
     )
 
     _setup_entities(
@@ -281,12 +283,6 @@ class VeSyncFanHA(VeSyncBaseEntity[VeSyncFanBase | VeSyncPurifier], FanEntity):
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set the preset mode of device."""
-        if preset_mode not in self._available_preset_modes:
-            raise ValueError(
-                f"{preset_mode} is not one of the valid preset modes: "
-                f"{self._available_preset_modes}"
-            )
-
         if not self.device.is_on:
             await self._async_send_command(self.device.turn_on())
 
@@ -353,6 +349,8 @@ class VeSyncFanHA(VeSyncBaseEntity[VeSyncFanBase | VeSyncPurifier], FanEntity):
             self.async_write_ha_state()
             return
         if not hasattr(self.device, "toggle_oscillation"):
-            raise HomeAssistantError("Oscillation not supported by this device.")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="oscillation_not_supported"
+            )
         await self._async_send_command(self.device.toggle_oscillation(oscillating))
         self.async_write_ha_state()

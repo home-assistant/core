@@ -594,6 +594,20 @@ async def test_events_report_the_pre_migration_descriptor(
     assert [e.data[CONF_DEVICE_DESCRIPTOR] for e in commands] == [expected_descriptor]
 
 
+async def test_read_only_device_connects(
+    hass: HomeAssistant,
+    fake_input: FakeInput,
+) -> None:
+    """Test the startup scan connects a device that can only be read."""
+    connected = async_capture_events(hass, EVENT_KEYBOARD_REMOTE_CONNECTED)
+    remote = fake_input.add(REMOTE_PATH, REMOTE_NAME, read_only=True)
+
+    await _set_up(hass, fake_input, _remote_entry())
+
+    remote.grab.assert_called_once()
+    assert [e.data for e in connected] == [_connected(REMOTE_PATH, REMOTE_NAME)]
+
+
 async def test_plugged_device_connects(
     hass: HomeAssistant,
     fake_input: FakeInput,

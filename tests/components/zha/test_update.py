@@ -22,7 +22,7 @@ import zigpy.zdo.types as zdo_t
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.update import (
     ATTR_IN_PROGRESS,
@@ -41,10 +41,10 @@ from homeassistant.components.zha.helpers import (
 )
 from homeassistant.components.zha.update import ZHA_DOCS_NETWORK_RELIABILITY
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     Platform,
     TargetKey,
 )
@@ -241,8 +241,8 @@ async def test_firmware_update_notification_from_service_call(
     ):
         await hass.services.async_call(
             HA_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
-            service_data={ATTR_ENTITY_ID: entity_id},
+            HomeAssistantService.UPDATE_ENTITY,
+            service_data={CommonServiceArgument.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -294,8 +294,8 @@ async def test_firmware_update_poll_after_reload(
     with patch("zigpy.ota.OTA.broadcast_notify") as mock_broadcast_notify:
         await hass.services.async_call(
             HA_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
-            service_data={ATTR_ENTITY_ID: entity_id},
+            HomeAssistantService.UPDATE_ENTITY,
+            service_data={CommonServiceArgument.ENTITY_ID: entity_id},
             blocking=True,
         )
 

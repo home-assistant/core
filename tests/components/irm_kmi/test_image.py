@@ -23,11 +23,11 @@ from syrupy.types import PropertyFilter, PropertyMatcher, PropertyPath, Serializ
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.image import async_get_image
 from homeassistant.components.irm_kmi.const import CONF_DARK_MODE, CONF_RADAR_STYLE
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
@@ -244,8 +244,8 @@ async def test_radar_not_cached_when_animation_changes_during_render(
     }
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: RADAR_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: RADAR_ENTITY_ID},
         blocking=True,
     )
     release.set()
