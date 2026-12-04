@@ -75,6 +75,7 @@ async def test_user_flow_errors(
         result["flow_id"], MOCK_DATA
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == MOCK_DATA[CONF_SERIALNUMBER]
 
 
 async def test_user_flow_already_configured(
@@ -110,6 +111,7 @@ async def test_ssdp_flow(hass: HomeAssistant, mock_client: MagicMock) -> None:
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == MOCK_DATA[CONF_SERIALNUMBER]
     assert result["data"] == {
         CONF_HOST: "192.168.1.20",
         CONF_SERIALNUMBER: "12345678",
@@ -139,6 +141,7 @@ async def test_ssdp_flow_error_and_recovery(
         {CONF_PASSWORD: "secret"},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == MOCK_DATA[CONF_SERIALNUMBER]
 
 
 async def test_ssdp_flow_missing_information(hass: HomeAssistant) -> None:
