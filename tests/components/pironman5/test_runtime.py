@@ -119,8 +119,6 @@ async def test_multiple_devices(
             CONF_PORT: 34001,
         },
     )
-    second_entry.add_to_hass(hass)
-
     second_client = MagicMock()
     second_client.async_get_device_identity = AsyncMock(return_value=SECOND_MAC)
     second_client.async_get_data = AsyncMock(
@@ -141,6 +139,9 @@ async def test_multiple_devices(
         side_effect=lambda host, *args, **kwargs: clients[host],
     ):
         assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        second_entry.add_to_hass(hass)
         assert await hass.config_entries.async_setup(second_entry.entry_id)
         await hass.async_block_till_done()
 
