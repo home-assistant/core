@@ -27,8 +27,7 @@ def sml_protocol() -> Generator[MagicMock]:
     ):
         protocol_instance = MagicMock()
         protocol_instance.connect = AsyncMock()
-        protocol_instance._impl = MagicMock()
-        protocol_instance._impl._disconnect = AsyncMock()
+        protocol_instance.disconnect = AsyncMock()
         protocol_mock.return_value = protocol_instance
         yield protocol_mock
 
@@ -210,7 +209,7 @@ async def test_unload_disconnects_the_meter(
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert sml_protocol.return_value._impl._disconnect.await_count == 1
+    assert sml_protocol.return_value.disconnect.await_count == 1
 
 
 async def test_options_change_reloads_and_reconnects(
@@ -237,7 +236,7 @@ async def test_options_change_reloads_and_reconnects(
     # The update listener reloaded the entry: one disconnect of the old
     # connection, a second connect for the reloaded one.
     assert sml_protocol.return_value.connect.await_count == 2
-    assert sml_protocol.return_value._impl._disconnect.await_count == 1
+    assert sml_protocol.return_value.disconnect.await_count == 1
 
 
 async def test_update_interval_throttles_obis_streams_independently(
