@@ -299,6 +299,21 @@ class ViCareClimate(ViCareEntity, ClimateEntity):
                 },
             )
 
+        # Normal and reduced follow the schedule and have no activate command;
+        # selecting them only works to end an active comfort or eco program.
+        if (
+            target_program not in CHANGABLE_HEATING_PROGRAMS
+            and self._current_program not in CHANGABLE_HEATING_PROGRAMS
+            and target_program != self._current_program
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="program_not_selectable",
+                translation_placeholders={
+                    "preset": preset_mode,
+                },
+            )
+
         _LOGGER.debug("Current preset %s", self._current_program)
         if (
             self._current_program

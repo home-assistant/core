@@ -11,6 +11,7 @@ from homeassistant.components.climate import (
     ATTR_HVAC_ACTION,
     ATTR_HVAC_MODES,
     DOMAIN as CLIMATE_DOMAIN,
+    PRESET_SLEEP,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -18,6 +19,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_component, entity_registry as er
 
 from . import MODULE, setup_integration
@@ -229,3 +231,36 @@ async def test_set_hvac_mode_off_uses_standby(
         "setMode",
         {"mode": "standby"},
     )
+
+
+async def test_set_preset_mode_schedule_program(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A preset for a schedule program raises instead of doing nothing."""
+    fixtures: list[Fixture] = [Fixture({"type:boiler"}, "vicare/Vitodens300W.json")]
+    mock_vicare = MockPyViCare(fixtures)
+
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=mock_vicare),
+        patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        await setup_integration(hass, mock_config_entry)
+    await entity_component.async_update_entity(hass, "climate.model0_heating")
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_PRESET_MODE,
+            {
+                TargetKey.ENTITY_ID: "climate.model0_heating",
+                ClimateServiceArgument.PRESET_MODE: PRESET_SLEEP,
+            },
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "program_not_selectable"
+    mock_vicare.devices[0].service.setProperty.assert_not_called()
