@@ -16,13 +16,8 @@ from homeassistant.components.rflink import (
     EVENT_KEY_COMMAND,
 )
 from homeassistant.components.rflink.entity import EVENT_BUTTON_PRESSED
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.components.switch import SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import CoreState, HomeAssistant, State, callback
 from homeassistant.helpers import entity_registry as er
 
@@ -91,7 +86,7 @@ async def test_default_setup(
 
     # test changing state from HA propagates to Rflink
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, SwitchService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
     await hass.async_block_till_done()
     assert hass.states.get(f"{DOMAIN}.test").state == "off"
@@ -99,7 +94,7 @@ async def test_default_setup(
     assert protocol.send_command_ack.call_args_list[0][0][1] == "off"
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, SwitchService.TURN_ON, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
     await hass.async_block_till_done()
     assert hass.states.get(f"{DOMAIN}.test").state == "on"

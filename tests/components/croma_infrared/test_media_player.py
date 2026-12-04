@@ -20,18 +20,11 @@ from homeassistant.components.media_player import (
     ATTR_INPUT_SOURCE,
     ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_STOP,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_UP,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -72,11 +65,11 @@ async def test_entities(
 @pytest.mark.parametrize(
     ("service", "expected_code", "expected_state"),
     [
-        (SERVICE_TURN_ON, CromaTVCode.POWER, MediaPlayerState.ON),
-        (SERVICE_TURN_OFF, CromaTVCode.POWER, MediaPlayerState.OFF),
-        (SERVICE_MEDIA_PLAY, CromaTVCode.PLAY, MediaPlayerState.PLAYING),
-        (SERVICE_MEDIA_PAUSE, CromaTVCode.PAUSE, MediaPlayerState.PAUSED),
-        (SERVICE_MEDIA_STOP, CromaTVCode.STOP, MediaPlayerState.ON),
+        (MediaPlayerService.TURN_ON, CromaTVCode.POWER, MediaPlayerState.ON),
+        (MediaPlayerService.TURN_OFF, CromaTVCode.POWER, MediaPlayerState.OFF),
+        (MediaPlayerService.MEDIA_PLAY, CromaTVCode.PLAY, MediaPlayerState.PLAYING),
+        (MediaPlayerService.MEDIA_PAUSE, CromaTVCode.PAUSE, MediaPlayerState.PAUSED),
+        (MediaPlayerService.MEDIA_STOP, CromaTVCode.STOP, MediaPlayerState.ON),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -91,7 +84,7 @@ async def test_state_changing_commands(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
 
@@ -104,8 +97,8 @@ async def test_state_changing_commands(
 @pytest.mark.parametrize(
     ("service", "expected_code"),
     [
-        (SERVICE_VOLUME_UP, CromaTVCode.VOLUME_UP),
-        (SERVICE_VOLUME_DOWN, CromaTVCode.VOLUME_DOWN),
+        (MediaPlayerService.VOLUME_UP, CromaTVCode.VOLUME_UP),
+        (MediaPlayerService.VOLUME_DOWN, CromaTVCode.VOLUME_DOWN),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -119,7 +112,7 @@ async def test_stateless_commands(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
 
@@ -181,10 +174,10 @@ async def test_repeated_mute_sends_each_time(
 @pytest.mark.parametrize(
     ("service", "restored_state", "expected_state"),
     [
-        (SERVICE_TURN_ON, MediaPlayerState.ON, MediaPlayerState.ON),
-        (SERVICE_TURN_ON, MediaPlayerState.PLAYING, MediaPlayerState.ON),
-        (SERVICE_TURN_ON, MediaPlayerState.PAUSED, MediaPlayerState.ON),
-        (SERVICE_TURN_OFF, MediaPlayerState.OFF, MediaPlayerState.OFF),
+        (MediaPlayerService.TURN_ON, MediaPlayerState.ON, MediaPlayerState.ON),
+        (MediaPlayerService.TURN_ON, MediaPlayerState.PLAYING, MediaPlayerState.ON),
+        (MediaPlayerService.TURN_ON, MediaPlayerState.PAUSED, MediaPlayerState.ON),
+        (MediaPlayerService.TURN_OFF, MediaPlayerState.OFF, MediaPlayerState.OFF),
     ],
 )
 @pytest.mark.usefixtures("mock_croma_to_command")
@@ -212,7 +205,7 @@ async def test_power_sent_when_already_in_state(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
 
@@ -225,9 +218,9 @@ async def test_power_sent_when_already_in_state(
 @pytest.mark.parametrize(
     ("service", "expected_code"),
     [
-        (SERVICE_MEDIA_PLAY, CromaTVCode.PLAY),
-        (SERVICE_MEDIA_PAUSE, CromaTVCode.PAUSE),
-        (SERVICE_MEDIA_STOP, CromaTVCode.STOP),
+        (MediaPlayerService.MEDIA_PLAY, CromaTVCode.PLAY),
+        (MediaPlayerService.MEDIA_PAUSE, CromaTVCode.PAUSE),
+        (MediaPlayerService.MEDIA_STOP, CromaTVCode.STOP),
     ],
 )
 @pytest.mark.usefixtures("mock_croma_to_command")
@@ -250,7 +243,7 @@ async def test_playback_keeps_off_state(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
 

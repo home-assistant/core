@@ -19,10 +19,12 @@ async def async_setup_entry(
     """Set up the configuration entry."""
     coordinator = config_entry.runtime_data
 
-    async_add_entities([PhilipsTVScreenSwitch(coordinator)])
+    entities: list[SwitchEntity] = [PhilipsTVScreenSwitch(coordinator)]
 
     if coordinator.api.json_feature_supported("ambilight", "Hue"):
-        async_add_entities([PhilipsTVAmbilightHueSwitch(coordinator)])
+        entities.append(PhilipsTVAmbilightHueSwitch(coordinator))
+
+    async_add_entities(entities)
 
 
 class PhilipsTVScreenSwitch(PhilipsJsEntity, SwitchEntity):

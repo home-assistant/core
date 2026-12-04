@@ -3,17 +3,23 @@
 import logging
 from unittest.mock import MagicMock
 
-from aioabrp import ChargingState, ConnectionEvent, ConnectionState, Telemetry
+from aioabrp import (
+    ChargingState,
+    ConnectionEvent,
+    ConnectionState,
+    DrivingState,
+    Telemetry,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.config_entries import SOURCE_REAUTH
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -66,6 +72,13 @@ async def test_telemetry_sensors_snapshot(
             soh=build_metric_value(98.0),
             range=build_metric_value(100000.0),
             battery_temperature=build_metric_value(23.7),
+            battery_temperature_min=build_metric_value(21.4),
+            battery_temperature_max=build_metric_value(26.1),
+            external_temperature=build_metric_value(8.5),
+            cabin_temperature=build_metric_value(20.5),
+            current=build_metric_value(33.1),
+            hvac_power=build_metric_value(1200.0),
+            driving_state=build_metric_value(DrivingState.DRIVE),
             charging_state=build_metric_value(ChargingState.CHARGING_AC),
         ),
     )
@@ -364,8 +377,8 @@ async def test_update_entity_keeps_streamed_value(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: POWER_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: POWER_ENTITY_ID},
         blocking=True,
     )
 

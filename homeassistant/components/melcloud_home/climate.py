@@ -15,10 +15,11 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -325,7 +326,8 @@ class ATAClimateEntity(MelCloudHomeATAUnitEntity, ClimateEntity):
         await perform_action(
             self.coordinator,
             self.coordinator.client.control_ata_unit(
-                self._unit_id, set_temperature=kwargs[ATTR_TEMPERATURE]
+                self._unit_id,
+                set_temperature=kwargs[ClimateServiceArgument.TEMPERATURE],
             ),
         )
 
@@ -539,7 +541,7 @@ class ATWZoneClimateEntity(MelCloudHomeATWZoneEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature."""
-        temperature = kwargs[ATTR_TEMPERATURE]
+        temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
         if self.zone_number == 1:
             await perform_action(
                 self.coordinator,
