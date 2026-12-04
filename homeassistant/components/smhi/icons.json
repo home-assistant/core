@@ -13,6 +13,9 @@
       "fine_fuel_moisture_code": {
         "default": "mdi:grass"
       },
+      "fire_risk": {
+        "default": "mdi:pine-tree-fire"
+      },
       "fire_weather_index": {
         "default": "mdi:pine-tree-fire"
       },
