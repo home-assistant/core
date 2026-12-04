@@ -215,6 +215,81 @@ async def test_protection_select(
     assert state.state == STATE_UNKNOWN
 
 
+async def test_protection_select_count(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    aeotec_smart_switch_7: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a Protection CC node gets one select for local and one for RF."""
+    node = aeotec_smart_switch_7
+    entries = sorted(
+        (
+            entry
+            for entry in entity_registry.entities.values()
+            if entry.domain == SELECT_DOMAIN
+            and f".{node.node_id}-{CommandClass.PROTECTION}-" in entry.unique_id
+        ),
+        key=lambda entry: entry.unique_id,
+    )
+    assert [entry.entity_id for entry in entries] == [
+        "select.smart_switch_7_local_protection_state",
+        "select.smart_switch_7_rf_protection_state",
+    ]
+    assert entries[0].unique_id.endswith(f".{node.node_id}-117-0-local")
+    assert entries[1].unique_id.endswith(f".{node.node_id}-117-0-rf")
+    for entry in entries:
+        assert entry.entity_category is EntityCategory.CONFIG
+        assert entry.disabled_by is None
+        assert hass.states.get(entry.entity_id)
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "unique_id_suffix", "disabled_by"),
+    [
+        pytest.param(
+            "select.connect_roller_shutter_local_protection_state",
+            "117-1-local",
+            None,
+            id="endpoint_1_local",
+        ),
+        pytest.param(
+            "select.connect_roller_shutter_rf_protection_state",
+            "117-1-rf",
+            None,
+            id="endpoint_1_rf",
+        ),
+        pytest.param(
+            "select.connect_roller_shutter_local_protection_state_2",
+            "117-2-local",
+            er.RegistryEntryDisabler.INTEGRATION,
+            id="endpoint_2_local",
+        ),
+        pytest.param(
+            "select.connect_roller_shutter_rf_protection_state_2",
+            "117-2-rf",
+            er.RegistryEntryDisabler.INTEGRATION,
+            id="endpoint_2_rf",
+        ),
+    ],
+)
+async def test_merten_507801_protection_select(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    merten_507801: Node,
+    integration: MockConfigEntry,
+    entity_id: str,
+    unique_id_suffix: str,
+    disabled_by: er.RegistryEntryDisabler | None,
+) -> None:
+    """Test Merten 507801 endpoint 2 Protection selects are disabled by default."""
+    entry = entity_registry.async_get(entity_id)
+    assert entry
+    assert entry.unique_id.endswith(f".{merten_507801.node_id}-{unique_id_suffix}")
+    assert entry.entity_category is EntityCategory.CONFIG
+    assert entry.disabled_by is disabled_by
+
+
 async def test_multilevel_switch_select(
     hass: HomeAssistant, client, fortrezz_ssa1_siren, integration
 ) -> None:
