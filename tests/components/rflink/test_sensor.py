@@ -16,11 +16,10 @@ from homeassistant.components.rflink import (
 )
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.const import (
-    ATTR_ICON,
-    ATTR_UNIT_OF_MEASUREMENT,
     PERCENTAGE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfPrecipitationDepth,
     UnitOfTemperature,
 )
@@ -58,7 +57,8 @@ async def test_default_setup(
     assert config_sensor
     assert config_sensor.state == "unknown"
     assert (
-        config_sensor.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+        config_sensor.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
     )
 
     # test event for config sensor
@@ -89,9 +89,12 @@ async def test_default_setup(
     temp_sensor = hass.states.get("sensor.test2")
     assert temp_sensor
     assert temp_sensor.state == "0"
-    assert temp_sensor.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
     assert (
-        ATTR_ICON not in temp_sensor.attributes
+        temp_sensor.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        EntityStateAttribute.ICON not in temp_sensor.attributes
     )  # temperature uses SensorEntityDescription
 
     # test event for new unconfigured sensor
@@ -102,8 +105,8 @@ async def test_default_setup(
     bat_sensor = hass.states.get("sensor.test3")
     assert bat_sensor
     assert bat_sensor.state == "ok"
-    assert ATTR_UNIT_OF_MEASUREMENT not in bat_sensor.attributes
-    assert bat_sensor.attributes[ATTR_ICON] == "mdi:battery"
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in bat_sensor.attributes
+    assert bat_sensor.attributes[EntityStateAttribute.ICON] == "mdi:battery"
 
 
 async def test_disable_automatic_add(
@@ -218,7 +221,10 @@ async def test_aliases(hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch) -> 
     updated_sensor = hass.states.get("sensor.test_02")
     assert updated_sensor
     assert updated_sensor.state == "65"
-    assert updated_sensor.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert (
+        updated_sensor.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == PERCENTAGE
+    )
 
 
 async def test_race_condition(
@@ -369,7 +375,10 @@ async def test_empty_discovery_info(
     temp_sensor = hass.states.get("sensor.test2")
     assert temp_sensor
     assert temp_sensor.state == "20"
-    assert temp_sensor.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        temp_sensor.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
     assert "device_id not known and automatic add disabled" not in caplog.text
 
     # test event for command type event (should not create sensor)

@@ -14,7 +14,7 @@ from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_va
 
 from homeassistant.components.scorpiontrack.const import CONF_SHARE_TOKEN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, UnitOfSpeed
+from homeassistant.const import EntityStateAttribute, UnitOfSpeed
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
@@ -82,7 +82,10 @@ async def test_reconfigure_same_share(
     speed = hass.states.get("sensor.ab12_cde_speed")
     assert speed is not None
     assert float(speed.state) == pytest.approx(48.3 * 0.621371192237334)
-    assert speed.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfSpeed.MILES_PER_HOUR
+    assert (
+        speed.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfSpeed.MILES_PER_HOUR
+    )
 
 
 async def test_reconfigure_rejects_different_share(
