@@ -15,8 +15,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.control4.coordinator import SCAN_INTERVAL
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -158,7 +158,10 @@ async def test_cover_states(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == expected_state
-    assert state.attributes[ATTR_CURRENT_POSITION] == expected_position
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION]
+        == expected_position
+    )
 
 
 @pytest.mark.usefixtures(
@@ -293,7 +296,10 @@ async def test_cover_partial_variables(
     """Cover handles missing variables — falls back to position-derived is_closed."""
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == expected_position
+    assert (
+        state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION)
+        == expected_position
+    )
     assert state.state == expected_state
 
 
