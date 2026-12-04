@@ -6,6 +6,7 @@ import probatio
 
 from homeassistant.components.infrared import InfraredConsumerConfigFlow
 from homeassistant.config_entries import ConfigFlowResult
+from homeassistant.core import callback
 
 from .const import (
     CONF_DEVICE_TYPE,
@@ -63,10 +64,10 @@ class NadIrConfigFlow(InfraredConsumerConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Select the emitter for a device type and create the entry."""
         if user_input is not None:
-            self._async_abort_infrared_entities_match(
-                user_input, {CONF_DEVICE_TYPE: device_type}
-            )
             data = {CONF_DEVICE_TYPE: device_type, **user_input}
+            self._async_abort_infrared_entities_match(
+                data, self._async_infrared_match_dict(data)
+            )
             return self.async_create_entry(
                 title=await self._async_infrared_entry_title(data), data=data
             )
@@ -75,6 +76,12 @@ class NadIrConfigFlow(InfraredConsumerConfigFlow, domain=DOMAIN):
             step_id=device_type.value,
             data_schema=probatio.Schema(self._async_infrared_entity_fields()),
         )
+
+    @override
+    @callback
+    def _async_infrared_match_dict(self, user_input: dict[str, Any]) -> dict[str, Any]:
+        """Return the device type, so each device type can use the same emitter."""
+        return {CONF_DEVICE_TYPE: user_input[CONF_DEVICE_TYPE]}
 
     @override
     async def _async_infrared_entry_title(self, user_input: dict[str, Any]) -> str:
