@@ -79,16 +79,20 @@ class _KnxCover(CoverEntity, RestoreEntity):
     """Representation of a KNX cover."""
 
     _device: XknxCover
+    _attr_open_tilt_position: int
+    _attr_closed_tilt_positions: list[int]
 
-    def init_base(self, open_tilt_position: int | None) -> None:
+    def init_base(self, open_tilt_position: int) -> None:
         """Initialize common attributes - may be based on xknx device instance."""
-        if open_tilt_position is not None:
-            self._attr_open_tilt_position = open_tilt_position
-            # KNX slats are at their limits at 0% and 100%. If they are open in
-            # between, they are closed at both ends.
-            self._attr_closed_tilt_positions = {0: [100], 100: [0]}.get(
-                open_tilt_position, [0, 100]
-            )
+        self._attr_open_tilt_position = open_tilt_position
+        # KNX slats are at their limits at 0% and 100%. If they are open in
+        # between, they are closed at both ends.
+        if open_tilt_position == 100:
+            self._attr_closed_tilt_positions = [0]
+        elif open_tilt_position == 0:
+            self._attr_closed_tilt_positions = [100]
+        else:
+            self._attr_closed_tilt_positions = [0, 100]
         self._attr_supported_features = (
             CoverEntityFeature.CLOSE | CoverEntityFeature.OPEN
         )
@@ -222,19 +226,19 @@ class _KnxCover(CoverEntity, RestoreEntity):
 
     def _closed_tilt_target(self) -> int:
         """Return the closed tilt position to move the slats to."""
-        closed_positions = self._resolved_closed_tilt_positions()
-        if len(closed_positions) == 1:
-            return closed_positions[0]
+        if len(self._attr_closed_tilt_positions) == 1:
+            return self._attr_closed_tilt_positions[0]
         # Closed at both ends: don't move the slats through the open position
         current = self.current_cover_tilt_position
-        open_position = self._resolved_open_tilt_position()
-        return 100 if current is not None and current > open_position else 0
+        if current is not None and current > self._attr_open_tilt_position:
+            return 100
+        return 0
 
     @override
     async def async_open_cover_tilt(self, **kwargs: Any) -> None:
         """Open the cover tilt."""
         if self._device.angle.writable:
-            await self._device.set_angle(100 - self._resolved_open_tilt_position())
+            await self._device.set_angle(100 - self._attr_open_tilt_position)
         else:
             await self._device.set_short_up()
 

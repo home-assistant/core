@@ -275,16 +275,14 @@ class CoverKnxConfig:
     ] = None
     invert_angle: Annotated[bool, selector.BooleanSelector()] = False
     open_tilt_position: Annotated[
-        int | None,
-        probatio.Maybe(
-            selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=0, max=100, step=1, unit_of_measurement="%"
-                )
+        int,
+        selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=0, max=100, step=1, unit_of_measurement="%"
             )
         ),
-        probatio.Maybe(probatio.Coerce(int)),
-    ] = None
+        probatio.Coerce(int),
+    ] = 100
     section_travel_time: Annotated[None, Key(remove=True), KNXSectionFlat()] = None
     travelling_time_up: Annotated[
         float, Key(required=True), _TRAVELLING_TIME_SELECTOR

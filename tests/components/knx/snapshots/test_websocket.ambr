@@ -992,7 +992,7 @@
         'type': 'ha_selector',
       }),
       dict({
-        'default': None,
+        'default': 100,
         'name': 'open_tilt_position',
         'optional': True,
         'required': False,
