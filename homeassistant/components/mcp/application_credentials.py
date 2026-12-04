@@ -48,6 +48,9 @@ def authorization_server_context(
 class MCPOAuth2Implementation(LocalOAuth2ImplementationWithPkce):
     """MCP OAuth2 implementation with PKCE and RFC 8707 resource indicator."""
 
+    # Session cookies can trigger browser CSRF checks at the token endpoint.
+    token_request_cookies = False
+
     def __init__(
         self,
         hass: HomeAssistant,

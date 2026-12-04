@@ -284,6 +284,7 @@ class LocalOAuth2Implementation(
     """Local OAuth2 implementation."""
 
     token_auth_method: oauth2.ClientAuthMethod = "client_secret_post"
+    token_request_cookies: bool = True
 
     def __init__(
         self,
@@ -369,6 +370,7 @@ class LocalOAuth2Implementation(
             body,
             domain=self.service_domain,
             headers=headers,
+            cookies=self.token_request_cookies,
         )
 
 

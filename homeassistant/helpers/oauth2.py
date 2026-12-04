@@ -129,13 +129,14 @@ async def async_token_request(
     headers: Mapping[str, str] | None = None,
     allow_redirects: bool = True,
     return_error_body: bool = False,
+    cookies: bool = True,
 ) -> dict:
     """Post to a token endpoint and return the decoded response.
 
     With return_error_body, a 4xx response that names an OAuth error code is
     returned instead of raised, as a device flow poll (RFC 8628) needs it.
     """
-    session = async_get_clientsession(hass)
+    session = async_get_clientsession(hass, cookies=cookies)
 
     _LOGGER.debug("Sending token request to %s", token_url)
 
