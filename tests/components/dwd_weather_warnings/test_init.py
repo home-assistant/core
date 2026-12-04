@@ -29,12 +29,7 @@ from homeassistant.components.dwd_weather_warnings.coordinator import (
     DwdWeatherWarningsCoordinator,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
-    STATE_HOME,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import STATE_HOME, STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType
@@ -198,7 +193,10 @@ async def test_load_device_tracker_recovers_from_invalid_api_data(
     hass.states.async_set(
         mock_tracker_entry.data[CONF_REGION_DEVICE_TRACKER],
         STATE_HOME,
-        {ATTR_LATITUDE: 50.180454, ATTR_LONGITUDE: 7.610263},
+        {
+            EntityStateAttribute.LATITUDE: 50.180454,
+            EntityStateAttribute.LONGITUDE: 7.610263,
+        },
     )
 
     await _assert_setup_retry_recovers(
@@ -225,7 +223,10 @@ async def test_load_device_tracker_with_invalid_api_data(
     hass.states.async_set(
         mock_tracker_entry.data[CONF_REGION_DEVICE_TRACKER],
         STATE_HOME,
-        {ATTR_LATITUDE: 50.180454, ATTR_LONGITUDE: 7.610263},
+        {
+            EntityStateAttribute.LATITUDE: 50.180454,
+            EntityStateAttribute.LONGITUDE: 7.610263,
+        },
     )
 
     with patch(
@@ -268,7 +269,7 @@ async def test_load_missing_required_attribute(
     hass.states.async_set(
         mock_tracker_entry.data[CONF_REGION_DEVICE_TRACKER],
         STATE_HOME,
-        {ATTR_LONGITUDE: 7.610263},
+        {EntityStateAttribute.LONGITUDE: 7.610263},
     )
 
     await hass.config_entries.async_setup(mock_tracker_entry.entry_id)
@@ -296,7 +297,10 @@ async def test_load_valid_device_tracker(
     hass.states.async_set(
         mock_tracker_entry.data[CONF_REGION_DEVICE_TRACKER],
         STATE_HOME,
-        {ATTR_LATITUDE: 50.180454, ATTR_LONGITUDE: 7.610263},
+        {
+            EntityStateAttribute.LATITUDE: 50.180454,
+            EntityStateAttribute.LONGITUDE: 7.610263,
+        },
     )
 
     await hass.config_entries.async_setup(mock_tracker_entry.entry_id)
@@ -326,7 +330,10 @@ async def test_failed_device_tracker_update(
     hass.states.async_set(
         mock_tracker_entry.data[CONF_REGION_DEVICE_TRACKER],
         STATE_HOME,
-        {ATTR_LATITUDE: 50.180454, ATTR_LONGITUDE: 7.610263},
+        {
+            EntityStateAttribute.LATITUDE: 50.180454,
+            EntityStateAttribute.LONGITUDE: 7.610263,
+        },
     )
 
     await hass.config_entries.async_setup(mock_tracker_entry.entry_id)
@@ -367,7 +374,10 @@ async def test_device_tracker_missing_during_update(
     hass.states.async_set(
         mock_tracker_entry.data[CONF_REGION_DEVICE_TRACKER],
         STATE_HOME,
-        {ATTR_LATITUDE: 50.180454, ATTR_LONGITUDE: 7.610263},
+        {
+            EntityStateAttribute.LATITUDE: 50.180454,
+            EntityStateAttribute.LONGITUDE: 7.610263,
+        },
     )
 
     await hass.config_entries.async_setup(mock_tracker_entry.entry_id)
@@ -404,7 +414,10 @@ async def test_device_tracker_moved(
     hass.states.async_set(
         tracker_id,
         STATE_HOME,
-        {ATTR_LATITUDE: 50.180454, ATTR_LONGITUDE: 7.610263},
+        {
+            EntityStateAttribute.LATITUDE: 50.180454,
+            EntityStateAttribute.LONGITUDE: 7.610263,
+        },
     )
 
     await hass.config_entries.async_setup(mock_tracker_entry.entry_id)
@@ -413,7 +426,10 @@ async def test_device_tracker_moved(
     hass.states.async_set(
         tracker_id,
         STATE_HOME,
-        {ATTR_LATITUDE: 50.19, ATTR_LONGITUDE: 7.610263},
+        {
+            EntityStateAttribute.LATITUDE: 50.19,
+            EntityStateAttribute.LONGITUDE: 7.610263,
+        },
     )
     new_api = MagicMock()
     new_api.data_valid = True
