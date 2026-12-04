@@ -88,34 +88,44 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
         # Command construction only; entity properties always use cloud data.
         self._successful_target: tuple[float, float, Thermostat] | None = None
         self._target_outcome_unknown = False
-        self._uncertain_target: tuple[float, Thermostat] | None = None
+        self._uncertain_target: (
+            tuple[float, Thermostat, ThermostatState | None] | None
+        ) = None
+        self._permanent_hold_reply: tuple[Thermostat, float, bool] | None = None
 
     async def _async_write(
         self,
-        request: Awaitable[Any],
+        request: Awaitable[Thermostat],
         *,
         target: float | None = None,
         clear_target: bool = False,
-    ) -> None:
+        hold_target: tuple[float, ThermostatState] | None = None,
+    ) -> Thermostat:
         """Keep command safety separate from displayed thermostat state."""
         sample = self.thermostat
+        uncertain = (
+            (target, sample, None)
+            if target is not None
+            else (hold_target[0], sample, hold_target[1])
+            if hold_target is not None
+            else None
+        )
         try:
-            await request
+            reply = await request
         except (NuHeatRateLimitError, NuHeatPermissionError) as err:
             if err.write_applied:
                 self._successful_target = None
                 self._target_outcome_unknown = True
-                self._uncertain_target = (
-                    (target, sample) if target is not None else None
-                )
+                self._uncertain_target = uncertain
             raise
         except BaseException:
             # Includes cancellation after invoking the SDK. The outcome is unknown.
             self._successful_target = None
             self._target_outcome_unknown = True
-            self._uncertain_target = (target, sample) if target is not None else None
+            self._uncertain_target = uncertain
             raise
         if clear_target:
+            self._permanent_hold_reply = None
             self._successful_target = None
             self._target_outcome_unknown = False
             self._uncertain_target = None
@@ -124,6 +134,7 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
             self._target_outcome_unknown = False
             self._uncertain_target = None
             self._reconcile_successful_target()
+        return reply
 
     def _check_control_available(self) -> None:
         if self._controls_unloading or self.coordinator.shutdown_requested:
@@ -194,6 +205,7 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
         self._successful_target = None
         self._target_outcome_unknown = False
         self._uncertain_target = None
+        self._permanent_hold_reply = None
         await super().async_will_remove_from_hass()
 
     @property
@@ -257,21 +269,59 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
     @callback
     def _handle_coordinator_update(self) -> None:
         self._reconcile_successful_target()
+        self._reconcile_permanent_hold()
+        self._reconcile_uncertain_target()
         super()._handle_coordinator_update()
 
-    def _command_temperature(self) -> float:
-        temperature = self.thermostat.target_temperature
+    @callback
+    def _reconcile_permanent_hold(self) -> None:
+        if self._permanent_hold_reply is None:
+            return
+        previous, written_at, _ = self._permanent_hold_reply
+        sample = self.thermostat
         available = self.coordinator.is_thermostat_available(self._serial_number)
+        expired = monotonic() - written_at >= COMMAND_TARGET_MAX_AGE
+        if available and (
+            sample.state is ThermostatState.PERMANENT_HOLD
+            or (sample is not previous and expired)
+        ):
+            self._permanent_hold_reply = None
+
+    def _confirmed_permanent_hold(self) -> bool:
+        """Use a confirmed command reply until coordinator data catches up."""
+        self._reconcile_permanent_hold()
+        if self._permanent_hold_reply is None:
+            return False
+        _, written_at, confirmed = self._permanent_hold_reply
+        if (
+            confirmed
+            and self.coordinator.is_thermostat_available(self._serial_number)
+            and monotonic() - written_at < COMMAND_TARGET_MAX_AGE
+        ):
+            return True
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="hold_mode_unconfirmed"
+        )
+
+    @callback
+    def _reconcile_uncertain_target(self) -> None:
         if self._target_outcome_unknown and self._uncertain_target is not None:
-            target, previous_sample = self._uncertain_target
+            target, previous_sample, state = self._uncertain_target
+            sample = self.thermostat
+            temperature = sample.target_temperature
             if (
-                available
-                and self.thermostat is not previous_sample
+                self.coordinator.is_thermostat_available(self._serial_number)
+                and sample is not previous_sample
+                and (state is None or sample.state is state)
                 and temperature is not None
                 and round(temperature, 2) == round(target, 2)
             ):
                 self._target_outcome_unknown = False
                 self._uncertain_target = None
+
+    def _command_temperature(self) -> float:
+        temperature = self.thermostat.target_temperature
+        self._reconcile_uncertain_target()
         self._reconcile_successful_target()
         if self._successful_target is not None and not self._target_outcome_unknown:
             target, written_at, previous_sample = self._successful_target
@@ -313,7 +363,9 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
                     clear_target=True,
                 )
                 return
-            if self.hvac_mode is HVACMode.OFF and requested_mode is None:
+            if requested_mode is None and (
+                self._confirmed_permanent_hold() or self.hvac_mode is HVACMode.OFF
+            ):
                 requested_mode = HVACMode.HEAT
             try:
                 mode = setpoint_command_mode(self.thermostat, requested_mode)
@@ -345,10 +397,24 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
                 clear_target=True,
             )
         else:
-            await self._async_write(
+            previous = self.thermostat
+            target = self._command_temperature()
+            state = (
+                ThermostatState.PERMANENT_HOLD
+                if mode is ScheduleMode.PERMANENT_HOLD
+                else ThermostatState.TIMED_HOLD
+            )
+            reply = await self._async_write(
                 self.coordinator.api.set_schedule_mode(
-                    self._serial_number, mode, temperature=self._command_temperature()
-                )
+                    self._serial_number, mode, temperature=target
+                ),
+                hold_target=(target, state),
+            )
+            self._reconcile_permanent_hold()
+            self._permanent_hold_reply = (
+                (previous, monotonic(), reply.state is ThermostatState.PERMANENT_HOLD)
+                if mode is ScheduleMode.PERMANENT_HOLD
+                else None
             )
 
     @override

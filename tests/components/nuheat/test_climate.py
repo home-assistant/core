@@ -331,6 +331,58 @@ async def test_immediate_hold_keeps_successful_target(
     await coordinator.async_shutdown()
 
 
+@pytest.mark.parametrize("confirmed", [True, False])
+async def test_temperature_after_permanent_hold(
+    hass: HomeAssistant, confirmed: bool
+) -> None:
+    """A delayed mode update must not turn Permanent Hold into Temporary Hold."""
+    coordinator, api, _ = await coordinator_with(hass, scheduled())
+    entity = NuHeatClimateEntity(coordinator, "ABC123")
+    api.set_schedule_mode.return_value = permanent() if confirmed else scheduled()
+    try:
+        await entity.async_set_preset_mode(PRESET_PERMANENT_HOLD)
+        assert entity.hvac_mode is HVACMode.AUTO
+        if not confirmed:
+            with pytest.raises(ServiceValidationError) as raised:
+                await entity.async_set_temperature(temperature=24)
+            assert raised.value.translation_key == "hold_mode_unconfirmed"
+            api.set_target_temperature.assert_not_awaited()
+            coordinator.async_set_updated_data({"ABC123": permanent()})
+        await entity.async_set_temperature(temperature=24)
+        api.set_target_temperature.assert_awaited_once_with(
+            "ABC123", 24, mode=ScheduleMode.PERMANENT_HOLD
+        )
+        api.list_thermostats.assert_awaited_once()
+    finally:
+        await coordinator.async_shutdown()
+
+
+async def test_uncertain_hold_requires_matching_mode_and_target(
+    hass: HomeAssistant,
+) -> None:
+    """Only matching cloud mode and target release a hold with a lost reply."""
+    coordinator, api, _ = await coordinator_with(hass, scheduled())
+    entity = NuHeatClimateEntity(coordinator, "ABC123")
+    api.set_schedule_mode.side_effect = NuHeatApiError("synthetic lost response")
+    try:
+        with pytest.raises(HomeAssistantError):
+            await entity.async_set_hvac_mode(HVACMode.HEAT)
+        api.set_schedule_mode.side_effect = None
+        for sample in (scheduled(), permanent(target=2500)):
+            coordinator.async_set_updated_data({"ABC123": sample})
+            with pytest.raises(ServiceValidationError):
+                await entity.async_set_hvac_mode(HVACMode.HEAT)
+        assert api.set_schedule_mode.await_count == 1
+        coordinator.async_set_updated_data({"ABC123": permanent()})
+        await entity.async_set_hvac_mode(HVACMode.HEAT)
+        api.set_schedule_mode.assert_awaited_with(
+            "ABC123", ScheduleMode.PERMANENT_HOLD, temperature=23
+        )
+        assert api.set_schedule_mode.await_count == 2
+    finally:
+        await coordinator.async_shutdown()
+
+
 async def test_command_target_expires_without_renewal(hass: HomeAssistant) -> None:
     """Repeated Hold commands cannot keep a stale target alive indefinitely."""
     coordinator, api, _ = await coordinator_with(hass, permanent())
