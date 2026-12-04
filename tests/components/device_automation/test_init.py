@@ -2035,6 +2035,64 @@ async def test_validate_config_empty_device_id_or_domain(
     assert excinfo.value.code == "required"
 
 
+@pytest.mark.parametrize(
+    ("validator", "base_config"),
+    [
+        pytest.param(
+            device_trigger.async_validate_trigger_config,
+            {"platform": "device"},
+            id="trigger",
+        ),
+        pytest.param(
+            device_condition.DeviceCondition.async_validate_complete_config,
+            {"condition": "device"},
+            id="condition",
+        ),
+        pytest.param(device_action.async_validate_action_config, {}, id="action"),
+    ],
+)
+@pytest.mark.parametrize(
+    "entity_id",
+    [
+        pytest.param(1, id="int"),
+        pytest.param(-1, id="negative_int"),
+        pytest.param(True, id="bool"),
+        pytest.param(["light.kitchen"], id="list"),
+        pytest.param({"light": "kitchen"}, id="dict"),
+    ],
+)
+async def test_validate_config_non_string_entity_id(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    validator: Callable[[HomeAssistant, ConfigType], Awaitable[ConfigType]],
+    base_config: ConfigType,
+    entity_id: Any,
+) -> None:
+    """Test a non-string entity ID is a validation error."""
+    config_entry = MockConfigEntry(domain="fake_integration")
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+
+    with pytest.raises(probatio.TypeInvalid) as excinfo:
+        await validator(
+            hass,
+            base_config
+            | {
+                "device_id": device.id,
+                "domain": "light",
+                "entity_id": entity_id,
+                "type": "turned_on",
+            },
+        )
+
+    assert excinfo.value.error_message == "expected str"
+    assert excinfo.value.path == ["entity_id"]
+    assert excinfo.value.code == "type"
+
+
 def _mock_device_trigger_platform(hass: HomeAssistant, domain: str) -> None:
     """Mock a device_trigger platform returning one trigger for the queried device."""
 

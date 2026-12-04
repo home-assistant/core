@@ -31,7 +31,7 @@ from homeassistant.components.google_weather.weather import (
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.weather import (
     ATTR_CONDITION_CLEAR_NIGHT,
@@ -43,9 +43,9 @@ from homeassistant.components.weather import (
     WeatherService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
+    CommonServiceArgument,
     Platform,
     TargetKey,
 )
@@ -133,8 +133,8 @@ async def test_manual_update_entity(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ["weather.home"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ["weather.home"]},
         blocking=True,
     )
 

@@ -60,3 +60,17 @@ def mock_config_entry() -> MockConfigEntry:
         },
         unique_id="BE.NMBS.008812005_BE.NMBS.008814001",
     )
+
+
+@pytest.fixture
+def mock_second_config_entry() -> MockConfigEntry:
+    """Mock a config entry for the reverse trip of mock_config_entry."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="Train from Brussel-Zuid/Bruxelles-Midi to Brussel-Noord/Bruxelles-Nord",
+        data={
+            CONF_STATION_FROM: "BE.NMBS.008814001",
+            CONF_STATION_TO: "BE.NMBS.008812005",
+        },
+        unique_id="BE.NMBS.008814001_BE.NMBS.008812005",
+    )

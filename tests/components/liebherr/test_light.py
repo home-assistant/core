@@ -21,11 +21,9 @@ from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
     LightService,
+    LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -76,12 +74,12 @@ async def test_light_state(
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_target"),
     [
-        (SERVICE_TURN_ON, {}, 5),
-        (SERVICE_TURN_ON, {ATTR_BRIGHTNESS: 255}, 5),
-        (SERVICE_TURN_ON, {ATTR_BRIGHTNESS: 128}, 3),
-        (SERVICE_TURN_ON, {ATTR_BRIGHTNESS: 51}, 1),
-        (SERVICE_TURN_ON, {ATTR_BRIGHTNESS: 1}, 1),
-        (SERVICE_TURN_OFF, {}, 0),
+        (LightService.TURN_ON, {}, 5),
+        (LightService.TURN_ON, {LightServiceArgument.BRIGHTNESS: 255}, 5),
+        (LightService.TURN_ON, {LightServiceArgument.BRIGHTNESS: 128}, 3),
+        (LightService.TURN_ON, {LightServiceArgument.BRIGHTNESS: 51}, 1),
+        (LightService.TURN_ON, {LightServiceArgument.BRIGHTNESS: 1}, 1),
+        (LightService.TURN_OFF, {}, 0),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -98,7 +96,7 @@ async def test_light_service_calls(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id, **service_data},
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
         blocking=True,
     )
 

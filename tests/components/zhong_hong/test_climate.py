@@ -16,10 +16,6 @@ from homeassistant.components.climate import (
     FAN_HIGH,
     FAN_LOW,
     FAN_MIDDLE,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -32,7 +28,6 @@ from homeassistant.components.zhong_hong.const import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_TEMPERATURE,
     STATE_OFF,
     STATE_UNAVAILABLE,
@@ -229,10 +224,18 @@ async def test_turn_on_success(
 @pytest.mark.parametrize(
     ("service", "service_data", "command"),
     [
-        (SERVICE_TURN_ON, {}, "turn-on"),
-        (SERVICE_TURN_OFF, {}, "turn-off"),
-        (SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: 25}, "temperature"),
-        (SERVICE_SET_FAN_MODE, {ATTR_FAN_MODE: FAN_LOW}, "fan"),
+        (ClimateService.TURN_ON, {}, "turn-on"),
+        (ClimateService.TURN_OFF, {}, "turn-off"),
+        (
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 25},
+            "temperature",
+        ),
+        (
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: FAN_LOW},
+            "fan",
+        ),
     ],
 )
 async def test_command_send_failure_raises(
@@ -251,7 +254,7 @@ async def test_command_send_failure_raises(
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID} | service_data,
+            {TargetKey.ENTITY_ID: ENTITY_ID} | service_data,
             blocking=True,
         )
 

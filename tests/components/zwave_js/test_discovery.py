@@ -770,6 +770,7 @@ async def test_fibaro_fgms001_v2_8_motion_discovery(
     assert len(motion_entries) == 1
     motion_entry = motion_entries[0]
     assert motion_entry.disabled_by is None
+    assert motion_entry.entity_id == "binary_sensor.motion_sensor"
 
     state = hass.states.get(motion_entry.entity_id)
     assert state is not None

@@ -4,7 +4,10 @@ from typing import Any, override
 
 from aiowebostv import WebOsClient, WebOsTvCommandError
 
-from homeassistant.components.notify import ATTR_DATA, BaseNotificationService
+from homeassistant.components.notify import (
+    BaseNotificationService,
+    NotifyServiceArgument,
+)
 from homeassistant.const import ATTR_CONFIG_ENTRY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -45,7 +48,7 @@ class LgWebOSNotificationService(BaseNotificationService):
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to the tv."""
         client: WebOsClient = self._entry.runtime_data.client
-        data = kwargs[ATTR_DATA]
+        data = kwargs[NotifyServiceArgument.DATA]
         icon_path = data.get(ATTR_ICON) if data else None
 
         if not client.tv_state.is_on:

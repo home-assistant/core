@@ -20,15 +20,7 @@ from homeassistant.components.light import (
     LightService,
     LightServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -106,10 +98,10 @@ async def test_light_operation_fails(
 
     bulb.turn_on.side_effect = error
     bulb.turn_off.side_effect = error
-    for service in (SERVICE_TURN_ON, SERVICE_TURN_OFF):
+    for service in (LightService.TURN_ON, LightService.TURN_OFF):
         with pytest.raises(HomeAssistantError) as exc_info:
             await hass.services.async_call(
-                LIGHT_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+                LIGHT_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
             )
         assert exc_info.value.translation_key == translation_key
 

@@ -35,10 +35,7 @@ from homeassistant.components.izone.const import DOMAIN
 from homeassistant.components.izone.coordinator import UPDATE_INTERVAL
 from homeassistant.components.izone.services import IZoneService, IZoneServiceArgument
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     CommonServiceArgument,
@@ -299,19 +296,19 @@ async def test_set_zone_mode(
     [
         pytest.param(
             [create_mock_zone(index=0, name="Living Room")],
-            SERVICE_TURN_ON,
+            ClimateService.TURN_ON,
             Zone.Mode.AUTO,
             id="turn_on_auto_zone",
         ),
         pytest.param(
             [create_mock_zone(index=0, name="Living Room", zone_type=Zone.Type.OPCL)],
-            SERVICE_TURN_ON,
+            ClimateService.TURN_ON,
             Zone.Mode.OPEN,
             id="turn_on_open_close_zone",
         ),
         pytest.param(
             [create_mock_zone(index=0, name="Living Room")],
-            SERVICE_TURN_OFF,
+            ClimateService.TURN_OFF,
             Zone.Mode.CLOSE,
             id="turn_off",
         ),
@@ -328,7 +325,7 @@ async def test_zone_turn_on_off(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ZONE_ENTITY},
+        {TargetKey.ENTITY_ID: ZONE_ENTITY},
         blocking=True,
     )
     mock_zones[0].set_mode.assert_awaited_once_with(expected_mode)
