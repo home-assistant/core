@@ -1,5 +1,6 @@
 """Test the timed refresh of filter sensors that set max_sub_interval."""
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any
@@ -15,14 +16,14 @@ from pytest_homeassistant.common import (
 
 from homeassistant import config as hass_config
 from homeassistant.components.filter.const import DOMAIN
-from homeassistant.components.recorder import Recorder
 from homeassistant.const import (
+    ATTR_DEVICE_CLASS,
     ATTR_UNIT_OF_MEASUREMENT,
     SERVICE_RELOAD,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
-from homeassistant.core import CALLBACK_TYPE, CoreState, HassJob, HomeAssistant, State
+from homeassistant.core import CALLBACK_TYPE, CoreState, HomeAssistant, State
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -87,8 +88,8 @@ async def _wait(
         ),
     ],
 )
+@pytest.mark.usefixtures("recorder_mock")
 async def test_quiet_source(
-    recorder_mock: Recorder,
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     filter_config: dict[str, Any],
@@ -116,8 +117,8 @@ async def test_quiet_source(
         pytest.param({**LOWPASS, "max_sub_interval": "00:00:00"}, id="zero"),
     ],
 )
+@pytest.mark.usefixtures("recorder_mock")
 async def test_off(
-    recorder_mock: Recorder,
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     filter_config: dict[str, Any],
@@ -132,8 +133,9 @@ async def test_off(
     assert hass.states.get(FILTERED).state == "10.0"
 
 
+@pytest.mark.usefixtures("recorder_mock")
 async def test_reading_restarts_timer(
-    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test a new reading restarts the wait for the next refresh."""
     await _setup(hass, [LOWPASS_REFRESHED])
@@ -159,8 +161,8 @@ async def test_reading_restarts_timer(
         pytest.param("not a number", "10.0", id="invalid"),
     ],
 )
+@pytest.mark.usefixtures("recorder_mock")
 async def test_unusable_source_stops_refresh(
-    recorder_mock: Recorder,
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     source_state: str,
@@ -182,8 +184,9 @@ async def test_unusable_source_stops_refresh(
     assert hass.states.get(FILTERED).state == "17.5"
 
 
+@pytest.mark.usefixtures("recorder_mock")
 async def test_removed_source_stops_refresh(
-    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test the refresh stops when the source is removed."""
     await _setup(hass, [LOWPASS_REFRESHED])
@@ -205,8 +208,9 @@ async def test_removed_source_stops_refresh(
     assert hass.states.get(FILTERED).state == "17.5"
 
 
+@pytest.mark.usefixtures("recorder_mock")
 async def test_time_throttle_skipped_refresh_rearms(
-    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test a refresh held back by the throttle still schedules the next one."""
     await _setup(
@@ -232,9 +236,8 @@ async def test_time_throttle_skipped_refresh_rearms(
     assert hass.states.get(FILTERED).state == "second"
 
 
-async def test_yaml_reload_cancels_refresh(
-    recorder_mock: Recorder, hass: HomeAssistant
-) -> None:
+@pytest.mark.usefixtures("recorder_mock")
+async def test_yaml_reload_cancels_refresh(hass: HomeAssistant) -> None:
     """Test reloading YAML cancels the timer of the removed filter sensor."""
     await _setup(hass, [LOWPASS_REFRESHED])
 
@@ -256,8 +259,9 @@ async def test_yaml_reload_cancels_refresh(
     assert hass.states.get("sensor.filtered_realistic_humidity") is not None
 
 
+@pytest.mark.usefixtures("recorder_mock")
 async def test_config_entry_reload_uses_new_interval(
-    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test a reload replaces the timer and does not repeat a replayed reading."""
     now = dt_util.utcnow()
@@ -308,8 +312,9 @@ async def test_config_entry_reload_uses_new_interval(
     assert hass.states.get(FILTERED).state == "11.9"
 
 
+@pytest.mark.usefixtures("recorder_mock")
 async def test_unit_change_stops_refresh(
-    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test a value in the old unit is not repeated after the unit changed."""
     await _setup(
@@ -326,8 +331,9 @@ async def test_unit_change_stops_refresh(
     assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "W"
 
 
+@pytest.mark.usefixtures("recorder_mock")
 async def test_filters_before_refreshed_one_do_not_run(
-    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test a refresh does not count as a reading for an earlier filter."""
     await _setup(hass, [{"filter": "throttle", "window_size": 3}, LOWPASS_REFRESHED])
@@ -345,8 +351,9 @@ async def test_filters_before_refreshed_one_do_not_run(
     assert states == ["0.0", "0.0", "11.0"]
 
 
+@pytest.mark.usefixtures("recorder_mock")
 async def test_filters_after_refreshed_one_run(
-    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test a refreshed value is passed on to the filters that follow."""
     await _setup(hass, [LOWPASS_REFRESHED, {"filter": "range", "upper_bound": 16}])
@@ -362,8 +369,9 @@ async def test_filters_after_refreshed_one_run(
     assert states == ["15.0", "16.0"]
 
 
+@pytest.mark.usefixtures("recorder_mock")
 async def test_chain_is_refreshed_once(
-    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test a filter is not refreshed again when an earlier one just was."""
     await _setup(hass, [LOWPASS_REFRESHED, LOWPASS_REFRESHED])
@@ -384,11 +392,11 @@ class _ManualTimers:
     """Stand-in for async_call_later whose timers a test fires itself."""
 
     def __init__(self) -> None:
-        self.jobs: list[HassJob] = []
+        self.jobs: list[Callable[[datetime], None]] = []
         self._cancelled: set[int] = set()
 
     def call_later(
-        self, hass: HomeAssistant, delay: timedelta, job: HassJob
+        self, hass: HomeAssistant, delay: timedelta, job: Callable[[datetime], None]
     ) -> CALLBACK_TYPE:
         self.jobs.append(job)
         return partial(self._cancelled.add, len(self.jobs) - 1)
@@ -397,7 +405,7 @@ class _ManualTimers:
         """Run the timers in the given order, skipping cancelled ones like the loop."""
         for number in numbers:
             if number not in self._cancelled:
-                self.jobs[number].target(now)
+                self.jobs[number](now)
 
 
 @pytest.mark.parametrize(
@@ -407,8 +415,8 @@ class _ManualTimers:
         pytest.param([3, 2], id="reverse_order"),
     ],
 )
+@pytest.mark.usefixtures("recorder_mock")
 async def test_timers_due_together_refresh_chain_once(
-    recorder_mock: Recorder,
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     order: list[int],
@@ -438,8 +446,8 @@ async def test_timers_due_together_refresh_chain_once(
         pytest.param(STATE_UNAVAILABLE, "10.0", id="unavailable"),
     ],
 )
+@pytest.mark.usefixtures("recorder_mock")
 async def test_refresh_starts_after_history_replay(
-    recorder_mock: Recorder,
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     source_state: str,
@@ -470,8 +478,9 @@ async def test_refresh_starts_after_history_replay(
     assert hass.states.get(FILTERED).state == expected_state
 
 
+@pytest.mark.usefixtures("recorder_mock")
 async def test_unload_stops_refresh(
-    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test a config entry is refreshed until it is unloaded."""
     config_entry = MockConfigEntry(
@@ -504,8 +513,9 @@ async def test_unload_stops_refresh(
     assert unloaded_state.state == STATE_UNAVAILABLE
 
 
+@pytest.mark.usefixtures("recorder_mock")
 async def test_issue_scenario_time_sma_reaches_steady_value(
-    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test the 1 hour average reaches a value the source has kept."""
     await _setup(
@@ -533,8 +543,9 @@ async def test_issue_scenario_time_sma_reaches_steady_value(
     assert hass.states.get(FILTERED).state == "25.0"
 
 
+@pytest.mark.usefixtures("recorder_mock")
 async def test_refresh_after_outlier_filter_reaches_steady_value(
-    recorder_mock: Recorder, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test a refreshed time SMA after an outlier filter reaches the new value."""
     await _setup(
@@ -556,3 +567,128 @@ async def test_refresh_after_outlier_filter_reaches_steady_value(
     for _ in range(4):
         await _wait(hass, freezer, 30)
     assert hass.states.get(FILTERED).state == "25.0"
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_time_throttle_refresh_stops_once_emitted(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test repeating an emitted reading does not hold back the next real one."""
+    await _setup(
+        hass,
+        [
+            {
+                "filter": "time_throttle",
+                "window_size": "00:01",
+                "max_sub_interval": "00:05",
+            }
+        ],
+    )
+
+    await _set_source(hass, "10")
+    await _wait(hass, freezer, 300)
+    await _wait(hass, freezer, 30)
+    await _set_source(hass, "50")
+
+    assert hass.states.get(FILTERED).state == "50.0"
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_skipped_invalid_reading_stops_numeric_refresh(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test an invalid reading held back by a throttle still stops the refresh."""
+    await _setup(hass, [{"filter": "throttle", "window_size": 2}, LOWPASS_REFRESHED])
+
+    await _set_source(hass, "0")
+    await _set_source(hass, "10")
+    await _set_source(hass, "20")
+    assert hass.states.get(FILTERED).state == "10.0"
+
+    # The throttle holds this reading back, so the lowpass never sees it
+    await _set_source(hass, "not a number")
+    await _wait(hass, freezer, 60)
+
+    assert hass.states.get(FILTERED).state == "10.0"
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_refresh_uses_attributes_of_its_reading(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a held back reading is shown with its own attributes."""
+    await _setup(
+        hass,
+        [
+            {
+                "filter": "time_throttle",
+                "window_size": "00:01",
+                "max_sub_interval": "00:00:30",
+            }
+        ],
+    )
+
+    await _set_source(hass, "10", {ATTR_DEVICE_CLASS: "temperature"})
+    await _set_source(hass, "20", {ATTR_DEVICE_CLASS: "humidity"})
+    assert hass.states.get(FILTERED).attributes[ATTR_DEVICE_CLASS] == "temperature"
+
+    await _wait(hass, freezer, 30)
+    await _wait(hass, freezer, 31)
+
+    state = hass.states.get(FILTERED)
+    assert state.state == "20.0"
+    assert state.attributes[ATTR_DEVICE_CLASS] == "humidity"
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_history_replay_forgets_inputs_before_unavailable(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a reading from before an unavailable state is not repeated."""
+    hass.set_state(CoreState.not_running)
+    history = []
+    for value in ("0", "10", "20", STATE_UNAVAILABLE, "30"):
+        freezer.tick(timedelta(seconds=10))
+        hass.states.async_set(SOURCE, value)
+        history.append(hass.states.get(SOURCE))
+
+    with patch(
+        "homeassistant.components.recorder.history.get_last_state_changes",
+        return_value={SOURCE: history},
+    ):
+        await _setup(
+            hass, [{"filter": "throttle", "window_size": 2}, LOWPASS_REFRESHED]
+        )
+    await hass.async_start()
+    await hass.async_block_till_done()
+    assert hass.states.get(FILTERED).state == "10.0"
+
+    # The throttle held 30 back, so the lowpass has no input to repeat
+    await _wait(hass, freezer, 60)
+    assert hass.states.get(FILTERED).state == "10.0"
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_lowpass_refresh_not_stopped_by_rounding(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a lowpass rounded to whole numbers still reaches a steady value."""
+    await _setup(
+        hass,
+        [
+            {
+                "filter": "lowpass",
+                "time_constant": 10,
+                "precision": 0,
+                "max_sub_interval": "00:00:30",
+            }
+        ],
+    )
+
+    await _set_source(hass, "20")
+    await _set_source(hass, "24")
+    assert hass.states.get(FILTERED).state == "20"
+
+    for _ in range(40):
+        await _wait(hass, freezer, 30)
+    assert hass.states.get(FILTERED).state == "24"

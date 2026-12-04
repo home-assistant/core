@@ -36,7 +36,6 @@ from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
     EventStateChangedData,
-    HassJob,
     HomeAssistant,
     State,
     callback,
@@ -284,7 +283,7 @@ class SensorFilter(SensorEntity):
             FilterEntityStateAttribute.ENTITY_ID: entity_id
         }
         # All are keyed by the position of the filter in the chain
-        self._refresh_inputs: dict[int, _State] = {}
+        self._refresh_inputs: dict[int, tuple[_State, State]] = {}
         self._refresh_timers: dict[int, CALLBACK_TYPE] = {}
         self._refresh_due: dict[int, float] = {}
 
@@ -326,6 +325,13 @@ class SensorFilter(SensorEntity):
 
         temp_state = _State(new_state.last_updated, new_state.state)
 
+        # A filter that skips the value, like a throttle, would otherwise leave
+        # the numeric filters after it refreshing while the source is invalid
+        if not isinstance(FilterState(temp_state).state, Number):
+            for index, filt in enumerate(self._filters):
+                if filt.only_numbers:
+                    self._async_cancel_refresh(index)
+
         # Reset before filtering so the new unit's first reading is kept
         if self._attr_native_unit_of_measurement != new_state.attributes.get(
             EntityStateAttribute.UNIT_OF_MEASUREMENT
@@ -337,23 +343,35 @@ class SensorFilter(SensorEntity):
                 EntityStateAttribute.UNIT_OF_MEASUREMENT
             )
 
-        if not self._async_run_filters(temp_state, schedule_refresh=update_ha):
+        if not self._async_run_filters(
+            temp_state, new_state, schedule_refresh=update_ha
+        ):
             return
 
-        self._attr_icon = new_state.attributes.get(EntityStateAttribute.ICON, ICON)
-        self._attr_device_class = new_state.attributes.get(
-            EntityStateAttribute.DEVICE_CLASS
-        )
-        self._attr_state_class = new_state.attributes.get(
-            SensorEntityCapabilityAttribute.STATE_CLASS
-        )
+        self._async_set_source_attributes(new_state)
 
         if update_ha:
             self.async_write_ha_state()
 
     @callback
+    def _async_set_source_attributes(self, source: State) -> None:
+        """Copy the attributes of the source reading the new value came from."""
+        self._attr_icon = source.attributes.get(EntityStateAttribute.ICON, ICON)
+        self._attr_device_class = source.attributes.get(
+            EntityStateAttribute.DEVICE_CLASS
+        )
+        self._attr_state_class = source.attributes.get(
+            SensorEntityCapabilityAttribute.STATE_CLASS
+        )
+
+    @callback
     def _async_run_filters(
-        self, temp_state: _State, start: int = 0, *, schedule_refresh: bool = True
+        self,
+        temp_state: _State,
+        source: State,
+        start: int = 0,
+        *,
+        schedule_refresh: bool = True,
     ) -> bool:
         """Run the filters from position start and return if there is a new value."""
         source_value = temp_state.state
@@ -368,9 +386,12 @@ class SensorFilter(SensorEntity):
                     "skip" if filt.skip_processing else filtered_state.state,
                 )
                 if filt.max_sub_interval is not None:
-                    self._refresh_inputs[index] = temp_state
-                    if schedule_refresh:
-                        self._async_schedule_refresh(index)
+                    if filt.refresh_needed:
+                        self._refresh_inputs[index] = (temp_state, source)
+                        if schedule_refresh:
+                            self._async_schedule_refresh(index)
+                    else:
+                        self._async_cancel_refresh(index)
                 if filt.skip_processing:
                     return False
                 temp_state = filtered_state
@@ -398,13 +419,7 @@ class SensorFilter(SensorEntity):
             self.hass.loop.time() + max_sub_interval.total_seconds()
         )
         self._refresh_timers[index] = async_call_later(
-            self.hass,
-            max_sub_interval,
-            HassJob(
-                partial(self._async_refresh, index),
-                f"filter refresh {self.entity_id}",
-                cancel_on_shutdown=True,
-            ),
+            self.hass, max_sub_interval, partial(self._async_refresh, index)
         )
 
     @callback
@@ -425,12 +440,21 @@ class SensorFilter(SensorEntity):
                 self.entity_id,
                 self._filters[position].name,
             )
+            temp_state, source = self._refresh_inputs[position]
             # Filters before this one got no new input, so they must not run again
-            updated |= self._async_run_filters(
-                _State(now, self._refresh_inputs[position].state), position
-            )
+            if self._async_run_filters(_State(now, temp_state.state), source, position):
+                self._async_set_source_attributes(source)
+                updated = True
         if updated:
             self.async_write_ha_state()
+
+    @callback
+    def _async_cancel_refresh(self, index: int) -> None:
+        """Cancel the refresh timer of the filter at position index."""
+        if cancel := self._refresh_timers.pop(index, None):
+            cancel()
+        self._refresh_inputs.pop(index, None)
+        self._refresh_due.pop(index, None)
 
     @callback
     def _async_stop_refresh(self) -> None:
@@ -507,6 +531,9 @@ class SensorFilter(SensorEntity):
             for state in history_list:
                 if state.state not in [STATE_UNKNOWN, STATE_UNAVAILABLE, None]:
                     self._update_filter_sensor_state(state, False)
+                else:
+                    # As when it happens live, inputs from before it are not repeated
+                    self._async_stop_refresh()
             if history_list:
                 last_replayed = history_list[-1].last_updated
 
@@ -631,6 +658,16 @@ class Filter:
     def max_sub_interval(self) -> timedelta | None:
         """Return how long the input may be quiet before the filter is refreshed."""
         return self._max_sub_interval
+
+    @property
+    def refresh_needed(self) -> bool:
+        """Return whether repeating the last input can change the output."""
+        return True
+
+    @property
+    def only_numbers(self) -> bool:
+        """Return whether the filter accepts only numbers."""
+        return self._only_numbers
 
     @property
     def name(self) -> str:
@@ -800,21 +837,34 @@ class LowPassFilter(Filter, SensorEntity):
             max_sub_interval=max_sub_interval,
         )
         self._time_constant = time_constant
+        self._unrounded: float | None = None
+
+    @override
+    def reset(self) -> None:
+        """Reset filter."""
+        super().reset()
+        self._unrounded = None
 
     @override
     def _filter_state(self, new_state: FilterState) -> FilterState:
         """Implement the low pass filter."""
 
-        if not self.states:
-            return new_state
+        if self.states:
+            new_weight = 1.0 / self._time_constant
+            prev_weight = 1.0 - new_weight
+            # Refreshes repeat the same input, so a rounded previous value could
+            # stop the output short of it; without refreshes keep the old results
+            if self.max_sub_interval is not None and self._unrounded is not None:
+                prev_state_value = self._unrounded
+            else:
+                # We can cast safely here thanks to self._only_numbers = True
+                prev_state_value = cast(float, self.states[-1].state)
+            new_state_value = cast(float, new_state.state)
+            new_state.state = (
+                prev_weight * prev_state_value + new_weight * new_state_value
+            )
 
-        new_weight = 1.0 / self._time_constant
-        prev_weight = 1.0 - new_weight
-        # We can cast safely here thanks to self._only_numbers = True
-        prev_state_value = cast(float, self.states[-1].state)
-        new_state_value = cast(float, new_state.state)
-        new_state.state = prev_weight * prev_state_value + new_weight * new_state_value
-
+        self._unrounded = cast(float, new_state.state)
         return new_state
 
 
@@ -949,6 +999,16 @@ class TimeThrottleFilter(Filter, SensorEntity):
         self._time_window = window_size
         self._last_emitted_at: datetime | None = None
         self._only_numbers = False
+
+    @property
+    @override
+    def refresh_needed(self) -> bool:
+        """Return whether a held back reading is still waiting to be emitted.
+
+        Repeating a reading that was emitted would restart the window and hold
+        back the next real reading.
+        """
+        return self.skip_processing
 
     @override
     def _filter_state(self, new_state: FilterState) -> FilterState:
