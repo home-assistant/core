@@ -1466,8 +1466,13 @@ async def test_template_entry_setup_keeps_options(hass: HomeAssistant) -> None:
         domain="template", options=copy.deepcopy(options), title="Test"
     )
     entry.add_to_hass(hass)
+    containers = _containers(entry.options["press"])
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     assert entry.as_dict()["options"] == options
+    # The dicts and lists in the options are also not replaced
+    assert [id(item) for item in _containers(entry.options["press"])] == [
+        id(item) for item in containers
+    ]
