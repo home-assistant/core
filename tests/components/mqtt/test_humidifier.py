@@ -55,12 +55,11 @@ from homeassistant.components.mqtt.humidifier import (
     MQTT_HUMIDIFIER_ATTRIBUTES_BLOCKED,
 )
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_SUPPORTED_FEATURES,
     ENTITY_MATCH_ALL,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -187,7 +186,7 @@ async def test_controlling_state_via_topic(
 
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert not state.attributes.get(HumidifierEntityStateAttribute.ACTION)
 
     async_fire_mqtt_message(hass, "state-topic", "StAtE_On")
@@ -361,7 +360,7 @@ async def test_controlling_state_via_topic_and_json_message(
 
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", '{"val":"ON"}')
     state = hass.states.get("humidifier.test")
@@ -515,7 +514,7 @@ async def test_controlling_state_via_topic_and_json_message_shared_topic(
 
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(
         hass,
@@ -590,7 +589,7 @@ async def test_sending_mqtt_commands_and_optimistic(
 
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_turn_on(hass, "humidifier.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -599,7 +598,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_turn_off(hass, "humidifier.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -608,7 +607,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with pytest.raises(MultipleInvalid):
         await async_set_humidity(hass, "humidifier.test", -1)
@@ -623,7 +622,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.attributes.get(HumidifierEntityStateAttribute.HUMIDITY) == 100
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_humidity(hass, "humidifier.test", 0)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -632,7 +631,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.attributes.get(HumidifierEntityStateAttribute.HUMIDITY) == 0
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_mode(hass, "humidifier.test", "low")
     assert "not a valid mode" in caplog.text
@@ -645,7 +644,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.attributes.get(HumidifierEntityStateAttribute.MODE) == "auto"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_mode(hass, "humidifier.test", "eco")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -654,7 +653,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.attributes.get(HumidifierEntityStateAttribute.MODE) == "eco"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 @pytest.mark.parametrize(
@@ -690,7 +689,7 @@ async def test_sending_mqtt_command_templates_(
 
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_turn_on(hass, "humidifier.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -699,7 +698,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_turn_off(hass, "humidifier.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -708,7 +707,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with pytest.raises(MultipleInvalid):
         await async_set_humidity(hass, "humidifier.test", -1)
@@ -727,7 +726,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.attributes.get(HumidifierEntityStateAttribute.HUMIDITY) == 100
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_humidity(hass, "humidifier.test", 0)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -736,7 +735,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.attributes.get(HumidifierEntityStateAttribute.HUMIDITY) == 0
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_mode(hass, "humidifier.test", "low")
     assert "not a valid mode" in caplog.text
@@ -749,7 +748,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.attributes.get(HumidifierEntityStateAttribute.MODE) == "eco"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_mode(hass, "humidifier.test", "auto")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -758,7 +757,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.attributes.get(HumidifierEntityStateAttribute.MODE) == "auto"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 @pytest.mark.parametrize(
@@ -795,7 +794,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
 
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_turn_on(hass, "humidifier.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -804,7 +803,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_turn_off(hass, "humidifier.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -813,7 +812,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_humidity(hass, "humidifier.test", 33)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -822,7 +821,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_humidity(hass, "humidifier.test", 50)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -831,7 +830,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_humidity(hass, "humidifier.test", 100)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -840,7 +839,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_humidity(hass, "humidifier.test", 0)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -849,7 +848,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with pytest.raises(MultipleInvalid):
         await async_set_humidity(hass, "humidifier.test", 101)
@@ -865,7 +864,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_mode(hass, "humidifier.test", "baby")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -874,7 +873,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_mode(hass, "humidifier.test", "freaking-high")
     assert "not a valid mode" in caplog.text
@@ -883,7 +882,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 @pytest.mark.parametrize(
@@ -968,14 +967,14 @@ async def test_attributes(
     await async_turn_on(hass, "humidifier.test")
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert state.attributes.get(HumidifierEntityStateAttribute.HUMIDITY) is None
     assert state.attributes.get(HumidifierEntityStateAttribute.MODE) is None
 
     await async_turn_off(hass, "humidifier.test")
     state = hass.states.get("humidifier.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert state.attributes.get(HumidifierEntityStateAttribute.HUMIDITY) is None
     assert state.attributes.get(HumidifierEntityStateAttribute.MODE) is None
 
@@ -1216,7 +1215,7 @@ async def test_supported_features(
     state = hass.states.get(f"humidifier.{name}")
     assert (state is not None) == success
     if success:
-        assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == features
+        assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == features
 
 
 @pytest.mark.parametrize("hass_config", [DEFAULT_CONFIG])

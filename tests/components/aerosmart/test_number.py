@@ -10,7 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.aerosmart.number import NUMBER_DESCRIPTIONS
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberService
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, TargetKey
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
@@ -33,7 +33,7 @@ async def test_number_entities_and_writes(
     room = hass.states.get(ROOM_SETPOINT)
     assert room is not None
     assert room.state == "21.0"
-    assert room.attributes[ATTR_UNIT_OF_MEASUREMENT] == "°C"
+    assert room.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°C"
     hot_water = hass.states.get(HOT_WATER_SETPOINT)
     assert hot_water is not None
     assert hot_water.state == "50.0"

@@ -7,7 +7,7 @@ from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
     HomeAssistantService,
 )
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.wemo.switch import (
     ATTR_CURRENT_STATE_DETAIL,
     ATTR_ON_LATEST_TIME,
@@ -107,13 +107,20 @@ async def test_available_after_update(
     pywemo_device.on.side_effect = pywemo.exceptions.ActionException
     pywemo_device.get_state.return_value = 1
     await entity_test_helpers.test_avaliable_after_update(
-        hass, pywemo_registry, pywemo_device, wemo_entity, SWITCH_DOMAIN
+        hass,
+        pywemo_registry,
+        pywemo_device,
+        wemo_entity,
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
     )
 
 
 async def test_turn_off_state(hass: HomeAssistant, wemo_entity) -> None:
     """Test that the device state is updated after turning off."""
-    await entity_test_helpers.test_turn_off_state(hass, wemo_entity, SWITCH_DOMAIN)
+    await entity_test_helpers.test_turn_off_state(
+        hass, wemo_entity, SWITCH_DOMAIN, SwitchService.TURN_OFF
+    )
 
 
 async def test_insight_state_attributes(hass: HomeAssistant, pywemo_registry) -> None:
