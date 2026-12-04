@@ -9,9 +9,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -210,5 +209,5 @@ async def test_hood_light_state(
     light_state = hass.states.get("light.ceiling_hood_light")
     assert light_state is not None
     assert light_state.state == "on"
-    assert light_state.attributes[ATTR_BRIGHTNESS] == 178
-    assert light_state.attributes[ATTR_COLOR_TEMP_KELVIN] == 4006
+    assert light_state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 178
+    assert light_state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4006

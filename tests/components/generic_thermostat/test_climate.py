@@ -23,7 +23,6 @@ from pytest_homeassistant.common import (
 from homeassistant import config as hass_config, core as ha
 from homeassistant.components import input_boolean, switch
 from homeassistant.components.climate import (
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_ACTIVITY,
     PRESET_AWAY,
@@ -32,12 +31,12 @@ from homeassistant.components.climate import (
     PRESET_HOME,
     PRESET_NONE,
     PRESET_SLEEP,
+    ClimateEntityStateAttribute,
     HVACMode,
 )
 from homeassistant.components.generic_thermostat.const import DOMAIN
 from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
     SERVICE_RELOAD,
     STATE_OFF,
     STATE_ON,
@@ -952,7 +951,7 @@ async def test_set_target_temp_with_hvac_mode_heat(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     await common.async_set_temperature(hass, temperature=30, hvac_mode=HVACMode.HEAT)
     state = hass.states.get(ENTITY)
-    assert state.attributes.get(ATTR_TEMPERATURE) == 30.0
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 30.0
     assert state.state == HVACMode.HEAT
 
 
@@ -980,7 +979,7 @@ async def test_set_target_temp_with_hvac_mode_off(hass: HomeAssistant) -> None:
     await common.async_set_temperature(hass, temperature=30, hvac_mode=HVACMode.OFF)
 
     state = hass.states.get(ENTITY)
-    assert state.attributes.get(ATTR_TEMPERATURE) == 30.0
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 30.0
     assert state.state == HVACMode.OFF
 
 
@@ -1011,7 +1010,7 @@ async def test_set_target_temp_with_hvac_mode_cool_when_ac_mode_enabled(
     await common.async_set_temperature(hass, temperature=30, hvac_mode=HVACMode.COOL)
 
     state = hass.states.get(ENTITY)
-    assert state.attributes.get(ATTR_TEMPERATURE) == 30.0
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 30.0
     assert state.state == HVACMode.COOL
 
 
@@ -1835,7 +1834,10 @@ async def test_restore_state(hass: HomeAssistant, hvac_mode) -> None:
             State(
                 "climate.test_thermostat",
                 hvac_mode,
-                {ATTR_TEMPERATURE: "20", ATTR_PRESET_MODE: PRESET_AWAY},
+                {
+                    ClimateEntityStateAttribute.TARGET_TEMPERATURE: "20",
+                    ClimateEntityStateAttribute.PRESET_MODE: PRESET_AWAY,
+                },
             ),
         ),
     )
@@ -1857,8 +1859,8 @@ async def test_restore_state(hass: HomeAssistant, hvac_mode) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("climate.test_thermostat")
-    assert state.attributes[ATTR_TEMPERATURE] == 20
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_AWAY
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_AWAY
     assert state.state == hvac_mode
 
 
@@ -1866,45 +1868,64 @@ async def test_restore_state(hass: HomeAssistant, hvac_mode) -> None:
     ("restored_attributes", "extra_data", "unit_system", "expected_temperature"),
     [
         pytest.param(
-            {ATTR_TEMPERATURE: 20, "temperature_unit": UnitOfTemperature.CELSIUS},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20,
+                "temperature_unit": UnitOfTemperature.CELSIUS,
+            },
             None,
             METRIC_SYSTEM,
             20,
             id="celsius_to_celsius",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 20, "temperature_unit": UnitOfTemperature.CELSIUS},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20,
+                "temperature_unit": UnitOfTemperature.CELSIUS,
+            },
             None,
             US_CUSTOMARY_SYSTEM,
             68,
             id="celsius_to_fahrenheit",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 68, "temperature_unit": UnitOfTemperature.FAHRENHEIT},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 68,
+                "temperature_unit": UnitOfTemperature.FAHRENHEIT,
+            },
             None,
             METRIC_SYSTEM,
             20,
             id="fahrenheit_to_celsius",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 68, "temperature_unit": UnitOfTemperature.FAHRENHEIT},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 68,
+                "temperature_unit": UnitOfTemperature.FAHRENHEIT,
+            },
             None,
             US_CUSTOMARY_SYSTEM,
             68,
             id="fahrenheit_to_fahrenheit",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 20}, None, METRIC_SYSTEM, 20, id="legacy_celsius"
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20},
+            None,
+            METRIC_SYSTEM,
+            20,
+            id="legacy_celsius",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 68},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 68},
             None,
             US_CUSTOMARY_SYSTEM,
             68,
             id="legacy_fahrenheit",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 99, "temperature_unit": UnitOfTemperature.FAHRENHEIT},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 99,
+                "temperature_unit": UnitOfTemperature.FAHRENHEIT,
+            },
             {
                 "native_current_temperature": None,
                 "native_target_temperature": 20,
@@ -1953,7 +1974,10 @@ async def test_restore_temperature_unit(
     )
     await hass.async_block_till_done()
     state = hass.states.get("climate.test_thermostat")
-    assert state.attributes[ATTR_TEMPERATURE] == expected_temperature
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == expected_temperature
+    )
 
 
 async def test_no_restore_state(hass: HomeAssistant) -> None:
@@ -1967,7 +1991,10 @@ async def test_no_restore_state(hass: HomeAssistant) -> None:
             State(
                 "climate.test_thermostat",
                 HVACMode.OFF,
-                {ATTR_TEMPERATURE: "20", ATTR_PRESET_MODE: PRESET_AWAY},
+                {
+                    ClimateEntityStateAttribute.TARGET_TEMPERATURE: "20",
+                    ClimateEntityStateAttribute.PRESET_MODE: PRESET_AWAY,
+                },
             ),
         ),
     )
@@ -1989,7 +2016,7 @@ async def test_no_restore_state(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("climate.test_thermostat")
-    assert state.attributes[ATTR_TEMPERATURE] == 22
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22
     assert state.state == HVACMode.OFF
 
 
@@ -2043,7 +2070,10 @@ async def test_restore_will_turn_off_(hass: HomeAssistant) -> None:
             State(
                 "climate.test_thermostat",
                 HVACMode.HEAT,
-                {ATTR_TEMPERATURE: "18", ATTR_PRESET_MODE: PRESET_NONE},
+                {
+                    ClimateEntityStateAttribute.TARGET_TEMPERATURE: "18",
+                    ClimateEntityStateAttribute.PRESET_MODE: PRESET_NONE,
+                },
             ),
             State(heater_switch, STATE_ON, {}),
         ),
@@ -2074,7 +2104,7 @@ async def test_restore_will_turn_off_(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("climate.test_thermostat")
-    assert state.attributes[ATTR_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
     assert state.state == HVACMode.HEAT
     assert hass.states.get(heater_switch).state == STATE_ON
 
@@ -2091,7 +2121,10 @@ async def test_restore_will_turn_off_when_loaded_second(hass: HomeAssistant) -> 
             State(
                 "climate.test_thermostat",
                 HVACMode.HEAT,
-                {ATTR_TEMPERATURE: "18", ATTR_PRESET_MODE: PRESET_NONE},
+                {
+                    ClimateEntityStateAttribute.TARGET_TEMPERATURE: "18",
+                    ClimateEntityStateAttribute.PRESET_MODE: PRESET_NONE,
+                },
             ),
             State(heater_switch, STATE_ON, {}),
         ),
@@ -2120,7 +2153,7 @@ async def test_restore_will_turn_off_when_loaded_second(hass: HomeAssistant) -> 
     )
     await hass.async_block_till_done()
     state = hass.states.get("climate.test_thermostat")
-    assert state.attributes[ATTR_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
     assert state.state == HVACMode.OFF
 
     calls_on = async_mock_service(hass, ha.DOMAIN, HomeAssistantService.TURN_ON)
@@ -2153,7 +2186,7 @@ async def test_restore_state_uncoherence_case(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY)
-    assert state.attributes[ATTR_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
     assert state.state == HVACMode.OFF
     assert len(calls) == 0
 
@@ -2191,7 +2224,10 @@ def _mock_restore_cache(
             State(
                 ENTITY,
                 hvac_mode,
-                {ATTR_TEMPERATURE: str(temperature), ATTR_PRESET_MODE: PRESET_AWAY},
+                {
+                    ClimateEntityStateAttribute.TARGET_TEMPERATURE: str(temperature),
+                    ClimateEntityStateAttribute.PRESET_MODE: PRESET_AWAY,
+                },
             ),
         ),
     )

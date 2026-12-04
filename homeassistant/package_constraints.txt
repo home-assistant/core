@@ -41,7 +41,7 @@ habluetooth==7.2.1
 hass-nabucasa==2.9.1
 hassil==3.13.1
 home-assistant-bluetooth==2.0.0
-home-assistant-frontend==20261125.4
+home-assistant-frontend==20261125.5
 home-assistant-intents==2026.12.1
 httpx2==2.14.0
 ifaddr==0.2.0
@@ -77,7 +77,7 @@ truststore==0.10.4
 typing-extensions>=4.16.0,<5.0
 ulid-transform==2.2.9
 urllib3>=2.0
-uv==0.13.9
+uv==0.13.10
 webrtc-models==0.3.0
 yarl==1.25.1
 zeroconf==0.154.0

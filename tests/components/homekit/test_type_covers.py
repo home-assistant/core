@@ -3,10 +3,9 @@
 from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -30,12 +29,12 @@ from homeassistant.components.homekit.type_covers import (
     WindowCoveringBasic,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     EVENT_HOMEASSISTANT_START,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
@@ -140,8 +139,8 @@ async def test_door_instantiate_set_position(hass: HomeAssistant, hk_driver) -> 
         entity_id,
         CoverState.OPEN,
         {
-            ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
-            ATTR_CURRENT_POSITION: 0,
+            EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
+            CoverEntityStateAttribute.CURRENT_POSITION: 0,
         },
     )
     await hass.async_block_till_done()
@@ -159,8 +158,8 @@ async def test_door_instantiate_set_position(hass: HomeAssistant, hk_driver) -> 
         entity_id,
         CoverState.OPEN,
         {
-            ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
-            ATTR_CURRENT_POSITION: 50,
+            EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
+            CoverEntityStateAttribute.CURRENT_POSITION: 50,
         },
     )
     await hass.async_block_till_done()
@@ -172,8 +171,8 @@ async def test_door_instantiate_set_position(hass: HomeAssistant, hk_driver) -> 
         entity_id,
         CoverState.OPEN,
         {
-            ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
-            ATTR_CURRENT_POSITION: "GARBAGE",
+            EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
+            CoverEntityStateAttribute.CURRENT_POSITION: "GARBAGE",
         },
     )
     await hass.async_block_till_done()
@@ -191,7 +190,7 @@ async def test_windowcovering_set_cover_position(
     hass.states.async_set(
         entity_id,
         STATE_UNKNOWN,
-        {ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION},
+        {EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION},
     )
     await hass.async_block_till_done()
     acc = WindowCovering(hass, hk_driver, "Cover", entity_id, 2, None)
@@ -208,8 +207,8 @@ async def test_windowcovering_set_cover_position(
         entity_id,
         STATE_UNKNOWN,
         {
-            ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
-            ATTR_CURRENT_POSITION: None,
+            EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
+            CoverEntityStateAttribute.CURRENT_POSITION: None,
         },
     )
     await hass.async_block_till_done()
@@ -221,8 +220,8 @@ async def test_windowcovering_set_cover_position(
         entity_id,
         CoverState.OPENING,
         {
-            ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
-            ATTR_CURRENT_POSITION: 60,
+            EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
+            CoverEntityStateAttribute.CURRENT_POSITION: 60,
         },
     )
     await hass.async_block_till_done()
@@ -235,8 +234,8 @@ async def test_windowcovering_set_cover_position(
         entity_id,
         CoverState.OPENING,
         {
-            ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
-            ATTR_CURRENT_POSITION: 70.0,
+            EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
+            CoverEntityStateAttribute.CURRENT_POSITION: 70.0,
         },
     )
     await hass.async_block_till_done()
@@ -248,8 +247,8 @@ async def test_windowcovering_set_cover_position(
         entity_id,
         CoverState.CLOSING,
         {
-            ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
-            ATTR_CURRENT_POSITION: 50,
+            EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
+            CoverEntityStateAttribute.CURRENT_POSITION: 50,
         },
     )
     await hass.async_block_till_done()
@@ -261,8 +260,8 @@ async def test_windowcovering_set_cover_position(
         entity_id,
         CoverState.OPEN,
         {
-            ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
-            ATTR_CURRENT_POSITION: 50,
+            EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
+            CoverEntityStateAttribute.CURRENT_POSITION: 50,
         },
     )
     await hass.async_block_till_done()
@@ -309,7 +308,9 @@ async def test_windowcovering_target_position_while_moving(
     features = CoverEntityFeature.SET_POSITION
 
     hass.states.async_set(
-        entity_id, CoverState.CLOSED, {ATTR_SUPPORTED_FEATURES: features}
+        entity_id,
+        CoverState.CLOSED,
+        {EntityStateAttribute.SUPPORTED_FEATURES: features},
     )
     await hass.async_block_till_done()
     acc = WindowCovering(hass, hk_driver, "Cover", entity_id, 2, None)
@@ -320,7 +321,10 @@ async def test_windowcovering_target_position_while_moving(
     hass.states.async_set(
         entity_id,
         CoverState.OPENING,
-        {ATTR_SUPPORTED_FEATURES: features, ATTR_CURRENT_POSITION: 20},
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: features,
+            CoverEntityStateAttribute.CURRENT_POSITION: 20,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_target_position.value == 100
@@ -329,7 +333,10 @@ async def test_windowcovering_target_position_while_moving(
     hass.states.async_set(
         entity_id,
         CoverState.OPEN,
-        {ATTR_SUPPORTED_FEATURES: features, ATTR_CURRENT_POSITION: 40},
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: features,
+            CoverEntityStateAttribute.CURRENT_POSITION: 40,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_target_position.value == 40
@@ -338,7 +345,10 @@ async def test_windowcovering_target_position_while_moving(
     hass.states.async_set(
         entity_id,
         CoverState.CLOSING,
-        {ATTR_SUPPORTED_FEATURES: features, ATTR_CURRENT_POSITION: 30},
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: features,
+            CoverEntityStateAttribute.CURRENT_POSITION: 30,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_target_position.value == 0
@@ -348,7 +358,10 @@ async def test_windowcovering_target_position_while_moving(
     hass.states.async_set(
         entity_id,
         CoverState.CLOSED,
-        {ATTR_SUPPORTED_FEATURES: features, ATTR_CURRENT_POSITION: 0},
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: features,
+            CoverEntityStateAttribute.CURRENT_POSITION: 0,
+        },
     )
     await hass.async_block_till_done()
     acc.char_target_position.client_update_value(60)
@@ -358,7 +371,10 @@ async def test_windowcovering_target_position_while_moving(
     hass.states.async_set(
         entity_id,
         CoverState.OPENING,
-        {ATTR_SUPPORTED_FEATURES: features, ATTR_CURRENT_POSITION: 30},
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: features,
+            CoverEntityStateAttribute.CURRENT_POSITION: 30,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_target_position.value == 60
@@ -368,7 +384,10 @@ async def test_windowcovering_target_position_while_moving(
     hass.states.async_set(
         entity_id,
         CoverState.OPENING,
-        {ATTR_SUPPORTED_FEATURES: features, ATTR_CURRENT_POSITION: 60},
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: features,
+            CoverEntityStateAttribute.CURRENT_POSITION: 60,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_target_position.value == 60
@@ -382,7 +401,9 @@ async def test_windowcovering_tilt_only_target_position_stays_closed(
     features = CoverEntityFeature.OPEN_TILT | CoverEntityFeature.SET_TILT_POSITION
 
     hass.states.async_set(
-        entity_id, CoverState.CLOSED, {ATTR_SUPPORTED_FEATURES: features}
+        entity_id,
+        CoverState.CLOSED,
+        {EntityStateAttribute.SUPPORTED_FEATURES: features},
     )
     await hass.async_block_till_done()
     acc = WindowCovering(hass, hk_driver, "Cover", entity_id, 2, None)
@@ -392,7 +413,10 @@ async def test_windowcovering_tilt_only_target_position_stays_closed(
     hass.states.async_set(
         entity_id,
         CoverState.OPENING,
-        {ATTR_SUPPORTED_FEATURES: features, ATTR_CURRENT_POSITION: 20},
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: features,
+            CoverEntityStateAttribute.CURRENT_POSITION: 20,
+        },
     )
     await hass.async_block_till_done()
     # Capped at 0 for tilt-only covers, so 100 would be out of range.
@@ -407,8 +431,8 @@ async def test_window_instantiate_set_position(hass: HomeAssistant, hk_driver) -
         entity_id,
         CoverState.OPEN,
         {
-            ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
-            ATTR_CURRENT_POSITION: 0,
+            EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
+            CoverEntityStateAttribute.CURRENT_POSITION: 0,
         },
     )
     await hass.async_block_till_done()
@@ -426,8 +450,8 @@ async def test_window_instantiate_set_position(hass: HomeAssistant, hk_driver) -
         entity_id,
         CoverState.OPEN,
         {
-            ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
-            ATTR_CURRENT_POSITION: 50,
+            EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
+            CoverEntityStateAttribute.CURRENT_POSITION: 50,
         },
     )
     await hass.async_block_till_done()
@@ -439,8 +463,8 @@ async def test_window_instantiate_set_position(hass: HomeAssistant, hk_driver) -
         entity_id,
         CoverState.OPEN,
         {
-            ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
-            ATTR_CURRENT_POSITION: "GARBAGE",
+            EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
+            CoverEntityStateAttribute.CURRENT_POSITION: "GARBAGE",
         },
     )
     await hass.async_block_till_done()
@@ -458,7 +482,7 @@ async def test_windowcovering_cover_set_tilt(
     hass.states.async_set(
         entity_id,
         STATE_UNKNOWN,
-        {ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_TILT_POSITION},
+        {EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_TILT_POSITION},
     )
     await hass.async_block_till_done()
     acc = WindowCovering(hass, hk_driver, "Cover", entity_id, 2, None)
@@ -472,28 +496,36 @@ async def test_windowcovering_cover_set_tilt(
     assert acc.char_target_tilt.value == 0
 
     hass.states.async_set(
-        entity_id, CoverState.CLOSING, {ATTR_CURRENT_TILT_POSITION: None}
+        entity_id,
+        CoverState.CLOSING,
+        {CoverEntityStateAttribute.CURRENT_TILT_POSITION: None},
     )
     await hass.async_block_till_done()
     assert acc.char_current_tilt.value == 0
     assert acc.char_target_tilt.value == 0
 
     hass.states.async_set(
-        entity_id, CoverState.CLOSING, {ATTR_CURRENT_TILT_POSITION: 100}
+        entity_id,
+        CoverState.CLOSING,
+        {CoverEntityStateAttribute.CURRENT_TILT_POSITION: 100},
     )
     await hass.async_block_till_done()
     assert acc.char_current_tilt.value == 90
     assert acc.char_target_tilt.value == 90
 
     hass.states.async_set(
-        entity_id, CoverState.CLOSING, {ATTR_CURRENT_TILT_POSITION: 50}
+        entity_id,
+        CoverState.CLOSING,
+        {CoverEntityStateAttribute.CURRENT_TILT_POSITION: 50},
     )
     await hass.async_block_till_done()
     assert acc.char_current_tilt.value == 0
     assert acc.char_target_tilt.value == 0
 
     hass.states.async_set(
-        entity_id, CoverState.CLOSING, {ATTR_CURRENT_TILT_POSITION: 0}
+        entity_id,
+        CoverState.CLOSING,
+        {CoverEntityStateAttribute.CURRENT_TILT_POSITION: 0},
     )
     await hass.async_block_till_done()
     assert acc.char_current_tilt.value == -90
@@ -535,7 +567,7 @@ async def test_windowcovering_tilt_only(hass: HomeAssistant, hk_driver) -> None:
     hass.states.async_set(
         entity_id,
         STATE_UNKNOWN,
-        {ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_TILT_POSITION},
+        {EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_TILT_POSITION},
     )
     await hass.async_block_till_done()
     acc = WindowCovering(hass, hk_driver, "Cover", entity_id, 2, None)
@@ -557,7 +589,9 @@ async def test_windowcovering_open_close(
     """Test if accessory and HA are updated accordingly."""
     entity_id = "cover.window"
 
-    hass.states.async_set(entity_id, STATE_UNKNOWN, {ATTR_SUPPORTED_FEATURES: 0})
+    hass.states.async_set(
+        entity_id, STATE_UNKNOWN, {EntityStateAttribute.SUPPORTED_FEATURES: 0}
+    )
     acc = WindowCoveringBasic(hass, hk_driver, "Cover", entity_id, 2, None)
     acc.run()
     await hass.async_block_till_done()
@@ -641,7 +675,9 @@ async def test_windowcovering_open_close_stop(
     entity_id = "cover.window"
 
     hass.states.async_set(
-        entity_id, STATE_UNKNOWN, {ATTR_SUPPORTED_FEATURES: CoverEntityFeature.STOP}
+        entity_id,
+        STATE_UNKNOWN,
+        {EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.STOP},
     )
     acc = WindowCoveringBasic(hass, hk_driver, "Cover", entity_id, 2, None)
     acc.run()
@@ -693,7 +729,7 @@ async def test_windowcovering_open_close_with_position_and_stop(
         entity_id,
         STATE_UNKNOWN,
         {
-            ATTR_SUPPORTED_FEATURES: CoverEntityFeature.STOP
+            EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.STOP
             | CoverEntityFeature.SET_POSITION
         },
     )

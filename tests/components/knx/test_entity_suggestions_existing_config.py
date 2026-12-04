@@ -395,13 +395,13 @@ async def test_suggestions_for_other_channels(
     assert result["providers"]["cfg"] == {"state": "ok"}
     by_id = _by_id(result)
     assert sorted(by_id) == [
-        "cfg_1.0.1_CH-2_cover",
-        "cfg_1.0.2_CH-1_cover",
-        "cfg_1.0.2_CH-2_cover",
+        "cfg_1.0.1_CH-2",
+        "cfg_1.0.2_CH-1",
+        "cfg_1.0.2_CH-2",
     ]
 
     # another channel of the same device - matched by what its objects do
-    channel_2 = by_id["cfg_1.0.1_CH-2_cover"]
+    channel_2 = by_id["cfg_1.0.1_CH-2"]
     assert channel_2["suggestions"]["cover"]["knx"] == {
         "ga_up_down": {"write": "1/1/1", "passive": []},
         "ga_stop": {"write": "1/1/2", "passive": []},
@@ -428,7 +428,7 @@ async def test_suggestions_for_other_channels(
     assert channel_2["existing_entity_ids"] == []
 
     # an identically programmed device numbers its objects the same way
-    sibling = by_id["cfg_1.0.2_CH-1_cover"]
+    sibling = by_id["cfg_1.0.2_CH-1"]
     assert sibling["suggestions"]["cover"]["knx"]["ga_up_down"] == {
         "write": "2/0/1",
         "passive": [],
@@ -436,10 +436,10 @@ async def test_suggestions_for_other_channels(
     assert sibling["group_id"] == "1.0.2"
     assert sibling["group_name"] == "Cover actuator 2"
     assert sibling["secondary_info"] == "Output CH-1"
-    assert sibling["metadata"] == {"template_entity_id": entity.entity_id}
+    assert sibling["metadata"] == {"template_entity_ids": {"cover": entity.entity_id}}
 
     # a channel that doesn't offer one of the functions loses that key
-    partial = by_id["cfg_1.0.2_CH-2_cover"]["suggestions"]["cover"]
+    partial = by_id["cfg_1.0.2_CH-2"]["suggestions"]["cover"]
     assert "ga_position_set" not in partial["knx"]
     assert "ga_position_state" not in partial["knx"]
     assert partial["unmatched"] == [
@@ -471,32 +471,72 @@ async def test_suggestions_for_devices_without_channels(
     result = await get_entity_suggestions()
     by_id = _by_id(result)
     assert sorted(by_id) == [
-        "cfg_1.0.10_Channel B_switch",
-        "cfg_1.0.11_Channel A_switch",
+        "cfg_1.0.10_Channel B",
+        "cfg_1.0.11_Channel A",
     ]
 
-    assert by_id["cfg_1.0.10_Channel B_switch"]["suggestions"]["switch"]["knx"] == {
+    assert by_id["cfg_1.0.10_Channel B"]["suggestions"]["switch"]["knx"] == {
         "ga_switch": {"write": "3/1/1", "state": "3/1/2", "passive": []},
         "invert": True,
         "respond_to_read": False,
         "sync_state": "expire 60",
     }
     # such objects are named after the output, so the address name is used
-    assert by_id["cfg_1.0.10_Channel B_switch"]["suggested_name"] == "GA 3/1/1"
-    assert by_id["cfg_1.0.11_Channel A_switch"]["suggestions"]["switch"]["knx"][
+    assert by_id["cfg_1.0.10_Channel B"]["suggested_name"] == "GA 3/1/1"
+    assert by_id["cfg_1.0.11_Channel A"]["suggestions"]["switch"]["knx"][
         "ga_switch"
     ] == {"write": "4/0/1", "state": "4/0/2", "passive": []}
 
     # channels that can not be switched like the configured one are not offered:
     # one only reports its state, the object of another one sets a value instead
-    assert "cfg_1.0.11_Channel B_switch" not in by_id
-    assert "cfg_1.0.12_Channel A_switch" not in by_id
+    assert "cfg_1.0.11_Channel B" not in by_id
+    assert "cfg_1.0.12_Channel A" not in by_id
     # a channel using the very same address would only repeat the entity
-    assert "cfg_1.0.12_Channel B_switch" not in by_id
+    assert "cfg_1.0.12_Channel B" not in by_id
     # the push button linked to the same addresses is never a source or target
     assert all(
         suggestion["group_id"] != "1.1.1" for suggestion in result["suggestions"]
     )
+
+
+@pytest.mark.usefixtures("load_project")
+async def test_channel_is_suggested_once_for_multiple_platforms(
+    knx: KNXTestKit,
+    create_ui_entity: KnxEntityGenerator,
+    get_entity_suggestions: KnxSuggestionGetter,
+) -> None:
+    """Test configurations of multiple platforms are options of one suggestion."""
+    await knx.setup_integration()
+    switch = await create_ui_entity(Platform.SWITCH, SWITCH_CONFIG, {"name": "Switch"})
+    await knx.assert_read("3/0/2", 0)
+    light = await create_ui_entity(
+        Platform.LIGHT, {"ga_switch": {"write": "3/0/1"}}, {"name": "Light"}
+    )
+
+    by_id = _by_id(await get_entity_suggestions())
+    assert sorted(by_id) == ["cfg_1.0.10_Channel B", "cfg_1.0.11_Channel A"]
+    suggestion = by_id["cfg_1.0.10_Channel B"]
+    # the switch covers the status of the channel too, so it is the default
+    assert suggestion["platform_options"] == ["switch", "light"]
+    assert suggestion["metadata"] == {
+        "template_entity_ids": {"switch": switch.entity_id, "light": light.entity_id}
+    }
+    assert suggestion["existing_entity_ids"] == []
+
+    # every platform keeps the configuration of its own template
+    by_platform = suggestion["suggestions"]
+    assert by_platform["switch"]["knx"]["invert"] is True
+    assert by_platform["switch"]["matched_group_addresses"] == [
+        {"address": "3/1/1", "name": "GA 3/1/1"},
+        {"address": "3/1/2", "name": "GA 3/1/2"},
+    ]
+    assert "invert" not in by_platform["light"]["knx"]
+    assert by_platform["light"]["matched_group_addresses"] == [
+        {"address": "3/1/1", "name": "GA 3/1/1"},
+    ]
+
+    lights = _by_id(await get_entity_suggestions(platform="light"))
+    assert sorted(lights) == ["cfg_1.0.10_Channel B", "cfg_1.0.11_Channel A"]
 
 
 @pytest.mark.usefixtures("load_project")
@@ -517,12 +557,14 @@ async def test_most_complete_configuration_is_suggested(
 
     by_id = _by_id(await get_entity_suggestions())
     # the channels that already have a cover are not offered again
-    assert sorted(by_id) == ["cfg_1.0.1_CH-2_cover", "cfg_1.0.2_CH-1_cover"]
+    assert sorted(by_id) == ["cfg_1.0.1_CH-2", "cfg_1.0.2_CH-1"]
     # the first configuration could be applied too, but it would leave the
     # position of that channel unused
-    for suggestion_id in ("cfg_1.0.1_CH-2_cover", "cfg_1.0.2_CH-1_cover"):
+    for suggestion_id in ("cfg_1.0.1_CH-2", "cfg_1.0.2_CH-1"):
         suggestion = by_id[suggestion_id]
-        assert suggestion["metadata"] == {"template_entity_id": full.entity_id}
+        assert suggestion["metadata"] == {
+            "template_entity_ids": {"cover": full.entity_id}
+        }
         assert "ga_position_set" in suggestion["suggestions"]["cover"]["knx"]
         assert suggestion["existing_entity_ids"] == []
 
@@ -547,7 +589,7 @@ async def test_channel_configured_in_yaml_is_not_suggested(
     await knx.assert_read("1/0/4", (0,))
 
     by_id = _by_id(await get_entity_suggestions())
-    assert sorted(by_id) == ["cfg_1.0.2_CH-1_cover", "cfg_1.0.2_CH-2_cover"]
+    assert sorted(by_id) == ["cfg_1.0.2_CH-1", "cfg_1.0.2_CH-2"]
 
 
 @pytest.mark.usefixtures("load_project")
@@ -565,10 +607,10 @@ async def test_channel_used_by_another_platform_is_suggested(
     await knx.assert_read("1/0/4", (0,))
 
     by_id = _by_id(await get_entity_suggestions())
-    assert by_id["cfg_1.0.1_CH-2_cover"]["existing_entity_ids"] == [other.entity_id]
+    assert by_id["cfg_1.0.1_CH-2"]["existing_entity_ids"] == [other.entity_id]
 
     unconfigured = _by_id(await get_entity_suggestions(include_configured=False))
-    assert "cfg_1.0.1_CH-2_cover" not in unconfigured
+    assert "cfg_1.0.1_CH-2" not in unconfigured
 
 
 @pytest.mark.parametrize(
@@ -605,8 +647,8 @@ async def test_functions_told_apart_by_folders(
     await knx.assert_read("5/0/3", (0,))
 
     by_id = _by_id(await get_entity_suggestions())
-    assert list(by_id) == ["cfg_1.0.20_CH-2_light"]
-    suggestion = by_id["cfg_1.0.20_CH-2_light"]["suggestions"]["light"]
+    assert list(by_id) == ["cfg_1.0.20_CH-2"]
+    suggestion = by_id["cfg_1.0.20_CH-2"]["suggestions"]["light"]
     assert suggestion["knx"]["ga_switch"] == {
         "write": "5/1/1",
         "state": None,
@@ -907,6 +949,42 @@ def test_matched_group_addresses() -> None:
         {"address": "3/1/1", "name": "GA 3/1/1"},
         {"address": "3/1/2", "name": "GA 3/1/2"},
     ]
+
+
+async def test_default_platform_is_closest_to_its_template(
+    hass_storage: dict[str, Any],
+    knx: KNXTestKit,
+    create_ui_entity: KnxEntityGenerator,
+    get_entity_suggestions: KnxSuggestionGetter,
+) -> None:
+    """Test a platform losing less of its template is preferred on equal coverage."""
+    project = _project()
+    # without the group object tree the brightness of the channel isn't resolved
+    for device in project["devices"].values():
+        del device["group_object_tree"]
+    hass_storage[KNX_PROJECT_STORAGE_KEY] = {"version": 1, "data": project}
+    await knx.setup_integration()
+    await create_ui_entity(
+        Platform.LIGHT,
+        {
+            "ga_switch": {"write": "5/0/1"},
+            "ga_brightness": {"write": "5/0/2", "state": "5/0/3"},
+        },
+        {"name": "Light"},
+    )
+    await knx.assert_read("5/0/3", (0,))
+    await create_ui_entity(
+        Platform.SWITCH, {"ga_switch": {"write": "5/0/1"}}, {"name": "Switch"}
+    )
+
+    suggestion = _by_id(await get_entity_suggestions())["cfg_1.0.20_CH-2"]
+    by_platform = suggestion["suggestions"]
+    assert by_platform["light"]["unmatched"] == [
+        "ga_brightness.state",
+        "ga_brightness.write",
+    ]
+    assert by_platform["switch"]["unmatched"] == []
+    assert suggestion["platform_options"] == ["switch", "light"]
 
 
 def _named_suggestion(name: str, device: str, platform: str) -> ProviderSuggestion:

@@ -18,9 +18,8 @@ from homeassistant.components.color_extractor.services import (
     ColorExtractorServiceArgument,
 )
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_RGB_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -78,8 +77,8 @@ async def setup_light(hass: HomeAssistant):
 
     # Validate starting values
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 180
-    assert state.attributes.get(ATTR_RGB_COLOR) == (255, 64, 112)
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 180
+    assert state.attributes.get(LightEntityStateAttribute.RGB_COLOR) == (255, 64, 112)
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -165,10 +164,12 @@ async def test_url_success(
     assert state.state == STATE_ON
 
     # Brightness has changed, optional service call field
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
 
     # Ensure the RGB values are correct
-    assert _close_enough(state.attributes[ATTR_RGB_COLOR], (50, 100, 150))
+    assert _close_enough(
+        state.attributes[LightEntityStateAttribute.RGB_COLOR], (50, 100, 150)
+    )
 
 
 async def test_url_not_allowed(
@@ -348,10 +349,12 @@ async def test_file(hass: HomeAssistant, setup_integration) -> None:
     assert state.state == STATE_ON
 
     # And set the brightness
-    assert state.attributes[ATTR_BRIGHTNESS] == 255
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
 
     # Ensure the RGB values are correct
-    assert _close_enough(state.attributes[ATTR_RGB_COLOR], EXPECTED_FILE_COLOR)
+    assert _close_enough(
+        state.attributes[LightEntityStateAttribute.RGB_COLOR], EXPECTED_FILE_COLOR
+    )
 
 
 @patch("os.path.isfile", Mock(return_value=True))
