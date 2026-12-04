@@ -392,7 +392,7 @@ async def test_reauth_flow(
         ),
         (
             NoTrainStationFound,
-            {"base": "invalid_station"},
+            {"base": "station_not_found"},
         ),
         (
             UnknownError,
@@ -477,7 +477,7 @@ async def test_reauth_flow_error(
     [
         (
             NoTrainStationFound,
-            {"base": "invalid_station"},
+            {"base": "station_not_found"},
         ),
         (
             UnknownError,

@@ -102,7 +102,7 @@ async def validate_api_key(
     except InvalidAuthentication:
         return {"base": "invalid_auth"}
     except NoTrainStationFound:
-        return {"base": "invalid_station"}
+        return {"base": "station_not_found"}
     except UnknownError as error:
         _LOGGER.error("Unknown error occurred during validation %s", str(error))
         return {"base": "cannot_connect"}
