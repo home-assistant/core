@@ -10,6 +10,7 @@ from openems_client.exceptions import (
     OpenEMSConnectionError,
     OpenEMSError,
 )
+from openems_client.helpers import base_hostname
 from openems_client.openems import OpenEMSBackend, OpenEMSComponent
 
 from homeassistant.config_entries import ConfigEntryState
@@ -75,6 +76,28 @@ async def async_setup_entry(
     # also called when the setup fails, a no-op once the backend took over the connection
     config_entry.async_on_unload(client.close)
 
+    # the address may lead to another edge now, check it before the cache is used
+    try:
+        hostname = await client.read_edge_hostname(edge_id)
+    except OpenEMSError as ex:
+        raise ConfigEntryNotReady(
+            translation_domain=c.DOMAIN,
+            translation_key="cannot_read_configuration",
+            translation_placeholders=placeholders,
+        ) from ex
+    # devices and entities are identified by the hostname, keep them on a change
+    if hostname != config_entry.unique_id:
+        _async_create_hostname_issue(hass, config_entry, hostname)
+        raise ConfigEntryError(
+            translation_domain=c.DOMAIN,
+            translation_key="hostname_changed",
+            translation_placeholders={
+                "hostname": base_hostname(str(config_entry.unique_id)),
+                "new_hostname": base_hostname(hostname),
+            },
+        )
+    ir.async_delete_issue(hass, c.DOMAIN, _hostname_issue_id(config_entry))
+
     # Read the edge configuration only if there is no cached one yet,
     # a cached one is checked in the background after the setup.
     store = component_store(hass, config_entry.entry_id)
@@ -89,25 +112,11 @@ async def async_setup_entry(
                 translation_key="cannot_read_configuration",
                 translation_placeholders=placeholders,
             ) from ex
+        await store.async_save(components)
 
     backend = client.create_backend(edge_id, components)
     # also called when the setup fails, after unloading the platforms otherwise
     config_entry.async_on_unload(backend.stop)
-
-    # devices and entities are identified by the hostname, keep them on a change
-    if backend.the_edge.hostname != config_entry.unique_id:
-        _async_create_hostname_issue(hass, config_entry, backend.the_edge.hostname)
-        raise ConfigEntryError(
-            translation_domain=c.DOMAIN,
-            translation_key="hostname_changed",
-            translation_placeholders={
-                "hostname": str(config_entry.unique_id),
-                "new_hostname": backend.the_edge.hostname,
-            },
-        )
-    ir.async_delete_issue(hass, c.DOMAIN, _hostname_issue_id(config_entry))
-    if not cached:
-        await store.async_save(components)
 
     device_registry = dr.async_get(hass)
     edge_device_entry: dr.DeviceEntry = device_registry.async_get_or_create(
@@ -174,7 +183,8 @@ async def async_setup_entry(
     entity_registry = er.async_get(hass)
 
     # Core disables the entities of a disabled device and reloads the entry when it
-    # enables them again. Devices disabled during the setup have no entities yet.
+    # enables them again. Reload when core won't: the device has no entities yet, or
+    # only entities which stay disabled, e.g. non-primary channels.
     @callback
     def _handle_component_device_update(
         event: Event[dr.EventDeviceRegistryUpdatedData],
@@ -184,8 +194,11 @@ async def async_setup_entry(
             and "disabled_by" in event.data["changes"]
             and (device_entry := device_registry.async_get(event.data["device_id"]))
             and not device_entry.disabled
-            and not er.async_entries_for_device(
-                entity_registry, device_entry.id, include_disabled_entities=True
+            and not any(
+                entity_entry.disabled_by in (None, er.RegistryEntryDisabler.DEVICE)
+                for entity_entry in er.async_entries_for_device(
+                    entity_registry, device_entry.id, include_disabled_entities=True
+                )
             )
         ):
             hass.config_entries.async_schedule_reload(config_entry.entry_id)
@@ -230,8 +243,8 @@ def _async_create_hostname_issue(
         translation_key="hostname_changed",
         translation_placeholders={
             "title": config_entry.title,
-            "hostname": str(config_entry.unique_id),
-            "new_hostname": new_hostname,
+            "hostname": base_hostname(str(config_entry.unique_id)),
+            "new_hostname": base_hostname(new_hostname),
         },
     )
 

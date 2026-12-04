@@ -123,14 +123,18 @@ async def test_setup_check_refuses_changed_hostname(
     )
     mock_openems_client.read_edge_config.side_effect = None
     mock_openems_client.read_edge_config.return_value = current
+    # the edge reports the new hostname only after the first setup
+    mock_openems_client.read_edge_hostname.side_effect = [
+        mock_config_entry.unique_id,
+        new_hostname,
+    ]
 
     await setup_integration(hass, mock_config_entry)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
-    assert mock_config_entry.reason == _hostname_changed_reason(
-        mock_config_entry.unique_id, new_hostname
-    )
+    # the messages show the hostname, without the edge ID of multi edge backends
+    assert mock_config_entry.reason == _hostname_changed_reason(HOSTNAME, "openems2")
     assert f"{DOMAIN}.{mock_config_entry.entry_id}" not in hass_storage
     # the devices of the previous setup are kept
     assert device_registry.async_get_device_by_identifier(
@@ -141,9 +145,46 @@ async def test_setup_check_refuses_changed_hostname(
     )
     assert issue.translation_placeholders == {
         "title": mock_config_entry.unique_id,
-        "hostname": mock_config_entry.unique_id,
-        "new_hostname": new_hostname,
+        "hostname": HOSTNAME,
+        "new_hostname": "openems2",
     }
+
+
+async def test_setup_refuses_other_edge_despite_cache(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_openems_client: MagicMock,
+    edge_config: dict[str, Any],
+) -> None:
+    """The live hostname is checked before the cached configuration is used."""
+    store_edge_config(hass_storage, mock_config_entry, edge_config)
+    mock_openems_client.read_edge_hostname.return_value = "openems2"
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    mock_openems_client.create_backend.assert_not_called()
+    assert _cached(hass_storage, mock_config_entry) == edge_config
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"hostname_changed_{mock_config_entry.entry_id}"
+    )
+
+
+async def test_setup_retries_when_hostname_cannot_be_read(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openems_client: MagicMock,
+) -> None:
+    """Without the identity of the edge, the setup is retried."""
+    mock_openems_client.read_edge_hostname.side_effect = OpenEMSError("no answer")
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_key == "cannot_read_configuration"
+    mock_openems_client.create_backend.assert_not_called()
 
 
 async def test_setup_fails_on_changed_hostname(
@@ -383,6 +424,36 @@ async def test_component_device_enabled_with_primary_channels(
     assert mock_openems_client.create_backend.call_count == 1
 
 
+async def test_enabling_device_with_disabled_entities_reloads(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_openems_client: MagicMock,
+) -> None:
+    """Core enables no entity disabled by the integration, so the entry reloads."""
+    mock_config_entry.add_to_hass(hass)
+    ess = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{HOSTNAME} ess0")},
+        disabled_by=dr.DeviceEntryDisabler.USER,
+    )
+    entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{HOSTNAME}/0/ess0/Soc",
+        config_entry=mock_config_entry,
+        device_id=ess.id,
+        disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    device_registry.async_update_device(ess.id, disabled_by=None)
+    await hass.async_block_till_done()
+
+    assert mock_openems_client.create_backend.call_count == 2
+
+
 async def test_disabling_component_device_with_entities(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -506,11 +577,11 @@ async def test_remove_device(
 @pytest.mark.parametrize(
     ("identifier", "removable"),
     [
-        pytest.param(f"{HOSTNAME} 0", False, id="edge"),
-        pytest.param(f"{HOSTNAME} 0 ess0", False, id="component"),
-        pytest.param(f"{HOSTNAME} 0 meter1", True, id="removed_component"),
-        pytest.param(f"{HOSTNAME} 1", True, id="other_edge"),
-        pytest.param(f"{HOSTNAME} 1 ess0", True, id="component_of_other_edge"),
+        pytest.param(HOSTNAME, False, id="edge"),
+        pytest.param(f"{HOSTNAME} ess0", False, id="component"),
+        pytest.param(f"{HOSTNAME} meter1", True, id="removed_component"),
+        pytest.param(f"{HOSTNAME} 0 ess0", True, id="identifier_with_edge_id"),
+        pytest.param("fems54321", True, id="other_edge"),
     ],
 )
 async def test_remove_device_multi_edge(
@@ -521,7 +592,7 @@ async def test_remove_device_multi_edge(
     identifier: str,
     removable: bool,
 ) -> None:
-    """Identifiers containing the edge ID are compared as a whole."""
+    """A FEMS keeps its identifier without edge ID on multi edge backends."""
     response = await _remove_device(
         hass, hass_ws_client, device_registry, init_integration, identifier
     )

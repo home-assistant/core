@@ -159,7 +159,7 @@ async def test_user_flow_errors(
                 **USER_INPUT,
                 CONF_MORE_OPTIONS: {CONF_TYPE: "custom_url", CONF_URL: "   "},
             },
-            {CONF_URL: "custom_url_missing"},
+            {CONF_MORE_OPTIONS: "custom_url_missing"},
             id="url_missing",
         ),
         pytest.param(
@@ -170,7 +170,7 @@ async def test_user_flow_errors(
                     CONF_URL: "http://[invalid",
                 },
             },
-            {CONF_URL: "invalid_url"},
+            {CONF_MORE_OPTIONS: "invalid_url"},
             id="invalid_url",
         ),
         pytest.param(
@@ -178,7 +178,7 @@ async def test_user_flow_errors(
                 **USER_INPUT,
                 CONF_MORE_OPTIONS: {CONF_TYPE: "custom_url", CONF_URL: "relative/path"},
             },
-            {CONF_URL: "url_not_absolute"},
+            {CONF_MORE_OPTIONS: "url_not_absolute"},
             id="relative_url",
         ),
     ],
@@ -267,7 +267,7 @@ async def test_user_flow_strips_host(hass: HomeAssistant) -> None:
                     CONF_URL: "ws://myserver.example.com:8085/openems-backend-ui",
                 },
             },
-            {CONF_URL: "invalid_url"},
+            {CONF_MORE_OPTIONS: "invalid_url"},
             id="custom_url",
         ),
     ],
@@ -436,7 +436,7 @@ async def test_multi_edge_flow(
         EdgeInfo(id="1", online=False),
         EdgeInfo(id="2", online=True),
     ]
-    mock_openems_client.read_edge_hostname.return_value = f"{HOSTNAME} 2"
+    mock_openems_client.read_edge_hostname.return_value = HOSTNAME
     result = await _start_user_flow(hass)
 
     result = await hass.config_entries.flow.async_configure(
@@ -457,8 +457,8 @@ async def test_multi_edge_flow(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == f"{HOSTNAME} 2"
-    assert result["result"].unique_id == f"{HOSTNAME} 2"
+    assert result["title"] == HOSTNAME
+    assert result["result"].unique_id == HOSTNAME
     assert result["data"] == {
         CONF_USERNAME: "user@example.com",
         CONF_PASSWORD: "password",
@@ -480,9 +480,7 @@ async def test_multi_edge_flow_already_configured(
             if key != CONF_MORE_OPTIONS
         }
     )
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=f"{HOSTNAME} {EDGE_ID}", data=entry_data
-    )
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=HOSTNAME, data=entry_data)
     entry.add_to_hass(hass)
     result = await _start_user_flow(hass)
     result = await hass.config_entries.flow.async_configure(
@@ -496,6 +494,53 @@ async def test_multi_edge_flow_already_configured(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert entry.data == entry_data
+
+
+@pytest.mark.parametrize("multi_edge", [True])
+async def test_fems_added_locally_then_through_portal(
+    hass: HomeAssistant, mock_openems_client: MagicMock
+) -> None:
+    """A FEMS has the same unique ID locally and on a portal account with several edges."""
+    MockConfigEntry(domain=DOMAIN, unique_id=HOSTNAME, data=ENTRY_DATA).add_to_hass(
+        hass
+    )
+    result = await _start_user_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], WEB_FENECON_INPUT
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_EDGES: EDGE_ID}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_fems_added_through_portal_then_locally(
+    hass: HomeAssistant, mock_openems_client: MagicMock
+) -> None:
+    """A FEMS added through the portal cannot be added locally as well."""
+    portal_data = {
+        **{
+            key: value
+            for key, value in WEB_FENECON_INPUT.items()
+            if key != CONF_MORE_OPTIONS
+        },
+        **WEB_FENECON_INPUT[CONF_MORE_OPTIONS],
+        CONF_EDGE: EDGE_ID,
+    }
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=HOSTNAME, data=portal_data)
+    entry.add_to_hass(hass)
+    result = await _start_user_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data == portal_data
 
 
 @pytest.mark.parametrize("multi_edge", [True])
@@ -526,7 +571,7 @@ async def test_multi_edge_flow_rejected_login(
         result["flow_id"], {CONF_EDGES: EDGE_ID}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == f"{HOSTNAME} {EDGE_ID}"
+    assert result["result"].unique_id == HOSTNAME
 
 
 @pytest.mark.parametrize("multi_edge", [True])
@@ -613,4 +658,4 @@ async def test_multi_edge_flow_without_online_edges(
         result["flow_id"], {CONF_EDGES: "0"}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == f"{HOSTNAME} 0"
+    assert result["result"].unique_id == HOSTNAME
