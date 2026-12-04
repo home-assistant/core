@@ -11,14 +11,14 @@ from pyoverkiz.enums import (
 from pyoverkiz.models import Command
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     PRESET_BOOST,
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 
 from ..coordinator import OverkizDataUpdateCoordinator
 from ..entity import OverkizEntity
@@ -200,10 +200,10 @@ class DynamicHvacZone(OverkizEntity, ClimateEntity):
         commands = [
             Command(
                 name=OverkizCommand.SET_TARGET_TEMPERATURE,
-                parameters=[kwargs[ATTR_TEMPERATURE]],
+                parameters=[kwargs[ClimateServiceArgument.TEMPERATURE]],
             )
         ]
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             commands.extend(self._hvac_mode_commands(hvac_mode))
         await self.executor.async_execute_commands(commands)
 
