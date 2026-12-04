@@ -72,11 +72,9 @@ rules:
   exception-translations: done
   icon-translations: todo
   reconfiguration-flow: done
-  repair-issues:
-    status: exempt
-    comment: |
-      The user has to act in two cases: the device is not in E3/DC protocol mode, or it has another serial number. Both stop the config entry with an error the integration page shows. The user fixes the first on the power station and the second with the reconfigure flow.
+  repair-issues: todo
   stale-devices: todo
+
   # Platinum
   async-dependency: done
   inject-websession:
