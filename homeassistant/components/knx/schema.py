@@ -85,7 +85,6 @@ from .validation import (
     string_type_validator,
     sync_state_no_false_validator,
     sync_state_validator,
-    validate_cover_tilt_positions,
     validate_number_attributes,
     validate_sensor_attributes,
 )
@@ -94,15 +93,6 @@ from .validation import (
 ##################
 # KNX SUB VALIDATORS
 ##################
-def _cover_tilt_positions_sub_validator(config: dict) -> dict:
-    """Validate open and closed tilt positions for a cover entity."""
-    validate_cover_tilt_positions(
-        config.get(CoverConf.OPEN_TILT_POSITION),
-        config.get(CoverConf.CLOSED_TILT_POSITIONS),
-    )
-    return config
-
-
 def _number_limit_sub_validator(config: dict) -> dict:
     """Validate min, max, and step values for a number entity."""
     transcoder = DPTNumeric.parse_transcoder(config[CONF_TYPE])
@@ -563,13 +553,6 @@ class CoverSchema(KNXPlatformSchema):
                 probatio.Optional(CoverConf.OPEN_TILT_POSITION): probatio.All(
                     int, probatio.Coerce(int), probatio.Range(min=0, max=100)
                 ),
-                probatio.Optional(CoverConf.CLOSED_TILT_POSITIONS): probatio.All(
-                    probatio.EnsureList(),
-                    [probatio.All(int, probatio.Coerce(int), probatio.In([0, 100]))],
-                    probatio.Length(min=1),
-                    probatio.Unique(),
-                    sorted,
-                ),
                 probatio.Optional(CONF_DEVICE_CLASS): COVER_DEVICE_CLASSES_SCHEMA,
                 probatio.Optional(
                     CONF_SYNC_STATE, default=True
@@ -590,7 +573,6 @@ class CoverSchema(KNXPlatformSchema):
                 f" '{CONF_POSITION_ADDRESS}' is required."
             ),
         ),
-        _cover_tilt_positions_sub_validator,
     )
 
 

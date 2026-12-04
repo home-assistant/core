@@ -28,7 +28,7 @@ from homeassistant.const import (
 )
 from homeassistant.helpers import config_validation as cv
 
-from .const import PLATFORMS_WITHOUT_CONFIG_CATEGORY, CoverConf, NumberConf
+from .const import PLATFORMS_WITHOUT_CONFIG_CATEGORY, NumberConf
 from .dpt import DPTInfo, get_supported_dpts
 
 # Device and state classes arrive as plain strings from the UI selectors and as
@@ -237,24 +237,6 @@ def backwards_compatible_xknx_climate_enum_member(
         probatio.In(enumClass.__members__),
         enumClass.__getitem__,
     )
-
-
-def validate_cover_tilt_positions(
-    open_tilt_position: int | None, closed_tilt_positions: list[int] | None
-) -> None:
-    """Validate that the open tilt position of a cover is not a closed one.
-
-    Works for both, UI and YAML configuration schema. `None` means not configured.
-    """
-    # The cover entity opens the tilt at 100 if no position is configured.
-    open_position = 100 if open_tilt_position is None else open_tilt_position
-    if closed_tilt_positions is not None and open_position in closed_tilt_positions:
-        raise probatio.Invalid(
-            f"Open tilt position {open_position} can not be a closed tilt position",
-            path=[CoverConf.CLOSED_TILT_POSITIONS],
-            translation_key="cover_tilt_positions_overlap",
-            placeholders={"open_tilt_position": str(open_position)},
-        )
 
 
 def validate_number_attributes(

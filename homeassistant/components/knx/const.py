@@ -265,7 +265,6 @@ class CoverConf:
     INVERT_POSITION: Final = "invert_position"
     INVERT_ANGLE: Final = "invert_angle"
     OPEN_TILT_POSITION: Final = "open_tilt_position"
-    CLOSED_TILT_POSITIONS: Final = "closed_tilt_positions"
 
 
 class ClimateConf:

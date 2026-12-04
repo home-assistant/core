@@ -93,7 +93,6 @@
               "passive": []
             },
             "open_tilt_position": 50,
-            "closed_tilt_positions": ["0", "100"],
             "travelling_time_down": 25.0,
             "travelling_time_up": 25.0,
             "sync_state": true

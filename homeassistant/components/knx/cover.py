@@ -80,8 +80,15 @@ class _KnxCover(CoverEntity, RestoreEntity):
 
     _device: XknxCover
 
-    def init_base(self) -> None:
+    def init_base(self, open_tilt_position: int | None) -> None:
         """Initialize common attributes - may be based on xknx device instance."""
+        if open_tilt_position is not None:
+            self._attr_open_tilt_position = open_tilt_position
+            # KNX slats are at their limits at 0% and 100%. If they are open in
+            # between, they are closed at both ends.
+            self._attr_closed_tilt_positions = {0: [100], 100: [0]}.get(
+                open_tilt_position, [0, 100]
+            )
         self._attr_supported_features = (
             CoverEntityFeature.CLOSE | CoverEntityFeature.OPEN
         )
@@ -218,9 +225,10 @@ class _KnxCover(CoverEntity, RestoreEntity):
         closed_positions = self._resolved_closed_tilt_positions()
         if len(closed_positions) == 1:
             return closed_positions[0]
-        # Closed at both ends: move to the end nearest to the current tilt
+        # Closed at both ends: don't move the slats through the open position
         current = self.current_cover_tilt_position
-        return 100 if current is not None and current > 50 else 0
+        open_position = self._resolved_open_tilt_position()
+        return 100 if current is not None and current > open_position else 0
 
     @override
     async def async_open_cover_tilt(self, **kwargs: Any) -> None:
@@ -278,9 +286,7 @@ class KnxYamlCover(_KnxCover, KnxYamlEntity):
             ),
             entity_config=config,
         )
-        self.init_base()
-        self._attr_open_tilt_position = config.get(CoverConf.OPEN_TILT_POSITION)
-        self._attr_closed_tilt_positions = config.get(CoverConf.CLOSED_TILT_POSITIONS)
+        self.init_base(config.get(CoverConf.OPEN_TILT_POSITION))
         if custom_device_class := config.get(CONF_DEVICE_CLASS):
             self._attr_device_class = custom_device_class
 
@@ -324,6 +330,4 @@ class KnxUiCover(_KnxCover, KnxUiEntity):
             entity_config=config.entity,
         )
         self._device = _create_ui_cover(knx_module.xknx, config.knx, config.entity.name)
-        self.init_base()
-        self._attr_open_tilt_position = config.knx.open_tilt_position
-        self._attr_closed_tilt_positions = config.knx.closed_tilt_positions_int
+        self.init_base(config.knx.open_tilt_position)

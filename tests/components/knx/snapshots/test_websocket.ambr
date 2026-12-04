@@ -1008,25 +1008,6 @@
         'type': 'ha_selector',
       }),
       dict({
-        'default': None,
-        'name': 'closed_tilt_positions',
-        'optional': True,
-        'required': False,
-        'selector': dict({
-          'select': dict({
-            'custom_value': False,
-            'multiple': True,
-            'options': list([
-              '0',
-              '100',
-            ]),
-            'sort': False,
-            'translation_key': 'component.knx.config_panel.entities.create.cover.knx.closed_tilt_positions',
-          }),
-        }),
-        'type': 'ha_selector',
-      }),
-      dict({
         'collapsible': False,
         'name': 'section_travel_time',
         'required': False,

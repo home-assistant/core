@@ -36,7 +36,6 @@ from ..dpt import get_supported_dpts, raw_payload_length
 from ..validation import (
     entity_category_supported,
     parse_entity_category,
-    validate_cover_tilt_positions,
     validate_number_attributes,
     validate_sensor_attributes,
 )
@@ -286,18 +285,6 @@ class CoverKnxConfig:
         ),
         probatio.Maybe(probatio.Coerce(int)),
     ] = None
-    closed_tilt_positions: Annotated[
-        list[str] | None,
-        probatio.Maybe(
-            selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=["0", "100"],
-                    multiple=True,
-                    translation_key="component.knx.config_panel.entities.create.cover.knx.closed_tilt_positions",
-                )
-            )
-        ),
-    ] = None
     section_travel_time: Annotated[None, Key(remove=True), KNXSectionFlat()] = None
     travelling_time_up: Annotated[
         float, Key(required=True), _TRAVELLING_TIME_SELECTOR
@@ -306,22 +293,6 @@ class CoverKnxConfig:
         float, Key(required=True), _TRAVELLING_TIME_SELECTOR
     ] = 25
     sync_state: SyncState = True
-
-    @property
-    def closed_tilt_positions_int(self) -> list[int] | None:
-        """Return the closed tilt positions, None if no option is selected."""
-        # the select selector stores its options as strings
-        return (
-            sorted({int(option) for option in self.closed_tilt_positions or ()}) or None
-        )
-
-
-def _cover_tilt_positions_sub_validator(config: CoverKnxConfig) -> CoverKnxConfig:
-    """Validate the open and closed tilt positions."""
-    validate_cover_tilt_positions(
-        config.open_tilt_position, config.closed_tilt_positions_int
-    )
-    return config
 
 
 def _cover_control_sub_validator(config: CoverKnxConfig) -> CoverKnxConfig:
@@ -341,7 +312,6 @@ def _cover_control_sub_validator(config: CoverKnxConfig) -> CoverKnxConfig:
 COVER_KNX_SCHEMA = AllSerializeFirst(
     probatio.DataclassSchema(CoverKnxConfig, extra=probatio.REMOVE_EXTRA),
     _cover_control_sub_validator,
-    _cover_tilt_positions_sub_validator,
 )
 
 
