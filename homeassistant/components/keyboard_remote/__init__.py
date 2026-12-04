@@ -268,10 +268,14 @@ async def async_unload_entry(
     manager = hass.data[DATA_MANAGER]
     await manager.unregister_handler(entry.runtime_data)
 
-    if not hass.config_entries.async_loaded_entries(DOMAIN):
+    # An entry that is setting up or unloading its platforms is not loaded,
+    # but has a handler registered that needs the manager.
+    if not manager.has_handlers:
         # Detach it before awaiting, so an entry that sets up meanwhile creates
-        # a new manager instead of registering with this stopping one.
-        hass.data.pop(DATA_MANAGER, None)
+        # a new manager instead of registering with this stopping one. Another
+        # unload may have detached it already, with a new one in its place.
+        if hass.data.get(DATA_MANAGER) is manager:
+            del hass.data[DATA_MANAGER]
         await manager.async_stop()
 
 
@@ -299,6 +303,11 @@ class KeyboardRemoteManager:
         self._accepting_devices = False
         self._assign_task: asyncio.Task[None] | None = None
         self._assign_again = False
+
+    @property
+    def has_handlers(self) -> bool:
+        """Whether a config entry is registered, loaded or not."""
+        return bool(self._handlers)
 
     def open_watcher(self) -> None:
         """Create the inotify watches, closing everything again on failure.
