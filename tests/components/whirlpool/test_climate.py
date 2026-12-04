@@ -10,7 +10,6 @@ from homeassistant.components.climate import (
     ATTR_CURRENT_HUMIDITY,
     ATTR_CURRENT_TEMPERATURE,
     ATTR_FAN_MODE,
-    ATTR_HVAC_MODE,
     ATTR_SWING_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
@@ -19,22 +18,13 @@ from homeassistant.components.climate import (
     FAN_MEDIUM,
     FAN_MIDDLE,
     FAN_OFF,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_SWING_MODE,
-    SERVICE_SET_TEMPERATURE,
     SWING_HORIZONTAL,
     SWING_OFF,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_UNAVAILABLE,
-    Platform,
-)
+from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -154,66 +144,71 @@ async def test_dynamic_attributes(
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_call", "expected_args"),
     [
-        (SERVICE_TURN_OFF, {}, "set_power_on", [False]),
-        (SERVICE_TURN_ON, {}, "set_power_on", [True]),
+        (ClimateService.TURN_OFF, {}, "set_power_on", [False]),
+        (ClimateService.TURN_ON, {}, "set_power_on", [True]),
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.COOL},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
             "set_mode",
             [whirlpool.aircon.Mode.Cool],
         ),
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             "set_mode",
             [whirlpool.aircon.Mode.Heat],
         ),
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.FAN_ONLY},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.FAN_ONLY},
             "set_mode",
             [whirlpool.aircon.Mode.Fan],
         ),
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.OFF},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
             "set_power_on",
             [False],
         ),
-        (SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: 20}, "set_temp", [20]),
         (
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: FAN_AUTO},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 20},
+            "set_temp",
+            [20],
+        ),
+        (
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: FAN_AUTO},
             "set_fanspeed",
             [whirlpool.aircon.FanSpeed.Auto],
         ),
         (
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: FAN_LOW},
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: FAN_LOW},
             "set_fanspeed",
             [whirlpool.aircon.FanSpeed.Low],
         ),
         (
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: FAN_MEDIUM},
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: FAN_MEDIUM},
             "set_fanspeed",
             [whirlpool.aircon.FanSpeed.Medium],
         ),
         (
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: FAN_HIGH},
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: FAN_HIGH},
             "set_fanspeed",
             [whirlpool.aircon.FanSpeed.High],
         ),
         (
-            SERVICE_SET_SWING_MODE,
-            {ATTR_SWING_MODE: SWING_HORIZONTAL},
+            ClimateService.SET_SWING_MODE,
+            {ClimateServiceArgument.SWING_MODE: SWING_HORIZONTAL},
             "set_h_louver_swing",
             [True],
         ),
         (
-            SERVICE_SET_SWING_MODE,
-            {ATTR_SWING_MODE: SWING_OFF},
+            ClimateService.SET_SWING_MODE,
+            {ClimateServiceArgument.SWING_MODE: SWING_OFF},
             "set_h_louver_swing",
             [False],
         ),
@@ -236,7 +231,7 @@ async def test_service_calls(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id, **service_data},
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
         blocking=True,
     )
     assert getattr(mock_instance, expected_call).call_count == 1
@@ -246,13 +241,33 @@ async def test_service_calls(
 @pytest.mark.parametrize(
     ("service", "service_data", "request_method"),
     [
-        (SERVICE_TURN_OFF, {}, "set_power_on"),
-        (SERVICE_TURN_ON, {}, "set_power_on"),
-        (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL}, "set_mode"),
-        (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.OFF}, "set_power_on"),
-        (SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: 20}, "set_temp"),
-        (SERVICE_SET_FAN_MODE, {ATTR_FAN_MODE: FAN_AUTO}, "set_fanspeed"),
-        (SERVICE_SET_SWING_MODE, {ATTR_SWING_MODE: SWING_OFF}, "set_h_louver_swing"),
+        (ClimateService.TURN_OFF, {}, "set_power_on"),
+        (ClimateService.TURN_ON, {}, "set_power_on"),
+        (
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+            "set_mode",
+        ),
+        (
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            "set_power_on",
+        ),
+        (
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 20},
+            "set_temp",
+        ),
+        (
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: FAN_AUTO},
+            "set_fanspeed",
+        ),
+        (
+            ClimateService.SET_SWING_MODE,
+            {ClimateServiceArgument.SWING_MODE: SWING_OFF},
+            "set_h_louver_swing",
+        ),
     ],
 )
 async def test_service_request_failure(
@@ -273,7 +288,7 @@ async def test_service_request_failure(
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
+            {TargetKey.ENTITY_ID: entity_id, **service_data},
             blocking=True,
         )
 
@@ -282,16 +297,16 @@ async def test_service_request_failure(
     ("service", "service_data"),
     [
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.COOL},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
         ),
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
         ),
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.FAN_ONLY},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.FAN_ONLY},
         ),
     ],
 )
@@ -311,7 +326,7 @@ async def test_service_hvac_mode_turn_on(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id, **service_data},
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
         blocking=True,
     )
     mock_instance.set_power_on.assert_called_once_with(True)
@@ -323,7 +338,7 @@ async def test_service_hvac_mode_turn_on(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id, **service_data},
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
         blocking=True,
     )
     mock_instance.set_power_on.assert_not_called()
@@ -333,13 +348,13 @@ async def test_service_hvac_mode_turn_on(
     ("service", "service_data", "exception"),
     [
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.DRY},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.DRY},
             ServiceValidationError,
         ),
         (
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: FAN_MIDDLE},
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: FAN_MIDDLE},
             ServiceValidationError,
         ),
     ],
@@ -359,6 +374,6 @@ async def test_service_unsupported(
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
+            {TargetKey.ENTITY_ID: entity_id, **service_data},
             blocking=True,
         )

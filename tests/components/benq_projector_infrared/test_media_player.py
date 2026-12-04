@@ -25,21 +25,11 @@ from homeassistant.components.media_player import (
     ATTR_INPUT_SOURCE,
     ATTR_INPUT_SOURCE_LIST,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_UP,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -64,17 +54,25 @@ async def test_entities(
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_codes"),
     [
-        (SERVICE_TURN_ON, {}, [BenQProjectorCode.POWER_ON]),
+        (MediaPlayerService.TURN_ON, {}, [BenQProjectorCode.POWER_ON]),
         # The projector only powers off when the command is confirmed.
         (
-            SERVICE_TURN_OFF,
+            MediaPlayerService.TURN_OFF,
             {},
             [BenQProjectorCode.POWER_OFF, BenQProjectorCode.POWER_OFF],
         ),
-        (SERVICE_VOLUME_UP, {}, [BenQProjectorCode.VOLUME_UP]),
-        (SERVICE_VOLUME_DOWN, {}, [BenQProjectorCode.VOLUME_DOWN]),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": True}, [BenQProjectorCode.MUTE]),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": False}, [BenQProjectorCode.MUTE]),
+        (MediaPlayerService.VOLUME_UP, {}, [BenQProjectorCode.VOLUME_UP]),
+        (MediaPlayerService.VOLUME_DOWN, {}, [BenQProjectorCode.VOLUME_DOWN]),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {"is_volume_muted": True},
+            [BenQProjectorCode.MUTE],
+        ),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {"is_volume_muted": False},
+            [BenQProjectorCode.MUTE],
+        ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -89,7 +87,7 @@ async def test_media_player_action_sends_correct_code(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
         blocking=True,
     )
 

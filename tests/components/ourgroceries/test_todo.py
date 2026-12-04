@@ -9,10 +9,8 @@ from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.ourgroceries.coordinator import SCAN_INTERVAL
 from homeassistant.components.todo import (
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
+    TodoServiceArgument,
     TodoServices,
 )
 from homeassistant.const import STATE_UNAVAILABLE, TargetKey
@@ -75,7 +73,7 @@ async def test_add_todo_list_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "Soda"},
+        {TodoServiceArgument.ITEM: "Soda"},
         target={TargetKey.ENTITY_ID: "todo.test_list"},
         blocking=True,
     )
@@ -114,7 +112,7 @@ async def test_update_todo_item_status(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "12345", ATTR_STATUS: "completed"},
+        {TodoServiceArgument.ITEM: "12345", TodoServiceArgument.STATUS: "completed"},
         target={TargetKey.ENTITY_ID: "todo.test_list"},
         blocking=True,
     )
@@ -138,7 +136,7 @@ async def test_update_todo_item_status(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "12345", ATTR_STATUS: "needs_action"},
+        {TodoServiceArgument.ITEM: "12345", TodoServiceArgument.STATUS: "needs_action"},
         target={TargetKey.ENTITY_ID: "todo.test_list"},
         blocking=True,
     )
@@ -187,7 +185,7 @@ async def test_update_todo_item_summary(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "12345", ATTR_RENAME: "Milk"},
+        {TodoServiceArgument.ITEM: "12345", TodoServiceArgument.RENAME: "Milk"},
         target={TargetKey.ENTITY_ID: "todo.test_list"},
         blocking=True,
     )
@@ -224,7 +222,7 @@ async def test_remove_todo_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: ["12345", "54321"]},
+        {TodoServiceArgument.ITEM: ["12345", "54321"]},
         target={TargetKey.ENTITY_ID: "todo.test_list"},
         blocking=True,
     )

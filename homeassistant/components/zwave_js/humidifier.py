@@ -5,6 +5,7 @@ from typing import Any, override
 
 from zwave_js_server.const import CommandClass
 from zwave_js_server.const.command_class.humidity_control import (
+    HUMIDITY_CONTROL_MODE_PROPERTY,
     HUMIDITY_CONTROL_SETPOINT_PROPERTY,
     HumidityControlMode,
     HumidityControlSetpointType,
@@ -20,13 +21,19 @@ from homeassistant.components.humidifier import (
     HumidifierEntity,
     HumidifierEntityDescription,
 )
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .entity import ZWaveBaseEntity
-from .models import ZwaveDiscoveryInfo, ZwaveJSConfigEntry
+from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .models import (
+    NewZWaveDiscoverySchema,
+    ValueType,
+    ZwaveJSConfigEntry,
+    ZWaveValueDiscoverySchema,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -47,6 +54,7 @@ class ZwaveHumidifierEntityDescription(HumidifierEntityDescription):
 
 HUMIDIFIER_ENTITY_DESCRIPTION = ZwaveHumidifierEntityDescription(
     key="humidifier",
+    name="Humidifier",
     device_class=HumidifierDeviceClass.HUMIDIFIER,
     on_mode=HumidityControlMode.HUMIDIFY,
     inverse_mode=HumidityControlMode.DEHUMIDIFY,
@@ -56,6 +64,7 @@ HUMIDIFIER_ENTITY_DESCRIPTION = ZwaveHumidifierEntityDescription(
 
 DEHUMIDIFIER_ENTITY_DESCRIPTION = ZwaveHumidifierEntityDescription(
     key="dehumidifier",
+    name="Dehumidifier",
     device_class=HumidifierDeviceClass.DEHUMIDIFIER,
     on_mode=HumidityControlMode.DEHUMIDIFY,
     inverse_mode=HumidityControlMode.HUMIDIFY,
@@ -72,32 +81,13 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_humidifier(info: ZwaveDiscoveryInfo) -> None:
+    def async_add_humidifier(info: NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Humidifier."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        entities: list[ZWaveBaseEntity] = []
-
-        if (
-            str(HumidityControlMode.HUMIDIFY.value)
-            in info.primary_value.metadata.states
-        ):
-            entities.append(
-                ZWaveHumidifier(
-                    config_entry, driver, info, HUMIDIFIER_ENTITY_DESCRIPTION
-                )
-            )
-
-        if (
-            str(HumidityControlMode.DEHUMIDIFY.value)
-            in info.primary_value.metadata.states
-        ):
-            entities.append(
-                ZWaveHumidifier(
-                    config_entry, driver, info, DEHUMIDIFIER_ENTITY_DESCRIPTION
-                )
-            )
-
+        entities: list[ZWaveBaseEntity] = [
+            info.entity_class(config_entry, driver, info)
+        ]
         async_add_entities(entities)
 
     config_entry.async_on_unload(
@@ -120,15 +110,12 @@ class ZWaveHumidifier(ZWaveBaseEntity, HumidifierEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo,
-        description: ZwaveHumidifierEntityDescription,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize humidifier."""
         super().__init__(config_entry, driver, info)
+        description = self.entity_description
 
-        self.entity_description = description
-
-        self._attr_name = f"{self._attr_name} {description.key}"
         self._attr_unique_id = f"{self._attr_unique_id}_{description.key}"
 
         self._current_mode = self.info.primary_value
@@ -218,3 +205,35 @@ class ZWaveHumidifier(ZWaveBaseEntity, HumidifierEntity):
         if self._setpoint and self._setpoint.metadata.max:
             max_value = self._setpoint.metadata.max
         return max_value
+
+
+DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    # Hygrostats supporting mode (and optional setpoint).
+    # One entity per supported "on" mode: humidifier and/or dehumidifier.
+    NewZWaveDiscoverySchema(
+        platform=Platform.HUMIDIFIER,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.HUMIDITY_CONTROL_MODE},
+            property={HUMIDITY_CONTROL_MODE_PROPERTY},
+            type={ValueType.NUMBER},
+            any_available_states_keys={HumidityControlMode.HUMIDIFY},
+        ),
+        # allow_multi so the dehumidifier schema below also sees the value.
+        # A value without the dehumidify state is then not consumed here and
+        # goes on to the other schemas, none of which match this CC today.
+        allow_multi=True,
+        entity_description=HUMIDIFIER_ENTITY_DESCRIPTION,
+        entity_class=ZWaveHumidifier,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.HUMIDIFIER,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.HUMIDITY_CONTROL_MODE},
+            property={HUMIDITY_CONTROL_MODE_PROPERTY},
+            type={ValueType.NUMBER},
+            any_available_states_keys={HumidityControlMode.DEHUMIDIFY},
+        ),
+        entity_description=DEHUMIDIFIER_ENTITY_DESCRIPTION,
+        entity_class=ZWaveHumidifier,
+    ),
+]
