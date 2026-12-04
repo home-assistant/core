@@ -62,6 +62,7 @@ from homeassistant.components.llm import LLMTools
 from homeassistant.components.tts import TextToSpeechCommonOption
 from homeassistant.const import MATCH_ALL, EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
     chat_session,
@@ -3929,6 +3930,43 @@ async def test_pipeline_audio_agent_skips_local_handling(
     assert intent_end.data
     assert intent_end.data["processed_locally"] is False
     assert any(event.type == PipelineEventType.TTS_END for event in events)
+
+
+@pytest.mark.usefixtures("init_audio_agent")
+async def test_pipeline_audio_agent_error_before_transcript(
+    hass: HomeAssistant, mock_audio_agent: MockAudioConversationEntity
+) -> None:
+    """Test an error of the agent before its transcript is spoken."""
+    events: list[assist_pipeline.PipelineEvent] = []
+
+    with patch.object(
+        mock_audio_agent,
+        "_async_handle_message",
+        side_effect=HomeAssistantError("Provider is down"),
+    ):
+        await assist_pipeline.async_pipeline_from_audio_stream(
+            hass,
+            context=Context(),
+            event_callback=events.append,
+            stt_metadata=_stt_metadata(),
+            stt_stream=_audio_agent_input(),
+            pipeline_id=AUDIO_AGENT_ID,
+        )
+
+    assert [event.type for event in events] == [
+        PipelineEventType.RUN_START,
+        PipelineEventType.STT_START,
+        PipelineEventType.STT_VAD_END,
+        PipelineEventType.INTENT_START,
+        PipelineEventType.INTENT_END,
+        PipelineEventType.TTS_START,
+        PipelineEventType.TTS_END,
+        PipelineEventType.RUN_END,
+    ]
+    response = events[4].data["intent_output"]["response"]
+    assert response["response_type"] == "error"
+    assert response["speech"]["plain"]["speech"] == "Provider is down"
+    assert events[5].data["tts_input"] == "Provider is down"
 
 
 @pytest.mark.usefixtures("init_audio_agent")

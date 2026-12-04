@@ -1278,7 +1278,15 @@ class _DefaultPipelineProcessor:
             # For an agent that returns while the input is open
             self._async_end_agent_input()
 
-        if (audio is not None) and (self._agent_transcript is None):
+        if (
+            (audio is not None)
+            and (self._agent_transcript is None)
+            # An agent that failed before hearing the user has an error to speak
+            and (
+                conversation_result.response.response_type
+                is not intent.IntentResponseType.ERROR
+            )
+        ):
             raise SpeechToTextError(
                 code="stt-no-text-recognized", message="No text recognized"
             )
