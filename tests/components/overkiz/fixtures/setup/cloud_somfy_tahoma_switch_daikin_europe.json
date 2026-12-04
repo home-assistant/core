@@ -331,7 +331,7 @@
       "type": 1
     },
     {
-      "label": "Altherma outdoor temperature",
+      "label": "Altherma",
       "uiClass": "TemperatureSensor",
       "deviceURL": "ogcp://OGCP-S-DAIKIN-1234567890abcdef12345678/00000000-0000-0000-0000-000000000001_climateControlMainZone_2",
       "shortcut": false,
@@ -384,7 +384,7 @@
         {
           "name": "core:NameState",
           "type": 3,
-          "value": "Altherma outdoor temperature"
+          "value": "Altherma"
         },
         {
           "name": "core:AvailabilityState",
@@ -455,7 +455,7 @@
       "type": 2
     },
     {
-      "label": "Altherma cooling energy",
+      "label": "Altherma",
       "uiClass": "ElectricitySensor",
       "deviceURL": "ogcp://OGCP-S-DAIKIN-1234567890abcdef12345678/00000000-0000-0000-0000-000000000001_climateControl_ec",
       "shortcut": false,
@@ -508,7 +508,7 @@
         {
           "name": "core:NameState",
           "type": 3,
-          "value": "Altherma cooling energy"
+          "value": "Altherma"
         },
         {
           "name": "core:AvailabilityState",
@@ -574,7 +574,7 @@
       "type": 2
     },
     {
-      "label": "Altherma heating energy",
+      "label": "Altherma",
       "uiClass": "ElectricitySensor",
       "deviceURL": "ogcp://OGCP-S-DAIKIN-1234567890abcdef12345678/00000000-0000-0000-0000-000000000001_climateControl_eh",
       "shortcut": false,
@@ -627,7 +627,7 @@
         {
           "name": "core:NameState",
           "type": 3,
-          "value": "Altherma heating energy"
+          "value": "Altherma"
         },
         {
           "name": "core:AvailabilityState",
@@ -693,7 +693,7 @@
       "type": 2
     },
     {
-      "label": "Altherma domestic hot water",
+      "label": "Altherma",
       "uiClass": "WaterHeatingSystem",
       "deviceURL": "ogcp://OGCP-S-DAIKIN-1234567890abcdef12345678/00000000-0000-0000-0000-000000000001_domesticHotWaterTank",
       "shortcut": false,
@@ -829,7 +829,7 @@
         {
           "name": "core:NameState",
           "type": 3,
-          "value": "Altherma domestic hot water"
+          "value": "Altherma"
         },
         {
           "name": "core:AvailabilityState",
@@ -987,7 +987,7 @@
       "type": 1
     },
     {
-      "label": "Altherma domestic hot water energy",
+      "label": "Altherma",
       "uiClass": "ElectricitySensor",
       "deviceURL": "ogcp://OGCP-S-DAIKIN-1234567890abcdef12345678/00000000-0000-0000-0000-000000000001_domesticHotWaterTank_ed",
       "shortcut": false,
@@ -1040,7 +1040,7 @@
         {
           "name": "core:NameState",
           "type": 3,
-          "value": "Altherma domestic hot water energy"
+          "value": "Altherma"
         },
         {
           "name": "core:AvailabilityState",
@@ -1587,7 +1587,7 @@
       "type": 1
     },
     {
-      "label": "Office outdoor temperature",
+      "label": "Office",
       "uiClass": "TemperatureSensor",
       "deviceURL": "ogcp://OGCP-S-DAIKIN-1234567890abcdef12345678/00000000-0000-0000-0000-000000000002_climateControl_2",
       "shortcut": false,
@@ -1640,7 +1640,7 @@
         {
           "name": "core:NameState",
           "type": 3,
-          "value": "Office outdoor temperature"
+          "value": "Office"
         },
         {
           "name": "core:AvailabilityState",
@@ -1711,7 +1711,7 @@
       "type": 2
     },
     {
-      "label": "Office cooling energy",
+      "label": "Office",
       "uiClass": "ElectricitySensor",
       "deviceURL": "ogcp://OGCP-S-DAIKIN-1234567890abcdef12345678/00000000-0000-0000-0000-000000000002_climateControl_ec",
       "shortcut": false,
@@ -1764,7 +1764,7 @@
         {
           "name": "core:NameState",
           "type": 3,
-          "value": "Office cooling energy"
+          "value": "Office"
         },
         {
           "name": "core:AvailabilityState",
@@ -1830,7 +1830,7 @@
       "type": 2
     },
     {
-      "label": "Office heating energy",
+      "label": "Office",
       "uiClass": "ElectricitySensor",
       "deviceURL": "ogcp://OGCP-S-DAIKIN-1234567890abcdef12345678/00000000-0000-0000-0000-000000000002_climateControl_eh",
       "shortcut": false,
@@ -1883,7 +1883,7 @@
         {
           "name": "core:NameState",
           "type": 3,
-          "value": "Office heating energy"
+          "value": "Office"
         },
         {
           "name": "core:AvailabilityState",
