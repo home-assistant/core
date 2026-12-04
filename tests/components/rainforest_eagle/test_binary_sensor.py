@@ -10,11 +10,11 @@ from pytest_homeassistant.common import async_fire_time_changed
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.rainforest_eagle.const import DOMAIN
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     EntityCategory,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -39,7 +39,10 @@ async def test_meter_connectivity(
     """Test meter disconnects and reconnects on the gateway's device."""
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.CONNECTIVITY
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.CONNECTIVITY
+    )
 
     entry = entity_registry.async_get(ENTITY_ID)
     power_entry = entity_registry.async_get("sensor.eagle_200_power_demand")
