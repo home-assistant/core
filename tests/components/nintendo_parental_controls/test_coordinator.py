@@ -158,6 +158,7 @@ async def test_device_update_failure_on_setup(
     mock_nintendo_client: AsyncMock,
     mock_nintendo_device: AsyncMock,
     entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
 ) -> None:
     """Test entities start unavailable when their device fails to update on setup."""
     # Without a first update, extra is still the device list's entry.
@@ -181,7 +182,7 @@ async def test_device_update_failure_on_setup(
     assert entity_ids
     for entity_id in entity_ids:
         assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
-    device_entry = dr.async_get(hass).async_get_device_by_identifier(
+    device_entry = device_registry.async_get_device_by_identifier(
         (DOMAIN, mock_nintendo_device.device_id), mock_config_entry.entry_id
     )
     assert device_entry
