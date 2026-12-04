@@ -396,9 +396,15 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
                     # List was newly created after initial sync
                     self._todo_list_items[list_event.list_id] = {}
 
-                self._todo_list_items[list_event.list_id][list_event.item_id] = (
-                    list_event.items
-                )
+                list_items = self._todo_list_items[list_event.list_id]
+                if list_event.item_id in list_items:
+                    list_items[list_event.item_id] = list_event.items
+                else:
+                    # Amazon lists the newest items first
+                    self._todo_list_items[list_event.list_id] = {
+                        list_event.item_id: list_event.items,
+                        **list_items,
+                    }
 
         self.async_update_listeners()
 
