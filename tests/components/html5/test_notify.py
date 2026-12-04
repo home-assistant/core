@@ -22,21 +22,12 @@ from homeassistant.components.html5.http import ATTR_ACTION
 from homeassistant.components.html5.notify import ATTR_DISMISS, DEFAULT_TTL
 from homeassistant.components.html5.services import HTML5Service, HTML5ServiceArgument
 from homeassistant.components.notify import (
-    ATTR_MESSAGE,
-    ATTR_TITLE,
     DOMAIN as NOTIFY_DOMAIN,
-    SERVICE_SEND_MESSAGE,
     NotifyService,
     NotifyServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -575,7 +566,29 @@ async def test_send_message(
         ),
     ],
 )
-@pytest.mark.parametrize("domain", [NOTIFY_DOMAIN, DOMAIN])
+@pytest.mark.parametrize(
+    ("domain", "service", "service_data"),
+    [
+        pytest.param(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {
+                NotifyServiceArgument.MESSAGE: "World",
+                NotifyServiceArgument.TITLE: "Hello",
+            },
+            id="notify",
+        ),
+        pytest.param(
+            DOMAIN,
+            HTML5Service.SEND_MESSAGE,
+            {
+                HTML5ServiceArgument.MESSAGE: "World",
+                HTML5ServiceArgument.TITLE: "Hello",
+            },
+            id="html5",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("mock_jwt", "mock_uuid", "mock_save")
 @pytest.mark.freeze_time("2009-02-13T23:31:30.000Z")
 async def test_send_message_exceptions(
@@ -586,6 +599,8 @@ async def test_send_message_exceptions(
     exception: Exception,
     translation_key: str,
     domain: str,
+    service: str,
+    service_data: dict[str, str],
 ) -> None:
     """Test sending a message with exceptions."""
     load_config.return_value = {"my-desktop": SUBSCRIPTION_1}
@@ -601,12 +616,8 @@ async def test_send_message_exceptions(
     with pytest.raises(HomeAssistantError) as e:
         await hass.services.async_call(
             domain,
-            SERVICE_SEND_MESSAGE,
-            {
-                ATTR_ENTITY_ID: "notify.my_desktop",
-                ATTR_MESSAGE: "World",
-                ATTR_TITLE: "Hello",
-            },
+            service,
+            {TargetKey.ENTITY_ID: "notify.my_desktop", **service_data},
             blocking=True,
         )
     assert e.value.translation_key == translation_key
