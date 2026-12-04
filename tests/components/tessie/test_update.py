@@ -7,8 +7,8 @@ from syrupy.assertion import SnapshotAssertion
 from tesla_fleet_api.exceptions import UnsupportedVehicle
 
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.const import STATE_ON, Platform, TargetKey
@@ -43,7 +43,7 @@ async def test_updates(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_IN_PROGRESS) == 1
+    assert state.attributes.get(UpdateEntityStateAttribute.IN_PROGRESS) == 1
 
 
 async def test_update_error(hass: HomeAssistant) -> None:

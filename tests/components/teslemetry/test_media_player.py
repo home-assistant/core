@@ -9,10 +9,8 @@ from tesla_fleet_api.exceptions import InvalidCommand
 from teslemetry_stream import Signal
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CHANNEL,
-    ATTR_MEDIA_PLAYLIST,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -90,7 +88,9 @@ async def test_media_player_services(
             blocking=True,
         )
         state = hass.states.get(entity_id)
-        assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.5
+        assert (
+            state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.5
+        )
         call.assert_called_once()
 
     with patch(
@@ -385,8 +385,8 @@ async def test_update_streaming_restore_channel(hass: HomeAssistant) -> None:
                 entity_id,
                 MediaPlayerState.PLAYING,
                 attributes={
-                    ATTR_MEDIA_CHANNEL: "Test Station",
-                    ATTR_MEDIA_PLAYLIST: "Stale Playlist",
+                    MediaPlayerEntityStateAttribute.MEDIA_CHANNEL: "Test Station",
+                    MediaPlayerEntityStateAttribute.MEDIA_PLAYLIST: "Stale Playlist",
                 },
             ),
         ),
@@ -396,8 +396,11 @@ async def test_update_streaming_restore_channel(hass: HomeAssistant) -> None:
 
     state = hass.states.get(entity_id)
     assert state.state == MediaPlayerState.PLAYING
-    assert state.attributes[ATTR_MEDIA_CHANNEL] == "Test Station"
-    assert ATTR_MEDIA_PLAYLIST not in state.attributes
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CHANNEL]
+        == "Test Station"
+    )
+    assert MediaPlayerEntityStateAttribute.MEDIA_PLAYLIST not in state.attributes
 
 
 async def test_streaming_play_while_display_off(

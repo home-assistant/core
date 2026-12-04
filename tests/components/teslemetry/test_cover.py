@@ -17,8 +17,8 @@ from tesla_fleet_api.tesla.vehicle.bluetooth import VehicleBluetooth
 from teslemetry_stream import Signal
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverState,
 )
@@ -385,7 +385,7 @@ async def test_cover_tonneau_streaming(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     mock_add_listener.send(
         {
@@ -402,7 +402,7 @@ async def test_cover_tonneau_streaming(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
