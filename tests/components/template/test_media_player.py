@@ -1407,6 +1407,9 @@ async def test_restored_media_position_cleared_by_empty_sample(
         hass, TEST_MEDIA_PLAYER, "playing", {"media_position": 30}
     )
 
+    await hass.async_start()
+    await hass.async_block_till_done()
+
     await async_trigger(hass, TEST_STATE_ENTITY_ID, "playing")
     assert_state_and_attributes(
         hass,
