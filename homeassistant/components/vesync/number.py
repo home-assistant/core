@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import logging
-from typing import override
+from typing import Any, override
 
 from pyvesync.base_devices import VeSyncHumidifier
 from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
@@ -74,7 +74,7 @@ async def async_setup_entry(
     coordinator = config_entry.runtime_data
 
     @callback
-    def discover(devices: list[VeSyncBaseDevice]) -> None:
+    def discover(devices: list[VeSyncBaseDevice[Any]]) -> None:
         """Add new devices to platform."""
         _setup_entities(devices, async_add_entities, coordinator)
 
@@ -91,7 +91,7 @@ async def async_setup_entry(
 
 @callback
 def _setup_entities(
-    devices: DeviceContainer | list[VeSyncBaseDevice],
+    devices: DeviceContainer | list[VeSyncBaseDevice[Any]],
     async_add_entities: AddConfigEntryEntitiesCallback,
     coordinator: VeSyncDataCoordinator,
 ) -> None:
