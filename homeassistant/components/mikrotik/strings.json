@@ -117,6 +117,9 @@
       "firmware_update": {
         "name": "RouterOS"
       },
+      "release_notes_messages": {
+        "routerboard_reboot": "Installing this update automatically restarts the router and temporarily interrupts network connectivity for all connected devices."
+      },
       "routerboard_update": {
         "name": "RouterBOARD"
       }
@@ -137,6 +140,9 @@
     },
     "mikrotik_api_error": {
       "message": "Mikrotik API error: {error}"
+    },
+    "reboot_not_confirmed": {
+      "message": "The RouterBOARD firmware upgrade was requested, but the reboot and firmware activation could not be confirmed. Check the router before retrying."
     }
   },
   "options": {

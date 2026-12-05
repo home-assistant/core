@@ -1,19 +1,21 @@
 """Support for update entities."""
 
 from asyncio import Event, timeout
-from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 from homeassistant.components.update import (
     UpdateDeviceClass,
     UpdateEntity,
     UpdateEntityDescription,
     UpdateEntityFeature,
+    UpdateReleaseNotesMessage,
+    UpdateReleaseNotesMessageSeverity,
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
@@ -21,6 +23,7 @@ from .const import (
     ATTR_ROUTERBOARD_FIRMWARE,
     ATTR_SYSTEM_FIRMWARE,
     BACKUP,
+    DOMAIN,
     MIKROTIK_SERVICES,
     REBOOT,
     ROUTERBOARD,
@@ -63,7 +66,15 @@ UPDATES = {
         translation_key="routerboard_update",
         device_class=UpdateDeviceClass.FIRMWARE,
         entity_category=EntityCategory.CONFIG,
-        supported_features=UpdateEntityFeature.INSTALL,
+        supported_features=UpdateEntityFeature.INSTALL
+        | UpdateEntityFeature.RELEASE_NOTES,
+        release_notes_messages=(
+            UpdateReleaseNotesMessage(
+                translation_domain=DOMAIN,
+                translation_key="routerboard_reboot",
+                severity=UpdateReleaseNotesMessageSeverity.WARNING,
+            ),
+        ),
         path=ROUTERBOARD,
         installed_version=ATTR_ROUTERBOARD_FIRMWARE,
         latest_version="upgrade-firmware",
@@ -133,12 +144,18 @@ class MikrotikUpdateEntity(MikrotikEntity, UpdateEntity):
         return None
 
     @override
+    async def async_release_notes(self) -> str | None:
+        """Return no changelog; the reboot warning is a release notes message."""
+        return None
+
+    @override
     async def async_install(
         self, version: str | None, backup: bool, **kwargs: Any
     ) -> None:
         """Install an update."""
         target_version = self.latest_version
-        previous_version = self.installed_version
+        if TYPE_CHECKING:
+            assert target_version is not None
         with mikrotik_config_entry_errors():
             if backup:
                 await self.hass.async_add_executor_job(
@@ -159,14 +176,13 @@ class MikrotikUpdateEntity(MikrotikEntity, UpdateEntity):
                         ),
                     )
                 except UpdateFailed:
-                    if (
-                        target_version is not None
-                        and target_version != previous_version
-                    ):
-                        with suppress(TimeoutError):
-                            await self._async_confirm_routerboard_update(target_version)
-                            return
-                    raise
+                    try:
+                        await self._async_confirm_routerboard_update(target_version)
+                    except TimeoutError as err:
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="reboot_not_confirmed",
+                        ) from err
 
     async def _async_confirm_routerboard_update(self, target_version: str) -> None:
         """Wait for a coordinator refresh confirming the new firmware."""
