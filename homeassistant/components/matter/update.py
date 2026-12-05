@@ -40,6 +40,19 @@ RELEASE_NOTES_MESSAGE_UPDATE_DURATION = UpdateReleaseNotesMessage(
     translation_key="update_duration",
 )
 
+# Update states that indicate an update procedure is active on the device.
+UPDATE_IN_PROGRESS_STATES = frozenset(
+    {
+        clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kApplying,
+        clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDelayedOnApply,
+        clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDelayedOnQuery,
+        clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDelayedOnUserConsent,
+        clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDownloading,
+        clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kQuerying,
+        clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kRollingBack,
+    }
+)
+
 
 @dataclass
 class MatterUpdateExtraStoredData(ExtraStoredData):
@@ -101,21 +114,31 @@ class MatterUpdate(MatterEntity, UpdateEntity):
     def _update_from_device(self) -> None:
         """Update from device."""
 
-        self._installed_software_version = self.get_matter_attribute_value(
+        installed_software_version: int | None = self.get_matter_attribute_value(
             clusters.BasicInformation.Attributes.SoftwareVersion
         )
+        installed_version_changed = (
+            self._installed_software_version is not None
+            and self._installed_software_version != installed_software_version
+        )
+        self._installed_software_version = installed_software_version
         self._attr_installed_version = self.get_matter_attribute_value(
             clusters.BasicInformation.Attributes.SoftwareVersionString
         )
+        if installed_version_changed:
+            # The device was updated without using this update entity, so the
+            # cached update information describes a version we can no longer
+            # offer. Reset it until the next update check.
+            self._software_update = None
+            self._attr_latest_version = self._attr_installed_version
+            self._attr_release_url = None
+
         update_state: clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum = (
             self.get_matter_attribute_value(
                 clusters.OtaSoftwareUpdateRequestor.Attributes.UpdateState
             )
         )
-        if (
-            update_state
-            == clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kIdle
-        ):
+        if update_state not in UPDATE_IN_PROGRESS_STATES:
             self._attr_in_progress = False
             self._attr_update_percentage = None
             return
