@@ -7,6 +7,7 @@ from typing import Any, override
 from pyfibaro.fibaro_device import DeviceModel
 
 from homeassistant.const import ATTR_ARMED, ATTR_BATTERY_LEVEL
+from homeassistant.core import callback
 from homeassistant.helpers.entity import Entity
 from homeassistant.util import slugify
 
@@ -56,9 +57,18 @@ class FibaroEntity(Entity):
             )
         )
 
+        # Calculate initial state
+        self._async_update_data()
+
     def _update_callback(self, fibaro_device: DeviceModel) -> None:
-        """Update the state."""
-        self.schedule_update_ha_state(True)
+        """Update and write the state by delegating to the event loop."""
+
+        @callback
+        def update_and_write() -> None:
+            self._async_update_data()
+            self.async_write_ha_state()
+
+        self.hass.loop.call_soon_threadsafe(update_and_write)
 
     @property
     def level(self) -> int | None:
@@ -128,7 +138,7 @@ class FibaroEntity(Entity):
 
         return attr
 
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Update the available state of the entity."""
         if self.fibaro_device.has_dead:
             self._attr_available = not self.fibaro_device.dead

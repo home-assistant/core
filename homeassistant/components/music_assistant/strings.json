@@ -186,6 +186,9 @@
       "music_surround_level": {
         "name": "Surround level (music)"
       },
+      "queue_playback_speed": {
+        "name": "Playback speed"
+      },
       "sub_crossover": {
         "name": "Subwoofer crossover"
       },
@@ -347,11 +350,6 @@
     "text": {
       "network_name": {
         "name": "Network name"
-      }
-    },
-    "time": {
-      "sleep_timer": {
-        "name": "Sleep timer"
       }
     }
   },
