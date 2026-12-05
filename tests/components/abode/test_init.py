@@ -8,14 +8,18 @@ from jaraco.abode.exceptions import (
     Exception as AbodeException,
 )
 import pytest
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.abode.const import DOMAIN
 from homeassistant.components.abode.services import AbodeService, AbodeServiceArgument
 from homeassistant.components.alarm_control_panel import DOMAIN as ALARM_DOMAIN
+from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
 
 from .common import setup_platform
 
@@ -126,3 +130,30 @@ async def test_raise_config_entry_not_ready_when_offline(hass: HomeAssistant) ->
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
 
     assert hass.config_entries.flow.async_progress() == []
+
+
+async def test_remove_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test only devices no longer in the Abode account can be removed."""
+    assert await async_setup_component(hass, "config", {})
+    mock_entry = await setup_platform(hass, BINARY_SENSOR_DOMAIN)
+    client = await hass_ws_client(hass)
+
+    live_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "RF:01430030"), mock_entry.entry_id
+    )
+    assert live_device is not None
+    response = await client.remove_device(live_device.id)
+    assert not response["success"]
+    assert device_registry.async_get(live_device.id) is not None
+
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=mock_entry.entry_id,
+        identifiers={(DOMAIN, "RF:deadbeef")},
+    )
+    response = await client.remove_device(stale_device.id)
+    assert response["success"]
+    assert device_registry.async_get(stale_device.id) is None
