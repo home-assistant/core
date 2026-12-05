@@ -1563,8 +1563,13 @@ async def test_working_dir_removed_on_failed_start(
     """Test the working directory is removed when the server fails to start."""
     rest_client.validate_server_version.side_effect = Go2RtcClientError()
 
-    assert not await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
-    await hass.async_block_till_done(wait_background_tasks=True)
+    # Also when the server fails to remove its config file
+    with patch(
+        "homeassistant.components.go2rtc.server.os.remove",
+        side_effect=PermissionError,
+    ):
+        assert not await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     assert not server_dir.exists()
 

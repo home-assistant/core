@@ -220,7 +220,7 @@ class Server:
     async def _start(self) -> None:
         """Start the server."""
         _LOGGER.debug("Starting go2rtc server")
-        config_file = self._config_file = await self._hass.async_add_executor_job(
+        create_config_file = self._hass.async_add_executor_job(
             _create_temp_file,
             self._enable_ui,
             self._username,
@@ -228,9 +228,16 @@ class Server:
             self._working_dir,
         )
 
-        self._startup_complete.clear()
-
         try:
+            try:
+                await asyncio.shield(create_config_file)
+            finally:
+                # The file is written even if this is cancelled, so keep it
+                # for removal
+                config_file = self._config_file = await create_config_file
+
+            self._startup_complete.clear()
+
             self._process = await asyncio.create_subprocess_exec(
                 self._binary,
                 "-c",
@@ -256,9 +263,9 @@ class Server:
             # Check the server version
             client = Go2RtcRestClient(self._session, HA_MANAGED_URL)
             await client.validate_server_version()
-        except Exception:
+        except BaseException:
             # Don't leave the server running, or its config with the API
-            # credentials on disk
+            # credentials on disk, also when cancelled
             await self._stop()
             raise
 

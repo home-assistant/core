@@ -5,6 +5,7 @@ from collections.abc import Generator
 import logging
 from pathlib import Path
 import subprocess
+import threading
 from typing import Any
 from unittest.mock import DEFAULT, AsyncMock, MagicMock, Mock, patch
 
@@ -223,27 +224,22 @@ async def test_server_timeout_on_stop(
     mock_create_subprocess.return_value.kill.assert_called_once()
 
 
-@pytest.mark.usefixtures("rest_client")
+@pytest.mark.usefixtures("rest_client", "mock_tempfile")
 async def test_server_waits_for_process_after_kill(
-    mock_create_subprocess: MagicMock, server: Server, mock_tempfile: Mock
+    mock_create_subprocess: MagicMock, server: Server
 ) -> None:
     """Test the server waits for the process to exit after killing it."""
     await server.start()
     process = mock_create_subprocess.return_value
-    killed_at_wait: list[bool] = []
-
-    async def wait() -> None:
-        killed_at_wait.append(process.kill.called)
-        if not process.kill.called:
-            await asyncio.sleep(1)
-
-    process.wait.side_effect = wait
+    killed = asyncio.Event()
+    process.kill.side_effect = killed.set
+    process.wait.side_effect = killed.wait
 
     with patch("homeassistant.components.go2rtc.server._TERMINATE_TIMEOUT", new=0.1):
         await server.stop()
 
     process.kill.assert_called_once()
-    assert killed_at_wait[-1] is True
+    assert process.wait.await_count == 2
 
 
 @pytest.mark.usefixtures("rest_client", "mock_tempfile")
@@ -290,6 +286,60 @@ async def test_server_retries_failed_config_removal(
     await server.stop()
 
     assert mock_remove_config_file.call_count == 2
+
+
+@pytest.mark.usefixtures("rest_client", "mock_create_subprocess")
+async def test_server_start_cancelled_while_creating_config(
+    hass: HomeAssistant, server: Server, mock_remove_config_file: Mock
+) -> None:
+    """Test the config is removed when the start is cancelled while creating it."""
+    creating = threading.Event()
+    created = threading.Event()
+
+    def create_temp_file(*args: Any) -> str:
+        creating.set()
+        created.wait()
+        return "test.yaml"
+
+    # Not a mock, so it runs in the executor
+    with patch(
+        "homeassistant.components.go2rtc.server._create_temp_file",
+        new=create_temp_file,
+    ):
+        start = asyncio.create_task(server.start())
+        await hass.async_add_executor_job(creating.wait)
+        start.cancel()
+        created.set()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+
+    mock_remove_config_file.assert_called_once_with("test.yaml")
+
+
+@pytest.mark.usefixtures("mock_tempfile")
+async def test_server_start_cancelled_stops_server(
+    mock_create_subprocess: MagicMock,
+    rest_client: AsyncMock,
+    server: Server,
+    mock_remove_config_file: Mock,
+) -> None:
+    """Test the server is stopped and its config removed when start is cancelled."""
+    validating = asyncio.Event()
+
+    async def validate_server_version() -> None:
+        validating.set()
+        await asyncio.Event().wait()
+
+    rest_client.validate_server_version.side_effect = validate_server_version
+
+    start = asyncio.create_task(server.start())
+    await validating.wait()
+    start.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await start
+
+    mock_create_subprocess.return_value.terminate.assert_called_once()
+    mock_remove_config_file.assert_called_once_with("test.yaml")
 
 
 @pytest.mark.usefixtures("mock_tempfile")
