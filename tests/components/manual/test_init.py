@@ -9,18 +9,13 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.alarm_control_panel import (
     DOMAIN as ALARM_DOMAIN,
+    AlarmControlPanelService,
+    AlarmControlPanelServiceArgument,
     AlarmControlPanelState,
 )
 from homeassistant.components.manual.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_CODE,
-    ATTR_ENTITY_ID,
-    SERVICE_ALARM_ARM_AWAY,
-    SERVICE_ALARM_ARM_HOME,
-    SERVICE_ALARM_DISARM,
-    SERVICE_ALARM_TRIGGER,
-)
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -86,8 +81,8 @@ async def test_arm_without_code(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_ARM_AWAY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        AlarmControlPanelService.ARM_AWAY,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == AlarmControlPanelState.ARMING
@@ -114,23 +109,26 @@ async def test_code_template_and_state_overrides(hass: HomeAssistant) -> None:
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             ALARM_DOMAIN,
-            SERVICE_ALARM_ARM_AWAY,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_CODE: CODE},
+            AlarmControlPanelService.ARM_AWAY,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                AlarmControlPanelServiceArgument.CODE: CODE,
+            },
             blocking=True,
         )
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_ARM_AWAY,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_CODE: "4321"},
+        AlarmControlPanelService.ARM_AWAY,
+        {TargetKey.ENTITY_ID: ENTITY_ID, AlarmControlPanelServiceArgument.CODE: "4321"},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == AlarmControlPanelState.ARMED_AWAY
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_ARM_HOME,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_CODE: CODE},
+        AlarmControlPanelService.ARM_HOME,
+        {TargetKey.ENTITY_ID: ENTITY_ID, AlarmControlPanelServiceArgument.CODE: CODE},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == AlarmControlPanelState.ARMING
@@ -142,8 +140,11 @@ async def test_invalid_code(hass: HomeAssistant) -> None:
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             ALARM_DOMAIN,
-            SERVICE_ALARM_ARM_AWAY,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_CODE: "0000"},
+            AlarmControlPanelService.ARM_AWAY,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                AlarmControlPanelServiceArgument.CODE: "0000",
+            },
             blocking=True,
         )
     assert hass.states.get(ENTITY_ID).state == AlarmControlPanelState.DISARMED
@@ -156,8 +157,8 @@ async def test_configured_timings(
     """Test the configured arming, delay and trigger times are used."""
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_ARM_AWAY,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_CODE: CODE},
+        AlarmControlPanelService.ARM_AWAY,
+        {TargetKey.ENTITY_ID: ENTITY_ID, AlarmControlPanelServiceArgument.CODE: CODE},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == AlarmControlPanelState.ARMING
@@ -169,8 +170,8 @@ async def test_configured_timings(
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_TRIGGER,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        AlarmControlPanelService.TRIGGER,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == AlarmControlPanelState.PENDING
@@ -187,8 +188,8 @@ async def test_configured_timings(
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_DISARM,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_CODE: CODE},
+        AlarmControlPanelService.DISARM,
+        {TargetKey.ENTITY_ID: ENTITY_ID, AlarmControlPanelServiceArgument.CODE: CODE},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == AlarmControlPanelState.DISARMED
@@ -202,8 +203,8 @@ async def test_reload_after_arming_completed(
     """Test a reload after arming completed keeps the alarm armed."""
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_ARM_AWAY,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_CODE: CODE},
+        AlarmControlPanelService.ARM_AWAY,
+        {TargetKey.ENTITY_ID: ENTITY_ID, AlarmControlPanelServiceArgument.CODE: CODE},
         blocking=True,
     )
     freezer.tick(timedelta(seconds=11))
@@ -225,8 +226,8 @@ async def test_reload_after_pending_completed(
     """Test a reload after pending ended keeps the original trigger timing."""
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_ARM_AWAY,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_CODE: CODE},
+        AlarmControlPanelService.ARM_AWAY,
+        {TargetKey.ENTITY_ID: ENTITY_ID, AlarmControlPanelServiceArgument.CODE: CODE},
         blocking=True,
     )
     freezer.tick(timedelta(seconds=11))
@@ -235,8 +236,8 @@ async def test_reload_after_pending_completed(
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_TRIGGER,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        AlarmControlPanelService.TRIGGER,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     freezer.tick(timedelta(seconds=6))
