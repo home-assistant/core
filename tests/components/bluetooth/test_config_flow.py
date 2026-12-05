@@ -823,10 +823,15 @@ async def test_async_step_integration_discovery_remote_adapter_mac_fix(
     assert bluetooth_entry.data[CONF_SOURCE] == "AA:AA:AA:AA:AA:AA"
 
 
+@pytest.mark.parametrize(
+    "discovered_device",
+    [pytest.param("live", id="live"), pytest.param("composite", id="composite")],
+)
 @pytest.mark.usefixtures("enable_bluetooth")
 async def test_async_step_integration_discovery_remote_adapter_mac_fix_composite_source(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
+    discovered_device: str,
 ) -> None:
     """Test a mac address fix of a remote adapter whose source device was split."""
     entry = MockConfigEntry(domain="test")
@@ -874,7 +879,10 @@ async def test_async_step_integration_discovery_remote_adapter_mac_fix_composite
             CONF_SOURCE_DOMAIN: "test",
             CONF_SOURCE_MODEL: "test",
             CONF_SOURCE_CONFIG_ENTRY_ID: entry.entry_id,
-            CONF_SOURCE_DEVICE_ID: device_entry.id,
+            CONF_SOURCE_DEVICE_ID: {
+                "live": device_entry.id,
+                "composite": composite_device_id,
+            }[discovered_device],
         },
     )
 

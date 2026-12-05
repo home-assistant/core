@@ -255,11 +255,11 @@ class BluetoothConfigFlow(ConfigFlow, domain=DOMAIN):
         device_id: str | None = data[CONF_SOURCE_DEVICE_ID]
         if not entry_device_id or not device_id:
             return True
-        return (
-            async_resolve_source_device_id(
-                self.hass, entry_device_id, data[CONF_SOURCE_CONFIG_ENTRY_ID]
-            )
-            == device_id
+        source_config_entry_id = data[CONF_SOURCE_CONFIG_ENTRY_ID]
+        return async_resolve_source_device_id(
+            self.hass, entry_device_id, source_config_entry_id
+        ) == async_resolve_source_device_id(
+            self.hass, device_id, source_config_entry_id
         )
 
     @override
