@@ -886,6 +886,7 @@ FLOWS = {
         "touchline_sl",
         "tplink",
         "tplink_omada",
+        "tq_energymanager",
         "traccar",
         "traccar_server",
         "tractive",
