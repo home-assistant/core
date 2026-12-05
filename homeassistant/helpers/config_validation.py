@@ -1947,6 +1947,9 @@ def _trigger_pre_validator(value: Any | None) -> Any:
                 "Cannot specify both 'platform' and 'trigger'."
                 " Please use 'trigger' only."
             )
+        if not isinstance(value[CONF_TRIGGER], str):
+            # Validated before the rename, so the error is reported at `trigger`
+            _trigger_key_validator_schema(value)
         value = dict(value)
         value[CONF_PLATFORM] = value.pop(CONF_TRIGGER)
     elif CONF_PLATFORM not in value:
@@ -1955,20 +1958,26 @@ def _trigger_pre_validator(value: Any | None) -> Any:
     return value
 
 
+_TRIGGER_COMMON_FIELDS: dict[probatio.Marker, Any] = {
+    probatio.Optional(CONF_ALIAS): str,
+    probatio.Optional(CONF_ID): str,
+    probatio.Optional(CONF_VARIABLES): SCRIPT_VARIABLES_SCHEMA,
+    probatio.Optional(CONF_ENABLED): probatio.Any(boolean, template),
+    probatio.Remove(CONF_NOTE): str,  # Is only used in frontend
+}
+
 TRIGGER_BASE_SCHEMA = probatio.Schema(
-    {
-        probatio.Optional(CONF_ALIAS): str,
-        probatio.Required(CONF_PLATFORM): str,
-        probatio.Optional(CONF_ID): str,
-        probatio.Optional(CONF_VARIABLES): SCRIPT_VARIABLES_SCHEMA,
-        probatio.Optional(CONF_ENABLED): probatio.Any(boolean, template),
-        probatio.Remove(CONF_NOTE): str,  # Is only used in frontend
-    }
+    {**_TRIGGER_COMMON_FIELDS, probatio.Required(CONF_PLATFORM): str}
 )
 
 
 _base_trigger_validator_schema = TRIGGER_BASE_SCHEMA.extend(
     {}, extra=probatio.ALLOW_EXTRA
+)
+
+_trigger_key_validator_schema = probatio.Schema(
+    {**_TRIGGER_COMMON_FIELDS, probatio.Required(CONF_TRIGGER): str},
+    extra=probatio.ALLOW_EXTRA,
 )
 
 

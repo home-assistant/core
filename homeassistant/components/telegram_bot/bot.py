@@ -7,6 +7,8 @@ import io
 import logging
 import os
 from pathlib import Path
+import ssl
+import sys
 from types import MappingProxyType
 from typing import Any, cast
 
@@ -46,6 +48,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.os_error import os_read_error, os_write_error
@@ -110,6 +113,7 @@ ALLOWED_UPDATES = [
 type TelegramBotConfigEntry = ConfigEntry[TelegramNotificationService]
 
 _RETRY_DELAY = 1  # 1 second delay between retries
+_VERIFY_SSL_DEFAULT_BREAKS_IN = "2027.7.0"
 
 
 def _get_bot_info(bot: Bot, config_entry: TelegramBotConfigEntry) -> dict[str, Any]:
@@ -647,7 +651,7 @@ class TelegramNotificationService:
             username=kwargs.get(TelegramBotServiceArgument.USERNAME, ""),
             password=kwargs.get(TelegramBotServiceArgument.PASSWORD, ""),
             authentication=kwargs.get(TelegramBotServiceArgument.AUTHENTICATION),
-            verify_ssl=kwargs.get(TelegramBotServiceArgument.VERIFY_SSL, False),
+            verify_ssl=kwargs.get(TelegramBotServiceArgument.VERIFY_SSL),
         )
 
         media: InputMedia
@@ -810,7 +814,7 @@ class TelegramNotificationService:
             username=kwargs.get(TelegramBotServiceArgument.USERNAME, ""),
             password=kwargs.get(TelegramBotServiceArgument.PASSWORD, ""),
             authentication=kwargs.get(TelegramBotServiceArgument.AUTHENTICATION),
-            verify_ssl=kwargs.get(TelegramBotServiceArgument.VERIFY_SSL, False),
+            verify_ssl=kwargs.get(TelegramBotServiceArgument.VERIFY_SSL),
         )
 
         if file_type == TelegramBotService.SEND_PHOTO:
@@ -1180,6 +1184,85 @@ def _url_origin(url: str) -> str:
         return "URL"
 
 
+def _is_cert_verification_error(
+    err: BaseException, caller_exc: BaseException | None
+) -> bool:
+    """Return whether the exception chain has an SSL certificate verification error.
+
+    The chain stops at caller_exc, the exception the caller was handling, if any.
+    """
+    # httpcore sets __context__ but not __cause__ on the error it wraps
+    exc: BaseException | None = err
+    while exc is not None and exc is not caller_exc:
+        if isinstance(exc, ssl.SSLCertVerificationError):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
+async def _load_url_data(
+    hass: HomeAssistant,
+    url: str,
+    headers: dict[str, str],
+    params: dict[str, Any],
+    verify_ssl: bool,
+    num_retries: int,
+) -> io.BytesIO:
+    """Load data from a URL into a ByteIO/File container."""
+    retry_num = 0
+    async with get_async_client(hass, verify_ssl) as client:
+        while retry_num < num_retries:
+            try:
+                response = await client.get(
+                    url, headers=headers, timeout=DEFAULT_TIMEOUT_SECONDS, **params
+                )
+            except (httpx2.HTTPError, httpx2.InvalidURL) as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="failed_to_load_url",
+                    translation_placeholders={
+                        "url": _url_origin(url),
+                        "error": str(err),
+                    },
+                ) from err
+
+            if response.status_code != 200:
+                _LOGGER.warning(
+                    "Status code %s (retry #%s) loading %s",
+                    response.status_code,
+                    retry_num + 1,
+                    url,
+                )
+            else:
+                data = io.BytesIO(response.content)
+                if data.read():
+                    data.seek(0)
+                    data.name = url
+                    _LOGGER.debug("file downloaded: %s", url)
+                    return data
+                _LOGGER.warning("Empty data (retry #%s) in %s)", retry_num + 1, url)
+            retry_num += 1
+            if retry_num < num_retries:
+                # Add a sleep to allow other async operations to proceed
+                await asyncio.sleep(_RETRY_DELAY)
+
+        # A 200 with data returns early, so a final 200 means an empty body
+        if response.status_code == 200:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="failed_to_load_url_empty",
+                translation_placeholders={"url": _url_origin(url)},
+            )
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="failed_to_load_url_status",
+            translation_placeholders={
+                "url": _url_origin(url),
+                "status_code": str(response.status_code),
+            },
+        )
+
+
 async def load_data(
     hass: HomeAssistant,
     url: str | None,
@@ -1187,7 +1270,7 @@ async def load_data(
     username: str,
     password: str,
     authentication: str | None,
-    verify_ssl: bool,
+    verify_ssl: bool | None,
     num_retries: int = 5,
 ) -> io.BytesIO:
     """Load data into ByteIO/File container from a source."""
@@ -1203,59 +1286,43 @@ async def load_data(
         elif authentication == HTTP_BASIC_AUTHENTICATION:
             params["auth"] = httpx2.BasicAuth(username, password)
 
-        retry_num = 0
-        async with get_async_client(hass, verify_ssl) as client:
-            while retry_num < num_retries:
-                try:
-                    response = await client.get(
-                        url, headers=headers, timeout=DEFAULT_TIMEOUT_SECONDS, **params
-                    )
-                except (httpx2.HTTPError, httpx2.InvalidURL) as err:
-                    raise HomeAssistantError(
-                        translation_domain=DOMAIN,
-                        translation_key="failed_to_load_url",
-                        translation_placeholders={
-                            "url": _url_origin(url),
-                            "error": str(err),
-                        },
-                    ) from err
-
-                if response.status_code != 200:
-                    _LOGGER.warning(
-                        "Status code %s (retry #%s) loading %s",
-                        response.status_code,
-                        retry_num + 1,
-                        url,
-                    )
-                else:
-                    data = io.BytesIO(response.content)
-                    if data.read():
-                        data.seek(0)
-                        data.name = url
-                        _LOGGER.debug("file downloaded: %s", url)
-                        return data
-                    _LOGGER.warning("Empty data (retry #%s) in %s)", retry_num + 1, url)
-                retry_num += 1
-                if retry_num < num_retries:
-                    # Add a sleep to allow other async operations to proceed
-                    await asyncio.sleep(_RETRY_DELAY)
-
-            # A 200 with data returns early, so a final 200 means an empty body
-            if response.status_code == 200:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="failed_to_load_url_empty",
-                    translation_placeholders={"url": _url_origin(url)},
-                )
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="failed_to_load_url_status",
-                translation_placeholders={
-                    "url": _url_origin(url),
-                    "status_code": str(response.status_code),
-                },
+        if verify_ssl is not None:
+            return await _load_url_data(
+                hass, url, headers, params, verify_ssl, num_retries
             )
-    elif filepath is not None:
+        # Deprecated fallback to an unverified download when verify_ssl is not set
+        caller_exc = sys.exception()
+        try:
+            return await _load_url_data(hass, url, headers, params, True, num_retries)
+        except HomeAssistantError as err:
+            if not _is_cert_verification_error(err, caller_exc):
+                raise
+        origin = _url_origin(url)
+        issue_id = f"deprecated_verify_ssl_default_{origin}"
+        # Non-persistent issues are restored inactive after a restart
+        if (
+            issue := ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+        ) is None or not issue.active:
+            _LOGGER.warning(
+                "The SSL certificate of %s could not be verified, downloading "
+                "without verification because verify_ssl is not set. This will "
+                "fail from Home Assistant %s",
+                origin,
+                _VERIFY_SSL_DEFAULT_BREAKS_IN,
+            )
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            breaks_in_ha_version=_VERIFY_SSL_DEFAULT_BREAKS_IN,
+            is_fixable=False,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="deprecated_verify_ssl_default",
+            translation_placeholders={"url": origin},
+        )
+        return await _load_url_data(hass, url, headers, params, False, num_retries)
+    if filepath is not None:
         if hass.config.is_allowed_path(filepath):
             return await hass.async_add_executor_job(_read_file_as_bytesio, filepath)
 
@@ -1263,12 +1330,11 @@ async def load_data(
             translation_domain=DOMAIN,
             translation_key="allowlist_external_dirs_error",
         )
-    else:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="missing_input",
-            translation_placeholders={"field": "URL or File"},
-        )
+    raise ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="missing_input",
+        translation_placeholders={"field": "URL or File"},
+    )
 
 
 def _validate_credentials_input(

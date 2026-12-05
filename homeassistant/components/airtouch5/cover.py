@@ -13,10 +13,10 @@ from airtouch5py.packets.zone_name import ZoneName
 from airtouch5py.packets.zone_status import ZoneStatusZone
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -115,7 +115,7 @@ class Airtouch5ZoneOpenPercentage(CoverEntity, Airtouch5Entity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Update the damper to a specific position."""
 
-        if (position := kwargs.get(ATTR_POSITION)) is None:
+        if (position := kwargs.get(CoverServiceArgument.POSITION)) is None:
             _LOGGER.debug("Argument `position` is missing in set_cover_position")
             return
         await self._set_cover_position(position)

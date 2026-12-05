@@ -17,13 +17,8 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.melcloud_home.const import DOMAIN
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, Platform, TargetKey
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -95,7 +90,9 @@ async def test_all_entities(
         ),
     ],
 )
-@pytest.mark.parametrize("service_call", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize(
+    "service_call", [SwitchService.TURN_ON, SwitchService.TURN_OFF]
+)
 async def test_turn_on_off(
     hass: HomeAssistant,
     mock_melcloud_client: AsyncMock,
@@ -109,12 +106,12 @@ async def test_turn_on_off(
     await setup_integration(hass, mock_config_entry)
 
     method_mock = getattr(mock_melcloud_client, method)
-    enabled = service_call == SERVICE_TURN_ON
+    enabled = service_call == SwitchService.TURN_ON
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service_call,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -130,7 +127,9 @@ async def test_turn_on_off(
         ("switch.heat_pump_overheat_protection", "set_overheat_protection"),
     ],
 )
-@pytest.mark.parametrize("service_call", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize(
+    "service_call", [SwitchService.TURN_ON, SwitchService.TURN_OFF]
+)
 @pytest.mark.parametrize(
     ("raise_exception", "expected_exception"),
     [
@@ -159,7 +158,7 @@ async def test_turn_on_off_exceptions(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service_call,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -189,7 +188,9 @@ async def test_no_standby_switch_without_support(
         ("switch.heat_pump_standby", "control_atw_unit", "atw-unit-uuid-1"),
     ],
 )
-@pytest.mark.parametrize("service_call", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize(
+    "service_call", [SwitchService.TURN_ON, SwitchService.TURN_OFF]
+)
 async def test_standby_turn_on_off(
     hass: HomeAssistant,
     mock_melcloud_client: AsyncMock,
@@ -208,12 +209,12 @@ async def test_standby_turn_on_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service_call,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
     getattr(mock_melcloud_client, method).assert_called_once_with(
-        unit_id, in_standby_mode=service_call == SERVICE_TURN_ON
+        unit_id, in_standby_mode=service_call == SwitchService.TURN_ON
     )
 
 
