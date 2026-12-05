@@ -3,6 +3,7 @@
 from typing import Any, cast, override
 
 from pyoverkiz.enums import OverkizCommand, OverkizCommandParam, OverkizState
+from pyoverkiz.models import Command
 
 from homeassistant.components.climate import (
     FAN_AUTO,
@@ -140,9 +141,30 @@ class ThermostatDualModeAndFan(OverkizEntity, ClimateEntity):
         """Set new temperature."""
         temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
 
-        if self.hvac_mode in (HVACMode.COOL, HVACMode.DRY):
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
+            if hvac_mode not in HVAC_MODES_TO_OVERKIZ:
+                raise ValueError(f"Unsupported HVAC mode: {hvac_mode}")
+        else:
+            hvac_mode = self.hvac_mode
+
+        if hvac_mode in (HVACMode.COOL, HVACMode.DRY):
             command = OverkizCommand.SET_COOLING_TARGET_TEMPERATURE
         else:
             command = OverkizCommand.SET_HEATING_TARGET_TEMPERATURE
+
+        if ClimateServiceArgument.HVAC_MODE in kwargs:
+            # Honor the requested mode: switch mode first, then write the
+            # setpoint matching it, in a single batch so a heat request can
+            # never leave the device cooling on the old setpoint.
+            await self.executor.async_execute_commands(
+                [
+                    Command(
+                        name=OverkizCommand.SET_THERMOSTAT_MODE,
+                        parameters=[HVAC_MODES_TO_OVERKIZ[hvac_mode]],
+                    ),
+                    Command(name=command, parameters=[temperature]),
+                ]
+            )
+            return
 
         await self.executor.async_execute_command(command, temperature)

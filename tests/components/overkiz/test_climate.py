@@ -34,6 +34,7 @@ from homeassistant.util import dt as dt_util
 from .conftest import FixtureDevice, MockOverkizClient, SetupOverkizIntegration
 from .helpers import (
     assert_command_call,
+    assert_commands_call,
     async_deliver_events,
     device_available_event,
     device_removed_event,
@@ -1431,9 +1432,7 @@ async def test_thermostat_dual_mode_and_fan(
     setup_overkiz_integration: SetupOverkizIntegration,
 ) -> None:
     """Test ThermostatDualModeAndFan climate entity."""
-    await setup_overkiz_integration(
-        fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture
-    )
+    await setup_overkiz_integration(fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture)
 
     state = hass.states.get(THERMOSTAT_DUAL_MODE_AND_FAN.entity_id)
     assert state is not None
@@ -1466,9 +1465,7 @@ async def test_thermostat_dual_mode_and_fan_set_temperature_cool(
     setup_overkiz_integration: SetupOverkizIntegration,
 ) -> None:
     """Test setting the temperature in cool mode targets the cooling setpoint."""
-    await setup_overkiz_integration(
-        fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture
-    )
+    await setup_overkiz_integration(fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture)
 
     await hass.services.async_call(
         "climate",
@@ -1495,9 +1492,7 @@ async def test_thermostat_dual_mode_and_fan_set_temperature_heat(
     setup_overkiz_integration: SetupOverkizIntegration,
 ) -> None:
     """Test setting the temperature in heat mode targets the heating setpoint."""
-    await setup_overkiz_integration(
-        fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture
-    )
+    await setup_overkiz_integration(fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture)
 
     # The device reports switching to heat mode.
     await async_deliver_events(
@@ -1541,15 +1536,44 @@ async def test_thermostat_dual_mode_and_fan_set_temperature_heat(
     )
 
 
+async def test_thermostat_dual_mode_and_fan_set_temperature_with_hvac_mode(
+    hass: HomeAssistant,
+    mock_client: MockOverkizClient,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test setting temperature with an hvac mode applies the mode first."""
+    await setup_overkiz_integration(fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture)
+
+    # The device reports COOL; a heat request must switch the mode first
+    # and then write the heating setpoint, not the cooling one.
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {
+            "entity_id": THERMOSTAT_DUAL_MODE_AND_FAN.entity_id,
+            ClimateServiceArgument.TEMPERATURE: 21.0,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
+        blocking=True,
+    )
+
+    assert_commands_call(
+        mock_client,
+        device_url=THERMOSTAT_DUAL_MODE_AND_FAN.device_url,
+        commands=[
+            ("setThermostatMode", ["heat"]),
+            ("setHeatingTargetTemperature", [21.0]),
+        ],
+    )
+
+
 async def test_thermostat_dual_mode_and_fan_set_hvac_mode(
     hass: HomeAssistant,
     mock_client: MockOverkizClient,
     setup_overkiz_integration: SetupOverkizIntegration,
 ) -> None:
     """Test setting the hvac mode."""
-    await setup_overkiz_integration(
-        fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture
-    )
+    await setup_overkiz_integration(fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture)
 
     await hass.services.async_call(
         "climate",
@@ -1575,9 +1599,7 @@ async def test_thermostat_dual_mode_and_fan_set_fan_mode(
     setup_overkiz_integration: SetupOverkizIntegration,
 ) -> None:
     """Test setting the fan mode."""
-    await setup_overkiz_integration(
-        fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture
-    )
+    await setup_overkiz_integration(fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture)
 
     await hass.services.async_call(
         "climate",
