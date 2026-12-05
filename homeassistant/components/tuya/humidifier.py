@@ -30,19 +30,11 @@ def _normalize_humidity(
 ) -> int:
     """Round humidity to the nearest supported step."""
     min_value = round(min_humidity)
-    step_value = round(step)
-    if step_value <= 1:
+    if step <= 1:
         return humidity
-    max_supported = (
-        min_value + ((round(max_humidity) - min_value) // step_value) * step_value
-    )
-    return min(
-        max(
-            min_value + round((humidity - min_value) / step_value) * step_value,
-            min_value,
-        ),
-        max_supported,
-    )
+    max_supported = min_value + int((max_humidity - min_value) // step) * step
+    normalized = min_value + round((humidity - min_value) / step) * step
+    return int(min(max(normalized, min_value), max_supported))
 
 
 @dataclass(frozen=True)
