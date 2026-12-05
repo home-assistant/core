@@ -151,6 +151,17 @@ def find_cheapest_window(
 
     Candidate windows start at the search start or at a price entry boundary
     after it. The earliest window wins if several share the lowest average.
+
+    Args:
+        entries: Nord Pool delivery-period entries containing area prices.
+        area: Area code whose prices should be evaluated.
+        search_start: Start of the interval in which to search.
+        search_end: Exclusive end of the interval in which to search.
+        duration: Required length of the cheapest window.
+
+    Returns:
+        The cheapest full-coverage window, or None if prices do not cover the
+        entire search interval or no window fits.
     """
     segments = _price_segments(entries, area, search_start, search_end)
     if not _has_full_coverage(segments, search_start, search_end):
