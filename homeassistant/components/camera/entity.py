@@ -304,7 +304,9 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
         Integrations can override with a native WebRTC implementation.
         """
-        if self._webrtc_provider:
+        # A camera with a native WebRTC implementation only uses its provider
+        # for the provider stream source, not for WebRTC sessions
+        if self._webrtc_provider and not self._supports_native_async_webrtc:
             await self._webrtc_provider.async_handle_async_webrtc_offer(
                 self, offer_sdp, session_id, send_message
             )
