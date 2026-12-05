@@ -58,6 +58,19 @@ async def test_sensor(
         assert state == snapshot(name=f"{entity_entry.entity_id}-state")
 
 
+@pytest.mark.usefixtures("mock_airly_client")
+async def test_caqi_color(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the CAQI sensor color attribute."""
+    await init_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.home_common_air_quality_index")
+    assert state
+    assert state.attributes["color"] == "#6BC926"
+
+
 @pytest.mark.parametrize(
     "exception",
     [

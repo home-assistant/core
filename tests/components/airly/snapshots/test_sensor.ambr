@@ -105,6 +105,7 @@
     'attributes': ReadOnlyDict({
       'advice': 'Catch your breath!',
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by Airly',
+      'color': '#6BC926',
       'description': 'Great air here today!',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Common air quality index',
       'level': 'very low',

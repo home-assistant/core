@@ -28,6 +28,7 @@ from .const import (
     ATTR_API_CAQI,
     ATTR_API_CAQI_DESCRIPTION,
     ATTR_API_CAQI_LEVEL,
+    ATTR_API_COLOR,
     ATTR_API_CO,
     ATTR_API_HUMIDITY,
     ATTR_API_NO2,
@@ -38,6 +39,7 @@ from .const import (
     ATTR_API_PRESSURE,
     ATTR_API_SO2,
     ATTR_API_TEMPERATURE,
+    ATTR_COLOR,
     ATTR_DESCRIPTION,
     ATTR_LEVEL,
     ATTR_LIMIT,
@@ -80,6 +82,7 @@ SENSOR_TYPES: tuple[AirlySensorEntityDescription, ...] = (
             ATTR_LEVEL: data[ATTR_API_CAQI_LEVEL],
             ATTR_ADVICE: data[ATTR_API_ADVICE],
             ATTR_DESCRIPTION: data[ATTR_API_CAQI_DESCRIPTION],
+            ATTR_COLOR: data[ATTR_API_COLOR],
         },
     ),
     AirlySensorEntityDescription(
