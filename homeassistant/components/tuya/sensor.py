@@ -1914,6 +1914,26 @@ SENSORS: dict[DeviceCategory, tuple[TuyaSensorEntityDescription, ...]] = {
             state_class=SensorStateClass.MEASUREMENT,
         ),
         TuyaSensorEntityDescription(
+            key=DPCode.REACTIVE_POWER,
+            translation_key="total_reactive_power",
+            device_class=SensorDeviceClass.REACTIVE_POWER,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_unit_of_measurement=UnitOfReactivePower.KILO_VOLT_AMPERE_REACTIVE,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.POWER_APPARENT,
+            translation_key="total_apparent_power",
+            device_class=SensorDeviceClass.APPARENT_POWER,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_unit_of_measurement=UnitOfApparentPower.KILO_VOLT_AMPERE,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.POWER_FACTOR,
+            translation_key="total_power_factor",
+            device_class=SensorDeviceClass.POWER_FACTOR,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        TuyaSensorEntityDescription(
             key=f"{DPCode.TOTAL_POWER}power",
             dpcode=DPCode.TOTAL_POWER,
             translation_key="total_power",
