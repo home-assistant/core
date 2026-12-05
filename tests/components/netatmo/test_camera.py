@@ -20,15 +20,22 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import camera
 from homeassistant.components.camera import CameraState
-from homeassistant.components.netatmo.const import NETATMO_EVENT, NetatmoService
+from homeassistant.components.media_source import (
+    DOMAIN as MS_DOMAIN,
+    URI_SCHEME,
+    PlayMedia,
+    async_resolve_media,
+)
+from homeassistant.components.netatmo.const import DOMAIN, NETATMO_EVENT, NetatmoService
 from homeassistant.const import CONF_WEBHOOK_ID, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from .common import (
+    HOME_ID,
     POLLING_INTERVAL,
     advance_time,
     fake_post_request,
@@ -1254,28 +1261,93 @@ async def test_webhook_person_event(
     assert test_netatmo_event
 
 
+LOCAL_URL = "http://192.168.0.123/678460a0d47e5618699fb31169e2b47d"
+VPN_URL = (
+    "https://prodvpn-eu-2.netatmo.net/restricted/10.255.123.45/"
+    "609e27de5699fb18147ab47d06846631/MTRPn_BeWCav5RBq4U1OMDruTW4dkQ0NuMwNDAw11g,,"
+)
+NEW_PERSON_EVENT = {
+    "id": "1111111111111113a5d9c7e1",
+    "type": "person",
+    "time": 1645905000,
+    "module_id": "12:34:56:00:f1:62",
+    "video_id": "11111111-2222-3333-4444-aaaaaaaaaaaa",
+    "video_status": "available",
+    "message": "<b>Jane Doe</b> gesehen",
+    "person_id": "91827375-7e04-5298-83ae-a0cb8372dff2",
+    "out_of_sight": False,
+}
+
+
 @pytest.mark.parametrize(
-    ("camera_type", "camera_id", "camera_entity", "camera_events"),
+    (
+        "camera_type",
+        "camera_id",
+        "camera_entity",
+        "camera_is_local",
+        "camera_local_url",
+        "camera_base_url",
+        "camera_quality",
+    ),
     [
-        ("NACamera", "12:34:56:00:f1:62", "camera.hall", ["person", "person_home"]),
+        (
+            "NACamera",
+            "12:34:56:00:f1:62",
+            "camera.hall",
+            True,
+            LOCAL_URL,
+            LOCAL_URL,
+            "high",
+        ),
+        (
+            "NACamera",
+            "12:34:56:00:f1:62",
+            "camera.hall",
+            False,
+            None,
+            VPN_URL,
+            "high",
+        ),
+    ],
+    ids=[
+        "local_NACamera",
+        "vpn_NACamera",
     ],
 )
-async def test_camera_event_local(
+async def test_camera_event(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
     camera_type: str,
     camera_id: str,
     camera_entity: str,
-    camera_events: list[str],
+    camera_is_local: bool,
+    camera_local_url: str,
+    camera_base_url: str,
+    camera_quality: str,
 ) -> None:
-    """Test local camera event processing."""
-    fake_post_hits = 0
+    """Test an EVENT poll publishes new recordings with the local or VPN media URL."""
+    new_events: list[dict[str, Any]] = []
+    requested_endpoints: list[str] = []
+    UPDATE_INTERVAL = {"polling_cycles": 1, "polling_delta": timedelta(seconds=60)}
+
+    def modify_payload(endpoint: str, payload: dict[str, Any]) -> None:
+        """Set the camera's is_local in /homestatus, add recordings to /getevents."""
+        if endpoint == "homestatus":
+            payload_modifier(payload, camera_id, {"is_local": camera_is_local})
+        if endpoint == "getevents":
+            payload["body"]["home"]["events"].extend(new_events)
 
     async def fake_post(*args: Any, **kwargs: Any):
-        """Fake error during requesting backend data."""
-        nonlocal fake_post_hits
-        fake_post_hits += 1
-        return await fake_post_request(hass, *args, **kwargs)
+        """Return fixture data, modified for this test."""
+        endpoint = kwargs.get("endpoint", "").split("/")[-1]
+        requested_endpoints.append(endpoint)
+        return await fake_post_request(
+            hass,
+            *args,
+            msg_callback=lambda payload: modify_payload(endpoint, payload),
+            **kwargs,
+        )
 
     with (
         patch(
@@ -1296,118 +1368,39 @@ async def test_camera_event_local(
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
-    netatmo_data = config_entry.runtime_data
-
-    # Initial state checks
-    assert hass.states.get(camera_entity).attributes.get("is_local") is True
-
-    arrived_events = netatmo_data.events.get(camera_id)
-
-    assert arrived_events is not None
-
-    person_event_found = False
-    for event_data in arrived_events.values():
-        event_type = event_data.get("event_type")
-
-        if event_type in camera_events:
-            person_event_found = True
-
-        assert "media_url" in event_data
-
-    assert person_event_found
-
-
-@pytest.mark.parametrize(
-    ("camera_type", "camera_id", "camera_entity", "camera_events"),
-    [
-        ("NACamera", "12:34:56:00:f1:62", "camera.hall", ["person", "person_home"]),
-    ],
-)
-async def test_camera_event_vpn(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-    camera_type: str,
-    camera_id: str,
-    camera_entity: str,
-    camera_events: list[str],
-) -> None:
-    """Test vpn camera event processing."""
-    home_id = "91763b24c43d3e344f424e8b"
-
-    # Mock data for payload_modifier to simulate camera status change
-    mock_state = {
-        "module_id": "aa:bb:cc:dd:ee:ff",
-        "timestamp": None,
-        "attributes": {"alim_status": 2},
-    }
-
-    async def fake_camera_post(*args: Any, **kwargs: Any):
-        """Fake camera status during requesting backend data."""
-        callback = partial(
-            payload_modifier,
-            target_id=mock_state["module_id"],
-            new_attributes=dict(mock_state["attributes"]),
-            timestamp=mock_state["timestamp"],
-        )
-        return await fake_post_request(hass, *args, msg_callback=callback, **kwargs)
-
-    with (
-        patch(
-            "homeassistant.components.netatmo.api.AsyncConfigEntryNetatmoAuth"
-        ) as mock_auth,
-        patch("homeassistant.components.netatmo.coordinator.PLATFORMS", ["camera"]),
-        patch(
-            "homeassistant.components.netatmo.async_get_config_entry_implementation",
-        ),
-        patch(
-            "homeassistant.components.netatmo.webhook.webhook_generate_url",
-        ),
-    ):
-        mock_auth.return_value.async_post_api_request.side_effect = fake_camera_post
-        mock_auth.return_value.async_addwebhook.side_effect = AsyncMock()
-        mock_auth.return_value.async_dropwebhook.side_effect = AsyncMock()
-
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
-
-    netatmo_data = config_entry.runtime_data
+    data_handler = config_entry.runtime_data
 
     # Initial state check
-    assert hass.states.get(camera_entity).attributes.get("is_local") is True
+    state = hass.states.get(camera_entity)
+    assert state.attributes["is_local"] is camera_is_local
+    assert state.attributes["local_url"] == camera_local_url
+    assert state.attributes["vpn_url"] == VPN_URL
 
-    # Change mocked status to vpn
-    mock_state["timestamp"] = int(dt_util.utcnow().timestamp())
-    mock_state["module_id"] = camera_id
-    mock_state["attributes"] = {
-        "is_local": False,
-    }
+    # Only the fixture's recording is known after setup
+    assert list(data_handler.events[camera_id]) == [1645901266]
 
-    # Trigger some polling cycle to let local change be picked up
-    await advance_time(hass, freezer, **POLLING_INTERVAL)
+    new_events.append(NEW_PERSON_EVENT)
+    requested_endpoints.clear()
 
-    # State checks after change
-    assert hass.states.get(camera_entity).attributes.get("is_local") is False
+    # Trigger the event update
+    data_handler = config_entry.runtime_data
+    data_handler.async_force_update(f"event-{HOME_ID}")
+    await advance_time(hass, freezer, **UPDATE_INTERVAL)
 
-    await netatmo_data.account.async_update_events(home_id=home_id)
+    # Only the EVENT publisher was due, no HOME poll processed the events
+    assert requested_endpoints == ["getevents"]
 
-    # Trigger the event update callback to parse them into runtime_data.events
-    async_dispatcher_send(hass, f"event-{home_id}")
+    media_url = f"{camera_base_url}/vod/11111111-2222-3333-4444-aaaaaaaaaaaa/files/{camera_quality}/index.m3u8"
+    event = data_handler.events[camera_id][1645905000]
+    assert event["event_type"] == "person"
+    assert event["person_id"] == "91827375-7e04-5298-83ae-a0cb8372dff2"
+    assert event["media_url"] == media_url
 
-    processed_events = netatmo_data.events.get(camera_id)
-
-    assert processed_events is not None
-
-    person_event_found = False
-    for event_data in processed_events.values():
-        event_type = event_data.get("event_type")
-
-        if event_type in camera_events:
-            person_event_found = True
-
-        assert "media_url" in event_data
-
-    assert person_event_found
+    assert await async_setup_component(hass, MS_DOMAIN, {})
+    await hass.async_block_till_done()
+    assert await async_resolve_media(
+        hass, f"{URI_SCHEME}{DOMAIN}/events/{camera_id}/1645905000", None
+    ) == PlayMedia(url=media_url, mime_type="application/x-mpegURL")
 
 
 async def test_setup_component_no_devices(
