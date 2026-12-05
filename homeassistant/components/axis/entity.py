@@ -34,6 +34,7 @@ TOPIC_TO_EVENT_TYPE = {
     EventTopic.PTZ_ON_PRESET: "on_preset",
     EventTopic.RELAY: "Relay",
     EventTopic.SOUND_TRIGGER_LEVEL: "Sound",
+    EventTopic.VIRTUAL_INPUT: "Virtual input",
 }
 
 
