@@ -63,6 +63,13 @@ NEW_HOST = "192.168.86.2"
 NEW_RESOURCE_URL = f"http://{NEW_HOST}{ENDPOINT}"
 
 
+def _error_field(error: str) -> str:
+    """Return the form field that shows this validation error."""
+    if error == "invalid_host":
+        return CONF_HOST
+    return "base"
+
+
 @pytest.mark.usefixtures("mock_success")
 async def test_form(
     hass: HomeAssistant,
@@ -73,6 +80,10 @@ async def test_form(
         DOMAIN, context={"source": SOURCE_USER}
     )
     assert result["type"] is FlowResultType.FORM
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_HOST)
+        == "192.168.86.1"
+    )
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -231,7 +242,7 @@ async def test_user_cannot_connect(
         )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": error}
+    assert result["errors"] == {_error_field(error): error}
 
     with patch(
         "homeassistant.components.google_wifi.config_flow.GoogleWifiAPI.async_update",
@@ -259,7 +270,7 @@ async def test_user_invalid_host(
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "invalid_host"}
+    assert result["errors"] == {CONF_HOST: "invalid_host"}
     assert len(mock_setup_entry.mock_calls) == 0
 
     with patch(
@@ -362,7 +373,7 @@ async def test_reconfigure_error_recovery(
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": expected_error}
+    assert result["errors"] == {_error_field(expected_error): expected_error}
     assert mock_config_entry.data[CONF_HOST] == "192.168.86.1"
 
     aioclient_mock.clear_requests()
