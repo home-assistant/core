@@ -24,11 +24,11 @@
     "local_attachments_only": {
       "message": "Only local attachments are currently supported."
     },
+    "mismatched_evaluation_answers": {
+      "message": "Evaluation returned answers that do not match the requested questions."
+    },
     "no_entity": {
       "message": "No entity_id provided and no preferred entity set."
-    },
-    "unexpected_evaluation_questions": {
-      "message": "Evaluation returned unexpected questions."
     }
   },
   "services": {

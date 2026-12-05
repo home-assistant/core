@@ -199,7 +199,7 @@ def validate_result(
     ):
         raise HomeAssistantError(
             translation_domain=DOMAIN,
-            translation_key="unexpected_evaluation_questions",
+            translation_key="mismatched_evaluation_answers",
         )
 
     for question_id, question in questions.items():

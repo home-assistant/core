@@ -580,7 +580,7 @@ async def test_invalid_provider_answers(
 ) -> None:
     """Reject invalid integration results through the public service contract."""
     mock_evaluate.return_value = ai_task.EvaluationTaskResult(answers=answers)
-    with pytest.raises(HomeAssistantError, match="Evaluation returned"):
+    with pytest.raises(HomeAssistantError, match="Evaluation returned") as exc:
         await hass.services.async_call(
             "ai_task",
             "evaluate",
@@ -593,6 +593,11 @@ async def test_invalid_provider_answers(
             blocking=True,
             return_response=True,
         )
+    assert exc.value.translation_key == (
+        "mismatched_evaluation_answers"
+        if answers.keys() != QUESTIONS.keys()
+        else "invalid_evaluation_answer"
+    )
 
 
 @pytest.mark.usefixtures("init_components")
