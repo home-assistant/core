@@ -1,7 +1,6 @@
 """Tests for the Mikrotik update platform."""
 
-from asyncio import Event, wait_for
-from collections.abc import Callable
+from asyncio import Event, sleep, wait_for
 from copy import deepcopy
 from datetime import timedelta
 from typing import Any
@@ -118,6 +117,7 @@ async def test_routerboard_upgrade_failure_does_not_reboot(
     assert mock_api.call_args_list == [call("/system/routerboard/upgrade")]
 
 
+@pytest.mark.parametrize("disable_polling", [False, True])
 @pytest.mark.parametrize(
     ("firmware", "connect_error", "expected_state"),
     [
@@ -143,17 +143,18 @@ async def test_routerboard_reboot_disconnect_is_not_retried(
     firmware: str,
     connect_error: OSError | None,
     expected_state: str,
+    disable_polling: bool,
 ) -> None:
     """Test a disconnected reboot is confirmed without sending it twice."""
-    entry = await setup_mikrotik_entry(hass, **ROUTERBOARD_DATA[0])
+    await setup_mikrotik_entry(
+        hass, pref_disable_polling=disable_polling, **ROUTERBOARD_DATA[0]
+    )
     mock_api.reset_mock()
     waiting = Event()
-    original_add_listener = entry.runtime_data.async_add_listener
 
-    def add_listener(*args: Any, **kwargs: Any) -> Callable[[], None]:
-        unsubscribe = original_add_listener(*args, **kwargs)
+    async def wait_before_refresh(delay: float) -> None:
         waiting.set()
-        return unsubscribe
+        await sleep(delay)
 
     mock_api.side_effect = [[], ConnectionClosed()]
 
@@ -171,8 +172,9 @@ async def test_routerboard_reboot_disconnect_is_not_retried(
             return_value=new_api,
             side_effect=connect_error,
         ) as reconnect,
-        patch.object(
-            entry.runtime_data, "async_add_listener", side_effect=add_listener
+        patch(
+            "homeassistant.components.mikrotik.update.sleep",
+            side_effect=wait_before_refresh,
         ),
     ):
         install_task = hass.async_create_background_task(
@@ -185,12 +187,14 @@ async def test_routerboard_reboot_disconnect_is_not_retried(
             "RouterBOARD install",
         )
         await wait_for(waiting.wait(), timeout=5)
+        waiting.clear()
         freezer.tick(timedelta(seconds=10))
-        async_fire_time_changed(hass)
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
         if expected_state == STATE_OFF:
             await wait_for(install_task, timeout=5)
         else:
-            # Do not drain all HA tasks while the install is waiting for its timeout.
+            # Wait for the first refresh to finish before advancing the timeout.
+            await wait_for(waiting.wait(), timeout=5)
             freezer.tick(timedelta(seconds=180))
             async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=180))
             with pytest.raises(HomeAssistantError) as exc_info:

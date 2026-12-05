@@ -1,6 +1,6 @@
 """Support for update entities."""
 
-from asyncio import Event, timeout
+from asyncio import sleep, timeout
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast, override
@@ -14,7 +14,7 @@ from homeassistant.components.update import (
     UpdateReleaseNotesMessageSeverity,
 )
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -36,6 +36,7 @@ from .utils import mikrotik_config_entry_errors
 
 PARALLEL_UPDATES = 0
 REBOOT_CONFIRM_TIMEOUT = 180
+REBOOT_CONFIRM_INTERVAL = 10
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -185,20 +186,13 @@ class MikrotikUpdateEntity(MikrotikEntity, UpdateEntity):
                         ) from err
 
     async def _async_confirm_routerboard_update(self, target_version: str) -> None:
-        """Wait for a coordinator refresh confirming the new firmware."""
-        confirmed = Event()
-
-        @callback
-        def _check_version() -> None:
-            if (
-                self.coordinator.last_update_success
-                and self.installed_version == target_version
-            ):
-                confirmed.set()
-
-        unsubscribe = self.coordinator.async_add_listener(_check_version)
-        try:
-            async with timeout(REBOOT_CONFIRM_TIMEOUT):
-                await confirmed.wait()
-        finally:
-            unsubscribe()
+        """Refresh until the new firmware is confirmed, even without polling."""
+        async with timeout(REBOOT_CONFIRM_TIMEOUT):
+            while True:
+                await sleep(REBOOT_CONFIRM_INTERVAL)
+                await self.coordinator.async_refresh()
+                if (
+                    self.coordinator.last_update_success
+                    and self.installed_version == target_version
+                ):
+                    return
