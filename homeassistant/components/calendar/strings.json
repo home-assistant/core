@@ -50,6 +50,14 @@
       }
     }
   },
+  "exceptions": {
+    "invalid_alternate_date_range": {
+      "message": "The end date must not be before the start date, and the range must not exceed {max_days} days."
+    },
+    "unknown_alternate_calendar": {
+      "message": "Unknown alternate calendar: {calendar_id}"
+    }
+  },
   "issues": {
     "deprecated_service_calendar_list_events": {
       "fix_flow": {
