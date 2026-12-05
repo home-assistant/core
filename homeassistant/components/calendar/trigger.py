@@ -16,14 +16,24 @@ from homeassistant.const import (
     CONF_OFFSET,
     CONF_OPTIONS,
     CONF_TARGET,
+    EntityStateAttribute,
 )
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback, split_entity_id
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    State,
+    callback,
+    split_entity_id,
+)
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.automation import validate_top_level_schema_fields_in_options
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.event import (
     async_track_point_in_time,
+    async_track_state_change_event,
     async_track_time_interval,
 )
 from homeassistant.helpers.target import TargetEntityChangeTracker, TargetSelection
@@ -458,23 +468,84 @@ class SingleEntityEventTrigger(Trigger):
         event_type = self._options[CONF_EVENT]
         offset = self._options[CONF_OFFSET]
 
-        # Validate the entity id is valid
-        get_entity(self._hass, entity_id)
-
         trigger_data = {
             "event": event_type,
             "offset": offset,
         }
-        listener = CalendarEventListener(
-            self._hass,
-            run_action,
-            trigger_data,
-            queued_event_fetcher(
-                event_fetcher(self._hass, {entity_id}), event_type, offset
-            ),
+
+        def make_listener() -> CalendarEventListener:
+            return CalendarEventListener(
+                self._hass,
+                run_action,
+                trigger_data,
+                queued_event_fetcher(
+                    event_fetcher(self._hass, {entity_id}), event_type, offset
+                ),
+            )
+
+        def is_live_state(state: State | None) -> bool:
+            return state is not None and not state.attributes.get(
+                EntityStateAttribute.RESTORED
+            )
+
+        entry = er.async_get(self._hass).async_get(entity_id)
+        if (
+            entry is None
+            or entry.domain != DOMAIN
+            or entry.disabled
+            or is_live_state(self._hass.states.get(entity_id))
+        ):
+            get_entity(self._hass, entity_id)
+            current_listener = make_listener()
+            await current_listener.async_attach()
+            return current_listener.async_detach
+
+        listener: CalendarEventListener | None = None
+        attach_task: asyncio.Task[None] | None = None
+        unsub_state: CALLBACK_TYPE | None = None
+
+        async def attach_when_loaded(loaded_listener: CalendarEventListener) -> None:
+            try:
+                await loaded_listener.async_attach()
+            except Exception:
+                _LOGGER.exception("Failed to attach calendar trigger for %s", entity_id)
+
+        @callback
+        def calendar_loaded(event: Event[EventStateChangedData]) -> None:
+            nonlocal listener, attach_task, unsub_state
+            if unsub_state is None or not is_live_state(event.data["new_state"]):
+                return
+            component: EntityComponent[CalendarEntity] | None = self._hass.data.get(
+                DATA_COMPONENT
+            )
+            if component is None or not isinstance(
+                component.get_entity(entity_id), CalendarEntity
+            ):
+                return
+
+            unsub_state()
+            unsub_state = None
+            listener = make_listener()
+            attach_task = self._hass.async_create_background_task(
+                attach_when_loaded(listener), "calendar trigger deferred attachment"
+            )
+
+        unsub_state = async_track_state_change_event(
+            self._hass, entity_id, calendar_loaded
         )
-        await listener.async_attach()
-        return listener.async_detach
+
+        @callback
+        def detach() -> None:
+            nonlocal unsub_state
+            if unsub_state is not None:
+                unsub_state()
+                unsub_state = None
+            if attach_task is not None:
+                attach_task.cancel()
+            if listener is not None:
+                listener.async_detach()
+
+        return detach
 
 
 class EventTrigger(Trigger):
