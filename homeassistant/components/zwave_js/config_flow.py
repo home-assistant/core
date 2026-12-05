@@ -215,6 +215,29 @@ def get_manual_schema(user_input: dict[str, Any]) -> probatio.Schema:
     return probatio.Schema({probatio.Required(CONF_URL, default=default_url): str})
 
 
+def get_manual_reconfigure_schema(
+    user_input: dict[str, Any], ports: dict[str, str]
+) -> probatio.Schema:
+    """Return a schema for the manual reconfigure step.
+
+    A Z-Wave Server that is not run by the Z-Wave JS app does not tell which
+    serial port its adapter is on, so the user can name it.
+    """
+    schema = dict(get_manual_schema(user_input).schema)
+
+    usb_path = user_input.get(CONF_USB_PATH) or ""
+    if usb_path and usb_path not in ports:
+        # Keep a stored port selectable while the adapter is unplugged
+        ports = {**ports, usb_path: usb_path}
+
+    if ports:
+        schema[
+            probatio.Optional(CONF_USB_PATH, description={"suggested_value": usb_path})
+        ] = probatio.In({"": "Not connected to this system", **ports})
+
+    return probatio.Schema(schema)
+
+
 def get_on_supervisor_schema(user_input: dict[str, Any]) -> probatio.Schema:
     """Return a schema for the on Supervisor step."""
     default_use_addon = user_input[CONF_USE_ADDON]
@@ -411,6 +434,9 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         self._migrating = False
         self._reconfigure_config_entry: ZwaveJSConfigEntry | None = None
         self._adapter_discovered = False
+        # Set when a discovered adapter may belong to an entry that connects
+        # to a Z-Wave server which is not managed by the Z-Wave JS app.
+        self._external_server_entry: ZwaveJSConfigEntry | None = None
         self._recommended_install = False
         self._rf_region: str | None = None
         self._entry_unloaded_by_flow = False
@@ -648,6 +674,10 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                 reason="already_in_progress", translation_domain=HOMEASSISTANT_DOMAIN
             )
         if current_config_entries := self._async_current_entries(include_ignore=False):
+            if await self._async_usb_path_configured(
+                discovery_info.device, current_config_entries
+            ):
+                return self.async_abort(reason="already_configured")
             self._reconfigure_config_entry = next(
                 (
                     entry
@@ -657,12 +687,17 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                 None,
             )
             if not self._reconfigure_config_entry:
-                return self.async_abort(
-                    reason="addon_required",
-                    description_placeholders={
-                        "zwave_js_ui_migration": ZWAVE_JS_UI_MIGRATION_INSTRUCTIONS,
-                    },
-                )
+                # An entry that connects to an external Z-Wave server does not
+                # know its serial port. If there is exactly one such entry,
+                # ask if the discovered adapter is the one that server uses.
+                external_server_entries = [
+                    entry
+                    for entry in current_config_entries
+                    if not entry.data.get(CONF_USB_PATH)
+                ]
+                if len(external_server_entries) != 1:
+                    return self._async_abort_addon_required()
+                self._external_server_entry = external_server_entries[0]
 
         vid = discovery_info.vid
         pid = discovery_info.pid
@@ -714,11 +749,80 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             title = human_name.split(" - ")[0].strip()
         self.context["title_placeholders"] = {"name": title}
 
+        if self._external_server_entry is not None:
+            return await self.async_step_usb_external_server()
+
         self._adapter_discovered = True
         if current_config_entries:
             return await self.async_step_confirm_usb_migration()
 
         return await self.async_step_installation_type()
+
+    @callback
+    def _async_abort_addon_required(self) -> ConfigFlowResult:
+        """Abort because migration needs the Z-Wave JS app."""
+        return self.async_abort(
+            reason="addon_required",
+            description_placeholders={
+                "zwave_js_ui_migration": ZWAVE_JS_UI_MIGRATION_INSTRUCTIONS,
+            },
+        )
+
+    async def async_step_usb_external_server(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask if the discovered adapter is used by the external Z-Wave server."""
+        assert self._external_server_entry is not None
+        return self.async_show_menu(
+            step_id="usb_external_server",
+            menu_options=[
+                "usb_external_server_in_use",
+                "usb_external_server_not_in_use",
+            ],
+            description_placeholders={
+                "name": self.context["title_placeholders"]["name"],
+                "url": self._external_server_entry.data.get(
+                    CONF_URL, self._external_server_entry.data.get(CONF_SOCKET_PATH, "")
+                ),
+            },
+        )
+
+    async def async_step_usb_external_server_in_use(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Store the serial port of the adapter the external server uses."""
+        assert self._external_server_entry is not None
+        assert self.usb_path is not None
+        self.hass.config_entries.async_update_entry(
+            self._external_server_entry,
+            data={**self._external_server_entry.data, CONF_USB_PATH: self.usb_path},
+        )
+        return self.async_abort(reason="usb_path_saved")
+
+    async def async_step_usb_external_server_not_in_use(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle an adapter that the external server does not use."""
+        return self._async_abort_addon_required()
+
+    async def _async_usb_path_configured(
+        self, device: str, config_entries: list[ZwaveJSConfigEntry]
+    ) -> bool:
+        """Return if an entry not using the app names this adapter as its own."""
+        usb_paths = [
+            usb_path
+            for entry in config_entries
+            if not entry.data.get(CONF_USE_ADDON)
+            and (usb_path := entry.data.get(CONF_USB_PATH))
+        ]
+        if not usb_paths:
+            return False
+
+        def _same_device() -> bool:
+            discovered = usb.get_serial_by_id(device)
+            return any(usb.get_serial_by_id(path) == discovered for path in usb_paths)
+
+        return await self.hass.async_add_executor_job(_same_device)
 
     async def async_step_confirm_usb_migration(
         self, user_input: dict[str, Any] | None = None
@@ -1378,10 +1482,24 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle a manual configuration."""
         config_entry = self._reconfigure_config_entry
         assert config_entry is not None
+
+        try:
+            ports = await async_get_usb_ports(self.hass)
+        except OSError as err:
+            # The serial port is optional, the server URL can still be changed
+            _LOGGER.debug("Failed to get USB ports: %s", err)
+            ports = {}
+
         if user_input is None:
             return self.async_show_form(
                 step_id="manual_reconfigure",
-                data_schema=get_manual_schema({CONF_URL: config_entry.data[CONF_URL]}),
+                data_schema=get_manual_reconfigure_schema(
+                    {
+                        CONF_URL: config_entry.data[CONF_URL],
+                        CONF_USB_PATH: config_entry.data.get(CONF_USB_PATH),
+                    },
+                    ports,
+                ),
                 description_placeholders={
                     "example_server_url": EXAMPLE_SERVER_URL,
                     "server_instructions": ZWAVE_JS_SERVER_INSTRUCTIONS,
@@ -1401,11 +1519,18 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             if config_entry.unique_id != str(version_info.home_id):
                 return self.async_abort(reason="different_device")
 
+            usb_path: str | None = user_input.get(CONF_USB_PATH) or None
+            if usb_path is not None:
+                usb_path = await self.hass.async_add_executor_job(
+                    usb.get_serial_by_id, usb_path
+                )
+
             # Make sure we disable any add-on handling
             # if the controller is reconfigured in a manual step.
             self._async_update_entry(
                 {
                     **user_input,
+                    CONF_USB_PATH: usb_path,
                     CONF_USE_ADDON: False,
                     CONF_INTEGRATION_CREATED_ADDON: False,
                 }
@@ -1415,7 +1540,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="manual_reconfigure",
-            data_schema=get_manual_schema(user_input),
+            data_schema=get_manual_reconfigure_schema(user_input, ports),
             description_placeholders={
                 "example_server_url": EXAMPLE_SERVER_URL,
                 "server_instructions": ZWAVE_JS_SERVER_INSTRUCTIONS,
