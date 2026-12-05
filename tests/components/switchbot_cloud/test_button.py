@@ -104,7 +104,7 @@ async def test_switchmode_bot_no_button_entity(
 
 @pytest.mark.parametrize(
     "device_mode",
-    ["customizeMode", "Any World", " "],
+    ["Any World", " "],
 )
 async def test_others_mode_bot_no_other_entity(
     hass: HomeAssistant,

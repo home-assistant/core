@@ -61,8 +61,10 @@ async def test_relay_switch(
     assert hass.states.get(entity_id).state == STATE_OFF
 
 
+@pytest.mark.parametrize("device_mode", ["switchMode", "customizeMode"])
 async def test_switchmode_bot(
     hass: HomeAssistant,
+    device_mode: str,
     mock_list_devices,
     mock_get_status,
     mock_setup_webhook,
@@ -79,7 +81,7 @@ async def test_switchmode_bot(
         ),
     ]
 
-    mock_get_status.return_value = {"deviceMode": "switchMode", "power": "off"}
+    mock_get_status.return_value = {"deviceMode": device_mode, "power": "off"}
 
     mock_setup_webhook.return_value = {
         "statusCode": 100,
