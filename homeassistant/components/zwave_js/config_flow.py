@@ -719,7 +719,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             # the external server now uses
             and (
                 self._external_server_entry is None
-                or addon_info.state == AddonState.RUNNING
+                or addon_info.state is AddonState.RUNNING
             )
             and (addon_device := addon_info.options.get(CONF_ADDON_DEVICE)) is not None
             and await self.hass.async_add_executor_job(
