@@ -1659,6 +1659,60 @@ async def test_restore_state(
     )
 
 
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.parametrize(
+    "config",
+    [
+        {
+            "state": "{{ ['item'] | to_json if is_state('sensor.test_state', '2') else None }}",
+        },
+    ],
+)
+async def test_restore_state_list_value(
+    hass: HomeAssistant, style: ConfigurationStyle, config: ConfigType
+) -> None:
+    """Test restoring a template sensor whose state is a JSON list."""
+    # Ensure the initial state is None so that restore data is honored
+    await async_trigger(hass, TEST_STATE_SENSOR, None)
+
+    setup_mock_template_entity_restore_state(
+        hass,
+        TEST_SENSOR,
+        "['item']",
+        saved_extra_data={
+            "native_value": ["item"],
+            "native_unit_of_measurement": None,
+        },
+    )
+    await setup_restore_template_entity(
+        hass,
+        TEST_SENSOR,
+        style,
+        config,
+        "is_state('sensor.test_attribute', '2')",
+    )
+
+    # The restored state must be the rendered JSON, not the Python repr
+    assert_state_and_attributes(
+        hass,
+        TEST_SENSOR,
+        '["item"]',
+        RESTORE_STATE_SAVED_ATTRIBUTES,
+    )
+
+    await async_trigger(hass, TEST_STATE_SENSOR, "2")
+    await async_trigger(hass, TEST_ATTRIBUTE_ENTITY_ID, "2")
+
+    assert_state_and_attributes(
+        hass,
+        TEST_SENSOR,
+        '["item"]',
+        RESTORE_STATE_UPDATED_ATTRIBUTES,
+    )
+
+
 @pytest.mark.parametrize(("count", "domain"), [(1, "template")])
 @pytest.mark.parametrize(
     "config",

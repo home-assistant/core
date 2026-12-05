@@ -6,6 +6,7 @@ from decimal import Decimal
 import logging
 from typing import Any, override
 
+import orjson
 import probatio
 
 from homeassistant.components.sensor import (
@@ -34,6 +35,7 @@ from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
 )
+from homeassistant.helpers.template import RESULT_WRAPPERS
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType, StateType
 from homeassistant.util import dt as dt_util
 
@@ -187,6 +189,29 @@ def validate_datetime(
     return convert
 
 
+def _wrap_restored_value(value: Any) -> Any:
+    """Wrap a restored container value so its state renders as JSON.
+
+    A live template render wraps container results so str() returns the
+    original render text, but a restored value is a plain container whose
+    str() is the Python repr. Re-wrap it with the JSON serialization as
+    render text, using the same orjson options as the to_json filter, so
+    the restored state matches the last rendered state.
+    """
+    if (wrapper := RESULT_WRAPPERS.get(type(value))) is None:
+        return value
+    try:
+        render_result = orjson.dumps(
+            value,
+            option=orjson.OPT_NON_STR_KEYS
+            | orjson.OPT_PASSTHROUGH_DATACLASS
+            | orjson.OPT_PASSTHROUGH_DATETIME,
+        ).decode()
+    except (TypeError, ValueError):
+        return value
+    return wrapper(value, render_result=render_result)
+
+
 class AbstractTemplateSensor(AbstractTemplateEntity, RestoreSensor):
     """Representation of a template sensor features."""
 
@@ -244,7 +269,7 @@ class AbstractTemplateSensor(AbstractTemplateEntity, RestoreSensor):
         """Restore the extra data."""
         # Do not restore native_unit_of_measurement, this is always pulled from the
         # sensor configuration.
-        self._attr_native_value = extra_data.native_value
+        self._attr_native_value = _wrap_restored_value(extra_data.native_value)
 
 
 class StateSensorEntity(TemplateEntity, AbstractTemplateSensor):
