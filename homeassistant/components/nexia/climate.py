@@ -314,7 +314,7 @@ class NexiaZone(NexiaThermostatZoneEntity, ClimateEntity):
             new_cool_temp = min_temp + deadband
 
         # Check that we're within the deadband range, fix it if we're not
-        if same_target:
+        if same_target and new_heat_temp is not None and new_cool_temp is not None:
             # Both set to one target: keep the setpoint the current mode uses,
             # so sending the same target again gives the same result
             if self.hvac_mode == HVACMode.COOL:
