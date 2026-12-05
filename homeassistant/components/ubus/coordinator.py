@@ -533,9 +533,10 @@ class _UbusHostPolling(_UbusHostOutcome):
 
     A drain cancelled by an entry unload, or a deadline the poll
     outran, left it running, where it settles within the older tick's
-    deadline; this tick reuses the poll instead of opening a
-    concurrent session, as poll() is not reentrant per host. Preserve
-    the last result if any.
+    deadline; this tick, polling under the settings the poll was
+    produced under, reuses it instead of opening a concurrent session,
+    as poll() is not reentrant per host. Preserve the last result if
+    any.
     """
 
     __slots__ = ()
@@ -620,17 +621,21 @@ class _PollQueue:
         """Submit one outcome's poll, bounded by the tick's deadline.
 
         A host whose poll is still running in the executor, from a
-        cancelled drain or a passed deadline, reuses that poll instead
-        of opening a concurrent session, as poll() is not reentrant
-        per host. The poll's deadline is anchored to the older tick
-        that submitted it, so it settles within this tick's budget.
+        cancelled drain or a passed deadline, is not polled again, as
+        poll() is not reentrant per host: an outcome which polls under
+        the settings the running poll was produced under adopts it,
+        whose deadline is anchored to the older tick that submitted
+        it, so it settles within this tick's budget; any other outcome
+        stands as it stands, retaining its result, until the poll
+        settles and the host polls fresh again.
         """
         manager = hub_manager(self._hass)
-        if (
-            isinstance(outcome, _UbusHostPolling)
-            and (poll := manager.async_inflight_poll(outcome.host.host)) is not None
-        ):
-            self._inflight[poll] = outcome
+        if (inflight := manager.async_inflight_poll(outcome.host.host)) is not None:
+            if (
+                isinstance(outcome, _UbusHostPolling)
+                and inflight[0] == outcome.host.signature
+            ):
+                self._inflight[inflight[1]] = outcome
             return
 
         def _settled_poll(host: _UbusHost, deadline: float) -> ClientView:
@@ -644,7 +649,7 @@ class _PollQueue:
         # entry unload or by the deadline; the manager keeps the poll
         # trackable by host so the next tick can reuse it instead of
         # opening a concurrent session.
-        manager.async_register_inflight(outcome.host.host, poll)
+        manager.async_register_inflight(outcome.host.host, outcome.host.signature, poll)
 
         # A poll whose tick is cancelled while it runs is never
         # awaited again, so a cancelled tick would leave its failure
@@ -857,14 +862,18 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         """Return whether the last refresh missed a subentry change.
 
         A change landing after the refresh read the subentries either
-        leaves an unpolled outcome behind, or, for a same-host
-        reconfigure, keeps the retained result under the new host,
-        where it differs only from the signature the refresh polled
-        under; a subentry absent from both maps fails safe, as its
-        last poll is unknown.
+        leaves an unpolled outcome behind, a still-polling one
+        included, as its settle was discarded or skipped, or, for a
+        same-host reconfigure, keeps the retained result under the new
+        host, where it differs only from the signature the refresh
+        polled under; a subentry absent from both maps fails safe, as
+        its last poll is unknown.
         """
         return any(
-            isinstance(self._outcome_by_subentry.get(subentry_id), _UbusHostUnpolled)
+            isinstance(
+                self._outcome_by_subentry.get(subentry_id),
+                (_UbusHostUnpolled, _UbusHostPolling),
+            )
             or subentry_signature(subentry) != self._polled_signatures.get(subentry_id)
             for subentry_id, subentry in self.config_entry.subentries.items()
         )
@@ -1021,7 +1030,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         stalling the fleet, and keeps running in the executor. A drain
         cancelled by an entry unload leaves its in-flight polls
         running there too. The next tick on a host with a poll still
-        running reuses it instead of opening a concurrent session, as
+        running reuses the ones it polls under the same settings, as
         poll() is not reentrant per host; the poll's deadline is the
         older tick's, which is no later than the newer tick's, so it
         settles within the newer tick's budget. The drain takes as
@@ -1072,11 +1081,17 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
 
             # A drain cancelled by an entry unload, or a deadline a
             # poll outran, leaves its in-flight polls running in the
-            # executor; the tick reuses them instead of opening a
-            # concurrent session, as poll() is not reentrant per host.
+            # executor; the tick adopts a poll it polls under the same
+            # settings instead of opening a concurrent session, as
+            # poll() is not reentrant per host. A poll produced under
+            # different settings is not adopted, as its view stands
+            # only for them: the outcome stands as it stands, and the
+            # host polls fresh once the poll settles.
             manager = hub_manager(self.hass)
             for subentry_id, outcome in outcomes.items():
-                if manager.async_inflight_poll(outcome.host.host) is not None:
+                if (
+                    inflight := manager.async_inflight_poll(outcome.host.host)
+                ) is not None and inflight[0] == outcome.host.signature:
                     outcomes[subentry_id] = _UbusHostPolling(outcome)
 
             poll_order = sorted(

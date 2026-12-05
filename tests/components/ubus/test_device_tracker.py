@@ -6507,6 +6507,83 @@ async def test_drain_times_out_on_deadline_overrun(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_same_host_reconfigure_does_not_adopt_inflight_poll(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a same-host reconfigure does not adopt the older settings' poll.
+
+    The router's settings change while its poll is running, so the
+    in-flight view was produced under settings the subentry no longer
+    polls: the follow-up refresh must not adopt the poll, as its view
+    is not fresh for the new settings, and must not open a concurrent
+    session either, as poll() is not reentrant per host. The host
+    polls fresh once the running poll settles, and the older
+    settings' view is discarded with it.
+    """
+    _mock, ubus = mock_ubus_by_host
+    mock_config_entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator: UbusDataUpdateCoordinator = mock_config_entry.runtime_data
+    phone_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert phone_id is not None
+    assert hass.states.get(phone_id).state == STATE_HOME
+    subentry = next(iter(mock_config_entry.subentries.values()))
+    stamp = coordinator.data[MAC_PHONE][subentry.subentry_id].last_seen
+
+    with HeldPolls(ubus, hass) as held:
+        # Start the tick and hold its poll in flight, then reconfigure
+        # the router's settings mid-tick, the host unchanged.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        hass.config_entries.async_update_subentry(
+            mock_config_entry,
+            subentry,
+            data={**subentry.data, CONF_USERNAME: "other"},
+        )
+        followup = coordinator._followup
+        assert followup is not None
+        # Let the clock pass the tick's deadline with the poll still
+        # running, so the follow-up's tick starts while the older
+        # settings' poll still owns the host's session.
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        # The older settings' poll settles, still seeing the phone:
+        # it must not stamp the phone fresh, as its view stands only
+        # for the settings the subentry no longer polls.
+        await held.settle(MOCK_HOST)
+        await followup
+
+        # The follow-up's tick adopted no poll and started none: the
+        # held poll was the round's only poll, and the phone stands on
+        # the retained view, unstamped by the in-flight poll.
+        assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
+        assert hass.states.get(phone_id).state == STATE_HOME
+        assert coordinator.data[MAC_PHONE][subentry.subentry_id].last_seen == stamp
+
+        # The next tick polls the host fresh under the new settings.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 3
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(phone_id).state == STATE_HOME
+    assert coordinator.data[MAC_PHONE][subentry.subentry_id].last_seen > stamp
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_tracker_removed_during_unload_is_not_rediscovered(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
