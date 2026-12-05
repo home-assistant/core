@@ -793,9 +793,19 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         """Store the serial port of the adapter the external server uses."""
         assert self._external_server_entry is not None
         assert self.usb_path is not None
+        # The entry may have changed while this prompt waited, for example
+        # when another discovery prompt was answered first.
+        entry = self.hass.config_entries.async_get_entry(
+            self._external_server_entry.entry_id
+        )
+        if (
+            entry is None
+            or entry.data.get(CONF_USB_PATH)
+            or entry.data.get(CONF_USE_ADDON)
+        ):
+            return self.async_abort(reason="already_configured")
         self.hass.config_entries.async_update_entry(
-            self._external_server_entry,
-            data={**self._external_server_entry.data, CONF_USB_PATH: self.usb_path},
+            entry, data={**entry.data, CONF_USB_PATH: self.usb_path}
         )
         return self.async_abort(reason="usb_path_saved")
 

@@ -2997,6 +2997,60 @@ async def test_usb_discovery_external_server_adapter_in_use(
 
 
 @pytest.mark.usefixtures("supervisor", "addon_info")
+@pytest.mark.parametrize(
+    ("changed_data", "expected_data"),
+    [
+        (
+            {"usb_path": "/dev/other"},
+            {"url": "ws://localhost:3000", "usb_path": "/dev/other"},
+        ),
+        (
+            {"use_addon": True},
+            {"url": "ws://localhost:3000", "use_addon": True},
+        ),
+        (None, None),
+    ],
+)
+async def test_usb_discovery_external_server_entry_changed(
+    hass: HomeAssistant,
+    changed_data: dict[str, Any] | None,
+    expected_data: dict[str, Any] | None,
+) -> None:
+    """Test a discovery prompt does not save a port if the entry changed."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000"},
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "usb_external_server"
+
+    # The entry changes while the prompt waits for an answer
+    if changed_data is None:
+        await hass.config_entries.async_remove(entry.entry_id)
+    else:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, **changed_data}
+        )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "usb_external_server_in_use"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    if expected_data is not None:
+        assert entry.data == expected_data
+
+
+@pytest.mark.usefixtures("supervisor", "addon_info")
 async def test_usb_discovery_external_server_adapter_not_in_use(
     hass: HomeAssistant,
 ) -> None:
