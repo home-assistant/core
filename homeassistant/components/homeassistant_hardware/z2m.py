@@ -6,7 +6,8 @@ message. When a running Zigbee2MQTT app owns the adapter, that version is passed
 on like ZHA and OTBR pass on theirs.
 """
 
-from collections.abc import Callable
+import asyncio
+from collections.abc import Callable, Collection, Coroutine
 import json
 import logging
 from typing import Any
@@ -97,9 +98,12 @@ async def _async_z2m_owners(hass: HomeAssistant, device: str) -> list[FirmwareIn
     ]
 
 
-async def _async_base_topics(hass: HomeAssistant, device: str) -> set[str]:
-    """Return the base topics of the Zigbee2MQTT apps that use the device."""
-    topics: set[str] = set()
+async def _async_base_topics(hass: HomeAssistant, device: str) -> dict[str, set[str]]:
+    """Return the base topics of the Zigbee2MQTT apps that use the device.
+
+    Each topic maps to the slugs of the apps that publish on it.
+    """
+    topics: dict[str, set[str]] = {}
 
     for info in await _async_z2m_owners(hass, device):
         for owner in info.owners:
@@ -113,7 +117,7 @@ async def _async_base_topics(hass: HomeAssistant, device: str) -> set[str]:
             except AddonError:
                 continue
 
-            topics.add(base_topic(addon_info.options))
+            topics.setdefault(base_topic(addon_info.options), set()).add(slug)
 
     return topics
 
@@ -123,11 +127,14 @@ async def async_handle_bridge_info(
     device: str,
     raw_payload: str | bytes | bytearray,
     known_version: str | None = None,
+    *,
+    slugs: Collection[str] | None = None,
 ) -> str | None:
     """Pass on the firmware version of a `bridge/info` message for the device.
 
     Returns the version that was passed on. A version equal to known_version
-    is not passed on again.
+    is not passed on again. With slugs, the message is only used if one of
+    those apps (the ones publishing on its topic) is running.
     """
     try:
         payload = json.loads(raw_payload)
@@ -147,6 +154,10 @@ async def async_handle_bridge_info(
 
     owner = None
     for info in await _async_z2m_owners(hass, device):
+        if slugs is not None and not any(
+            getattr(app, "slug", None) in slugs for app in info.owners
+        ):
+            continue
         if await info.is_running(hass):
             owner = info
             break
@@ -178,6 +189,10 @@ def async_track_z2m_firmware_info(hass: HomeAssistant, device: str) -> CALLBACK_
     unsubscribes: list[Callable[[], None]] = []
     stopped = False
     last_version: str | None = None
+    # MQTT runs each message in its own task: handle them one at a time, in
+    # the order they arrived, so a version is passed on once and never
+    # replaced by an older message that finished later
+    lock = asyncio.Lock()
 
     async def _async_start(hass: HomeAssistant) -> None:
         """Subscribe once Home Assistant has started."""
@@ -190,26 +205,38 @@ def async_track_z2m_firmware_info(hass: HomeAssistant, device: str) -> CALLBACK_
         if not await mqtt.async_wait_for_mqtt_client(hass):
             return
 
-        async def _async_message(msg: mqtt.ReceiveMessage) -> None:
-            nonlocal last_version
-            if msg.payload == "" or stopped:
-                return
-            # Zigbee2MQTT publishes this message again on every change it makes
-            try:
-                version = await async_handle_bridge_info(
-                    hass, device, msg.payload, last_version
-                )
-            except Exception:
-                _LOGGER.exception("Cannot use the Zigbee2MQTT bridge info")
-                return
-            if version is not None:
-                last_version = version
+        def _message_handler(
+            slugs: set[str],
+        ) -> Callable[[mqtt.ReceiveMessage], Coroutine[Any, Any, None]]:
+            """Return the handler of the messages on the topic of these apps."""
 
-        for topic in sorted(topics):
+            async def _async_message(msg: mqtt.ReceiveMessage) -> None:
+                nonlocal last_version
+                if msg.payload == "":
+                    return
+                async with lock:
+                    if stopped:
+                        return
+                    # Zigbee2MQTT publishes this message again on every change
+                    try:
+                        version = await async_handle_bridge_info(
+                            hass, device, msg.payload, last_version, slugs=slugs
+                        )
+                    except Exception:
+                        _LOGGER.exception("Cannot use the Zigbee2MQTT bridge info")
+                        return
+                    if version is not None:
+                        last_version = version
+
+            return _async_message
+
+        for topic, slugs in sorted(topics.items()):
             if stopped:
                 return
             unsubscribes.append(
-                await mqtt.async_subscribe(hass, f"{topic}/bridge/info", _async_message)
+                await mqtt.async_subscribe(
+                    hass, f"{topic}/bridge/info", _message_handler(slugs)
+                )
             )
 
     cancel_start = async_at_started(hass, _async_start)

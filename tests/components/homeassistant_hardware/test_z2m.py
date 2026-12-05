@@ -1,5 +1,6 @@
 """Test the firmware version reported by Zigbee2MQTT."""
 
+import asyncio
 from collections.abc import Generator
 import json
 from typing import Any
@@ -311,3 +312,95 @@ async def test_no_mqtt(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
     mock_subscribe.assert_not_called()
     stop()
+
+
+@pytest.mark.usefixtures("mock_addon_manager")
+async def test_messages_handled_one_at_a_time(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    mock_owners: AsyncMock,
+    mock_notify: AsyncMock,
+    z2m_owner: MagicMock,
+) -> None:
+    """Test overlapping messages pass a version on once and in order."""
+
+    async def _slow_is_running(hass: HomeAssistant) -> bool:
+        for _ in range(3):
+            await asyncio.sleep(0)
+        return True
+
+    z2m_owner.is_running = AsyncMock(side_effect=_slow_is_running)
+    stop = async_track_z2m_firmware_info(hass, DEVICE)
+    await hass.async_block_till_done()
+
+    # Two copies of the same message arrive before the first is handled
+    async_fire_mqtt_message(hass, "zigbee2mqtt/bridge/info", bridge_info())
+    async_fire_mqtt_message(hass, "zigbee2mqtt/bridge/info", bridge_info())
+    await hass.async_block_till_done()
+    assert mock_notify.await_count == 1
+
+    # A newer and then an older version: the last one to arrive wins
+    async_fire_mqtt_message(hass, "zigbee2mqtt/bridge/info", bridge_info(9, 3, 0))
+    async_fire_mqtt_message(hass, "zigbee2mqtt/bridge/info", bridge_info(9, 2, 0))
+    await hass.async_block_till_done()
+    assert [call.args[2].firmware_version for call in mock_notify.await_args_list] == [
+        "9.1.1.2 build 0",
+        "9.3.0.2 build 0",
+        "9.2.0.2 build 0",
+    ]
+    stop()
+
+
+async def test_message_of_stopped_app_on_its_own_topic(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    mock_notify: AsyncMock,
+) -> None:
+    """Test a stopped app's message is ignored while another app uses the device."""
+    stable = MagicMock(slug="45df7312_zigbee2mqtt")
+    stable.is_running = AsyncMock(return_value=False)
+    edge = MagicMock(slug="45df7312_zigbee2mqtt_edge")
+    edge.is_running = AsyncMock(return_value=True)
+    owners = [
+        FirmwareInfo(
+            device=DEVICE,
+            firmware_type=ApplicationType.EZSP,
+            firmware_version=None,
+            source=f"zigbee2mqtt ({app.slug})",
+            owners=[app],
+        )
+        for app in (stable, edge)
+    ]
+    topics = {
+        "45df7312_zigbee2mqtt": "zigbee2mqtt",
+        "45df7312_zigbee2mqtt_edge": "zigbee2mqtt_edge",
+    }
+
+    def _manager(hass: HomeAssistant, slug: str) -> MagicMock:
+        manager = MagicMock()
+        manager.async_get_addon_info = AsyncMock(
+            return_value=MagicMock(options={"mqtt": {"base_topic": topics[slug]}})
+        )
+        return manager
+
+    with (
+        patch(f"{MODULE}.guess_hardware_owners", AsyncMock(return_value=owners)),
+        patch(f"{MODULE}.get_z2m_addon_manager", side_effect=_manager),
+    ):
+        stop = async_track_z2m_firmware_info(hass, DEVICE)
+        await hass.async_block_till_done()
+
+        # The retained message of the stopped stable app is stale
+        async_fire_mqtt_message(
+            hass, "zigbee2mqtt/bridge/info", bridge_info(9, 0, 1, 0)
+        )
+        await hass.async_block_till_done()
+        assert mock_notify.await_count == 0
+
+        async_fire_mqtt_message(hass, "zigbee2mqtt_edge/bridge/info", bridge_info())
+        await hass.async_block_till_done()
+        mock_notify.assert_awaited_once()
+        info = mock_notify.await_args.args[2]
+        assert info.firmware_version == "9.1.1.2 build 0"
+        assert info.source == "zigbee2mqtt (45df7312_zigbee2mqtt_edge)"
+        stop()
