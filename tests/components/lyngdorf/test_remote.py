@@ -14,16 +14,12 @@ from homeassistant.components.remote import (
     RemoteService,
     RemoteServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+
+from .conftest import notify_receiver_update
 
 REMOTE = "remote.mock_lyngdorf"
 
@@ -113,10 +109,32 @@ async def test_send_unsupported_command(
 
 
 @pytest.mark.parametrize(
+    ("power", "expected"),
+    [
+        pytest.param(True, STATE_ON, id="on"),
+        pytest.param(False, STATE_OFF, id="off"),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_is_on(
+    hass: HomeAssistant,
+    mock_receiver: MagicMock,
+    power: bool,
+    expected: str,
+) -> None:
+    """Test the remote state follows the receiver power."""
+    mock_receiver.power.value = power
+    notify_receiver_update(mock_receiver)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(REMOTE).state == expected
+
+
+@pytest.mark.parametrize(
     ("service", "expected"),
     [
-        (SERVICE_TURN_ON, True),
-        (SERVICE_TURN_OFF, False),
+        (RemoteService.TURN_ON, True),
+        (RemoteService.TURN_OFF, False),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -130,11 +148,11 @@ async def test_power(
     await hass.services.async_call(
         REMOTE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: REMOTE},
+        {TargetKey.ENTITY_ID: REMOTE},
         blocking=True,
     )
 
-    mock_receiver.set_power.assert_awaited_once_with(expected)
+    mock_receiver.power.set.assert_awaited_once_with(expected)
 
 
 @pytest.mark.usefixtures("mock_receiver")

@@ -126,6 +126,9 @@
       "dishwasher_alarm_inflow": {
         "name": "Inflow alarm"
       },
+      "door": {
+        "name": "[%key:component::binary_sensor::entity_component::door::name%]"
+      },
       "end_of_service": {
         "name": "End of service"
       },

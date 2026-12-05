@@ -864,7 +864,12 @@ async def test_device_via_device_links(
     """Test that a zigbee sub-device links to its gateway via via_device_id."""
     fixtures: list[Fixture] = [
         Fixture({"type:fhtMain"}, "vicare/FHTMain.json", gateway_id="gateway0"),
-        Fixture({"type:fhtChannel"}, "vicare/FHTChannel.json", gateway_id="gateway0"),
+        Fixture(
+            {"type:fhtChannel"},
+            "vicare/FHTChannel.json",
+            gateway_id="gateway0",
+            device_id=f"zigbee-{ZIGBEE_IEEE}-2",
+        ),
     ]
     with (
         patch(
@@ -893,7 +898,12 @@ async def test_device_via_device_missing_gateway(
 ) -> None:
     """Test a zigbee channel without its gateway sets up and stays unlinked."""
     fixtures: list[Fixture] = [
-        Fixture({"type:fhtChannel"}, "vicare/FHTChannel.json", gateway_id="gateway0"),
+        Fixture(
+            {"type:fhtChannel"},
+            "vicare/FHTChannel.json",
+            gateway_id="gateway0",
+            device_id=f"zigbee-{ZIGBEE_IEEE}-2",
+        ),
     ]
     with (
         patch(

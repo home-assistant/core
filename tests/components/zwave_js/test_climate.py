@@ -14,19 +14,11 @@ from zwave_js_server.exceptions import FailedZWaveCommand
 from zwave_js_server.model.node import Node
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_PRESET_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_NONE,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -36,9 +28,8 @@ from homeassistant.components.zwave_js.climate import ATTR_FAN_STATE
 from homeassistant.components.zwave_js.const import DOMAIN, ZWaveJSService
 from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
     CommonServiceArgument,
+    EntityStateAttribute,
     Platform,
     TargetKey,
     UnitOfTemperature,
@@ -77,22 +68,22 @@ async def test_thermostat_v2(
 
     assert state
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_HVAC_MODES] == [
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
         HVACMode.OFF,
         HVACMode.HEAT,
         HVACMode.COOL,
         HVACMode.HEAT_COOL,
     ]
-    assert state.attributes[ATTR_CURRENT_HUMIDITY] == 30
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 22.2
-    assert state.attributes[ATTR_TEMPERATURE] == 22.2
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] is None
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] is None
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
-    assert state.attributes[ATTR_FAN_MODE] == "Auto low"
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 30
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 22.2
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.2
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "Auto low"
     assert state.attributes[ATTR_FAN_STATE] == "Idle / off"
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
         | ClimateEntityFeature.FAN_MODE
@@ -195,9 +186,9 @@ async def test_thermostat_v2(
 
     state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
     assert state.state == HVACMode.COOL
-    assert state.attributes[ATTR_TEMPERATURE] == 22.8
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] is None
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.8
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
 
     # Test heat_cool mode update from value updated event
     event = Event(
@@ -221,9 +212,9 @@ async def test_thermostat_v2(
 
     state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
     assert state.state == HVACMode.HEAT_COOL
-    assert state.attributes[ATTR_TEMPERATURE] is None
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] == 22.8
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] == 22.2
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] == 22.8
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] == 22.2
 
     client.async_send_command.reset_mock()
 
@@ -725,10 +716,12 @@ async def test_thermostat_different_endpoints(
     """Test an entity with values on a different endpoint from the primary value."""
     state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
 
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 22.8
-    assert state.attributes[ATTR_FAN_MODE] == "Auto low"
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 22.8
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "Auto low"
     assert state.attributes[ATTR_FAN_STATE] == "Idle / off"
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.COOLING
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.COOLING
+    )
 
 
 async def test_setpoint_thermostat(
@@ -740,10 +733,12 @@ async def test_setpoint_thermostat(
 
     assert state
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 14
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.HEAT]
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 14
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.HEAT
+    ]
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == ClimateEntityFeature.TARGET_TEMPERATURE
     )
 
@@ -822,7 +817,7 @@ async def test_setpoint_thermostat(
 
     state = hass.states.get(CLIMATE_DANFOSS_LC13_ENTITY)
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 23
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 23
 
     client.async_send_command_no_wait.reset_mock()
 
@@ -854,23 +849,26 @@ async def test_thermostat_heatit_z_trm6_trm7(
 
     assert state
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_HVAC_MODES] == [
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
         HVACMode.OFF,
         HVACMode.HEAT,
         HVACMode.COOL,
     ]
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 22.5
-    assert state.attributes[ATTR_TEMPERATURE] == target_temperature
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 22.5
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == target_temperature
+    )
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.PRESET_MODE
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.TURN_ON
     )
-    assert state.attributes[ATTR_MIN_TEMP] == 5
-    assert state.attributes[ATTR_MAX_TEMP] == 40
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 5
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 40
 
     # External with floor limit → endpoint 3 (not connected so defaults to 0)
     event = Event(
@@ -893,7 +891,7 @@ async def test_thermostat_heatit_z_trm6_trm7(
     node.receive_event(event)
     state = hass.states.get(CLIMATE_FLOOR_THERMOSTAT_ENTITY)
     assert state
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 0
 
     # Floor → endpoint 4
     event = Event(
@@ -916,7 +914,7 @@ async def test_thermostat_heatit_z_trm6_trm7(
     node.receive_event(event)
     state = hass.states.get(CLIMATE_FLOOR_THERMOSTAT_ENTITY)
     assert state
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 21.9
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 21.9
 
 
 async def test_thermostat_heatit_z_trm3_no_value(
@@ -926,7 +924,7 @@ async def test_thermostat_heatit_z_trm3_no_value(
     # When the config parameter that specifies what sensor to use has no value, we fall
     # back to the first temperature sensor found on the device
     state = hass.states.get(CLIMATE_FLOOR_THERMOSTAT_ENTITY)
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 22.5
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 22.5
 
 
 async def test_thermostat_heatit_z_trm3(
@@ -938,21 +936,21 @@ async def test_thermostat_heatit_z_trm3(
 
     assert state
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_HVAC_MODES] == [
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
         HVACMode.OFF,
         HVACMode.HEAT,
     ]
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 21
-    assert state.attributes[ATTR_TEMPERATURE] == 21
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 21
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.TURN_ON
     )
-    assert state.attributes[ATTR_MIN_TEMP] == 5
-    assert state.attributes[ATTR_MAX_TEMP] == 35
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 5
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 35
 
     # Try switching to external sensor
     event = Event(
@@ -975,7 +973,7 @@ async def test_thermostat_heatit_z_trm3(
     node.receive_event(event)
     state = hass.states.get(CLIMATE_FLOOR_THERMOSTAT_ENTITY)
     assert state
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 0
 
     # Try switching to room sensor
     event = Event(
@@ -998,7 +996,7 @@ async def test_thermostat_heatit_z_trm3(
     node.receive_event(event)
     state = hass.states.get(CLIMATE_FLOOR_THERMOSTAT_ENTITY)
     assert state
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 18.8
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 18.8
 
 
 async def test_thermostat_heatit_z_trm2fx(
@@ -1010,22 +1008,22 @@ async def test_thermostat_heatit_z_trm2fx(
 
     assert state
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_HVAC_MODES] == [
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
         HVACMode.OFF,
         HVACMode.HEAT,
         HVACMode.COOL,
     ]
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 28.8
-    assert state.attributes[ATTR_TEMPERATURE] == 29
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 28.8
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 29
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.PRESET_MODE
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.TURN_ON
     )
-    assert state.attributes[ATTR_MIN_TEMP] == 0
-    assert state.attributes[ATTR_MAX_TEMP] == 50
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 50
 
     # Try switching to external sensor
     event = Event(
@@ -1048,7 +1046,7 @@ async def test_thermostat_heatit_z_trm2fx(
     node.receive_event(event)
     state = hass.states.get(CLIMATE_FLOOR_THERMOSTAT_ENTITY)
     assert state
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 0
 
 
 async def test_thermostat_srt321_hrt4_zw(
@@ -1062,12 +1060,12 @@ async def test_thermostat_srt321_hrt4_zw(
 
     assert state
     assert state.state == HVACMode.OFF
-    assert state.attributes[ATTR_HVAC_MODES] == [
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
         HVACMode.OFF,
         HVACMode.HEAT,
     ]
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] is None
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 384
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] is None
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 384
 
 
 async def test_preset_and_no_setpoint(
@@ -1079,7 +1077,7 @@ async def test_preset_and_no_setpoint(
     state = hass.states.get(CLIMATE_EUROTRONICS_SPIRIT_Z_ENTITY)
     assert state
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 22
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22
 
     # Test setting preset mode Full power
     await hass.services.async_call(
@@ -1127,8 +1125,8 @@ async def test_preset_and_no_setpoint(
 
     state = hass.states.get(CLIMATE_EUROTRONICS_SPIRIT_Z_ENTITY)
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] is None
-    assert state.attributes[ATTR_PRESET_MODE] == "Full power"
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "Full power"
 
     with pytest.raises(ServiceValidationError):
         # Test setting invalid preset mode
@@ -1205,7 +1203,7 @@ async def test_thermostat_unknown_values(
     await hass.async_block_till_done()
     state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
 
-    assert ATTR_HVAC_ACTION not in state.attributes
+    assert ClimateEntityStateAttribute.HVAC_ACTION not in state.attributes
 
 
 async def test_set_preset_mode_manufacturer_specific(
@@ -1226,8 +1224,8 @@ async def test_set_preset_mode_manufacturer_specific(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 21
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
 
     # Test setting preset mode to "Manufacturer specific"
     await hass.services.async_call(
@@ -1277,7 +1275,10 @@ async def test_set_preset_mode_manufacturer_specific(
     assert state
     # Mode 31 is not in ZW_HVAC_MODE_MAP, so hvac_mode is unknown.
     assert state.state == "unknown"
-    assert state.attributes[ATTR_PRESET_MODE] == "Manufacturer specific"
+    assert (
+        state.attributes[ClimateEntityStateAttribute.PRESET_MODE]
+        == "Manufacturer specific"
+    )
 
     # Test restoring hvac mode by setting preset to none.
     await hass.services.async_call(
@@ -1408,7 +1409,7 @@ async def test_set_preset_mode_mapped_preset(
     # Energy heat (HEATING_ECON) maps to HVACMode.HEAT which the device
     # supports, so hvac_mode returns heat.
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_PRESET_MODE] == "Energy heat"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "Energy heat"
 
     # Clear preset - should restore to heat (the mapped mode).
     await hass.services.async_call(
@@ -1441,7 +1442,7 @@ async def test_set_preset_mode_none_while_in_hvac_mode(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
 
     # Setting preset to none while already in an HVAC mode restores
     # the current hvac mode.
@@ -1506,7 +1507,10 @@ async def test_set_preset_mode_none_unmapped_preset(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "unknown"
-    assert state.attributes[ATTR_PRESET_MODE] == "Manufacturer specific"
+    assert (
+        state.attributes[ClimateEntityStateAttribute.PRESET_MODE]
+        == "Manufacturer specific"
+    )
 
     client.async_send_command.reset_mock()
 

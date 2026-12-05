@@ -10,11 +10,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.todo import (
-    ATTR_DESCRIPTION,
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
+    TodoServiceArgument,
     TodoServices,
 )
 from homeassistant.config_entries import SOURCE_REAUTH
@@ -61,7 +58,10 @@ async def test_add_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "Apples", ATTR_DESCRIPTION: "Honeycrisp"},
+        {
+            TodoServiceArgument.ITEM: "Apples",
+            TodoServiceArgument.DESCRIPTION: "Honeycrisp",
+        },
         target={TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
@@ -85,10 +85,10 @@ async def test_update_item(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
         {
-            ATTR_ITEM: ITEM_ID,
-            ATTR_RENAME: "Oat milk",
-            ATTR_STATUS: "completed",
-            ATTR_DESCRIPTION: "Unsweetened",
+            TodoServiceArgument.ITEM: ITEM_ID,
+            TodoServiceArgument.RENAME: "Oat milk",
+            TodoServiceArgument.STATUS: "completed",
+            TodoServiceArgument.DESCRIPTION: "Unsweetened",
         },
         target={TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
@@ -117,7 +117,7 @@ async def test_delete_items(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: ITEM_ID},
+        {TodoServiceArgument.ITEM: ITEM_ID},
         target={TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
@@ -132,19 +132,19 @@ async def test_delete_items(
     [
         (
             TodoServices.ADD_ITEM,
-            {ATTR_ITEM: "Apples"},
+            {TodoServiceArgument.ITEM: "Apples"},
             "lists.add_item",
             "add_item_failed",
         ),
         (
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: ITEM_ID, ATTR_RENAME: "Oat milk"},
+            {TodoServiceArgument.ITEM: ITEM_ID, TodoServiceArgument.RENAME: "Oat milk"},
             "flush",
             "update_item_failed",
         ),
         (
             TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: ITEM_ID},
+            {TodoServiceArgument.ITEM: ITEM_ID},
             "lists.bulk_remove_items",
             "delete_item_failed",
         ),
@@ -182,17 +182,20 @@ async def test_todo_action_errors(
     ("service", "data", "method"),
     [
         pytest.param(
-            TodoServices.ADD_ITEM, {ATTR_ITEM: "Apples"}, "lists.add_item", id="add"
+            TodoServices.ADD_ITEM,
+            {TodoServiceArgument.ITEM: "Apples"},
+            "lists.add_item",
+            id="add",
         ),
         pytest.param(
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: ITEM_ID, ATTR_RENAME: "Oat milk"},
+            {TodoServiceArgument.ITEM: ITEM_ID, TodoServiceArgument.RENAME: "Oat milk"},
             "flush",
             id="update",
         ),
         pytest.param(
             TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: ITEM_ID},
+            {TodoServiceArgument.ITEM: ITEM_ID},
             "lists.bulk_remove_items",
             id="remove",
         ),
