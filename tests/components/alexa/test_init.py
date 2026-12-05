@@ -11,25 +11,42 @@ from homeassistant.setup import async_setup_component
 from tests.components.logbook.common import MockRow, mock_humanify
 
 
-def test_display_categories_schema_single() -> None:
-    """Test a single display category is normalized to a list."""
-    assert ALEXA_ENTITY_SCHEMA({"display_categories": "LIGHT"}) == {
-        "display_categories": ["LIGHT"]
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param("LIGHT", ["LIGHT"], id="single string"),
+        pytest.param(["LIGHT"], ["LIGHT"], id="single item list"),
+        pytest.param(
+            ["CAMERA", "DOORBELL"], ["CAMERA", "DOORBELL"], id="multi item list"
+        ),
+        pytest.param(
+            "CAMERA,DOORBELL",
+            ["CAMERA", "DOORBELL"],
+            id="deprecated comma-separated string",
+        ),
+        pytest.param(
+            " LIGHT , SWITCH ", ["LIGHT", "SWITCH"], id="whitespace is stripped"
+        ),
+    ],
+)
+def test_display_categories_schema_valid(
+    value: str | list[str], expected: list[str]
+) -> None:
+    """Test display categories are normalized to a list of categories."""
+    assert ALEXA_ENTITY_SCHEMA({"display_categories": value}) == {
+        "display_categories": expected
     }
 
 
-def test_display_categories_schema_multiple() -> None:
-    """Test comma-separated display categories are split in order."""
+def test_display_categories_schema_comma_separated_deprecated(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the comma-separated display categories format logs a deprecation warning."""
     assert ALEXA_ENTITY_SCHEMA({"display_categories": "CAMERA,DOORBELL"}) == {
         "display_categories": ["CAMERA", "DOORBELL"]
     }
-
-
-def test_display_categories_schema_whitespace() -> None:
-    """Test whitespace around comma-separated display categories is stripped."""
-    assert ALEXA_ENTITY_SCHEMA({"display_categories": " LIGHT , SWITCH "}) == {
-        "display_categories": ["LIGHT", "SWITCH"]
-    }
+    assert "deprecated" in caplog.text
+    assert "2027.7" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -40,10 +57,13 @@ def test_display_categories_schema_whitespace() -> None:
         ",LIGHT",
         "LIGHT,,SWITCH",
         " , ",
+        "NOTACATEGORY",
+        ["LIGHT", "NOTACATEGORY"],
+        [],
     ],
 )
-def test_display_categories_schema_invalid(value: str) -> None:
-    """Test empty display category entries are rejected."""
+def test_display_categories_schema_invalid(value: str | list[str]) -> None:
+    """Test empty or unknown display category entries are rejected."""
     with pytest.raises(probatio.Invalid):
         ALEXA_ENTITY_SCHEMA({"display_categories": value})
 
