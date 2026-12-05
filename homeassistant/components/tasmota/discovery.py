@@ -22,7 +22,6 @@ from hatasmota.update import TasmotaUpdateConfig
 from hatasmota.utils import get_topic_command, get_topic_stat
 
 from homeassistant.components import sensor
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
@@ -33,6 +32,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_registry import async_entries_for_device
 
 from .const import DOMAIN, PLATFORMS
+from .coordinator import TasmotaConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -129,7 +129,7 @@ class DuplicatedTopicIssueData(TypedDict):
 async def async_start(  # noqa: C901
     hass: HomeAssistant,
     discovery_topic: str,
-    config_entry: ConfigEntry,
+    config_entry: TasmotaConfigEntry,
     tasmota_mqtt: TasmotaMQTTClient,
     setup_device: SetupDeviceCallback,
 ) -> None:
