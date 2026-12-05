@@ -42,6 +42,9 @@ DATA_CONNECTOR: HassKey[dict[tuple[bool, int, str], aiohttp.BaseConnector]] = Ha
 DATA_CLIENTSESSION: HassKey[dict[tuple[bool, int, str], aiohttp.ClientSession]] = (
     HassKey("aiohttp_clientsession")
 )
+DATA_COOKIELESS_CLIENTSESSION: HassKey[
+    dict[tuple[bool, int, str], aiohttp.ClientSession]
+] = HassKey("aiohttp_cookieless_clientsession")
 DATA_RESOLVER: HassKey[HassAsyncDNSResolver] = HassKey("aiohttp_resolver")
 
 SERVER_SOFTWARE = (
@@ -228,13 +231,17 @@ def async_get_clientsession(
     verify_ssl: bool = True,
     family: socket.AddressFamily = socket.AF_UNSPEC,
     ssl_cipher: ssl_util.SSLCipherList = ssl_util.SSLCipherList.PYTHON_DEFAULT,
+    *,
+    cookies: bool = True,
 ) -> aiohttp.ClientSession:
     """Return default aiohttp ClientSession.
 
     This method must be run in the event loop.
     """
     session_key = _make_key(verify_ssl, family, ssl_cipher)
-    sessions = hass.data.setdefault(DATA_CLIENTSESSION, {})
+    sessions = hass.data.setdefault(
+        DATA_CLIENTSESSION if cookies else DATA_COOKIELESS_CLIENTSESSION, {}
+    )
 
     if session_key not in sessions:
         session = _async_create_clientsession(
@@ -243,6 +250,7 @@ def async_get_clientsession(
             auto_cleanup_method=_async_register_default_clientsession_shutdown,
             family=family,
             ssl_cipher=ssl_cipher,
+            cookie_jar=None if cookies else aiohttp.DummyCookieJar(),
         )
         sessions[session_key] = session
     else:
