@@ -50,5 +50,25 @@
         "name": "Wi-Fi signal"
       }
     }
+  },
+  "exceptions": {
+    "communication_failed": {
+      "message": "Error communicating with the Electra API."
+    },
+    "reconcile_failed": {
+      "message": "The state of {name} could not be read back from the cloud, so the command was not sent."
+    },
+    "shabat_unsupported": {
+      "message": "The air conditioner does not report the Shabat mode, so it cannot be set."
+    },
+    "unreadable_answer": {
+      "message": "The air conditioner did not answer with a state the integration can read, so whether the change was applied is unknown."
+    },
+    "write_failed": {
+      "message": "An unexpected error occurred while sending the command, so whether the change was applied is unknown."
+    },
+    "write_refused": {
+      "message": "The air conditioner refused the request."
+    }
   }
 }

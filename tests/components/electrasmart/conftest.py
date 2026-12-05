@@ -4,6 +4,7 @@ from collections.abc import Callable
 from functools import partial
 from unittest.mock import AsyncMock, Mock, patch
 
+from electrasmart.api import WriteResult
 from electrasmart.device import ElectraAirConditioner, OperationMode
 from electrasmart.device.const import Feature
 from freezegun.api import FrozenDateTimeFactory
@@ -17,6 +18,10 @@ from homeassistant.components.electrasmart.const import (
 )
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
+
+# The answer the cloud gives a write it takes, as it arrives: the tests build
+# their outcomes from it, so the classification under test is the library's.
+ACCEPTED_ANSWER = {"status": 0, "data": {"res": 0}}
 
 MEASUREMENTS = {
     "WI_FI_RSSI": "-53",
@@ -90,6 +95,21 @@ def mock_device_fixture() -> Mock:
     return _mock_device("a8032ab12345", "Living Room")
 
 
+@pytest.fixture(name="temperature")
+def temperature_fixture(mock_device: Mock) -> dict[str, int]:
+    """Return the target temperature the device object carries.
+
+    The device object keeps its own state, so the getter and the setter share
+    one value: a test reads and moves it through the dict.
+    """
+    value = {"value": 22}
+    mock_device.get_temperature = Mock(side_effect=lambda: value["value"])
+    mock_device.set_temperature = Mock(
+        side_effect=lambda new_value: value.update(value=new_value)
+    )
+    return value
+
+
 @pytest.fixture(name="device_factory")
 def device_factory_fixture() -> Callable[[str, str], Mock]:
     """Return a factory for mocked Electra AC devices."""
@@ -109,7 +129,7 @@ def mock_api_fixture(mock_device: Mock) -> Mock:
         devices=[mock_device],
         fetch_devices=AsyncMock(),
         get_last_telemtry=AsyncMock(),
-        set_state=AsyncMock(return_value={"status": 0, "data": {"res": 0}}),
+        set_state=AsyncMock(return_value=WriteResult.from_response(ACCEPTED_ANSWER)),
     )
 
 
