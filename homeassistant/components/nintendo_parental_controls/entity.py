@@ -27,10 +27,12 @@ class NintendoDevice(CoordinatorEntity[NintendoUpdateCoordinator]):
             identifiers={(DOMAIN, device.device_id)},
             manufacturer="Nintendo",
             name=device.name,
-            sw_version=device.extra["firmwareVersion"]["displayedVersion"],
+            sw_version=(device.extra.get("firmwareVersion") or {}).get(
+                "displayedVersion"
+            ),
             model=device.model,
             model_id=device.generation,
-            serial_number=device.extra["serialNumber"],
+            serial_number=device.extra.get("serialNumber"),
         )
 
     @override
