@@ -8,6 +8,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -34,6 +35,24 @@ async def test_light(
         await init_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_light_led_reported_brightness(
+    hass: HomeAssistant,
+    mock_v2c_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that the reported Light LED percentage is converted to brightness."""
+    mock_v2c_client.get_data.return_value.light_led = 50
+    mock_v2c_client.get_data.return_value.logo_led = 1
+
+    with patch("homeassistant.components.v2c.PLATFORMS", [Platform.LIGHT]):
+        await init_integration(hass, mock_config_entry)
+
+    state = hass.states.get("light.evse_1_1_1_1_light_led")
+    assert state is not None
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
