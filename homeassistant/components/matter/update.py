@@ -130,8 +130,12 @@ class MatterUpdate(MatterEntity, UpdateEntity):
             # cached update information describes a version we can no longer
             # offer. Reset it until the next update check.
             self._software_update = None
-            self._attr_latest_version = self._attr_installed_version
             self._attr_release_url = None
+
+        if self._software_update is None:
+            # Keep latest_version in sync when there is no cached update. The
+            # version attributes can be reported in separate callbacks.
+            self._attr_latest_version = self._attr_installed_version
 
         update_state: clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum = (
             self.get_matter_attribute_value(

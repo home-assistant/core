@@ -424,6 +424,39 @@ async def test_update_info_reset_on_installed_version_change(
     assert state.attributes.get("release_url") is None
 
 
+@pytest.mark.parametrize("node_fixture", ["mock_dimmable_light"])
+async def test_latest_version_synced_with_separate_version_reports(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test latest_version is synced when version attributes arrive separately."""
+    state = hass.states.get("update.mock_dimmable_light_firmware")
+    assert state
+    assert state.attributes.get("latest_version") == "v1.0"
+
+    set_node_attribute_typed(
+        matter_node,
+        0,
+        clusters.BasicInformation.Attributes.SoftwareVersion,
+        2,
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    set_node_attribute_typed(
+        matter_node,
+        0,
+        clusters.BasicInformation.Attributes.SoftwareVersionString,
+        "v2.0",
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("update.mock_dimmable_light_firmware")
+    assert state
+    assert state.attributes.get("installed_version") == "v2.0"
+    assert state.attributes.get("latest_version") == "v2.0"
+
+
 @pytest.mark.parametrize(
     ("update_state", "expected_in_progress"),
     [
