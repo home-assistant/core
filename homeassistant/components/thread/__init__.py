@@ -13,8 +13,14 @@ from .dataset_store import (
     async_get_dataset,
     async_get_dataset_source,
     async_get_preferred_dataset,
+    async_get_store,
     async_update_dataset,
     dataset_extended_pan_id,
+)
+from .pending_dataset import (
+    async_get_dataset_lock,
+    async_run_dataset_change,
+    async_setup_dataset_changes,
 )
 from .websocket_api import async_setup as async_setup_ws_api
 
@@ -24,8 +30,11 @@ __all__ = [
     "DatasetEntry",
     "async_add_dataset",
     "async_get_dataset",
+    "async_get_dataset_lock",
     "async_get_dataset_source",
     "async_get_preferred_dataset",
+    "async_get_store",
+    "async_run_dataset_change",
     "async_update_dataset",
     "dataset_extended_pan_id",
 ]
@@ -42,6 +51,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             )
         )
     async_setup_ws_api(hass)
+    async_setup_dataset_changes(hass)
     return True
 
 

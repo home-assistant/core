@@ -18,6 +18,9 @@
     },
     "preferred_extended_address_required": {
       "message": "Must set preferred extended address with preferred border agent ID"
+    },
+    "stopping": {
+      "message": "Home Assistant is stopping, so the Thread network was left as it is."
     }
   }
 }
