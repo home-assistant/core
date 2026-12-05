@@ -489,6 +489,73 @@ async def test_server_start_cancelled_on_shutdown_while_writing_config(
 
 
 @pytest.mark.usefixtures("mock_write_config_file")
+async def test_server_start_cleanup_cancelled_while_stopping_server(
+    mock_create_subprocess: MagicMock,
+    rest_client: AsyncMock,
+    server: Server,
+    mock_remove_config_file: Mock,
+    config_file: str,
+) -> None:
+    """Test the cleanup of a cancelled start completes when cancelled again."""
+    validating = asyncio.Event()
+    stopping = asyncio.Event()
+    exited = asyncio.Event()
+
+    async def validate_server_version() -> None:
+        validating.set()
+        await asyncio.Event().wait()
+
+    async def wait() -> None:
+        stopping.set()
+        await exited.wait()
+
+    rest_client.validate_server_version.side_effect = validate_server_version
+    process = mock_create_subprocess.return_value
+    process.wait.side_effect = wait
+
+    start = asyncio.create_task(server.start())
+    await validating.wait()
+    start.cancel()
+    await stopping.wait()
+    start.cancel()
+    exited.set()
+    with pytest.raises(asyncio.CancelledError):
+        await start
+
+    process.terminate.assert_called_once()
+    mock_remove_config_file.assert_called_once_with(config_file)
+
+
+@pytest.mark.usefixtures("mock_write_config_file")
+async def test_server_start_error_cleanup_cancelled_raises_cancellation(
+    mock_create_subprocess: MagicMock,
+    rest_client: AsyncMock,
+    server: Server,
+    mock_remove_config_file: Mock,
+    config_file: str,
+) -> None:
+    """Test a cancellation during the cleanup of a failed start is not lost."""
+    stopping = asyncio.Event()
+    exited = asyncio.Event()
+
+    async def wait() -> None:
+        stopping.set()
+        await exited.wait()
+
+    rest_client.validate_server_version.side_effect = Exception("unsupported")
+    mock_create_subprocess.return_value.wait.side_effect = wait
+
+    start = asyncio.create_task(server.start())
+    await stopping.wait()
+    start.cancel()
+    exited.set()
+    with pytest.raises(asyncio.CancelledError):
+        await start
+
+    mock_remove_config_file.assert_called_once_with(config_file)
+
+
+@pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_start_cancelled_stops_server(
     mock_create_subprocess: MagicMock,
     rest_client: AsyncMock,

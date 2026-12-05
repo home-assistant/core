@@ -254,20 +254,35 @@ class Server:
             # Check the server version
             client = Go2RtcRestClient(self._session, HA_MANAGED_URL)
             await client.validate_server_version()
-        except Exception, asyncio.CancelledError:
+        except (Exception, asyncio.CancelledError) as err:
             # Don't leave the server running, or its config with the API
-            # credentials on disk, also when cancelled. The config is written
-            # even if this is cancelled, so wait for it before removing it.
-            # The write is only pending when this is cancelled, which is
-            # raised again below, so further cancellations can be ignored.
-            while not write_config_file.done():
-                with suppress(Exception, asyncio.CancelledError):
-                    await asyncio.shield(write_config_file)
-            try:
-                await self._stop()
-            except Exception:
-                _LOGGER.exception("Could not clean up the go2rtc server")
+            # credentials on disk, also when cancelled. The cleanup is shielded
+            # from further cancellations, as there may be no later stop to
+            # complete it. They are raised once it is done.
+            cleanup = asyncio.create_task(
+                self._clean_up_failed_start(write_config_file)
+            )
+            cancelled = False
+            while not cleanup.done():
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    cancelled = True
+            if cancelled and not isinstance(err, asyncio.CancelledError):
+                raise asyncio.CancelledError from err
             raise
+
+    async def _clean_up_failed_start(
+        self, write_config_file: asyncio.Future[None]
+    ) -> None:
+        """Stop the server and remove its config after a failed start."""
+        # The config is written even if the start is cancelled, so wait for
+        # it before removing it
+        await asyncio.wait([write_config_file])
+        try:
+            await self._stop()
+        except Exception:
+            _LOGGER.exception("Could not clean up the go2rtc server")
 
     async def _log_output(self, process: asyncio.subprocess.Process) -> None:
         """Log the output of the process."""
