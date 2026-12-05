@@ -9,8 +9,8 @@ from pytest_unordered import unordered
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -119,7 +119,7 @@ async def test_light_restore_brightness(
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 127
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 127
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
