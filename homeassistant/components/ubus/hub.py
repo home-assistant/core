@@ -83,6 +83,18 @@ def _effective_collision_value(data: Mapping[str, Any], key: str) -> Any:
     return data.get(key)
 
 
+def _differing_collision_keys(
+    kept_data: Mapping[str, Any], duplicate_data: Mapping[str, Any]
+) -> list[str]:
+    """Return the settings two router configurations for one host disagree on."""
+    return sorted(
+        key
+        for key in set(duplicate_data) | set(kept_data)
+        if _effective_collision_value(kept_data, key)
+        != _effective_collision_value(duplicate_data, key)
+    )
+
+
 def hub_manager(hass: HomeAssistant) -> HubLifecycleManager:
     """Return the hub lifecycle manager, creating it if absent.
 
@@ -547,20 +559,34 @@ class HubLifecycleManager:
         entrant keeps its data; the re-check and the transfer then run
         as one sync step, so a removal which has not won the lock yet
         starts after the transfer and takes the hub with its merged
-        data, as it would have after a finished merge. The entrant's
-        removal is deferred to a task, which waits on the setup lock
-        core holds until the entrant's setup finishes. Returns True if
-        the entrant was merged, None if it keeps its data — the hub's
-        reload failed to set up, or a collision with differing settings
-        kept its router — and False if the hub was removed or disabled:
-        the caller retries or claims the hub on False, and sets the
-        entrant up normally on None.
+        data, as it would have after a finished merge. The reload is
+        skipped only when the hub is loaded and no router transfers:
+        an entrant whose routers all collide with differing settings,
+        or which holds no router, moves nothing to the hub, and its
+        merge would only tear the hub down to reject the same
+        collisions the previous restart already rejected, so it runs
+        without the reload, records the collisions, and keeps the
+        entrant. Anything else queues the reload: a novel router needs
+        the hub set up to poll it, a transferred tracker's ids are
+        normalized by the hub's post-transfer setup, and a hub which
+        has not settled to loaded is reloaded so the merge's state
+        check sees a settled hub. The entrant's removal is deferred to
+        a task, which waits on the setup lock core holds until the
+        entrant's setup finishes. Returns True if the entrant was
+        merged, None if it keeps its data — the hub's reload failed to
+        set up, or a collision with differing settings kept its router
+        — and False if the hub was removed or disabled: the caller
+        retries or claims the hub on False, and sets the entrant up
+        normally on None.
         """
         hass = self._hass
         # A hub removed before the reload looked it up is re-checked
         # below.
-        with contextlib.suppress(UnknownEntry, OperationNotAllowed):
-            await hass.config_entries.async_reload(hub.entry_id)
+        if self._async_entrant_transfers(hub, entry) or (
+            hub.state is not ConfigEntryState.LOADED
+        ):
+            with contextlib.suppress(UnknownEntry, OperationNotAllowed):
+                await hass.config_entries.async_reload(hub.entry_id)
         # A hub removal or disable which won the hub's lock leaves no
         # hub to merge into; the entrant keeps its data and takes the
         # hub for itself.
@@ -603,6 +629,45 @@ class HubLifecycleManager:
         hass.async_create_task(self._deferred_removal(entry))
         self._async_log_collisions(collision_subentries, entry_kept=False)
         return True
+
+    @callback
+    def _async_entrant_transfers(
+        self,
+        hub: ConfigEntry,
+        entry: ConfigEntry,
+    ) -> bool:
+        """Return whether the merge moves any router from the entrant to the hub.
+
+        A router transfers when it is novel on the hub, or when it
+        collides with an identical configuration, which the merge drops
+        from the entrant; a collision whose settings differ keeps its
+        router on the entrant, and moves nothing to the hub.
+        """
+        routers = [
+            (subentry.unique_id, subentry.data)
+            for subentry in entry.subentries.values()
+        ]
+        if entry.data:
+            routers.append((entry.data[CONF_HOST], entry.data))
+        for unique_id, data in routers:
+            kept = next(
+                (
+                    existing
+                    for existing in hub.subentries.values()
+                    if existing.unique_id == unique_id
+                ),
+                None,
+            )
+            if kept is None:
+                # A novel router is added to the hub, which needs the
+                # reload to set it up and poll it.
+                return True
+            if not _differing_collision_keys(kept.data, data):
+                # An identical duplicate is dropped from the entrant
+                # with its trackers moving to the hub, whose reload
+                # normalizes their ids.
+                return True
+        return False
 
     async def _async_consolidate_other(
         self,
@@ -706,12 +771,7 @@ class HubLifecycleManager:
         identical duplicate carries nothing to retain, so its entry is
         removed like any other merged entry.
         """
-        differing = sorted(
-            key
-            for key in set(duplicate_data) | set(kept.data)
-            if _effective_collision_value(kept.data, key)
-            != _effective_collision_value(duplicate_data, key)
-        )
+        differing = _differing_collision_keys(kept.data, duplicate_data)
         if not differing:
             return False
         _LOGGER.warning(

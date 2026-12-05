@@ -293,6 +293,76 @@ async def test_collision_only_entry_merge_normalizes_tracker_ids(
     assert entity_registry.async_get(entity_entry.entity_id).unique_id == MAC_PHONE
 
 
+@pytest.mark.usefixtures("mock_ubus_by_host")
+async def test_differing_collision_entry_merge_skips_hub_reload(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an entry merge of only differing-collision routers skips the hub reload.
+
+    A router which collides with the hub's and whose settings differ is
+    kept on the entrant, so the merge moves nothing to the hub: its
+    reload is skipped, as it would tear down the hub's trackers and
+    repeat every router login to reject the same collision the previous
+    restart already rejected. The entrant sets up standalone, and the
+    collision is recorded on the hub as a repair.
+    """
+    mock, _ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(hub.entry_id)
+    await hass.async_block_till_done()
+    coordinator: UbusDataUpdateCoordinator = hub.runtime_data
+
+    # The late entry's only router collides with the hub's on differing
+    # settings, so the merge keeps it on the entrant.
+    duplicate = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=MOCK_HOST,
+        entry_id="00000000000000000000000000B",
+        subentries_data=[
+            router_subentry_data(
+                {**MOCK_CONFIG, CONF_USERNAME: "other", CONF_SSL: True}
+            )
+        ],
+    )
+    duplicate.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(duplicate.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The duplicate is kept in place with its configuration, and the
+    # hub is not reloaded: its coordinator survives, and the hub's
+    # router login is not repeated.
+    assert duplicate.state is ConfigEntryState.LOADED
+    assert duplicate.subentries
+    assert hub.state is ConfigEntryState.LOADED
+    assert hub.runtime_data is coordinator
+    assert mock.call_count == 2
+    kept = next(
+        subentry
+        for subentry in hub.subentries.values()
+        if subentry.unique_id == MOCK_HOST
+    )
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"migration_host_collision_{kept.subentry_id}"
+    )
+    assert issue is not None
+    assert issue.config_entry_id == hub.entry_id
+    assert issue.config_subentry_id == kept.subentry_id
+    assert issue.translation_placeholders == {
+        "host": MOCK_HOST,
+        "differences": "SSL: False → True; username: root → other",
+    }
+
+
 async def test_hub_merge_skips_candidate_reenabled_mid_loop(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
