@@ -1846,7 +1846,6 @@ numato-gpio==0.13.0
 # homeassistant.components.compensation
 # homeassistant.components.iqvia
 # homeassistant.components.stream
-# homeassistant.components.togrill
 # homeassistant.components.trend
 numpy==2.3.2
 
@@ -3390,7 +3389,7 @@ tmodbus==1.1.0
 todoist-api-python==4.0.1
 
 # homeassistant.components.togrill
-togrill-bluetooth==0.10.0
+togrill-bluetooth[estimator]==0.10.0
 
 # homeassistant.components.tolo
 tololib==1.2.2

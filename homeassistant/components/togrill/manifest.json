@@ -18,5 +18,5 @@
   "iot_class": "local_push",
   "loggers": ["togrill_bluetooth"],
   "quality_scale": "bronze",
-  "requirements": ["numpy==2.3.2", "togrill-bluetooth==0.10.0"]
+  "requirements": ["togrill-bluetooth[estimator]==0.10.0"]
 }
