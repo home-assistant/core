@@ -19,6 +19,7 @@ from home_assistant_bluetooth import BluetoothServiceInfoBleak
 from homeassistant.const import CONF_MODE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 
 from .const import CONF_PASSIVE, DEFAULT_MODE
 from .storage import BluetoothStorage
@@ -124,6 +125,31 @@ def adapter_title(adapter: str, details: AdapterDetails) -> str:
     model = details.get(ADAPTER_PRODUCT, "Unknown")
     manufacturer = details[ADAPTER_MANUFACTURER] or "Unknown"
     return f"{manufacturer} {model} ({unique_name})"
+
+
+@callback
+def async_resolve_source_device_id(
+    hass: HomeAssistant, device_id: str, source_config_entry_id: str | None
+) -> str | None:
+    """Return the id of a scanner's source device.
+
+    A stored source device id can predate a device split, then the device of the
+    config entry that provides the scanner is returned.
+    """
+    if not (
+        split_devices := dr.async_get(hass).async_get_devices_for_composite_device_id(
+            device_id
+        )
+    ):
+        return device_id
+    return next(
+        (
+            split_device.id
+            for split_device in split_devices
+            if split_device.config_entry_id == source_config_entry_id
+        ),
+        None,
+    )
 
 
 def config_entry_id_to_source(hass: HomeAssistant, config_entry_id: str) -> str:
