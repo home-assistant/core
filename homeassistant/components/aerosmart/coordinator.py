@@ -2,7 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import override
 
@@ -15,6 +15,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .helpers import format_device_type
@@ -47,6 +48,7 @@ class AerosmartCoordinator(DataUpdateCoordinator[UpdateReport]):
             update_interval=interval,
         )
         self.device = device
+        self.last_poll_completed_at: datetime | None = None
         self._poll = poll
         self._failed: frozenset[str] = frozenset()
 
@@ -75,6 +77,8 @@ class AerosmartCoordinator(DataUpdateCoordinator[UpdateReport]):
             raise failure from ExceptionGroup(
                 "every aerosmart subsystem failed", errors
             )
+
+        self.last_poll_completed_at = dt_util.utcnow().replace(microsecond=0)
 
         for name in sorted(report.failed.keys() - self._failed):
             _LOGGER.warning(

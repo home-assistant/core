@@ -286,6 +286,9 @@
           "starting_compressor": "Starting compressor"
         }
       },
+      "heat_pump_status_end": {
+        "name": "Heat pump status end"
+      },
       "heating_stage_operating_hours": {
         "name": "Heating stage {stage} operating hours"
       },
