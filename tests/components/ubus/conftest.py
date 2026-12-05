@@ -16,6 +16,7 @@ from homeassistant.components.ubus.const import (
     SUBENTRY_TYPE_ROUTER,
 )
 from homeassistant.components.ubus.coordinator import UPDATE_INTERVAL
+from homeassistant.components.ubus.hub import hub_manager
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -23,6 +24,7 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
+from homeassistant.core import HomeAssistant
 
 MOCK_HOST = "192.168.1.1"
 MOCK_HOST_B = "192.168.1.2"
@@ -187,8 +189,9 @@ class HeldPolls:
     twice in parallel.
     """
 
-    def __init__(self, ubus_by_host: dict[str, MagicMock]) -> None:
+    def __init__(self, ubus_by_host: dict[str, MagicMock], hass: HomeAssistant) -> None:
         """Hold the client calls of every mocked router host."""
+        self._hass = hass
         loop = asyncio.get_running_loop()
         self._cond = asyncio.Condition()
         self._holds = {
@@ -251,12 +254,19 @@ class HeldPolls:
         sighting stamp on the clock the test froze at settle time: the worker
         captures its observation time only after the hold is released, and
         would otherwise read whatever clock the test has advanced to.
+
+        The worker still has to finish the poll after the held call
+        answers, and the poll leaves the executor's registry only when
+        its future resolves; waiting for that keeps a tick started next
+        from adopting the settled poll instead of re-polling the host.
         """
         hold = self._holds[host]
         async with self._cond:
             await self._cond.wait_for(lambda: hold.holding)
         hold.released.set()
         await hold.finished.wait()
+        while hub_manager(self._hass).async_inflight_poll(host) is not None:
+            await asyncio.sleep(0)
         hold.finished.clear()
         hold.released.clear()
         if hold.stamped_delivered:

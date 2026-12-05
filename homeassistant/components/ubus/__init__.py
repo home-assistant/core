@@ -38,6 +38,10 @@ async def _async_entry_updated(hass: HomeAssistant, entry: UbusConfigEntry) -> N
     """
     coordinator: UbusDataUpdateCoordinator = entry.runtime_data
     if coordinator.subentries_changed():
+        # A removed or rehosted router's stale presence is reconciled
+        # and published right away, instead of standing until the
+        # tick's final reconcile.
+        coordinator.async_reconcile_subentry_change()
         coordinator.async_schedule_subentry_refresh(hass, entry)
     # The signal and the re-arm run even when a refresh was just
     # scheduled, as the change can touch subentries and options at once,

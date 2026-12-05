@@ -469,7 +469,7 @@ class _UbusHostOutcome:
         return _UbusHostUnpolled(_UbusHostOutcome(host, None))
 
     def replace_host(self, host: _UbusHost) -> _UbusHostOutcome:
-        """Replace the host.
+        """Replace the host, as a fresh outcome.
 
         Callers should discard the prior outcome, use the returned one.
 
@@ -477,6 +477,10 @@ class _UbusHostOutcome:
         It is not reasonable to hold onto old sightings if the CONF_HOST
         has changed; a new CONF_HOST strongly hints towards the chance
         that the outcome will see an entirely different view.
+
+        A fresh outcome is returned even when the host name stands, as
+        a running tick may still hold the prior one, where its
+        signature must not change under it.
         """
         old = self.host
         if host.host != old.host:
@@ -486,8 +490,15 @@ class _UbusHostOutcome:
             # sightings from the old router be reused to mark clients as
             # not_home instead of unavailable (incorrectly).
             return self.fresh_from_host(host)
-        self.host = host
-        return self
+        if isinstance(self, _UbusHostFailed):
+            return _UbusHostFailed(_UbusHostOutcome(host, self.result), self.exception)
+        if isinstance(self, _UbusHostSucceeded):
+            return _UbusHostSucceeded(
+                _UbusHostOutcome(host, None), self.result or ClientView()
+            )
+        if isinstance(self, _UbusHostPolling):
+            return _UbusHostPolling(_UbusHostOutcome(host, self.result))
+        return _UbusHostUnpolled(_UbusHostOutcome(host, self.result))
 
     def newest_sighting(self) -> datetime:
         """Return the newest stamp's time, or the epoch if there is none."""
@@ -759,6 +770,11 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # A follow-up refresh for a subentry change, pending or in
         # flight, or None.
         self._followup: asyncio.Task[None] | None = None
+        # The outcomes the drain in flight publishes from, so the
+        # entry's update listener reconciles a mid-drain subentry
+        # change against the drain's settlements instead of the
+        # committed map, one tick behind them.
+        self._tick_outcomes: dict[str, _UbusHostOutcome] | None = None
 
     @callback
     def subentries_changed(self) -> bool:
@@ -851,6 +867,59 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             isinstance(self._outcome_by_subentry.get(subentry_id), _UbusHostUnpolled)
             or subentry_signature(subentry) != self._polled_signatures.get(subentry_id)
             for subentry_id, subentry in self.config_entry.subentries.items()
+        )
+
+    @callback
+    def async_reconcile_subentry_change(self) -> None:
+        """Publish the presence reconciled with the entry's subentries.
+
+        A removed or rehosted router's stamps would otherwise stand
+        until a tick's reconcile, so the change publishes the
+        reconciled presence right away; the drain in flight reconciles
+        its own per-settle publications, so the stale view stands for
+        no part of the drain.
+        """
+        if self.data_or_none is None:
+            # Nothing is published yet; the in-flight tick's reconcile
+            # and publication carry the change.
+            return
+        if (tick := self._tick_outcomes) is None:
+            # No drain in flight; the committed map is reconciled in
+            # place, and the prune bounds its retained sightings.
+            prior_hosts = {
+                subentry_id: outcome.host.host
+                for subentry_id, outcome in self._outcome_by_subentry.items()
+            }
+            self._outcome_by_subentry = self._reconcile_outcomes(
+                self._outcome_by_subentry
+            )
+            self._prune_stale_sightings()
+            self.data = self._compute_presence(self._outcome_by_subentry, prior_hosts)
+        else:
+            # The drain's map leads the committed one by its
+            # settlements, and the drain owns the committed map's
+            # replacement; reconcile a copy, so the drain's outcomes
+            # are never replaced under it.
+            prior_hosts = {
+                subentry_id: outcome.host.host for subentry_id, outcome in tick.items()
+            }
+            self.data = self._reconciled_presence(tick, prior_hosts)
+        self.async_update_listeners()
+
+    def _reconciled_presence(
+        self,
+        outcomes: dict[str, _UbusHostOutcome],
+        prior_hosts: dict[str, str],
+    ) -> ClientPresence:
+        """Return the presence, as the map reconciled with the subentries stands it.
+
+        A subentry added, removed or rehosted since the map was read
+        must not stand its stale view, and a rehosted router's absence
+        is claimed only once its reconfigured host has polled, so the
+        map is reconciled on a copy before the presence is summed.
+        """
+        return self._compute_presence(
+            self._reconcile_outcomes(dict(outcomes)), prior_hosts
         )
 
     def _compute_presence(
@@ -968,6 +1037,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         The settle of a subentry which outlived its change is
         discarded, as its late result would feed a repair or a
         publication for a host the subentry no longer polls.
+
+        A subentry change landing mid-drain is reconciled and
+        published right away by the entry's update listener, against
+        the drain's map, so its stale view stands for no part of the
+        drain; the drain's per-settle publications reconcile the map
+        the same way.
         """
         # Two seconds short of the interval, so the drain's overrun
         # margin ends the round before the next tick's nominal start.
@@ -983,77 +1058,90 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             outcome.host.subentry_id: outcome.host.signature
             for outcome in outcomes.values()
         }
-        if not outcomes:
-            # No routers configured; nothing to fetch, and the clients
-            # lose every stamp, as no router monitors them anymore.
-            self._outcome_by_subentry = outcomes
-            return ClientPresence()
+        # The drain's map, visible to the entry's update listener,
+        # which reconciles a mid-drain subentry change against it, one
+        # settlement ahead of the committed map.
+        self._tick_outcomes = outcomes
+        try:
+            if not outcomes:
+                # No routers configured; nothing to fetch, and the
+                # clients lose every stamp, as no router monitors them
+                # anymore.
+                self._outcome_by_subentry = outcomes
+                return ClientPresence()
 
-        # A drain cancelled by an entry unload, or a deadline a poll
-        # outran, leaves its in-flight polls running in the executor;
-        # the tick reuses them instead of opening a concurrent session,
-        # as poll() is not reentrant per host.
-        manager = hub_manager(self.hass)
-        for subentry_id, outcome in outcomes.items():
-            if manager.async_inflight_poll(outcome.host.host) is not None:
-                outcomes[subentry_id] = _UbusHostPolling(outcome)
+            # A drain cancelled by an entry unload, or a deadline a
+            # poll outran, leaves its in-flight polls running in the
+            # executor; the tick reuses them instead of opening a
+            # concurrent session, as poll() is not reentrant per host.
+            manager = hub_manager(self.hass)
+            for subentry_id, outcome in outcomes.items():
+                if manager.async_inflight_poll(outcome.host.host) is not None:
+                    outcomes[subentry_id] = _UbusHostPolling(outcome)
 
-        poll_order = sorted(
-            outcomes.values(),
-            key=lambda outcome: (
-                _OUTCOME_ORDER[type(outcome)],
-                outcome.newest_sighting(),
-                outcome.host.subentry_id,
-            ),
-        )
+            poll_order = sorted(
+                outcomes.values(),
+                key=lambda outcome: (
+                    _OUTCOME_ORDER[type(outcome)],
+                    outcome.newest_sighting(),
+                    outcome.host.subentry_id,
+                ),
+            )
 
-        queue = _PollQueue(self.hass, poll_order, MAX_CONCURRENT_POLLS, deadline)
+            queue = _PollQueue(self.hass, poll_order, MAX_CONCURRENT_POLLS, deadline)
 
-        async for outcome in queue:
-            # A subentry may have been removed or rehosted while the
-            # tick polled; skip the settle of a subentry which is gone
-            # or no longer polls the host it did, so no gone or
-            # reconfigured host feeds a repair or a publication.
-            subentry = self.config_entry.subentries.get(outcome.host.subentry_id)
-            if (
-                subentry is None
-                or subentry_signature(subentry) != outcome.host.signature
-            ):
-                continue
-            old_outcome = self._outcome_by_subentry.get(outcome.host.subentry_id)
-            if isinstance(outcome, _UbusHostFailed):
+            async for outcome in queue:
+                # A subentry may have been removed or rehosted while
+                # the tick polled; skip the settle of a subentry which
+                # is gone or no longer polls the host it did, so no
+                # gone or reconfigured host feeds a repair or a
+                # publication.
+                subentry = self.config_entry.subentries.get(outcome.host.subentry_id)
                 if (
-                    not isinstance(old_outcome, _UbusHostFailed)
-                    or outcome.exception.__class__ != old_outcome.exception.__class__
+                    subentry is None
+                    or subentry_signature(subentry) != outcome.host.signature
                 ):
-                    _LOGGER.error(
-                        "Router %s failed to update: %s",
-                        outcome.host.host,
-                        outcome.exception,
-                    )
-                if isinstance(outcome.exception, InvalidCredentialsError):
-                    self._async_create_credentials_issue(outcome.host)
-            elif isinstance(outcome, _UbusHostSucceeded):
-                self._async_delete_credentials_issue(outcome.host.subentry_id)
-                if not isinstance(old_outcome, _UbusHostSucceeded):
-                    _LOGGER.info("Router %s is reachable", outcome.host.host)
+                    continue
+                old_outcome = self._outcome_by_subentry.get(outcome.host.subentry_id)
+                if isinstance(outcome, _UbusHostFailed):
+                    if (
+                        not isinstance(old_outcome, _UbusHostFailed)
+                        or outcome.exception.__class__
+                        != old_outcome.exception.__class__
+                    ):
+                        _LOGGER.error(
+                            "Router %s failed to update: %s",
+                            outcome.host.host,
+                            outcome.exception,
+                        )
+                    if isinstance(outcome.exception, InvalidCredentialsError):
+                        self._async_create_credentials_issue(outcome.host)
+                elif isinstance(outcome, _UbusHostSucceeded):
+                    self._async_delete_credentials_issue(outcome.host.subentry_id)
+                    if not isinstance(old_outcome, _UbusHostSucceeded):
+                        _LOGGER.info("Router %s is reachable", outcome.host.host)
 
-            outcomes[outcome.host.subentry_id] = outcome
-            # The trackers refresh at every settle instead of waiting
-            # for the fleet's slowest wave. Publish the data directly,
-            # not via async_set_updated_data, which would re-arm the
-            # interval per settle, queueing full-fleet polls behind
-            # the refresh lock during an overrun.
-            self.data = self._compute_presence(outcomes, prior_hosts)
-            self.async_update_listeners()
-            self.async_signal_clients_updated()
+                outcomes[outcome.host.subentry_id] = outcome
+                # The trackers refresh at every settle instead of
+                # waiting for the fleet's slowest wave. Publish the
+                # data directly, not via async_set_updated_data, which
+                # would re-arm the interval per settle, queueing
+                # full-fleet polls behind the refresh lock during an
+                # overrun. The map is reconciled on a copy, as a
+                # subentry which outlived its change must not feed the
+                # publication.
+                self.data = self._reconciled_presence(outcomes, prior_hosts)
+                self.async_update_listeners()
+                self.async_signal_clients_updated()
 
-        # A subentry may have been added, removed or rehosted while the
-        # tick polled; reconcile against the live subentries before
-        # publishing.
-        self._outcome_by_subentry = self._reconcile_outcomes(outcomes)
-        self._prune_stale_sightings()
-        return self._compute_presence(self._outcome_by_subentry, prior_hosts)
+            # A subentry may have been added, removed or rehosted
+            # while the tick polled; reconcile against the live
+            # subentries before publishing.
+            self._outcome_by_subentry = self._reconcile_outcomes(outcomes)
+            self._prune_stale_sightings()
+            return self._compute_presence(self._outcome_by_subentry, prior_hosts)
+        finally:
+            self._tick_outcomes = None
 
     def _reconcile_outcomes(
         self, outcomes: dict[str, _UbusHostOutcome]
