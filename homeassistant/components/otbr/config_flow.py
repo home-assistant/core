@@ -2,7 +2,7 @@
 
 from contextlib import suppress
 import logging
-from typing import TYPE_CHECKING, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 import aiohttp
 import probatio
@@ -16,6 +16,9 @@ from homeassistant.components.homeassistant_yellow import hardware as yellow_har
 from homeassistant.components.thread import (
     async_get_dataset_lock,
     async_get_preferred_dataset,
+    async_get_propagation_windows,
+    async_get_store,
+    async_get_unconfirmed_changes,
 )
 from homeassistant.config_entries import (
     SOURCE_HASSIO,
@@ -29,6 +32,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
+from homeassistant.util.hass_dict import HassKey
 
 from .const import API_TIMEOUT, DEFAULT_CHANNEL, DOMAIN
 from .util import (
@@ -42,9 +46,36 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# Writes of the preferred dataset before one replaced during each is given up.
+DATASET_WRITE_TRIES = 3
+
 
 class AlreadyConfigured(HomeAssistantError):
     """Raised when the router is already configured."""
+
+
+# Per app, its latest discovery: a flow held back for it configures that one.
+HASSIO_DISCOVERY_KEY: HassKey[dict[str, HassioServiceInfo]] = HassKey(
+    f"{DOMAIN}_hassio_discovery"
+)
+
+
+class DatasetPropagating(HomeAssistantError):
+    """Raised while a change of the preferred network propagates or awaits confirmation."""
+
+    def __init__(self, remaining: int, extended_pan_id: str) -> None:
+        """Initialize with the network and the seconds its window has left.
+
+        None left: the change is through, but the store has not followed it.
+        """
+        super().__init__()
+        self.remaining = remaining
+        self.extended_pan_id = extended_pan_id
+
+    @property
+    def error(self) -> str:
+        """Return the form error for it."""
+        return "dataset_propagating" if self.remaining else "dataset_unconfirmed"
 
 
 @callback
@@ -88,45 +119,102 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    async def _set_dataset(self, api: python_otbr_api.OTBR, otbr_url: str) -> None:
+    _hassio_discovery: HassioServiceInfo | None = None
+    # The network whose change holds the discovered router back.
+    _held_for = ""
+    # A router this flow wrote to without switching it on, by border agent ID
+    # since a rediscovery may move it, and every preferred dataset it sent it.
+    _unfinished: tuple[bytes, list[str]] | None = None
+
+    async def _set_dataset(
+        self, api: python_otbr_api.OTBR, otbr_url: str, border_agent_id: bytes
+    ) -> None:
         """Connect to the OTBR and create or apply a dataset if it doesn't have one."""
         # A channel change in between would leave this router on the old channel.
         async with async_get_dataset_lock(self.hass):
-            await self._async_set_dataset(api, otbr_url)
+            await self._async_set_dataset(api, otbr_url, border_agent_id)
 
     async def _async_set_dataset(
-        self, api: python_otbr_api.OTBR, otbr_url: str
+        self, api: python_otbr_api.OTBR, otbr_url: str, border_agent_id: bytes
     ) -> None:
         """Create or apply a dataset. The caller holds the dataset lock."""
-        if await api.get_active_dataset_tlvs() is None:
-            allowed_channel = await get_allowed_channel(self.hass, otbr_url)
+        if (active := await api.get_active_dataset_tlvs()) is not None and not (
+            self._unfinished is not None
+            and self._unfinished[0] == border_agent_id
+            # Still on a dataset this flow sent, not configured anew meanwhile.
+            and tlv_parser.parse_tlv(active.hex())
+            in [tlv_parser.parse_tlv(tlvs) for tlvs in self._unfinished[1]]
+        ):
+            return
+        if self._unfinished is None or self._unfinished[0] != border_agent_id:
+            self._unfinished = (border_agent_id, [])
+        sent = self._unfinished[1]
+        # Imports take no lock: one during the write may replace the preferred
+        # dataset, which the router is not switched on with, but given anew.
+        for _ in range(DATASET_WRITE_TRIES):
+            if (
+                written := await self._async_write_dataset(api, otbr_url, sent)
+            ) is None or written == await async_get_preferred_dataset(self.hass):
+                await api.set_enabled(True)
+                self._unfinished = None
+                return
+        # Replaced during every write: its network is changing. A retry gives
+        # the router the dataset anew.
+        xpan = tlv_parser.parse_tlv(sent[-1]).get(MeshcopTLVType.EXTPANID)
+        raise DatasetPropagating(0, str(xpan).lower())
 
-            thread_dataset_channel = None
-            thread_dataset_tlv = await async_get_preferred_dataset(self.hass)
-            if thread_dataset_tlv:
-                dataset = tlv_parser.parse_tlv(thread_dataset_tlv)
-                if channel := dataset.get(MeshcopTLVType.CHANNEL):
-                    thread_dataset_channel = cast(tlv_parser.Channel, channel).channel
+    async def _async_write_dataset(
+        self, api: python_otbr_api.OTBR, otbr_url: str, sent: list[str]
+    ) -> str | None:
+        """Write the preferred dataset, or a new one; return the preferred one written.
 
-            if thread_dataset_tlv is not None and (
-                not allowed_channel or allowed_channel == thread_dataset_channel
+        sent collects the preferred datasets sent.
+        """
+        allowed_channel = await get_allowed_channel(self.hass, otbr_url)
+        # Loaded before the preferred dataset is read: nothing waits
+        # between that read and the write.
+        windows = await async_get_propagation_windows(self.hass)
+        changes = await async_get_unconfirmed_changes(self.hass)
+        store = await async_get_store(self.hass)
+
+        thread_dataset_channel = None
+        thread_dataset_xpan = None
+        thread_dataset_tlv = await async_get_preferred_dataset(self.hass)
+        if thread_dataset_tlv:
+            dataset = tlv_parser.parse_tlv(thread_dataset_tlv)
+            if channel := dataset.get(MeshcopTLVType.CHANNEL):
+                thread_dataset_channel = cast(tlv_parser.Channel, channel).channel
+            if xpan := dataset.get(MeshcopTLVType.EXTPANID):
+                thread_dataset_xpan = str(xpan).lower()
+
+        if thread_dataset_tlv is not None and (
+            not allowed_channel or allowed_channel == thread_dataset_channel
+        ):
+            # Until its window closes, the mesh is leaving the stored dataset,
+            # and until the store follows the change it may be the old one.
+            if thread_dataset_xpan and (
+                (remaining := windows.seconds_left(thread_dataset_xpan))
+                or changes.is_unconfirmed(thread_dataset_xpan, store)
             ):
-                await api.set_active_dataset_tlvs(bytes.fromhex(thread_dataset_tlv))
-            else:
-                _LOGGER.debug(
-                    "not importing TLV with channel %s for %s",
-                    thread_dataset_channel,
-                    otbr_url,
-                )
-                pan_id = generate_random_pan_id()
-                await api.create_active_dataset(
-                    python_otbr_api.ActiveDataSet(
-                        channel=allowed_channel or DEFAULT_CHANNEL,
-                        network_name=compose_default_network_name(pan_id),
-                        pan_id=pan_id,
-                    )
-                )
-            await api.set_enabled(True)
+                raise DatasetPropagating(remaining, thread_dataset_xpan)
+            # A write may land though its request fails.
+            sent.append(thread_dataset_tlv)
+            await api.set_active_dataset_tlvs(bytes.fromhex(thread_dataset_tlv))
+            return thread_dataset_tlv
+        _LOGGER.debug(
+            "not importing TLV with channel %s for %s",
+            thread_dataset_channel,
+            otbr_url,
+        )
+        pan_id = generate_random_pan_id()
+        await api.create_active_dataset(
+            python_otbr_api.ActiveDataSet(
+                channel=allowed_channel or DEFAULT_CHANNEL,
+                network_name=compose_default_network_name(pan_id),
+                pan_id=pan_id,
+            )
+        )
+        return None
 
     async def _is_border_agent_id_configured(self, border_agent_id: bytes) -> bool:
         """Return True if another config entry's OTBR has the same border agent id."""
@@ -170,7 +258,7 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
         if await self._is_border_agent_id_configured(border_agent_id):
             raise AlreadyConfigured
 
-        await self._set_dataset(api, otbr_url)
+        await self._set_dataset(api, otbr_url, border_agent_id)
 
         return border_agent_id
 
@@ -180,6 +268,7 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Set up by user."""
         errors = {}
+        placeholders: dict[str, str] = {}
 
         if user_input is not None:
             url = user_input[CONF_URL].rstrip("/")
@@ -187,6 +276,9 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
                 border_agent_id = await self._connect_and_configure_router(url)
             except AlreadyConfigured:
                 errors["base"] = "already_configured"
+            except DatasetPropagating as err:
+                errors["base"] = err.error
+                placeholders["remaining"] = str(err.remaining)
             except (
                 python_otbr_api.OTBRError,
                 aiohttp.ClientError,
@@ -203,7 +295,10 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
 
         data_schema = probatio.Schema({CONF_URL: str})
         return self.async_show_form(
-            step_id="user", data_schema=data_schema, errors=errors
+            step_id="user",
+            data_schema=data_schema,
+            errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def async_step_reconfigure(
@@ -211,6 +306,7 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle reconfiguration of the OTBR URL."""
         errors = {}
+        placeholders: dict[str, str] = {}
         entry = self._get_reconfigure_entry()
 
         if entry.source == SOURCE_HASSIO:
@@ -222,6 +318,9 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self._connect_and_configure_router(url)
             except AlreadyConfigured:
                 errors["base"] = "already_configured"
+            except DatasetPropagating as err:
+                errors["base"] = err.error
+                placeholders["remaining"] = str(err.remaining)
             except (
                 python_otbr_api.OTBRError,
                 aiohttp.ClientError,
@@ -245,6 +344,7 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
                 probatio.Schema({CONF_URL: str}), user_input or entry.data
             ),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     @callback
@@ -301,10 +401,67 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
 
             return self.async_abort(reason="already_configured")
 
+        # A rediscovery, the app moved meanwhile, gives a flow held back for it
+        # the new address, and is aborted as in progress.
+        self.hass.data.setdefault(HASSIO_DISCOVERY_KEY, {})[discovery_info.uuid] = (
+            discovery_info
+        )
+        # Set before a form is shown, so the flow can be ignored.
+        await self.async_set_unique_id(discovery_info.uuid)
+        return await self._async_configure_hassio_router(discovery_info)
+
+    async def async_step_hassio_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set up a discovered router held back by a propagating change.
+
+        Opening the flow shows the time the change has left; the router is
+        configured once confirmed, at the app's latest address.
+        """
+        if TYPE_CHECKING:
+            assert self._hassio_discovery is not None
+        if user_input is None:
+            windows = await async_get_propagation_windows(self.hass)
+            changes = await async_get_unconfirmed_changes(self.hass)
+            remaining = windows.seconds_left(self._held_for)
+            error = None
+            if remaining:
+                error = "dataset_propagating"
+            elif changes.is_unconfirmed(
+                self._held_for, await async_get_store(self.hass)
+            ):
+                error = "dataset_unconfirmed"
+            return self.async_show_form(
+                step_id="hassio_confirm",
+                errors={"base": error} if error else None,
+                description_placeholders={"remaining": str(remaining)},
+            )
+        uuid = self._hassio_discovery.uuid
+        return await self._async_configure_hassio_router(
+            self.hass.data.get(HASSIO_DISCOVERY_KEY, {}).get(
+                uuid, self._hassio_discovery
+            )
+        )
+
+    async def _async_configure_hassio_router(
+        self, discovery_info: HassioServiceInfo
+    ) -> ConfigFlowResult:
+        """Configure the app's router and create its entry."""
+        config = discovery_info.config
+        url = f"http://{config['host']}:{config['port']}"
         try:
             await self._connect_and_configure_router(url)
         except AlreadyConfigured:
             return self.async_abort(reason="already_configured")
+        except DatasetPropagating as err:
+            # Kept as a discovered flow, to be confirmed once the change is through.
+            self._hassio_discovery = discovery_info
+            self._held_for = err.extended_pan_id
+            return self.async_show_form(
+                step_id="hassio_confirm",
+                errors={"base": err.error},
+                description_placeholders={"remaining": str(err.remaining)},
+            )
         except (
             python_otbr_api.OTBRError,
             aiohttp.ClientError,
@@ -313,8 +470,7 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.warning("Failed to communicate with OTBR@%s: %s", url, exc)
             return self.async_abort(reason="unknown")
 
-        await self.async_set_unique_id(discovery_info.uuid)
         return self.async_create_entry(
             title=await _title(self.hass, discovery_info),
-            data=config_entry_data,
+            data={"url": url},
         )
