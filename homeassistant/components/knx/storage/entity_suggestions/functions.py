@@ -41,7 +41,7 @@ from .. import dpa
 from ..const import CONF_DPT, CONF_GA_PASSIVE
 from ..entity_store_schema import KNX_SCHEMA_FOR_PLATFORM
 from ..knx_selector import GASelector
-from .areas import space_names
+from .areas import space_area_names, space_names
 from .base import SuggestionProvider
 from .const import (
     PlatformSuggestion,
@@ -494,11 +494,22 @@ def _build_platform_suggestion(
     )
 
 
-def _disambiguate_names(suggestions: list[ProviderSuggestion]) -> None:
-    """Prefix names used multiple times with their room name."""
-    name_counts = Counter(suggestion["suggested_name"] for suggestion in suggestions)
+def _disambiguate_names(
+    suggestions: list[ProviderSuggestion], area_names: dict[str, str]
+) -> None:
+    """Prefix names used multiple times with their space name.
+
+    Names are only compared within the suggested area of their space - the
+    area tells the others apart, and the entity id gets the area name anyway.
+    """
+
+    def key(suggestion: ProviderSuggestion) -> tuple[str | None, str]:
+        area = area_names.get(suggestion["space_id"] or "")
+        return area, suggestion["suggested_name"]
+
+    counts = Counter(key(suggestion) for suggestion in suggestions)
     for suggestion in suggestions:
-        if name_counts[suggestion["suggested_name"]] > 1 and suggestion["group_name"]:
+        if counts[key(suggestion)] > 1 and suggestion["group_name"]:
             suggestion["suggested_name"] = (
                 f"{suggestion['group_name']} {suggestion['suggested_name']}"
             )
@@ -506,7 +517,8 @@ def _disambiguate_names(suggestions: list[ProviderSuggestion]) -> None:
 
 def _build_suggestions(project: KNXProject) -> list[ProviderSuggestion]:
     """Build suggestions for all functions of a type with an entity."""
-    group_names = space_names(project.get("locations") or {})
+    locations = project.get("locations") or {}
+    group_names = space_names(locations)
     linked = _linked_objects(project)
     suggestions: list[ProviderSuggestion] = []
     for function_id, function in (project.get("functions") or {}).items():
@@ -530,7 +542,7 @@ def _build_suggestions(project: KNXProject) -> list[ProviderSuggestion]:
                 },
             )
         )
-    _disambiguate_names(suggestions)
+    _disambiguate_names(suggestions, space_area_names(locations))
     return suggestions
 
 
