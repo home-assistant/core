@@ -174,4 +174,9 @@ class AqvifyAggrSensor(AqvifyAggrEntity, SensorEntity):
     @override
     def native_value(self) -> StateType | datetime | None:
         """Return the state of the sensor."""
-        return self.entity_description.value_fn(self.coordinator.data[self.device_key])
+        try:
+            return self.entity_description.value_fn(
+                self.coordinator.data[self.device_key]
+            )
+        except KeyError, AttributeError:
+            return None
