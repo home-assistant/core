@@ -31,10 +31,14 @@ from homeassistant.util.unit_system import (
 from . import initialize_entry
 
 
-def _add_humidity_set_datapoint(device: CustomerDevice, *, step: int) -> None:
+def _add_humidity_set_datapoint(
+    device: CustomerDevice, *, step: int, min_value: int = 35, max_value: int = 80
+) -> None:
     """Add the target humidity datapoint reported by a real Tuya AC."""
     # Values match the step-5 datapoint reported in home-assistant/core#95445.
-    values = json.dumps({"unit": "%", "min": 35, "max": 80, "scale": 0, "step": step})
+    values = json.dumps(
+        {"unit": "%", "min": min_value, "max": max_value, "scale": 0, "step": step}
+    )
     device.function["humidity_set"] = DeviceFunction(
         code="humidity_set", type="Integer", values=values
     )
@@ -206,6 +210,45 @@ async def test_target_humidity_step(
     mock_manager.send_commands.assert_called_once_with(
         mock_device.id,
         [{"code": "humidity_set", "value": 40}],
+    )
+
+
+@pytest.mark.parametrize("mock_device_code", ["kt_ibmmirhhq62mmf1g"])
+@pytest.mark.parametrize(
+    ("humidity", "expected_value"),
+    [
+        pytest.param(32, 32, id="minimum"),
+        pytest.param(80, 77, id="above-highest-step"),
+    ],
+)
+async def test_target_humidity_step_offset_minimum(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    humidity: int,
+    expected_value: int,
+) -> None:
+    """Test rounding when the minimum is not aligned with the step."""
+    _add_humidity_set_datapoint(mock_device, step=5, min_value=32, max_value=80)
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    state = hass.states.get("climate.master_bedroom_ac")
+    assert state is not None
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_HUMIDITY_STEP] == 5
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_HUMIDITY,
+        {
+            TargetKey.ENTITY_ID: "climate.master_bedroom_ac",
+            ClimateServiceArgument.HUMIDITY: humidity,
+        },
+        blocking=True,
+    )
+    mock_manager.send_commands.assert_called_once_with(
+        mock_device.id,
+        [{"code": "humidity_set", "value": expected_value}],
     )
 
 

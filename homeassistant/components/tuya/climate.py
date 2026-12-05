@@ -48,6 +48,27 @@ _TUYA_TO_HA_HVACMODE_MAPPINGS = {
 }
 _HA_TO_TUYA_HVACMODE_MAPPINGS = {v: k for k, v in _TUYA_TO_HA_HVACMODE_MAPPINGS.items()}
 
+
+def _normalize_humidity(
+    humidity: int, *, min_humidity: float, max_humidity: float, step: float
+) -> int:
+    """Round humidity to the nearest supported step."""
+    min_value = round(min_humidity)
+    step_value = round(step)
+    if step_value <= 1:
+        return humidity
+    max_supported = (
+        min_value + ((round(max_humidity) - min_value) // step_value) * step_value
+    )
+    return min(
+        max(
+            min_value + round((humidity - min_value) / step_value) * step_value,
+            min_value,
+        ),
+        max_supported,
+    )
+
+
 _TUYA_TO_HA_SWING_MAPPINGS = {
     TuyaClimateSwingMode.BOTH: SWING_BOTH,
     TuyaClimateSwingMode.HORIZONTAL: SWING_HORIZONTAL,
@@ -290,9 +311,12 @@ class TuyaClimateEntity(TuyaEntity, ClimateEntity):
     @override
     async def async_set_humidity(self, humidity: int) -> None:
         """Set new target humidity."""
-        # Tuya devices only accept values that are a multiple of the step.
-        if (step := self._attr_target_humidity_step) and step > 1:
-            humidity = round(humidity / step) * step
+        humidity = _normalize_humidity(
+            humidity,
+            min_humidity=self.min_humidity,
+            max_humidity=self.max_humidity,
+            step=self._attr_target_humidity_step or 1,
+        )
         await self._async_send_wrapper_updates(self._target_humidity_wrapper, humidity)
 
     @override
