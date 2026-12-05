@@ -7,8 +7,6 @@ import logging
 from math import ceil, floor
 from typing import TYPE_CHECKING, Any, Self, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.const import CONF_UNIT_OF_MEASUREMENT, UnitOfTemperature
 from homeassistant.core import async_get_hass_or_none, callback
 from homeassistant.helpers.entity import Entity, EntityDescription
@@ -171,7 +169,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self.device_class is not None
 
-    @cached_property
+    @property
     @override
     def device_class(self) -> NumberDeviceClass | None:
         """Return the class of this entity."""
@@ -181,7 +179,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return self.entity_description.device_class
         return None
 
-    @cached_property
+    @property
     def native_min_value(self) -> float:
         """Return the minimum value."""
         if hasattr(self, "_attr_native_min_value"):
@@ -201,7 +199,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             self.native_min_value, floor_decimal, self.device_class
         )
 
-    @cached_property
+    @property
     def native_max_value(self) -> float:
         """Return the maximum value."""
         if hasattr(self, "_attr_native_max_value"):
@@ -221,7 +219,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             self.native_max_value, ceil_decimal, self.device_class
         )
 
-    @cached_property
+    @property
     def native_step(self) -> float | None:
         """Return the increment/decrement step."""
         if hasattr(self, "_attr_native_step"):
@@ -250,7 +248,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 step /= 10.0
         return step
 
-    @cached_property
+    @property
     def mode(self) -> NumberMode:
         """Return the mode of the entity."""
         if hasattr(self, "_attr_mode"):
@@ -299,7 +297,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             self._suggest_report_issue(),
         )
 
-    @cached_property
+    @property
     def native_unit_of_measurement(self) -> str | None:
         """Return the unit of measurement of the entity, if any."""
         if hasattr(self, "_attr_native_unit_of_measurement"):
@@ -358,7 +356,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
         return native_unit_of_measurement
 
-    @cached_property
+    @property
     def native_value(self) -> float | None:
         """Return the value reported by the number."""
         return self._attr_native_value

@@ -2,8 +2,6 @@
 
 from typing import Any, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.helpers.entity import ToggleEntity, ToggleEntityDescription
 
 from .const import SirenEntityCapabilityAttribute, SirenEntityFeature
@@ -47,7 +45,7 @@ class SirenEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
         return None
 
-    @cached_property
+    @property
     def available_tones(self) -> list[int | str] | dict[int, str] | None:
         """Return a list of available tones.
 
@@ -59,7 +57,7 @@ class SirenEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return self.entity_description.available_tones
         return None
 
-    @cached_property
+    @property
     @override
     def supported_features(self) -> SirenEntityFeature:
         """Return the list of supported features."""

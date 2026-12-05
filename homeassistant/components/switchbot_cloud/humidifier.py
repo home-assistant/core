@@ -65,7 +65,7 @@ class SwitchBotHumidifier(SwitchBotCloudEntity, HumidifierEntity):
     @override
     async def async_set_humidity(self, humidity: int) -> None:
         """Set new target humidity."""
-        self.target_humidity, parameters = self._map_humidity_to_supported_level(
+        self._attr_target_humidity, parameters = self._map_humidity_to_supported_level(
             humidity
         )
         await self.send_api_command(
