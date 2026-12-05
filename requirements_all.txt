@@ -942,7 +942,7 @@ dynalite-devices==0.1.47
 dynalite-panel==0.0.4
 
 # homeassistant.components.e3dc
-e3dc-ess-modbus==0.2.0
+e3dc-ess-modbus==0.3.0
 
 # homeassistant.components.rainforest_eagle
 eagle100==0.1.1
@@ -1366,7 +1366,7 @@ hole==0.9.2
 holidays==0.109
 
 # homeassistant.components.frontend
-home-assistant-frontend==20261125.4
+home-assistant-frontend==20261125.5
 
 # homeassistant.components.conversation
 home-assistant-intents==2026.12.1
@@ -1465,7 +1465,7 @@ infrared-protocols==10.9.0
 inkbird-ble==1.7.1
 
 # homeassistant.components.insteon
-insteon-frontend-home-assistant==0.7.0
+insteon-frontend-home-assistant==0.8.0
 
 # homeassistant.components.intellifire
 intellifire4py==4.5.6
@@ -1751,7 +1751,7 @@ mozart-api==6.5.0.26.0
 mullvad-api==1.0.0
 
 # homeassistant.components.music_assistant
-music-assistant-client==1.8.1
+music-assistant-client==1.9.0
 
 # homeassistant.components.tts
 mutagen==1.48.1

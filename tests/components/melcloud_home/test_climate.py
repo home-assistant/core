@@ -25,10 +25,10 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_TARGET_TEMP_STEP,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -36,7 +36,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.melcloud_home.const import DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, Platform, TargetKey
+from homeassistant.const import EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -263,7 +263,8 @@ async def test_ata_swing_features(
         ClimateEntityFeature.SWING_MODE | ClimateEntityFeature.SWING_HORIZONTAL_MODE
     )
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES] & swing_features == expected_features
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] & swing_features
+        == expected_features
     )
 
 
@@ -666,7 +667,7 @@ async def test_ata_no_capabilities_temperature_range(
     assert (state := hass.states.get(ATA_ENTITY_ID))
     assert state.attributes["min_temp"] == 7
     assert state.attributes["max_temp"] == 35
-    assert ATTR_TARGET_TEMP_STEP not in state.attributes
+    assert ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP not in state.attributes
     assert HVACMode.FAN_ONLY in state.attributes["hvac_modes"]
 
 
@@ -711,7 +712,10 @@ async def test_target_temperature_step(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes.get(ATTR_TARGET_TEMP_STEP) == expected_step
+    assert (
+        state.attributes.get(ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP)
+        == expected_step
+    )
 
 
 async def test_atw_zone_temperature_range(
@@ -792,7 +796,9 @@ async def test_atw_zone_hvac_action(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get(ATW_ZONE1_ENTITY_ID))
-    assert state.attributes.get(ATTR_HVAC_ACTION) == expected_action
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) == expected_action
+    )
 
 
 @pytest.mark.parametrize(
