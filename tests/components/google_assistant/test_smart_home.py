@@ -828,9 +828,7 @@ async def test_execute_times_out(
     sh.EXECUTE_LIMIT = orig_execute_limit
 
 
-async def test_execute_waits_for_state_report(
-    hass: HomeAssistant, light_only
-) -> None:
+async def test_execute_waits_for_state_report(hass: HomeAssistant, light_only) -> None:
     """EXECUTE returns the state reported after the command was executed."""
     await async_setup_component(hass, "homeassistant", {})
     await async_setup_component(hass, "light", {"light": {"platform": "demo"}})
@@ -869,8 +867,7 @@ async def test_execute_waits_for_state_report(
                                     "devices": [{"id": "light.ceiling_lights"}],
                                     "execution": [
                                         {
-                                            "command": "action.devices.commands"
-                                            ".OnOff",
+                                            "command": "action.devices.commands.OnOff",
                                             "params": {"on": True},
                                         }
                                     ],
@@ -887,9 +884,7 @@ async def test_execute_waits_for_state_report(
     assert result["payload"]["commands"][0]["states"]["on"] is True
 
 
-async def test_execute_survives_silent_device(
-    hass: HomeAssistant, light_only
-) -> None:
+async def test_execute_survives_silent_device(hass: HomeAssistant, light_only) -> None:
     """EXECUTE does not hang when the device never reports its new state."""
     await async_setup_component(hass, "homeassistant", {})
     await async_setup_component(hass, "light", {"light": {"platform": "demo"}})
@@ -920,8 +915,7 @@ async def test_execute_survives_silent_device(
                                     "devices": [{"id": "light.ceiling_lights"}],
                                     "execution": [
                                         {
-                                            "command": "action.devices.commands"
-                                            ".OnOff",
+                                            "command": "action.devices.commands.OnOff",
                                             "params": {"on": True},
                                         }
                                     ],

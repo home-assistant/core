@@ -8,7 +8,13 @@ import pprint
 from typing import Any
 
 from homeassistant.const import ATTR_ENTITY_ID, __version__
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
+from homeassistant.core import (
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    State,
+    callback,
+)
 from homeassistant.helpers import instance_id
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util.decorator import Registry
@@ -348,8 +354,7 @@ async def _async_confirm_state(
             if _state_signature(new_state) != before_sig:
                 done.set()
         elif all(
-            _state_matches(new_state, (kind, value))
-            for kind, value in pending.items()
+            _state_matches(new_state, (kind, value)) for kind, value in pending.items()
         ):
             done.set()
 
