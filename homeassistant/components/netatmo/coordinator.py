@@ -411,6 +411,8 @@ class NetatmoDataHandler:
         self, signal_name: str, update_callback: CALLBACK_TYPE | None
     ) -> None:
         """Unsubscribe from publisher."""
+        if signal_name not in self.publisher:
+            return
         if update_callback not in self.publisher[signal_name].subscriptions:
             return
 
