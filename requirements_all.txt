@@ -2794,7 +2794,7 @@ python-digitalocean==1.13.2
 python-dropbox-api==0.1.6
 
 # homeassistant.components.duco
-python-duco-connectivity==0.18.0
+python-duco-connectivity==0.19.0
 
 # homeassistant.components.ecobee
 python-ecobee-api==0.4.2
