@@ -262,7 +262,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                 DOMAIN, endpoint.uid
             )
             assert entry is not None
-            if entry.data[CONF_HOST] == host:
+            if entry.data.get(CONF_HOST) == host:
                 return self.async_abort(reason="already_configured")
             self._update_host_entry = entry
             self._update_host = host
@@ -292,7 +292,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                 description_placeholders={
                     "controller_uid": str(entry.unique_id),
                     "title": entry.title,
-                    "old_host": entry.data[CONF_HOST],
+                    "old_host": entry.data.get(CONF_HOST, ""),
                     "new_host": host,
                 },
             )
@@ -507,8 +507,8 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         """Save *host* for a configured controller without reloading it.
 
         The probe already repointed a running controller; pizone only needs the new
-        name to re-resolve after failures. An entry that isn't loaded is reloaded so
-        the new host fixes a failing setup at once.
+        name to re-resolve after failures. An enabled entry that isn't loaded is
+        reloaded so the new host fixes a failing setup at once.
         """
         self.hass.config_entries.async_update_entry(
             entry, data={**entry.data, CONF_HOST: host}
@@ -517,7 +517,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             assert entry.unique_id is not None
             service = await izone_discovery.async_ensure_discovery(self.hass)
             service.set_host_name(entry.unique_id, host)
-        else:
+        elif not entry.disabled_by:
             self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return self.async_abort(
             reason="host_updated", description_placeholders={"title": entry.title}
