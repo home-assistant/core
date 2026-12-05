@@ -46,6 +46,10 @@ class AbstractConfig(ABC):
         while self._on_deinitialize:
             self._on_deinitialize.pop()()
 
+    def is_active(self) -> bool:
+        """Return whether this configuration can still handle Alexa traffic."""
+        return True
+
     @property
     def supports_auth(self) -> bool:
         """Return if config supports auth."""
