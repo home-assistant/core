@@ -7736,6 +7736,15 @@ async def test_reconfigure_manual_error_keeps_usb_path_choice(
     assert _usb_path_suggestion(result) == "/new"
     assert not entry.data.get(CONF_USB_PATH)
 
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"url": "ws://localhost:3000", "usb_path": "/new"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_USB_PATH] == "/new"
+
 
 @pytest.mark.usefixtures("supervisor", "addon_info")
 async def test_usb_discovery_external_server_adapter_already_configured(
