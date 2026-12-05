@@ -531,6 +531,8 @@ def test_repeated_function_names() -> None:
             # segments of one room share its area: their names tell them apart
             "F-8": _function("Light", "FT-10", "P-11", socket),
             "F-9": _function("Light", "FT-10", "P-12", socket),
+            # without an area, a name used in an area is repeated too
+            "F-10": _function("Mirror", "FT-10", "P-4", socket),
         },
     }
     suggestions = {
@@ -549,6 +551,7 @@ def test_repeated_function_names() -> None:
         "F-7": ("First floor", "First floor Socket"),
         "F-8": ("East", "East Light"),
         "F-9": ("West", "West Light"),
+        "F-10": ("First floor", "First floor Mirror"),
     }
 
 

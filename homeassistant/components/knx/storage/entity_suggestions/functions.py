@@ -499,17 +499,26 @@ def _disambiguate_names(
 ) -> None:
     """Prefix names used multiple times with their space name.
 
-    Names are only compared within the suggested area of their space - the
-    area tells the others apart, and the entity id gets the area name anyway.
+    Names of functions with a suggested area are only compared within that
+    area - the area tells the others apart, and the entity id gets the area
+    name anyway. Names of functions without one are compared with all names.
     """
 
-    def key(suggestion: ProviderSuggestion) -> tuple[str | None, str]:
-        area = area_names.get(suggestion["space_id"] or "")
-        return area, suggestion["suggested_name"]
+    def area(suggestion: ProviderSuggestion) -> str | None:
+        return area_names.get(suggestion["space_id"] or "")
 
-    counts = Counter(key(suggestion) for suggestion in suggestions)
+    name_counts = Counter(suggestion["suggested_name"] for suggestion in suggestions)
+    area_counts = Counter(
+        (area(suggestion), suggestion["suggested_name"]) for suggestion in suggestions
+    )
     for suggestion in suggestions:
-        if counts[key(suggestion)] > 1 and suggestion["group_name"]:
+        name = suggestion["suggested_name"]
+        count = (
+            area_counts[area(suggestion), name]
+            if area(suggestion) is not None
+            else name_counts[name]
+        )
+        if count > 1 and suggestion["group_name"]:
             suggestion["suggested_name"] = (
                 f"{suggestion['group_name']} {suggestion['suggested_name']}"
             )
