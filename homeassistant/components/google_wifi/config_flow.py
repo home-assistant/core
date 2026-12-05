@@ -19,7 +19,7 @@ from homeassistant.const import CONF_ENTITY_NAMESPACE, CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import DEFAULT_NAME, DOMAIN, LOGGER
+from .const import DEFAULT_HOST, DEFAULT_NAME, DOMAIN, LOGGER
 
 USER_SCHEMA = probatio.Schema({probatio.Required(CONF_HOST): str})
 
@@ -32,7 +32,7 @@ async def _validate_host(hass: HomeAssistant, host: str) -> dict[str, str]:
     try:
         await GoogleWifiAPI(host, sess=async_get_clientsession(hass)).async_update()
     except GoogleWifiInvalidHostError:
-        return {"base": "invalid_host"}
+        return {CONF_HOST: "invalid_host"}
     except GoogleWifiTimeoutError:
         return {"base": "timeout_connect"}
     except GoogleWifiResponseError, GoogleWifiSessionError:
@@ -65,7 +65,11 @@ class GoogleWifiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(title=DEFAULT_NAME, data=user_input)
 
         return self.async_show_form(
-            step_id="user", data_schema=USER_SCHEMA, errors=errors
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(
+                USER_SCHEMA, user_input or {CONF_HOST: DEFAULT_HOST}
+            ),
+            errors=errors,
         )
 
     async def async_step_reconfigure(
@@ -99,13 +103,17 @@ class GoogleWifiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         self._async_abort_entries_match({CONF_HOST: host})
         errors = await _validate_host(self.hass, host)
-        if errors and errors["base"] not in _RETRYABLE_IMPORT_ERRORS:
-            return self.async_abort(reason=errors["base"])
+        if (
+            errors
+            and (reason := next(iter(errors.values()))) not in _RETRYABLE_IMPORT_ERRORS
+        ):
+            return self.async_abort(reason=reason)
         # YAML platforms are set up concurrently
         self._async_abort_entries_match({CONF_HOST: host})
 
-        data: dict[str, Any] = {CONF_HOST: host, CONF_NAME: name}
-        if namespace := import_data.get(CONF_ENTITY_NAMESPACE):
+        data: dict[str, str] = {CONF_HOST: host, CONF_NAME: name}
+        namespace = import_data.get(CONF_ENTITY_NAMESPACE)
+        if isinstance(namespace, str) and namespace:
             data[CONF_ENTITY_NAMESPACE] = namespace
 
         return self.async_create_entry(title=name, data=data)
