@@ -109,6 +109,22 @@ async def test_status_not_reported(
     assert state.state == STATE_UNKNOWN
 
 
+async def test_status_tray_empty_or_open(
+    hass: HomeAssistant,
+    mock_hp_printer: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    mock_data: HpPrinterData,
+) -> None:
+    """Test the status sensor reports tray_empty for trayemptyoropen."""
+    mock_hp_printer.update.return_value = replace(
+        mock_data, status=HpPrinterStatus(device_status="trayemptyoropen")
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(STATUS))
+    assert state.state == "tray_empty"
+
+
 async def test_consumable_removed(
     hass: HomeAssistant,
     mock_hp_printer: AsyncMock,

@@ -44,6 +44,22 @@ def _date(value: datetime | None) -> date | None:
     return value.date() if value else None
 
 
+# Raw device statuses the printer reports that aiohpprinter does not map yet.
+_DEVICE_STATUS_ALIASES: dict[str, HpDeviceStatus] = {
+    "trayemptyoropen": HpDeviceStatus.TRAY_EMPTY,
+}
+
+
+def _device_status(data: HpPrinterData) -> str | None:
+    """Return the printer status, mapping unmapped raw values as well."""
+    if not data.status:
+        return None
+    status = data.status.status
+    if status is not None and status is not HpDeviceStatus.UNKNOWN:
+        return status
+    return _DEVICE_STATUS_ALIASES.get(data.status.device_status or "")
+
+
 SENSORS: tuple[HpPrinterSensorEntityDescription, ...] = (
     HpPrinterSensorEntityDescription(
         key="status",
@@ -57,12 +73,7 @@ SENSORS: tuple[HpPrinterSensorEntityDescription, ...] = (
         ],
         # Unknown statuses are reported as None, which must not hide the sensor.
         always_create=True,
-        value_fn=lambda data: (
-            status
-            if data.status
-            and (status := data.status.status) is not HpDeviceStatus.UNKNOWN
-            else None
-        ),
+        value_fn=_device_status,
     ),
     HpPrinterSensorEntityDescription(
         key="total_pages",
