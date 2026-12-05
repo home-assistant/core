@@ -64,7 +64,7 @@ def _split_comma_separated_display_categories(value: Any) -> Any:
 DISPLAY_CATEGORIES_SCHEMA = probatio.All(
     _split_comma_separated_display_categories,
     probatio.EnsureList(),
-    [probatio.Coerce(DisplayCategory)],
+    [probatio.All(probatio.Strip, probatio.Coerce(DisplayCategory))],
     probatio.Length(min=1),
 )
 

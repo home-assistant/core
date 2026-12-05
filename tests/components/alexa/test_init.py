@@ -27,6 +27,10 @@ from tests.components.logbook.common import MockRow, mock_humanify
         pytest.param(
             " LIGHT , SWITCH ", ["LIGHT", "SWITCH"], id="whitespace is stripped"
         ),
+        pytest.param(" LIGHT ", ["LIGHT"], id="single string is stripped"),
+        pytest.param(
+            [" LIGHT ", "SWITCH"], ["LIGHT", "SWITCH"], id="list items are stripped"
+        ),
     ],
 )
 def test_display_categories_schema_valid(
