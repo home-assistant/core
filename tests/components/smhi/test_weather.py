@@ -29,9 +29,9 @@ from homeassistant.components.weather import (
     WeatherService,
 )
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfSpeed,
 )
@@ -123,7 +123,10 @@ async def test_properties_no_data(
     assert state
     assert state.name == "Test"
     assert state.state == STATE_UNAVAILABLE
-    assert state.attributes[ATTR_ATTRIBUTION] == "Swedish weather institute (SMHI)"
+    assert (
+        state.attributes[EntityStateAttribute.ATTRIBUTION]
+        == "Swedish weather institute (SMHI)"
+    )
 
     mock_client.async_get_daily_forecast.side_effect = None
     mock_client.async_get_daily_forecast.return_value = None
@@ -137,7 +140,10 @@ async def test_properties_no_data(
     assert state.name == "Test"
     assert state.state == "cloudy"
     assert ATTR_SMHI_THUNDER_PROBABILITY not in state.attributes
-    assert state.attributes[ATTR_ATTRIBUTION] == "Swedish weather institute (SMHI)"
+    assert (
+        state.attributes[EntityStateAttribute.ATTRIBUTION]
+        == "Swedish weather institute (SMHI)"
+    )
 
 
 async def test_properties_unknown_symbol(

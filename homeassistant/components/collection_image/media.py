@@ -16,8 +16,7 @@ async def async_collection_images(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> list[tuple[int, BrowseMedia]]:
     """List images with the index of the configured directory they come from."""
-    media = entry.data[CONF_MEDIA]
-    directories = [media] if isinstance(media, dict) else media
+    directories = entry.options[CONF_MEDIA]
     images: list[tuple[int, BrowseMedia]] = []
     for source, directory in enumerate(directories):
         media_id = directory["media_content_id"]

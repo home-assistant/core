@@ -92,7 +92,9 @@ rules:
   icon-translations:
     status: exempt
     comment: No meaningful icon translations for an image entity.
-  reconfiguration-flow: done
+  reconfiguration-flow:
+    status: exempt
+    comment: The options flow handles all editable integration settings.
   repair-issues:
     status: exempt
     comment: Nothing to repair.

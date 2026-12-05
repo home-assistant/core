@@ -45,11 +45,10 @@ from homeassistant.components.unifi.coordinator import (
 from homeassistant.components.unifi.sensor import TELEMETRY_UPDATE_INTERVAL
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -1094,7 +1093,10 @@ async def test_poe_port_switches(
     # Validate state object
     poe_sensor = hass.states.get("sensor.mock_name_port_1_poe_power")
     assert poe_sensor.state == "2.56"
-    assert poe_sensor.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.POWER
+    assert (
+        poe_sensor.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.POWER
+    )
 
     # Update state object
     device_1 = deepcopy(DEVICE_1)
@@ -1405,8 +1407,11 @@ async def test_ups_battery_pool_sensors(
     power_factor = hass.states.get(f"sensor.{device_name}_output_power_factor")
     assert power_factor is not None
     assert power_factor.state == "0.98"
-    assert power_factor.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.POWER_FACTOR
-    assert power_factor.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert (
+        power_factor.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.POWER_FACTOR
+    )
+    assert power_factor.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
 
     updated_device_data = deepcopy(device_payload[0])
     updated_device_data["vbms_table"]["battpool"]["batteryLevel"] = 95
