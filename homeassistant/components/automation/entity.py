@@ -22,6 +22,7 @@ from homeassistant.core import (
     Context,
     CoreState,
     HassJob,
+    HomeAssistant,
     async_noop,
     callback,
     split_entity_id,
@@ -41,6 +42,7 @@ from homeassistant.helpers.issue_registry import (
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.script import Script, ScriptRunResult, script_stack_cv
 from homeassistant.helpers.script_variables import ScriptVariables
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.trace import (
     TraceElement,
     script_execution_set,
@@ -125,6 +127,11 @@ class BaseAutomationEntity(ToggleEntity, ABC):
     @abstractmethod
     def referenced_entities(self) -> set[str]:
         """Return a set of referenced entities."""
+
+    @property
+    @abstractmethod
+    def repair_issue_id(self) -> str:
+        """Return the id of the repair issue a reload keeps if created again."""
 
     @abstractmethod
     async def async_trigger(
@@ -212,6 +219,7 @@ class UnavailableAutomationEntity(BaseAutomationEntity):
         return f"{entity_id}_validation_{self._validation_status}"
 
     @property
+    @override
     def repair_issue_id(self) -> str:
         """Return the id of the repair issue."""
         return self._issue_id(self.entity_id)
@@ -301,6 +309,11 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
         self.raw_blueprint_inputs = blueprint_inputs
         self._trace_config = trace_config
         self._attr_unique_id = automation_id
+        # Directly targeted entities which exist but a trigger or condition
+        # ignores, keyed by the trigger or condition path
+        self._target_mismatches: dict[str, set[str]] = {}
+        self._unsub_condition_target_mismatch: CALLBACK_TYPE | None = None
+        self._removed = False
 
     @property
     @override
@@ -422,6 +435,7 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
         await super().async_added_to_hass()
 
         self._async_update_logger()
+        self.async_on_remove(async_at_started(self.hass, self._async_hass_started))
 
         if state := await self.async_get_last_state():
             enable_automation = state.state == STATE_ON
@@ -454,12 +468,35 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
 
         if enable_automation:
             await self._async_enable()
+        else:
+            # Keep the issue of an automation which stays off through a reload
+            ir.async_keep_issue(self.hass, DOMAIN, self.repair_issue_id)
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the entity on and update the state."""
-        await self._async_enable()
+        if not self._is_enabled:
+            await self._async_enable_and_refresh_issue()
         self.async_write_ha_state()
+
+    async def _async_enable_and_refresh_issue(self) -> None:
+        """Enable the automation and refresh the issue kept while turned off."""
+        if self.hass.state is not CoreState.running:
+            # The issue is created or updated when Home Assistant has started
+            await self._async_enable()
+            return
+        with ir.async_refresh_issues(
+            self.hass, DOMAIN, issue_ids=[self.repair_issue_id]
+        ):
+            await self._async_enable()
+            if not self._is_enabled and not self._removed:
+                # Turned off again while enabling
+                ir.async_keep_issue(self.hass, DOMAIN, self.repair_issue_id)
+        if self._removed:
+            # The deferred delete on removal was overruled by the refresh
+            async_delete_issue(
+                self.hass, DOMAIN, self.repair_issue_id, defer_to_refresh=True
+            )
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
@@ -609,11 +646,15 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
     @override
     async def async_will_remove_from_hass(self) -> None:
         """Remove listeners when removing automation from Home Assistant."""
+        self._removed = True
         await super().async_will_remove_from_hass()
         await self._async_disable(stop_actions=False)
         await self.action_script.async_unload()
         if self._condition is not None:
             self._condition.async_unload()
+        async_delete_issue(
+            self.hass, DOMAIN, self.repair_issue_id, defer_to_refresh=True
+        )
 
     @callback
     @override
@@ -625,6 +666,7 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
         super().async_entity_id_changed(old_entity_id)
         self._async_update_logger()
         self._async_move_service_not_found_issues(old_entity_id)
+        self._async_move_target_mismatch_issue(old_entity_id)
         if (detach_triggers := self._async_detach_triggers) is None:
             # Not attached, or an attach in progress retries with the new entity_id
             return
@@ -689,6 +731,109 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
                 DOMAIN, new_issue_id, issue.dismissed_version is not None
             )
 
+    @staticmethod
+    def _target_mismatch_issue_id(entity_id: str) -> str:
+        """Return the id of the target mismatch issue for the entity_id."""
+        return f"{entity_id}_target_mismatch"
+
+    @property
+    @override
+    def repair_issue_id(self) -> str:
+        """Return the id of the target mismatch issue."""
+        return self._target_mismatch_issue_id(self.entity_id)
+
+    @callback
+    def _async_hass_started(self, _: HomeAssistant) -> None:
+        """Create the target mismatch issue for what was reported during startup."""
+        if self._is_enabled and self._target_mismatches:
+            self._async_update_target_mismatch_issue()
+
+    @callback
+    def _async_update_target_mismatch_issue(self) -> None:
+        """Create, update or delete the target mismatch issue.
+
+        Not before Home Assistant has started, to not report entities while
+        their integrations are still being set up.
+        """
+        if self.hass.state is not CoreState.running:
+            return
+        issue_id = self.repair_issue_id
+        entity_ids = set().union(*self._target_mismatches.values())
+        if not entity_ids:
+            async_delete_issue(self.hass, DOMAIN, issue_id)
+            return
+        async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=IssueSeverity.WARNING,
+            translation_key="target_mismatch",
+            translation_placeholders={
+                "edit": self._edit_path,
+                "entities": "\n".join(
+                    f"- `{entity_id}`" for entity_id in sorted(entity_ids)
+                ),
+                "entity_id": self.entity_id,
+                "name": self._attr_name or self.entity_id,
+            },
+        )
+
+    @callback
+    def _async_move_target_mismatch_issue(self, old_entity_id: str) -> None:
+        """Move the target mismatch issue, its id and placeholders use entity_id."""
+        issue_registry = ir.async_get(self.hass)
+        old_issue_id = self._target_mismatch_issue_id(old_entity_id)
+        if (old_issue := issue_registry.async_get_issue(DOMAIN, old_issue_id)) is None:
+            return
+        async_delete_issue(self.hass, DOMAIN, old_issue_id)
+        # Restored from storage and not created again yet, there's nothing to move
+        if old_issue.translation_placeholders is None:
+            return
+        # Copied, as an automation which is off doesn't know its mismatches
+        async_create_issue(
+            self.hass,
+            DOMAIN,
+            self.repair_issue_id,
+            is_fixable=False,
+            severity=IssueSeverity.WARNING,
+            translation_key="target_mismatch",
+            translation_placeholders={
+                **old_issue.translation_placeholders,
+                "entity_id": self.entity_id,
+            },
+        )
+        issue_registry.async_ignore(
+            DOMAIN, self.repair_issue_id, old_issue.dismissed_version is not None
+        )
+
+    @callback
+    def _async_set_target_mismatch(self, path: str, entity_ids: set[str]) -> None:
+        """Store the target mismatches of a trigger or condition."""
+        if not self._is_enabled:
+            return
+        if entity_ids:
+            if self._target_mismatches.get(path) == entity_ids:
+                return
+            self._target_mismatches[path] = entity_ids
+        elif self._target_mismatches.pop(path, None) is None:
+            return
+        self._async_update_target_mismatch_issue()
+
+    @callback
+    def _handle_trigger_target_mismatch(
+        self, trigger_data: trigger_helper.TriggerData, entity_ids: set[str]
+    ) -> None:
+        """Handle target mismatches reported by a trigger."""
+        self._async_set_target_mismatch(f"trigger/{trigger_data['idx']}", entity_ids)
+
+    @callback
+    def _handle_condition_target_mismatch(
+        self, index: int, entity_ids: set[str]
+    ) -> None:
+        """Handle target mismatches reported by a condition."""
+        self._async_set_target_mismatch(f"condition/{index}", entity_ids)
+
     async def _async_attach_triggers_for_entity_id(self) -> None:
         """Attach the triggers, retrying if the entity_id changes while attaching.
 
@@ -738,6 +883,14 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
             return
 
         self._is_enabled = True
+        # Kept while turned off, the triggers and conditions report them again
+        self._target_mismatches.clear()
+        if self._condition is not None:
+            self._unsub_condition_target_mismatch = (
+                self._condition.async_track_target_mismatch(
+                    self._handle_condition_target_mismatch
+                )
+            )
         # HomeAssistant is starting up
         if self.hass.state is not CoreState.not_running:
             await self._async_attach_triggers_for_entity_id()
@@ -763,6 +916,10 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
         if self._async_detach_triggers is not None:
             self._async_detach_triggers()
             self._async_detach_triggers = None
+
+        if self._unsub_condition_target_mismatch is not None:
+            self._unsub_condition_target_mismatch()
+            self._unsub_condition_target_mismatch = None
 
         if stop_actions:
             await self.action_script.async_stop()
@@ -858,4 +1015,5 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
             self._log_callback,
             variables=variables,
             did_not_trigger=self._handle_not_triggered,
+            target_mismatch=self._handle_trigger_target_mismatch,
         )
