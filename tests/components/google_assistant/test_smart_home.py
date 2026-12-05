@@ -844,9 +844,13 @@ async def test_execute_waits_for_state_report(
     orig_turn_on = DemoLight.async_turn_on
 
     async def delayed_turn_on(self, **kwargs) -> None:
-        """Report the new state only after the service call returns."""
-        await asyncio.sleep(0.1)
-        await orig_turn_on(self, **kwargs)
+        """Report the new state after the service call has already returned."""
+
+        async def _report() -> None:
+            await asyncio.sleep(0.1)
+            await orig_turn_on(self, **kwargs)
+
+        hass.async_create_task(_report())
 
     with patch.object(DemoLight, "async_turn_on", delayed_turn_on):
         result = await sh.async_handle_message(
@@ -889,6 +893,11 @@ async def test_execute_survives_silent_device(
     """EXECUTE does not hang when the device never reports its new state."""
     await async_setup_component(hass, "homeassistant", {})
     await async_setup_component(hass, "light", {"light": {"platform": "demo"}})
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "light", "turn_off", {"entity_id": "light.ceiling_lights"}, blocking=True
+    )
     await hass.async_block_till_done()
 
     with (

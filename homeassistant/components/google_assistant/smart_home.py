@@ -195,74 +195,182 @@ def _state_signature(state: State | None) -> tuple[str, dict[str, Any]] | None:
     return (state.state, state.attributes)
 
 
-def _command_requests_current_state(
-    state: State, command_payload: dict[str, Any]
-) -> bool:
-    """Return True if the command would not change the entity state."""
+def _expected_state(command_payload: dict[str, Any]) -> tuple[str, Any] | None:
+    """Return the state/attribute a Google command is expected to produce.
+
+    Returns (kind, value); kind is a coarse dimension so that several commands
+    for one entity can be merged (last one wins per dimension).
+    """
     command = command_payload.get("command")
     params = command_payload.get("params") or {}
 
     if command == "action.devices.commands.OnOff" and "on" in params:
-        return state.state == ("on" if params["on"] else "off")
+        return ("on_off", bool(params["on"]))
 
     if (
         command == "action.devices.commands.BrightnessAbsolute"
         and "brightness" in params
-        and (brightness := state.attributes.get("brightness")) is not None
     ):
-        return abs(round(brightness / 255 * 100) - params["brightness"]) <= 2
+        return ("brightness", int(params["brightness"]))
+
+    if command == "action.devices.commands.ColorAbsolute":
+        color = params.get("color") or {}
+        if "temperatureK" in color:
+            return ("color_temp", int(color["temperatureK"]))
+        if "spectrumHsv" in color:
+            return ("color_hsv", color["spectrumHsv"])
+        return None
 
     if command == "action.devices.commands.LockUnlock" and "lock" in params:
-        return state.state == ("locked" if params["lock"] else "unlocked")
+        return ("locked", bool(params["lock"]))
+
+    if command == "action.devices.commands.OpenClose" and "openPercent" in params:
+        return ("position", int(params["openPercent"]))
 
     if (
-        command == "action.devices.commands.OpenClose"
-        and params.get("openPercent") in (0, 100)
+        command == "action.devices.commands.ThermostatSetMode"
+        and "thermostatMode" in params
     ):
-        return state.state == ("closed" if params["openPercent"] == 0 else "open")
+        return ("hvac_mode", params["thermostatMode"])
+
+    if (
+        command == "action.devices.commands.ThermostatTemperatureSetpoint"
+        and "thermostatTemperatureSetpoint" in params
+    ):
+        return ("target_temp", float(params["thermostatTemperatureSetpoint"]))
+
+    if command == "action.devices.commands.SetFanSpeed" and "fanSpeed" in params:
+        return ("fan_speed", params["fanSpeed"])
+
+    return None
+
+
+def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
+    """Return True if the state already reflects the expected dimension."""
+    kind, value = expected
+
+    if kind == "on_off":
+        return state.state == ("on" if value else "off")
+
+    if kind == "brightness":
+        brightness = state.attributes.get("brightness")
+        return brightness is not None and round(brightness / 255 * 100) == value
+
+    if kind == "color_temp":
+        temp = state.attributes.get("color_temp_kelvin")
+        return temp is not None and abs(temp - value) <= 100
+
+    if kind == "color_hsv":
+        hs_color = state.attributes.get("hs_color")
+        if not hs_color:
+            return False
+        return (
+            abs(hs_color[0] - value.get("hue", 0)) <= 5
+            and abs(hs_color[1] - value.get("saturation", 0)) <= 5
+        )
+
+    if kind == "locked":
+        return state.state == ("locked" if value else "unlocked")
+
+    if kind == "position":
+        if (position := state.attributes.get("current_position")) is not None:
+            return position == value
+        if value == 0:
+            return state.state in ("closed", "closing")
+        if value == 100:
+            return state.state in ("open", "opening")
+        return False
+
+    if kind == "hvac_mode":
+        return state.state == value
+
+    if kind == "target_temp":
+        target = state.attributes.get("temperature")
+        return target is not None and abs(target - value) <= 0.5
+
+    if kind == "fan_speed":
+        return value in (
+            state.attributes.get("fan_mode"),
+            state.attributes.get("percentage"),
+        )
 
     return False
 
 
+def _expected_states(executions: list[Any]) -> dict[str, Any]:
+    """Merge the expectations of all commands, last command wins per dimension."""
+    expected: dict[str, Any] = {}
+    for execution in executions:
+        if (result := _expected_state(execution)) is not None:
+            expected[result[0]] = result[1]
+    return expected
+
+
 async def _async_confirm_state(
-    entity: GoogleEntity, before: State | None, command_payload: dict[str, Any]
+    entity: GoogleEntity, before: State | None, executions: list[Any]
 ) -> None:
-    """Wait briefly for the entity to reflect the executed command.
+    """Wait briefly for the entity to reflect the executed commands.
 
     Integrations that are not optimistic (Zigbee, Z-Wave, ...) only update the
     state machine when the device reports back, which happens after the service
     call returns. The EXECUTE response must contain the new state, so wait for
-    the report instead of serializing the state from before the command.
+    the reports instead of serializing the state from before the commands.
 
     Fixes https://github.com/home-assistant/core/issues/89521
     """
-    before_sig = _state_signature(before)
-    if before_sig is None or (
-        before is not None
-        and _command_requests_current_state(before, command_payload)
-    ):
+    if before is None:
         return
 
+    expected = _expected_states(executions)
+    # Commands we cannot map: fall back to "something changed".
+    fallback = not expected
+    before_sig = _state_signature(before)
+
+    if not fallback:
+        pending = {
+            kind: value
+            for kind, value in expected.items()
+            if not _state_matches(before, (kind, value))
+        }
+        if not pending:
+            return
+    else:
+        pending = {}
+
     hass = entity.hass
-    changed = asyncio.Event()
+    done = asyncio.Event()
 
     @callback
     def _state_changed(event: Event[EventStateChangedData]) -> None:
-        if (new_state := event.data["new_state"]) is not None and (
-            _state_signature(new_state) != before_sig
+        if (new_state := event.data["new_state"]) is None:
+            return
+        if fallback:
+            if _state_signature(new_state) != before_sig:
+                done.set()
+        elif all(
+            _state_matches(new_state, (kind, value))
+            for kind, value in pending.items()
         ):
-            changed.set()
+            done.set()
 
     unsub = async_track_state_change_event(hass, [entity.entity_id], _state_changed)
     try:
         # The state may have changed before the listener was attached.
-        if _state_signature(hass.states.get(entity.entity_id)) != before_sig:
-            return
+        current = hass.states.get(entity.entity_id)
+        if current is not None:
+            if fallback:
+                if _state_signature(current) != before_sig:
+                    return
+            elif all(
+                _state_matches(current, (kind, value))
+                for kind, value in pending.items()
+            ):
+                return
         async with asyncio.timeout(EXECUTE_STATE_TIMEOUT):
-            await changed.wait()
+            await done.wait()
     except TimeoutError:
         _LOGGER.debug(
-            "State for %s did not change within %s seconds after executing",
+            "State for %s did not reach the commanded value within %s seconds",
             entity.entity_id,
             EXECUTE_STATE_TIMEOUT,
         )
@@ -288,7 +396,7 @@ async def _entity_execute(entity, data, executions):
             }
 
     if executions:
-        await _async_confirm_state(entity, before, executions[-1])
+        await _async_confirm_state(entity, before, executions)
 
     return None
 
