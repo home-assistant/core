@@ -128,6 +128,55 @@ async def test_reload_rejects_invalid_yaml(
     assert [endpoint["endpointId"] for endpoint in endpoints] == ["light#kitchen"]
 
 
+@pytest.mark.parametrize(
+    ("invalid_packages", "error"),
+    [
+        pytest.param(
+            "alexa_filter: {alexa: []}\n", "expected a dict", id="invalid-integration"
+        ),
+        pytest.param(
+            "alexa_filter: []\n", "Invalid package definition", id="invalid-package"
+        ),
+        pytest.param("[]\n", "Invalid package configuration", id="invalid-packages"),
+    ],
+)
+async def test_reload_rejects_package_merge_error(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    invalid_packages: str,
+    error: str,
+) -> None:
+    """Keep the active exposure filter when an Alexa package cannot be merged."""
+    Path(hass.config.path("configuration.yaml")).write_text(
+        "homeassistant:\n  packages: !include packages.yaml\nalexa: {smart_home: {}}\n",
+        encoding="utf-8",
+    )
+    packages = Path(hass.config.path("packages.yaml"))
+    packages.write_text(
+        "alexa_filter:\n"
+        f"  alexa:\n    smart_home:\n      filter:\n        include_entities: [{KITCHEN}]\n",
+        encoding="utf-8",
+    )
+    assert await async_setup_component(hass, DOMAIN, await async_hass_config_yaml(hass))
+    hass.states.async_set(KITCHEN, "on")
+    hass.states.async_set(BEDROOM, "on")
+    client = await hass_client()
+    request = get_new_request("Alexa.Discovery", "Discover")
+
+    async def discover() -> set[str]:
+        response = await client.post(SMART_HOME_HTTP_ENDPOINT, json=request)
+        endpoints = (await response.json())["event"]["payload"]["endpoints"]
+        return {endpoint["endpointId"] for endpoint in endpoints}
+
+    assert await discover() == {"light#kitchen"}
+
+    packages.write_text(invalid_packages, encoding="utf-8")
+    with pytest.raises(HomeAssistantError, match=error):
+        await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
+
+    assert await discover() == {"light#kitchen"}
+
+
 async def test_reload_proactive_reporting(
     hass: HomeAssistant, hass_client: ClientSessionGenerator, alexa_yaml: Path
 ) -> None:

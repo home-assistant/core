@@ -27,7 +27,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         """Reload the YAML Smart Home configuration."""
         async with reload_lock:
             config = await async_integration_yaml_config(
-                hass, DOMAIN, raise_on_failure=True
+                hass, DOMAIN, raise_on_failure=True, raise_on_package_error=True
             )
             alexa_config = config.get(DOMAIN) or {}
             smart_home_config = alexa_config.get(CONF_SMART_HOME)
