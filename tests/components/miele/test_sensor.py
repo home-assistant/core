@@ -910,6 +910,7 @@ def test_convert_temperature_invalid_raw_types() -> None:
     ("tech_type", "expected"),
     [
         ("KM7575", 6),
+        ("KM7594", 5),
         ("KM7699", 5),
         ("KM7899", 5),
         ("KM7999 FR/R01", 5),
