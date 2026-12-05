@@ -220,6 +220,9 @@ class TuyaClimateEntity(TuyaEntity, ClimateEntity):
             self._attr_max_humidity = round(
                 definition.target_humidity_wrapper.max_value
             )
+            self._attr_target_humidity_step = round(
+                definition.target_humidity_wrapper.value_step
+            )
 
         # Determine fan modes
         if definition.fan_mode_wrapper:
@@ -287,6 +290,9 @@ class TuyaClimateEntity(TuyaEntity, ClimateEntity):
     @override
     async def async_set_humidity(self, humidity: int) -> None:
         """Set new target humidity."""
+        # Tuya devices only accept values that are a multiple of the step.
+        if (step := self._attr_target_humidity_step) and step > 1:
+            humidity = round(humidity / step) * step
         await self._async_send_wrapper_updates(self._target_humidity_wrapper, humidity)
 
     @override
