@@ -27,6 +27,7 @@ from homeassistant.components.openai_conversation.const import (
     RECOMMENDED_CONVERSATION_OPTIONS,
     RECOMMENDED_EVALUATION_OPTIONS,
     RECOMMENDED_STT_OPTIONS,
+    RECOMMENDED_TTS_MODEL,
     RECOMMENDED_TTS_OPTIONS,
 )
 from homeassistant.config_entries import (
@@ -150,7 +151,7 @@ async def test_migration_from_v1(
         await hass.async_block_till_done()
 
     assert mock_config_entry.version == 2
-    assert mock_config_entry.minor_version == 8
+    assert mock_config_entry.minor_version == 9
     assert mock_config_entry.data == {"api_key": "1234"}
     assert mock_config_entry.options == {}
 
@@ -293,7 +294,7 @@ async def test_migration_from_v1_with_multiple_keys(
 
     for idx, entry in enumerate(entries):
         assert entry.version == 2
-        assert entry.minor_version == 8
+        assert entry.minor_version == 9
         assert not entry.options
         assert len(entry.subentries) == 5
 
@@ -398,7 +399,7 @@ async def test_migration_from_v1_with_same_keys(
 
     entry = entries[0]
     assert entry.version == 2
-    assert entry.minor_version == 8
+    assert entry.minor_version == 9
     assert not entry.options
     assert (
         len(entry.subentries) == 6
@@ -608,7 +609,7 @@ async def test_migration_from_v1_disabled(
     assert entry.disabled_by is merged_config_entry_disabled_by
     assert entry.version == 2
     assert entry.minor_version == (
-        4 if merged_config_entry_disabled_by is not None else 8
+        4 if merged_config_entry_disabled_by is not None else 9
     )
     assert not entry.options
     assert entry.title == "OpenAI Conversation"
@@ -770,7 +771,7 @@ async def test_migration_from_v2_1(
     assert len(entries) == 1
     entry = entries[0]
     assert entry.version == 2
-    assert entry.minor_version == 8
+    assert entry.minor_version == 9
     assert not entry.options
     assert entry.title == "ChatGPT"
     assert len(entry.subentries) == 6  # 2 conversation + 2 AI task + 1 STT + 1 TTS
@@ -873,6 +874,31 @@ async def test_devices(
     assert device == snapshot(exclude=props("identifiers"))
 
 
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize(
+    ("mock_tts_subentry_data", "expected_model"),
+    [
+        pytest.param({}, RECOMMENDED_TTS_MODEL, id="default"),
+        pytest.param(
+            {CONF_CHAT_MODEL: "gpt-realtime-2.1"}, "gpt-realtime-2.1", id="configured"
+        ),
+    ],
+    indirect=["mock_tts_subentry_data"],
+)
+async def test_tts_device_model(
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    expected_model: str,
+) -> None:
+    """Test that the TTS service device displays the model used for speech."""
+    entity = entity_registry.async_get("tts.openai_tts")
+    assert entity is not None
+    assert entity.device_id is not None
+    device = device_registry.async_get(entity.device_id)
+    assert device is not None
+    assert device.model == expected_model
+
+
 async def test_migration_from_v2_2(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -917,7 +943,7 @@ async def test_migration_from_v2_2(
     assert len(entries) == 1
     entry = entries[0]
     assert entry.version == 2
-    assert entry.minor_version == 8
+    assert entry.minor_version == 9
     assert not entry.options
     assert entry.title == "ChatGPT"
     assert len(entry.subentries) == 5
@@ -962,7 +988,7 @@ async def test_migration_from_v2_2(
             DeviceEntryDisabler.CONFIG_ENTRY,
             RegistryEntryDisabler.CONFIG_ENTRY,
             True,
-            8,
+            9,
             None,
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.DEVICE,
@@ -972,7 +998,7 @@ async def test_migration_from_v2_2(
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.DEVICE,
             True,
-            8,
+            9,
             None,
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.DEVICE,
@@ -982,7 +1008,7 @@ async def test_migration_from_v2_2(
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.USER,
             True,
-            8,
+            9,
             None,
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.USER,
@@ -992,7 +1018,7 @@ async def test_migration_from_v2_2(
             None,
             None,
             True,
-            8,
+            9,
             None,
             None,
             None,
@@ -1193,7 +1219,7 @@ async def test_migration_from_v2_4(
     assert len(entries) == 1
     entry = entries[0]
     assert entry.version == 2
-    assert entry.minor_version == 8
+    assert entry.minor_version == 9
     assert not entry.options
     assert entry.title == "ChatGPT"
     assert len(entry.subentries) == 5
@@ -1226,14 +1252,21 @@ async def test_migration_from_v2_4(
     ]
     assert len(tts_subentries) == 1
     tts_subentry = tts_subentries[0]
-    assert tts_subentry.data == {"chat_model": "gpt-4o-mini-tts", "prompt": ""}
+    assert tts_subentry.data == {"prompt": ""}
     assert tts_subentry.title == "OpenAI TTS"
 
 
+@pytest.mark.parametrize(
+    ("speed", "expected_speed"),
+    [
+        pytest.param(1.25, 1.25, id="preserve-speed"),
+        pytest.param(4.0, 1.5, id="limit-speed"),
+    ],
+)
 async def test_migration_from_v2_5(
     hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
+    speed: float,
+    expected_speed: float,
 ) -> None:
     """Test migration from version 2.5."""
     # Create a v2.5 config entry with a conversation, AI Task, and TTS subentries
@@ -1250,6 +1283,7 @@ async def test_migration_from_v2_5(
     tts_options = {
         "prompt": "Be friendly",
         "chat_model": "gpt-4o-mini-tts",
+        "tts_speed": speed,
     }
     mock_config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -1296,7 +1330,7 @@ async def test_migration_from_v2_5(
     assert len(entries) == 1
     entry = entries[0]
     assert entry.version == 2
-    assert entry.minor_version == 8
+    assert entry.minor_version == 9
     assert not entry.options
     assert entry.title == "ChatGPT"
     assert len(entry.subentries) == 5
@@ -1329,7 +1363,10 @@ async def test_migration_from_v2_5(
     ]
     assert len(tts_subentries) == 1
     tts_subentry = tts_subentries[0]
-    assert tts_subentry.data == tts_options
+    assert tts_subentry.data == {
+        "prompt": "Be friendly",
+        "tts_speed": expected_speed,
+    }
 
     # Check STT subentry was added
     stt_subentries = [
@@ -1441,7 +1478,7 @@ async def test_migration_from_v2_6(
     assert len(entries) == 1
     entry = entries[0]
     assert entry.version == 2
-    assert entry.minor_version == 8
+    assert entry.minor_version == 9
 
     subentries_by_id = entry.subentries
 
@@ -1454,8 +1491,7 @@ async def test_migration_from_v2_6(
     # "short" on an o* ai_task_data subentry: short→concise→auto
     assert subentries_by_id["mock_id_3"].data[CONF_REASONING_SUMMARY] == "auto"
 
-    # TTS subentry is unaffected
-    assert subentries_by_id["mock_id_4"].data == tts_options
+    assert subentries_by_id["mock_id_4"].data == {}
 
     # "short" on a gpt-5 model: short→concise (concise is valid for gpt-5)
     assert subentries_by_id["mock_id_5"].data[CONF_REASONING_SUMMARY] == "concise"
@@ -1485,7 +1521,7 @@ async def test_migration_from_v2_7(
         assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
-        assert mock_config_entry.minor_version == 8
+        assert mock_config_entry.minor_version == 9
         evaluation_subentries = [
             subentry
             for subentry in mock_config_entry.subentries.values()
@@ -1546,17 +1582,19 @@ async def test_migration_from_v2_7_existing_evaluation(
         assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
-    assert mock_config_entry.minor_version == 8
+    assert mock_config_entry.minor_version == 9
     assert mock_config_entry.subentries == existing_subentries
     assert hass.states.get("ai_task.my_decisions") is not None
 
 
 CHECK_CLIENT_RESOURCE_IMPORTS = """
 import importlib
+import sys
 
 import homeassistant.components.openai_conversation
 import openai
 
+assert "openai.lib._websocket" in sys.modules
 imports = []
 import_module = importlib.import_module
 
@@ -1569,7 +1607,7 @@ def record_import(name, package=None):
 importlib.import_module = record_import
 client = openai.AsyncOpenAI(api_key="test")
 client.responses
-client.audio.speech
+client.realtime
 client.audio.transcriptions
 print(imports)
 """
@@ -1578,7 +1616,7 @@ print(imports)
 def test_client_resources_are_imported_with_the_integration() -> None:
     """Accessing the client resources must not import anything in the event loop.
 
-    The OpenAI client imports its responses and audio resources on first use
+    The OpenAI client imports its resources on first use
     through importlib.import_module, which Home Assistant reports as a blocking
     call when it happens in the event loop. Having the submodules in
     sys.modules is not enough: the call uses a relative name that the check

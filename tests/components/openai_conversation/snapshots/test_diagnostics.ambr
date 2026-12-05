@@ -1,7 +1,7 @@
 # serializer version: 1
 # name: test_entry_diagnostics
   dict({
-    'entry_version': '2.8',
+    'entry_version': '2.9',
     'state': 'loaded',
     'subentries': list([
       dict({
@@ -43,7 +43,6 @@
       }),
       dict({
         'data': dict({
-          'chat_model': 'gpt-4o-mini-tts',
         }),
         'subentry_type': 'tts',
         'title': 'OpenAI TTS',
