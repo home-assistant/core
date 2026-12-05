@@ -29,8 +29,12 @@ TTS_SUPPORTED_LANGUAGES = [
 
 
 # Sent verbatim as the model header. Fish Audio serves an unknown model as
-# s2.1-pro without an error, so these must match its API exactly.
-BACKEND_MODELS = ["s2.1-pro", "s2.1-pro-free", "s2-pro", "drama-3", "s1"]
+# another model without an error, so these must match its API exactly.
+BACKEND_MODELS = ["s3-pro", "s3-pro-free", "drama-3", "s2.1-pro", "s2-pro", "s1"]
+
+# Replaced by s3-pro-free; voices saved with it are migrated.
+RETIRED_FREE_BACKEND = "s2.1-pro-free"
+FREE_BACKEND = "s3-pro-free"
 SORT_BY_OPTIONS = ["task_count", "score", "created_at"]
 LATENCY_OPTIONS = ["normal", "balanced"]
 

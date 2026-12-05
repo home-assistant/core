@@ -670,7 +670,7 @@ async def test_tts_stream_unknown_error(
 
 # The model header values in Fish Audio's API reference, written out so a
 # typo in BACKEND_MODELS fails here.
-FISH_API_MODELS = ["s2.1-pro", "s2.1-pro-free", "s2-pro", "drama-3", "s1"]
+FISH_API_MODELS = ["s3-pro", "s3-pro-free", "drama-3", "s2.1-pro", "s2-pro", "s1"]
 
 
 def test_backend_models_match_fish_api() -> None:

@@ -69,14 +69,15 @@ from .types import FishAudioConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
-DEFAULT_BACKEND = "s2.1-pro"
+DEFAULT_BACKEND = "s3-pro"
 
 # Plain labels: translation keys can't contain the "." in "s2.1-pro".
 BACKEND_MODEL_LABELS = {
-    "s2.1-pro": "S2.1 Pro (recommended)",
-    "s2.1-pro-free": "S2.1 Pro Free (no credit needed, fair use, no latency guarantee)",
-    "s2-pro": "S2 Pro (previous generation)",
+    "s3-pro": "S3 Pro (recommended)",
+    "s3-pro-free": "S3 Pro Free (no credit needed, fair use, can take many seconds to start)",
     "drama-3": "Drama 3 (directable, billed by text size)",
+    "s2.1-pro": "S2.1 Pro (legacy)",
+    "s2-pro": "S2 Pro (legacy)",
     "s1": "S1 (deprecated, retired 31 Dec 2026)",
 }
 
@@ -229,6 +230,7 @@ class FishAudioConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Fish Audio."""
 
     VERSION = 1
+    MINOR_VERSION = 2
     client: AsyncFishAudio | None
 
     def __init__(self) -> None:
