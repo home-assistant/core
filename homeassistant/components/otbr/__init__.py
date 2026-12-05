@@ -4,12 +4,19 @@ import logging
 
 import aiohttp
 import python_otbr_api
+from python_otbr_api.tlv_parser import MeshcopTLVType
 
 from homeassistant.components.homeassistant_hardware.helpers import (
     async_notify_firmware_info,
     async_register_firmware_info_provider,
 )
-from homeassistant.components.thread import async_add_dataset, async_get_dataset_lock
+from homeassistant.components.thread import (
+    async_add_dataset,
+    async_get_dataset_lock,
+    async_get_propagation_windows,
+    async_get_store,
+    async_get_unconfirmed_changes,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryError,
@@ -26,6 +33,7 @@ from .types import OTBRConfigEntry
 from .util import (
     GetBorderAgentIdNotSupported,
     OTBRData,
+    parse_dataset,
     update_issues,
     update_unique_id,
 )
@@ -103,6 +111,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
 
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     entry.runtime_data = otbrdata
+
+    # A change of the network, one written before a restart too, may still
+    # be spreading: the router runs it once the window closes. One through
+    # but not yet followed by the store is read back at once.
+    if dataset_tlvs and (
+        xpan := parse_dataset(dataset_tlvs).get(MeshcopTLVType.EXTPANID)
+    ):
+        extended_pan_id = str(xpan).lower()
+        windows = await async_get_propagation_windows(hass)
+        changes = await async_get_unconfirmed_changes(hass)
+        change = changes.get(extended_pan_id)
+        generation = None if change is None else change.generation
+        if remaining := windows.seconds_left(extended_pan_id):
+            await otbrdata.async_read_back_later(
+                hass, extended_pan_id, remaining, generation
+            )
+        elif changes.is_unconfirmed(extended_pan_id, await async_get_store(hass)):
+            await otbrdata.async_read_back_later(hass, extended_pan_id, 0, generation)
 
     if fw_info := await homeassistant_hardware.async_get_firmware_info(hass, entry):
         await async_notify_firmware_info(hass, DOMAIN, fw_info)

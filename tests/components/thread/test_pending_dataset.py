@@ -9,18 +9,27 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 
 from homeassistant.components.thread import (
+    after,
+    async_add_dataset,
     async_get_dataset_lock,
     async_get_propagation_windows,
+    async_get_store,
+    async_get_unconfirmed_changes,
     async_run_dataset_change,
 )
 from homeassistant.components.thread.pending_dataset import (
     LATE_TAKE_S,
     PROPAGATION_WINDOWS_STORAGE_KEY,
     PROPAGATION_WINDOWS_STORAGE_VERSION,
+    UNCONFIRMED_CHANGES_STORAGE_KEY,
+    UNCONFIRMED_CHANGES_STORAGE_VERSION,
+    UNCONFIRMED_MAX_S,
 )
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
+
+from . import DATASET_1, DATASET_1_LARGER_TIMESTAMP
 
 XPAN_A = "f642646da209b1c0"
 XPAN_B = "1111111122222222"
@@ -298,3 +307,187 @@ async def test_closed_windows_are_dropped_from_disk(
     )
 
     assert set(hass_storage[PROPAGATION_WINDOWS_STORAGE_KEY]["data"]) == {XPAN_B}
+
+
+async def test_unconfirmed_changes(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A change awaits confirmation until the store reaches it, or ages out."""
+    await async_add_dataset(hass, "test", DATASET_1)
+    store = await async_get_store(hass)
+    xpan = next(iter(store.datasets.values())).extended_pan_id
+    newest = store.async_newest_timestamp(xpan)
+    assert newest is not None
+    changes = await async_get_unconfirmed_changes(hass)
+
+    await changes.async_record(xpan, after(newest), store)
+    assert changes.is_unconfirmed(xpan.upper(), store)
+    assert changes.networks(store) == [xpan.lower()]
+    assert xpan.lower() in hass_storage[UNCONFIRMED_CHANGES_STORAGE_KEY]["data"]
+
+    # Confirmed once the store holds a dataset at least as new.
+    await async_add_dataset(hass, "test", DATASET_1_LARGER_TIMESTAMP)
+    assert not changes.is_unconfirmed(xpan, store)
+
+    await changes.async_record(xpan, (1000, 0), store)
+    freezer.tick(UNCONFIRMED_MAX_S + 1)
+    assert not changes.is_unconfirmed(xpan, store)
+
+
+async def test_a_read_back_drops_only_its_own_change(hass: HomeAssistant) -> None:
+    """A change replaced by a newer one is not dropped by the older one's read-back."""
+    await async_add_dataset(hass, "test", DATASET_1)
+    store = await async_get_store(hass)
+    xpan = next(iter(store.datasets.values())).extended_pan_id
+    changes = await async_get_unconfirmed_changes(hass)
+
+    first = await changes.async_record(xpan, (1000, 0), store)
+    second = await changes.async_record(xpan, (1001, 0), store)
+    await changes.async_drop(xpan, first, store)
+    assert changes.is_unconfirmed(xpan, store)
+
+    await changes.async_drop(xpan, second, store)
+    assert not changes.is_unconfirmed(xpan, store)
+
+
+async def test_a_change_refused_unsent_puts_the_previous_one_back(
+    hass: HomeAssistant,
+) -> None:
+    """What was recorded before a refused change is recorded again."""
+    await async_add_dataset(hass, "test", DATASET_1)
+    store = await async_get_store(hass)
+    xpan = next(iter(store.datasets.values())).extended_pan_id
+    changes = await async_get_unconfirmed_changes(hass)
+    await changes.async_record(xpan, (1000, 0), store)
+    previous = changes.get(xpan)
+
+    await changes.async_record(xpan, (1001, 0), store)
+    await changes.async_restore(xpan, previous, store)
+    assert changes.get(xpan) == previous
+
+    await changes.async_restore(xpan, None, store)
+    assert not changes.is_unconfirmed(xpan, store)
+
+
+@pytest.mark.parametrize("shift", [timedelta(days=-30), timedelta(days=30)])
+async def test_setting_the_clock_does_not_end_an_unconfirmed_change(
+    hass: HomeAssistant, shift: timedelta
+) -> None:
+    """A change ages on the monotonic clock, whatever the wall clock says."""
+    await async_add_dataset(hass, "test", DATASET_1)
+    store = await async_get_store(hass)
+    xpan = next(iter(store.datasets.values())).extended_pan_id
+    changes = await async_get_unconfirmed_changes(hass)
+    await changes.async_record(xpan, (1000, 0), store)
+
+    with patch(
+        "homeassistant.components.thread.pending_dataset.dt_util.utcnow",
+        return_value=dt_util.utcnow() + shift,
+    ):
+        assert changes.is_unconfirmed(xpan, store)
+
+
+async def test_unconfirmed_changes_loaded_from_disk(
+    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+) -> None:
+    """A change saved before a restart is kept for what is left of its day."""
+    await async_add_dataset(hass, "test", DATASET_1)
+    store = await async_get_store(hass)
+    xpan = next(iter(store.datasets.values())).extended_pan_id.lower()
+    hass_storage[UNCONFIRMED_CHANGES_STORAGE_KEY] = {
+        "version": UNCONFIRMED_CHANGES_STORAGE_VERSION,
+        "data": {
+            xpan: {
+                "until": [1000, 0],
+                "written": dt_util.utcnow().timestamp() - 3600,
+                "generation": "a",
+            },
+            # A record not understood is left out.
+            "0102030405060708": [1, 0, 0],
+        },
+    }
+    changes = await async_get_unconfirmed_changes(hass)
+
+    assert changes.networks(store) == [xpan]
+    freezer.tick(UNCONFIRMED_MAX_S - 3600 + 1)
+    assert not changes.is_unconfirmed(xpan, store)
+
+
+async def test_a_record_save_cut_off_goes_on(hass: HomeAssistant) -> None:
+    """Calling off what records a change leaves its save running to its end."""
+    await async_add_dataset(hass, "test", DATASET_1)
+    store = await async_get_store(hass)
+    xpan = next(iter(store.datasets.values())).extended_pan_id
+    changes = await async_get_unconfirmed_changes(hass)
+    saving = asyncio.Event()
+    release = asyncio.Event()
+    saved = asyncio.Event()
+
+    async def slow_save(*_args: Any) -> None:
+        saving.set()
+        await release.wait()
+        saved.set()
+
+    with patch(
+        "homeassistant.components.thread.pending_dataset.Store.async_save",
+        side_effect=slow_save,
+    ):
+        task = asyncio.create_task(changes.async_record(xpan, (1000, 0), store))
+        await saving.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        release.set()
+        async with asyncio.timeout(1):
+            await saved.wait()
+
+
+async def test_a_confirmed_change_leaves_the_disk_after_its_dataset(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """The dataset confirming a change is on disk before the change leaves it."""
+    await async_add_dataset(hass, "test", DATASET_1)
+    store = await async_get_store(hass)
+    xpan = next(iter(store.datasets.values())).extended_pan_id
+    newest = store.async_newest_timestamp(xpan)
+    assert newest is not None
+    changes = await async_get_unconfirmed_changes(hass)
+    await changes.async_record(xpan, after(newest), store)
+    # Imports save the store later.
+    await async_add_dataset(hass, "test", DATASET_1_LARGER_TIMESTAMP)
+
+    # Another network's change saves the record.
+    assert xpan.lower() != XPAN_A
+    await changes.async_record(XPAN_A, (1000, 0), store)
+
+    assert xpan.lower() not in hass_storage[UNCONFIRMED_CHANGES_STORAGE_KEY]["data"]
+    saved = hass_storage["thread.datasets"]["data"]["datasets"]
+    assert DATASET_1_LARGER_TIMESTAMP.lower() in [
+        dataset["tlv"].lower() for dataset in saved
+    ]
+
+
+async def test_a_change_recorded_while_the_store_saves_stays(
+    hass: HomeAssistant,
+) -> None:
+    """Dropping a confirmed change leaves a newer one recorded meanwhile."""
+    await async_add_dataset(hass, "test", DATASET_1)
+    store = await async_get_store(hass)
+    xpan = next(iter(store.datasets.values())).extended_pan_id
+    newest = store.async_newest_timestamp(xpan)
+    assert newest is not None
+    changes = await async_get_unconfirmed_changes(hass)
+    await changes.async_record(xpan, after(newest), store)
+    await async_add_dataset(hass, "test", DATASET_1_LARGER_TIMESTAMP)
+    save = store.async_save
+
+    async def record_meanwhile() -> None:
+        await changes.async_record(xpan, (1000, 0), store)
+        await save()
+
+    with patch.object(store, "async_save", side_effect=record_meanwhile):
+        await changes.async_record(XPAN_A, (1000, 0), store)
+
+    assert changes.is_unconfirmed(xpan, store)
