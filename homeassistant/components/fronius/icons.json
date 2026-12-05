@@ -23,6 +23,9 @@
       }
     },
     "sensor": {
+      "battery_mode": {
+        "default": "mdi:battery-sync"
+      },
       "cash_factor": {
         "default": "mdi:cash-plus"
       },
