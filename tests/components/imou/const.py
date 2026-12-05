@@ -25,6 +25,7 @@ from homeassistant.components.imou.const import (
     CONF_APP_ID,
     CONF_APP_SECRET,
     PARAM_ALARM_PIR,
+    PARAM_COUNT_DOWN_SWITCH,
     PARAM_DOOR_CONTACT_STATUS,
     PARAM_FRAME_REVERSE,
     PARAM_HEADER_DETECT,
@@ -37,6 +38,8 @@ from homeassistant.components.imou.const import (
     PARAM_SMART_TRACK,
     PARAM_WIDE_DYNAMIC,
 )
+
+UNKNOWN_TEXT_KEY = "unknown_text_key"
 
 TEST_APP_ID = "test_app_id"
 TEST_APP_SECRET = "test_app_secret"
@@ -126,6 +129,7 @@ def create_online_device(
     sensors: dict[str, dict] | None = None,
     selects: dict[str, dict] | None = None,
     binary_sensors: dict[str, dict] | None = None,
+    texts: dict[str, dict] | None = None,
 ) -> ImouHaDevice:
     """Build an online ImouHaDevice for tests."""
     return create_device(
@@ -138,6 +142,7 @@ def create_online_device(
         sensors=sensors,
         selects=selects,
         binary_sensors=binary_sensors,
+        texts=texts,
     )
 
 
@@ -171,6 +176,7 @@ def create_device(
     sensors: dict[str, dict] | None = None,
     selects: dict[str, dict] | None = None,
     binary_sensors: dict[str, dict] | None = None,
+    texts: dict[str, dict] | None = None,
 ) -> ImouHaDevice:
     """Build an ImouHaDevice for tests."""
     device = ImouHaDevice(device_id, name, "Imou", "m1", "1.0")
@@ -192,7 +198,21 @@ def create_device(
         device._binary_sensors.update(
             {key: dict(value) for key, value in binary_sensors.items()}
         )
+    if texts:
+        device._texts.update({key: dict(value) for key, value in texts.items()})
     return device
+
+
+def number_mock_devices() -> list[ImouHaDevice]:
+    """Return a fresh number-focused device list for tests."""
+    return [
+        create_online_device(
+            "d1",
+            "Device 1",
+            button_keys=(),
+            texts={PARAM_COUNT_DOWN_SWITCH: {PARAM_STATE: "15"}},
+        ),
+    ]
 
 
 def default_mock_devices() -> list[ImouHaDevice]:
