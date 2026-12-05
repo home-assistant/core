@@ -19,6 +19,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
+    ClimateEntityCapabilityAttribute,
     ClimateEntityStateAttribute,
     ClimateServiceArgument,
     HVACAction,
@@ -87,6 +88,13 @@ HEAT_RECOVERY_VENTILATION = FixtureDevice(
     "setup/local_somfy_tahoma_switch_europe.json",
     "io://1234-5678-6508/2840629#1",
     "climate.ventilation",
+)
+
+# zigbee:ThermostatAndFanComponent (Atlantic/Fujitsu air conditioner)
+THERMOSTAT_DUAL_MODE_AND_FAN = FixtureDevice(
+    "setup/cloud_atlantic_fujitsu_tahoma.json",
+    "zigbee://1234-5678-1698/12345678#1",
+    "climate.fujitsu_air_conditioner",
 )
 
 SNAPSHOT_FIXTURES = [
@@ -1416,3 +1424,174 @@ async def test_towel_dryer_heating_level_set_level_fails_after_cancel(
     assert state is not None
     assert state.state == HVACMode.HEAT
     assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "eco"
+
+
+async def test_thermostat_dual_mode_and_fan(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test ThermostatDualModeAndFan climate entity."""
+    await setup_overkiz_integration(
+        fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture
+    )
+
+    state = hass.states.get(THERMOSTAT_DUAL_MODE_AND_FAN.entity_id)
+    assert state is not None
+    assert state.state == HVACMode.COOL
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 23.5
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 24.0
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "auto"
+    assert state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES] == [
+        "auto",
+        "low",
+        "medium",
+        "high",
+        "silent",
+    ]
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.OFF,
+        HVACMode.AUTO,
+        HVACMode.COOL,
+        HVACMode.HEAT,
+        HVACMode.FAN_ONLY,
+        HVACMode.DRY,
+    ]
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 7.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 35.0
+
+
+async def test_thermostat_dual_mode_and_fan_set_temperature_cool(
+    hass: HomeAssistant,
+    mock_client: MockOverkizClient,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test setting the temperature in cool mode targets the cooling setpoint."""
+    await setup_overkiz_integration(
+        fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture
+    )
+
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {
+            "entity_id": THERMOSTAT_DUAL_MODE_AND_FAN.entity_id,
+            ClimateServiceArgument.TEMPERATURE: 25.0,
+        },
+        blocking=True,
+    )
+
+    assert_command_call(
+        mock_client,
+        device_url=THERMOSTAT_DUAL_MODE_AND_FAN.device_url,
+        command_name="setCoolingTargetTemperature",
+        parameters=[25.0],
+    )
+
+
+async def test_thermostat_dual_mode_and_fan_set_temperature_heat(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_client: MockOverkizClient,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test setting the temperature in heat mode targets the heating setpoint."""
+    await setup_overkiz_integration(
+        fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture
+    )
+
+    # The device reports switching to heat mode.
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            device_state_changed_event(
+                THERMOSTAT_DUAL_MODE_AND_FAN.device_url,
+                [
+                    {
+                        "name": OverkizState.ZIGBEE_THERMOSTAT_MODE,
+                        "type": 3,
+                        "value": "heat",
+                    }
+                ],
+            )
+        ],
+    )
+
+    state = hass.states.get(THERMOSTAT_DUAL_MODE_AND_FAN.entity_id)
+    assert state is not None
+    assert state.state == HVACMode.HEAT
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.0
+
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {
+            "entity_id": THERMOSTAT_DUAL_MODE_AND_FAN.entity_id,
+            ClimateServiceArgument.TEMPERATURE: 21.0,
+        },
+        blocking=True,
+    )
+
+    assert_command_call(
+        mock_client,
+        device_url=THERMOSTAT_DUAL_MODE_AND_FAN.device_url,
+        command_name="setHeatingTargetTemperature",
+        parameters=[21.0],
+    )
+
+
+async def test_thermostat_dual_mode_and_fan_set_hvac_mode(
+    hass: HomeAssistant,
+    mock_client: MockOverkizClient,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test setting the hvac mode."""
+    await setup_overkiz_integration(
+        fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture
+    )
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": THERMOSTAT_DUAL_MODE_AND_FAN.entity_id,
+            "hvac_mode": HVACMode.HEAT,
+        },
+        blocking=True,
+    )
+
+    assert_command_call(
+        mock_client,
+        device_url=THERMOSTAT_DUAL_MODE_AND_FAN.device_url,
+        command_name="setThermostatMode",
+        parameters=["heat"],
+    )
+
+
+async def test_thermostat_dual_mode_and_fan_set_fan_mode(
+    hass: HomeAssistant,
+    mock_client: MockOverkizClient,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test setting the fan mode."""
+    await setup_overkiz_integration(
+        fixture=THERMOSTAT_DUAL_MODE_AND_FAN.fixture
+    )
+
+    await hass.services.async_call(
+        "climate",
+        "set_fan_mode",
+        {
+            "entity_id": THERMOSTAT_DUAL_MODE_AND_FAN.entity_id,
+            "fan_mode": "high",
+        },
+        blocking=True,
+    )
+
+    assert_command_call(
+        mock_client,
+        device_url=THERMOSTAT_DUAL_MODE_AND_FAN.device_url,
+        command_name="setFanMode",
+        parameters=["high"],
+    )

@@ -34,6 +34,7 @@ from .hitachi_air_to_air_heat_pump_ovp import HitachiAirToAirHeatPumpOVP
 from .hitachi_air_to_water_heating_zone import HitachiAirToWaterHeatingZone
 from .somfy_heating_temperature_interface import SomfyHeatingTemperatureInterface
 from .somfy_thermostat import SomfyThermostat
+from .thermostat_dual_mode_and_fan import ThermostatDualModeAndFan
 from .valve_heating_temperature_interface import ValveHeatingTemperatureInterface
 
 
@@ -62,6 +63,7 @@ WIDGET_TO_CLIMATE_ENTITY: dict[UIWidget, type[OverkizEntity]] = {
     UIWidget.EVO_HOME_CONTROLLER: EvoHomeController,
     UIWidget.SOMFY_HEATING_TEMPERATURE_INTERFACE: SomfyHeatingTemperatureInterface,
     UIWidget.SOMFY_THERMOSTAT: SomfyThermostat,
+    UIWidget.THERMOSTAT_DUAL_MODE_AND_FAN: ThermostatDualModeAndFan,
     UIWidget.THERMOSTAT_HEATING_TEMPERATURE_INTERFACE: (
         ValveHeatingTemperatureInterface
     ),
