@@ -13,16 +13,22 @@ import logging
 from typing import Any
 
 from homeassistant.components import mqtt
-from homeassistant.components.hassio import AddonError
+from homeassistant.components.hassio import (
+    AddonError,
+    HassioNotReadyError,
+    get_apps_list,
+)
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers.hassio import is_hassio
 from homeassistant.helpers.start import async_at_started
 
+from .const import Z2M_ADDON_SLUG_REGEX
 from .helpers import async_is_firmware_update_in_progress, async_notify_firmware_info
 from .util import (
     ApplicationType,
     FirmwareInfo,
+    get_z2m_addon_firmware_info,
     get_z2m_addon_manager,
-    guess_hardware_owners,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -90,12 +96,32 @@ def base_topic(options: Any) -> str:
 
 
 async def _async_z2m_owners(hass: HomeAssistant, device: str) -> list[FirmwareInfo]:
-    """Return the Zigbee2MQTT apps that use the device."""
-    return [
-        info
-        for info in await guess_hardware_owners(hass, device)
-        if info.source.startswith(Z2M_SOURCE_PREFIX) and info.owners
-    ]
+    """Return the Zigbee2MQTT apps that use the device.
+
+    Only the Zigbee2MQTT apps are asked, not the integrations (ZHA, OTBR)
+    that may own other adapters.
+    """
+    if not is_hassio(hass):
+        return []
+
+    try:
+        apps = get_apps_list(hass)
+    except HassioNotReadyError:
+        return []
+
+    owners: list[FirmwareInfo] = []
+    for app in apps:
+        slug = app.get("slug")
+        if not isinstance(slug, str) or Z2M_ADDON_SLUG_REGEX.fullmatch(slug) is None:
+            continue
+
+        info = await get_z2m_addon_firmware_info(
+            hass, get_z2m_addon_manager(hass, slug)
+        )
+        if info is not None and info.device == device:
+            owners.append(info)
+
+    return owners
 
 
 async def _async_base_topics(hass: HomeAssistant, device: str) -> dict[str, set[str]]:

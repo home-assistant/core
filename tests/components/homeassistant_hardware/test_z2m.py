@@ -10,12 +10,13 @@ import pytest
 from pytest_homeassistant.common import async_fire_mqtt_message
 from pytest_homeassistant.typing import MqttMockHAClient
 
-from homeassistant.components.hassio import AddonError
+from homeassistant.components.hassio import AddonError, HassioNotReadyError
 from homeassistant.components.homeassistant_hardware.util import (
     ApplicationType,
     FirmwareInfo,
 )
 from homeassistant.components.homeassistant_hardware.z2m import (
+    _async_z2m_owners,
     async_track_z2m_firmware_info,
     base_topic,
     parse_ember_version,
@@ -99,7 +100,7 @@ def z2m_owner() -> MagicMock:
 def mock_owners(z2m_owner: MagicMock) -> Generator[AsyncMock]:
     """Make a Zigbee2MQTT app the owner of the device."""
     with patch(
-        f"{MODULE}.guess_hardware_owners",
+        f"{MODULE}._async_z2m_owners",
         AsyncMock(
             return_value=[
                 FirmwareInfo(
@@ -272,7 +273,7 @@ async def test_no_zigbee2mqtt(
     mock_addon_manager: MagicMock,
 ) -> None:
     """Test nothing is subscribed when no Zigbee2MQTT app uses the device."""
-    with patch(f"{MODULE}.guess_hardware_owners", AsyncMock(return_value=[])):
+    with patch(f"{MODULE}._async_z2m_owners", AsyncMock(return_value=[])):
         stop = async_track_z2m_firmware_info(hass, DEVICE)
         await hass.async_block_till_done()
 
@@ -384,7 +385,7 @@ async def test_message_of_stopped_app_on_its_own_topic(
         return manager
 
     with (
-        patch(f"{MODULE}.guess_hardware_owners", AsyncMock(return_value=owners)),
+        patch(f"{MODULE}._async_z2m_owners", AsyncMock(return_value=owners)),
         patch(f"{MODULE}.get_z2m_addon_manager", side_effect=_manager),
     ):
         stop = async_track_z2m_firmware_info(hass, DEVICE)
@@ -461,3 +462,57 @@ async def test_stop_cancels_message_being_handled(
     release.set()
     await hass.async_block_till_done()
     assert mock_notify.await_count == 0
+
+
+async def test_z2m_owners_asks_only_zigbee2mqtt_apps(hass: HomeAssistant) -> None:
+    """Test only the Zigbee2MQTT apps are asked which adapter they use."""
+    apps = [
+        {"slug": "45df7312_zigbee2mqtt"},
+        {"slug": "45df7312_zigbee2mqtt_edge"},
+        {"slug": "core_openthread_border_router"},
+        {"slug": None},
+    ]
+    infos = {
+        "45df7312_zigbee2mqtt": FirmwareInfo(
+            device=DEVICE,
+            firmware_type=ApplicationType.EZSP,
+            firmware_version=None,
+            source="zigbee2mqtt (45df7312_zigbee2mqtt)",
+            owners=[MagicMock(slug="45df7312_zigbee2mqtt")],
+        ),
+        "45df7312_zigbee2mqtt_edge": FirmwareInfo(
+            device="/dev/ttyUSB1",
+            firmware_type=ApplicationType.EZSP,
+            firmware_version=None,
+            source="zigbee2mqtt (45df7312_zigbee2mqtt_edge)",
+            owners=[MagicMock(slug="45df7312_zigbee2mqtt_edge")],
+        ),
+    }
+
+    async def _firmware_info(hass: HomeAssistant, manager: MagicMock) -> FirmwareInfo:
+        return infos[manager.slug]
+
+    with (
+        patch(f"{MODULE}.is_hassio", return_value=True),
+        patch(f"{MODULE}.get_apps_list", return_value=apps),
+        patch(
+            f"{MODULE}.get_z2m_addon_manager",
+            side_effect=lambda hass, slug: MagicMock(slug=slug),
+        ) as mock_manager,
+        patch(f"{MODULE}.get_z2m_addon_firmware_info", side_effect=_firmware_info),
+    ):
+        assert await _async_z2m_owners(hass, DEVICE) == [infos["45df7312_zigbee2mqtt"]]
+
+    assert [call.args[1] for call in mock_manager.call_args_list] == [
+        "45df7312_zigbee2mqtt",
+        "45df7312_zigbee2mqtt_edge",
+    ]
+
+    with (
+        patch(f"{MODULE}.is_hassio", return_value=True),
+        patch(f"{MODULE}.get_apps_list", side_effect=HassioNotReadyError),
+    ):
+        assert await _async_z2m_owners(hass, DEVICE) == []
+
+    with patch(f"{MODULE}.is_hassio", return_value=False):
+        assert await _async_z2m_owners(hass, DEVICE) == []
