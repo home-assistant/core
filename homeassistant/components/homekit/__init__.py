@@ -754,6 +754,10 @@ class HomeKit:
                 state.remove_paired_client(client_uuid)
         self.driver.async_persist()
         self.driver.async_update_advertisement()
+        if self.driver.accessory is not None:
+            # Same hook the driver fires when the controller unpairs the
+            # bridge: accessories forget settings of the previous home.
+            self.driver.accessory.reset_accessory_state()
         self._async_show_setup_message()
 
     @callback
