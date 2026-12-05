@@ -404,3 +404,60 @@ async def test_message_of_stopped_app_on_its_own_topic(
         assert info.firmware_version == "9.1.1.2 build 0"
         assert info.source == "zigbee2mqtt (45df7312_zigbee2mqtt_edge)"
         stop()
+
+
+@pytest.mark.usefixtures("mock_owners", "mock_addon_manager")
+async def test_flash_started_while_message_handled(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    mock_notify: AsyncMock,
+    z2m_owner: MagicMock,
+) -> None:
+    """Test a flash that starts while a message is handled is respected."""
+    flashing = False
+
+    async def _is_running(hass: HomeAssistant) -> bool:
+        nonlocal flashing
+        flashing = True
+        return True
+
+    z2m_owner.is_running = AsyncMock(side_effect=_is_running)
+    stop = async_track_z2m_firmware_info(hass, DEVICE)
+    await hass.async_block_till_done()
+
+    with patch(
+        f"{MODULE}.async_is_firmware_update_in_progress",
+        side_effect=lambda hass, device: flashing,
+    ):
+        async_fire_mqtt_message(hass, "zigbee2mqtt/bridge/info", bridge_info())
+        await hass.async_block_till_done()
+    assert mock_notify.await_count == 0
+    stop()
+
+
+@pytest.mark.usefixtures("mock_owners", "mock_addon_manager")
+async def test_stop_cancels_message_being_handled(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    mock_notify: AsyncMock,
+    z2m_owner: MagicMock,
+) -> None:
+    """Test nothing is passed on after the tracker stops."""
+    checking = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _is_running(hass: HomeAssistant) -> bool:
+        checking.set()
+        await release.wait()
+        return True
+
+    z2m_owner.is_running = AsyncMock(side_effect=_is_running)
+    stop = async_track_z2m_firmware_info(hass, DEVICE)
+    await hass.async_block_till_done()
+
+    async_fire_mqtt_message(hass, "zigbee2mqtt/bridge/info", bridge_info())
+    await checking.wait()
+    stop()
+    release.set()
+    await hass.async_block_till_done()
+    assert mock_notify.await_count == 0

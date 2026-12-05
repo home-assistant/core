@@ -148,10 +148,6 @@ async def async_handle_bridge_info(
     if (port := serial_port(payload)) is not None and port != device:
         return None
 
-    # During a flash the flasher reports the new version itself
-    if async_is_firmware_update_in_progress(hass, device):
-        return None
-
     owner = None
     for info in await _async_z2m_owners(hass, device):
         if slugs is not None and not any(
@@ -163,6 +159,11 @@ async def async_handle_bridge_info(
             break
 
     if owner is None:
+        return None
+
+    # During a flash the flasher reports the new version itself. Checked
+    # after the awaits above, as a flash may have started meanwhile.
+    if async_is_firmware_update_in_progress(hass, device):
         return None
 
     _LOGGER.debug("Zigbee2MQTT reports firmware %s on %s", version, device)
@@ -193,6 +194,7 @@ def async_track_z2m_firmware_info(hass: HomeAssistant, device: str) -> CALLBACK_
     # the order they arrived, so a version is passed on once and never
     # replaced by an older message that finished later
     lock = asyncio.Lock()
+    handlers: set[asyncio.Task[Any]] = set()
 
     async def _async_start(hass: HomeAssistant) -> None:
         """Subscribe once Home Assistant has started."""
@@ -212,21 +214,26 @@ def async_track_z2m_firmware_info(hass: HomeAssistant, device: str) -> CALLBACK_
 
             async def _async_message(msg: mqtt.ReceiveMessage) -> None:
                 nonlocal last_version
-                if msg.payload == "":
+                if msg.payload == "" or stopped:
                     return
-                async with lock:
-                    if stopped:
-                        return
-                    # Zigbee2MQTT publishes this message again on every change
-                    try:
-                        version = await async_handle_bridge_info(
-                            hass, device, msg.payload, last_version, slugs=slugs
-                        )
-                    except Exception:
-                        _LOGGER.exception("Cannot use the Zigbee2MQTT bridge info")
-                        return
-                    if version is not None:
-                        last_version = version
+                # Cancelled when the tracker stops, so nothing is passed on
+                # for a device that is no longer followed
+                if (task := asyncio.current_task()) is not None:
+                    handlers.add(task)
+                try:
+                    async with lock:
+                        # Zigbee2MQTT publishes this message again on every change
+                        try:
+                            version = await async_handle_bridge_info(
+                                hass, device, msg.payload, last_version, slugs=slugs
+                            )
+                        except Exception:
+                            _LOGGER.exception("Cannot use the Zigbee2MQTT bridge info")
+                            return
+                        if version is not None:
+                            last_version = version
+                finally:
+                    handlers.discard(task)
 
             return _async_message
 
@@ -248,5 +255,7 @@ def async_track_z2m_firmware_info(hass: HomeAssistant, device: str) -> CALLBACK_
         cancel_start()
         while unsubscribes:
             unsubscribes.pop()()
+        for task in handlers:
+            task.cancel()
 
     return _async_stop
