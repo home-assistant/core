@@ -1,16 +1,19 @@
 """Tests for Alexa Smart Home actions."""
 
+from http import HTTPStatus
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockUser
+from pytest_homeassistant.common import MockUser, async_capture_events
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant.components.alexa.const import DOMAIN
+from homeassistant.components.alexa.auth import LWA_TOKEN_URI
+from homeassistant.components.alexa.const import DOMAIN, EVENT_ALEXA_SMART_HOME
+from homeassistant.components.alexa.services import AlexaService
 from homeassistant.components.alexa.smart_home import SMART_HOME_HTTP_ENDPOINT
 from homeassistant.config import async_hass_config_yaml
-from homeassistant.const import SERVICE_RELOAD
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.setup import async_setup_component
@@ -19,6 +22,8 @@ from .test_common import get_new_request
 
 KITCHEN = "light.kitchen"
 BEDROOM = "light.bedroom"
+REPORT_ENDPOINT = "https://api.amazonalexa.com/v3/events"
+REPLACEMENT_ENDPOINT = "https://api.eu.amazonalexa.com/v3/events"
 
 
 @pytest.fixture
@@ -63,17 +68,17 @@ async def test_reload_included_yaml(
         f"  entity_config:\n    {BEDROOM}:\n      name: Reading Light\n",
         encoding="utf-8",
     )
-    await hass.services.async_call(DOMAIN, SERVICE_RELOAD, blocking=True)
+    await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
     assert [
         (e["endpointId"], e["friendlyName"]) for e in (await discover())["endpoints"]
     ] == [("light#bedroom", "Reading Light")]
 
     alexa_yaml.write_text("{}\n", encoding="utf-8")
-    await hass.services.async_call(DOMAIN, SERVICE_RELOAD, blocking=True)
+    await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
     assert (await discover())["type"] == "BRIDGE_UNREACHABLE"
 
     alexa_yaml.write_text("smart_home:\n", encoding="utf-8")
-    await hass.services.async_call(DOMAIN, SERVICE_RELOAD, blocking=True)
+    await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
     assert {e["endpointId"] for e in (await discover())["endpoints"]} == {
         "light#kitchen",
         "light#bedroom",
@@ -105,7 +110,7 @@ async def test_reload_rejects_invalid_yaml(
 
     alexa_yaml.write_text(invalid_yaml, encoding="utf-8")
     with pytest.raises(HomeAssistantError):
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
 
     response = await client.post(
         SMART_HOME_HTTP_ENDPOINT, json=get_new_request("Alexa.Discovery", "Discover")
@@ -148,11 +153,11 @@ async def test_reload_proactive_reporting(
             encoding="utf-8",
         )
         with pytest.raises(RuntimeError, match="Cannot subscribe"):
-            await hass.services.async_call(DOMAIN, SERVICE_RELOAD, blocking=True)
+            await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
         unsubscribe.assert_not_called()
         assert old_config.is_reporting_states
 
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
         unsubscribe.assert_called_once_with()
         assert not old_config.is_reporting_states
         replacement = enable.await_args.args[1]
@@ -166,7 +171,7 @@ async def test_reload_proactive_reporting(
             "smart_home:\n  client_id: test\n  client_secret: test\n",
             encoding="utf-8",
         )
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
         unsubscribe_replacement.assert_called_once_with()
         assert not replacement.is_reporting_states
         assert enable.await_count == 3
@@ -180,7 +185,106 @@ async def test_reload_requires_admin(
     with pytest.raises(Unauthorized):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            AlexaService.RELOAD,
             blocking=True,
             context=Context(user_id=hass_read_only_user.id),
         )
+
+
+async def test_reload_reporting_after_accept_grant(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    alexa_yaml: Path,
+) -> None:
+    """Keep one reporting listener after linking and remove it on disable."""
+    credentials = "smart_home:\n  client_id: test\n  client_secret: test\n"
+    alexa_yaml.write_text(
+        f"{credentials}  endpoint: {REPORT_ENDPOINT}\n"
+        f"  filter:\n    include_entities: [{KITCHEN}]\n",
+        encoding="utf-8",
+    )
+    assert await async_setup_component(hass, DOMAIN, await async_hass_config_yaml(hass))
+    hass.states.async_set(KITCHEN, "off")
+    hass.states.async_set(BEDROOM, "off")
+    client = await hass_client()
+    aioclient_mock.post(
+        LWA_TOKEN_URI,
+        json={
+            "access_token": "test-access-token",
+            "refresh_token": "test-refresh-token",
+            "expires_in": 3600,
+        },
+    )
+    aioclient_mock.post(REPORT_ENDPOINT, status=HTTPStatus.ACCEPTED)
+    aioclient_mock.post(REPLACEMENT_ENDPOINT, status=HTTPStatus.ACCEPTED)
+    request = get_new_request("Alexa.Authorization", "AcceptGrant")
+    request["directive"]["payload"] = {
+        "grant": {"type": "OAuth2.AuthorizationCode", "code": "test-grant"},
+        "grantee": {"type": "BearerToken", "token": "test-skill-token"},
+    }
+    response = await client.post(SMART_HOME_HTTP_ENDPOINT, json=request)
+    assert response.status == HTTPStatus.OK
+    assert (await response.json())["event"]["header"]["name"] == "AcceptGrant.Response"
+
+    def reports() -> list[tuple[str, str]]:
+        return [
+            (str(url), data["event"]["endpoint"]["endpointId"])
+            for _, url, data, _ in aioclient_mock.mock_calls
+            if str(url) != LWA_TOKEN_URI
+        ]
+
+    hass.states.async_set(KITCHEN, "on")
+    await hass.async_block_till_done()
+    linked_reports = reports()
+
+    alexa_yaml.write_text(
+        f"{credentials}  endpoint: {REPLACEMENT_ENDPOINT}\n"
+        f"  filter:\n    include_entities: [{BEDROOM}]\n",
+        encoding="utf-8",
+    )
+    await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
+    hass.states.async_set(KITCHEN, "off")
+    hass.states.async_set(BEDROOM, "on")
+    await hass.async_block_till_done()
+    reloaded_reports = reports()[len(linked_reports) :]
+
+    alexa_yaml.write_text("{}\n", encoding="utf-8")
+    await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
+    hass.states.async_set(KITCHEN, "on")
+    hass.states.async_set(BEDROOM, "off")
+    await hass.async_block_till_done()
+    assert reports()[len(linked_reports) + len(reloaded_reports) :] == []
+    assert linked_reports == [(REPORT_ENDPOINT, "light#kitchen")]
+    assert reloaded_reports == [(REPLACEMENT_ENDPOINT, "light#bedroom")]
+
+
+@pytest.mark.parametrize(
+    ("namespace", "name"),
+    [("Alexa.PowerController", "TurnOn"), ("Alexa", "ReportState")],
+)
+async def test_disabled_smart_home_http_directive(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    alexa_yaml: Path,
+    namespace: str,
+    name: str,
+) -> None:
+    """Return a protocol error for endpoint directives after disabling Alexa."""
+    alexa_yaml.write_text("smart_home:\n", encoding="utf-8")
+    assert await async_setup_component(hass, DOMAIN, await async_hass_config_yaml(hass))
+    hass.states.async_set(KITCHEN, "off")
+    client = await hass_client()
+
+    alexa_yaml.write_text("{}\n", encoding="utf-8")
+    await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
+    events = async_capture_events(hass, EVENT_ALEXA_SMART_HOME)
+    response = await client.post(
+        SMART_HOME_HTTP_ENDPOINT, json=get_new_request(namespace, name, "light#kitchen")
+    )
+    assert response.status == HTTPStatus.OK
+    event = (await response.json())["event"]
+    assert event["header"]["name"] == "ErrorResponse"
+    assert event["payload"]["type"] == "BRIDGE_UNREACHABLE"
+    assert events[0].data["request"] == {"namespace": namespace, "name": name}
+    assert hass.states.is_state(KITCHEN, "off")

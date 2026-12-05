@@ -365,8 +365,7 @@ async def async_handle_message(
         "name": directive.name,
     }
 
-    if directive.has_endpoint:
-        assert directive.entity_id is not None
+    if directive.entity_id is not None:
         request_info["entity_id"] = directive.entity_id
 
     hass.bus.async_fire(
