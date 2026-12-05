@@ -2884,6 +2884,9 @@ python-overseerr==0.10.1
 # homeassistant.components.picnic
 python-picnic-api2==2.0.2
 
+# homeassistant.components.pironman5
+python-pironman==0.4.0
+
 # homeassistant.components.pooldose
 python-pooldose==0.9.15
 
