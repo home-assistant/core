@@ -219,10 +219,11 @@ class Server:
             self._enable_ui, self._username, self._password, self._working_dir
         )
 
+        write_config_file = self._hass.async_add_executor_job(
+            partial(write_utf8_file, self._config_file, config, private=True)
+        )
         try:
-            await self._hass.async_add_executor_job(
-                partial(write_utf8_file, self._config_file, config, private=True)
-            )
+            await asyncio.shield(write_config_file)
 
             self._startup_complete.clear()
 
@@ -253,7 +254,13 @@ class Server:
             await client.validate_server_version()
         except Exception, asyncio.CancelledError:
             # Don't leave the server running, or its config with the API
-            # credentials on disk, also when cancelled
+            # credentials on disk, also when cancelled. The config is written
+            # even if this is cancelled, so wait for it before removing it.
+            # The write is only pending when this is cancelled, which is
+            # raised again below, so further cancellations can be ignored.
+            while not write_config_file.done():
+                with suppress(Exception, asyncio.CancelledError):
+                    await asyncio.shield(write_config_file)
             try:
                 await self._stop()
             except Exception:

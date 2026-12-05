@@ -13,7 +13,7 @@ from unittest.mock import ANY, DEFAULT, AsyncMock, MagicMock, Mock, patch
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.go2rtc.server import Server
+from homeassistant.components.go2rtc.server import Server, _remove_config_file
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.file import write_utf8_file
@@ -302,17 +302,17 @@ async def test_server_retries_failed_config_removal(
 
 
 @pytest.mark.usefixtures("rest_client", "mock_create_subprocess")
-async def test_server_start_cancelled_twice_while_writing_config(
+async def test_server_start_cancelled_while_writing_config(
     hass: HomeAssistant, server: Server, config_file: str
 ) -> None:
-    """Test the config is removed when start is cancelled twice while writing it."""
+    """Test no config is left behind when start is cancelled while writing it."""
     writing = threading.Event()
     resume = threading.Event()
     written = threading.Event()
 
     def write_config_file(*args: Any, **kwargs: Any) -> None:
         writing.set()
-        resume.wait()
+        resume.wait(5)
         write_utf8_file(*args, **kwargs)
         written.set()
 
@@ -322,17 +322,96 @@ async def test_server_start_cancelled_twice_while_writing_config(
         new=write_config_file,
     ):
         start = asyncio.create_task(server.start())
-        await hass.async_add_executor_job(writing.wait)
-        start.cancel()
-        # Let the cleanup start, then cancel it as well
-        await asyncio.sleep(0)
+        assert await hass.async_add_executor_job(writing.wait, 5)
         start.cancel()
         resume.set()
         with pytest.raises(asyncio.CancelledError):
             await start
-        await hass.async_add_executor_job(written.wait)
 
-    await server.stop()
+    assert await hass.async_add_executor_job(written.wait, 5)
+    assert not os.path.exists(config_file)
+
+
+@pytest.mark.usefixtures("rest_client", "mock_create_subprocess")
+async def test_server_start_cancelled_again_while_writing_config(
+    hass: HomeAssistant, server: Server, config_file: str
+) -> None:
+    """Test start waits for the config to be written when it is cancelled again."""
+    writing = threading.Event()
+    resume = threading.Event()
+
+    def write_config_file(*args: Any, **kwargs: Any) -> None:
+        writing.set()
+        resume.wait(5)
+        write_utf8_file(*args, **kwargs)
+
+    # Not a mock, so it runs in the executor
+    with patch(
+        "homeassistant.components.go2rtc.server.write_utf8_file",
+        new=write_config_file,
+    ):
+        start = asyncio.create_task(server.start())
+        assert await hass.async_add_executor_job(writing.wait, 5)
+        start.cancel()
+        # Let the cleanup start waiting for the write, then cancel that as well
+        await asyncio.sleep(0)
+        start.cancel()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        # The write is still blocked, so the start must still be waiting for it
+        assert not start.done()
+        resume.set()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+
+    assert not os.path.exists(config_file)
+
+
+@pytest.mark.usefixtures("rest_client", "mock_create_subprocess")
+async def test_server_start_cancelled_again_while_removing_config(
+    hass: HomeAssistant, server: Server, config_file: str
+) -> None:
+    """Test the config is removed when the cleanup of a cancelled start is cancelled."""
+    writing = threading.Event()
+    resume_writing = threading.Event()
+    removing = threading.Event()
+    resume_removing = threading.Event()
+    removed = threading.Event()
+
+    def write_config_file(*args: Any, **kwargs: Any) -> None:
+        writing.set()
+        resume_writing.wait(5)
+        write_utf8_file(*args, **kwargs)
+
+    def remove_config_file(config_file: str) -> None:
+        removing.set()
+        resume_removing.wait(5)
+        _remove_config_file(config_file)
+        removed.set()
+
+    # Not mocks, so they run in the executor
+    with (
+        patch(
+            "homeassistant.components.go2rtc.server.write_utf8_file",
+            new=write_config_file,
+        ),
+        patch(
+            "homeassistant.components.go2rtc.server._remove_config_file",
+            new=remove_config_file,
+        ),
+    ):
+        start = asyncio.create_task(server.start())
+        assert await hass.async_add_executor_job(writing.wait, 5)
+        start.cancel()
+        resume_writing.set()
+        assert await hass.async_add_executor_job(removing.wait, 5)
+        assert os.path.exists(config_file)
+        start.cancel()
+        resume_removing.set()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+        assert await hass.async_add_executor_job(removed.wait, 5)
+
     assert not os.path.exists(config_file)
 
 
