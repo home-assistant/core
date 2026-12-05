@@ -121,7 +121,7 @@ async def _async_base_topics(hass: HomeAssistant, device: str) -> set[str]:
 async def async_handle_bridge_info(
     hass: HomeAssistant,
     device: str,
-    raw_payload: str | bytes,
+    raw_payload: str | bytes | bytearray,
     known_version: str | None = None,
 ) -> str | None:
     """Pass on the firmware version of a `bridge/info` message for the device.
