@@ -69,6 +69,7 @@ class VacuumEntityFeature(IntFlag):
     STATE = 4096  # Must be set by vacuum platforms derived from StateVacuumEntity
     START = 8192
     CLEAN_AREA = 16384
+    ROOM_SETTINGS = 32768  # Requires CLEAN_AREA
 
 
 class VacuumService(StrEnum):
