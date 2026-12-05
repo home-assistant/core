@@ -1,5 +1,6 @@
 """Test DoorBird cameras."""
 
+import asyncio
 from pathlib import Path
 from unittest.mock import patch
 
@@ -152,7 +153,7 @@ async def test_live_camera_event_during_fetch(
     hass_client: ClientSessionGenerator,
     doorbird_mocker: DoorbirdMockerType,
 ) -> None:
-    """Test an image fetch that started before an event never becomes the cache."""
+    """Test a fetch started before an event neither delays nor replaces a new one."""
     doorbird_entry = await doorbird_mocker()
     client = await hass_client()
     api = doorbird_entry.api
@@ -167,11 +168,13 @@ async def test_live_camera_event_during_fetch(
     api.get_image.side_effect = get_image
     in_flight = hass.async_create_task(async_get_image(hass, LIVE_CAMERA_ENTITY_ID))
     await mock_webhook_call(doorbird_entry.entry, client, "mydoorbird_doorbell")
-    after_event = hass.async_create_task(async_get_image(hass, LIVE_CAMERA_ENTITY_ID))
-    before.set_result(b"before")
 
+    async with asyncio.timeout(1):
+        image = await async_get_image(hass, LIVE_CAMERA_ENTITY_ID)
+    assert image.content == b"visitor"
+
+    before.set_result(b"before")
     assert (await in_flight).content == b"before"
-    assert (await after_event).content == b"visitor"
     assert (await async_get_image(hass, LIVE_CAMERA_ENTITY_ID)).content == b"visitor"
     assert api.get_image.call_count == 2
 
