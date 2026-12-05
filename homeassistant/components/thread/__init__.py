@@ -14,6 +14,7 @@ from .dataset_store import (
     async_get_dataset,
     async_get_preferred_dataset,
     async_get_store,
+    datasets_equivalent,
 )
 from .pending_dataset import (
     PropagationWindows,
@@ -43,6 +44,7 @@ __all__ = [
     "async_get_unconfirmed_changes",
     "async_read_back_later",
     "async_run_dataset_change",
+    "datasets_equivalent",
 ]
 
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)

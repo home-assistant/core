@@ -87,6 +87,17 @@ def _normalize_dataset(
     return normalized
 
 
+def datasets_equivalent(
+    first: dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem],
+    second: dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem],
+) -> bool:
+    """Return whether two datasets are the same but for what a router may change.
+
+    See _normalize_dataset.
+    """
+    return _normalize_dataset(first) == _normalize_dataset(second)
+
+
 def active_timestamp(
     dataset: dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem],
 ) -> tuple[int, int]:
