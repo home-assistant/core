@@ -560,6 +560,32 @@ async def test_upload_image_drive_mode(
     mock_upload_device.legacy.upload_image.assert_not_called()
 
 
+async def test_upload_image_empty_drive_mode(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_upload_device: MagicMock,
+    mock_resolve_media: MagicMock,
+) -> None:
+    """Test that an empty drive mode uses the default upload path."""
+    device_id = _device_id(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        DOMAIN,
+        "upload_image",
+        {
+            "device_id": device_id,
+            "image": IMAGE_DATA,
+            "drive_mode": "",
+            "tone_compression": 50,
+        },
+        blocking=True,
+    )
+
+    mock_upload_device.legacy.upload_image.assert_called_once()
+    assert mock_upload_device.legacy.upload_image.call_args.kwargs["tone"] == 0.5
+    mock_upload_device.display.drive_mode.assert_not_called()
+
+
 async def test_upload_image_unknown_drive_mode(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

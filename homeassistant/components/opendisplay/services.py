@@ -180,7 +180,10 @@ async def _async_upload_image(call: ServiceCall) -> None:
     tone_compression = (
         tone_compression_pct / 100.0 if tone_compression_pct is not None else 0.0
     )
-    drive_mode: str | None = call.data.get(OpenDisplayServiceArgument.DRIVE_MODE)
+    # An empty field means the default refresh, like an absent one.
+    drive_mode: str | None = (
+        call.data.get(OpenDisplayServiceArgument.DRIVE_MODE) or None
+    )
     if drive_mode is not None and tone_compression_pct is not None:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
