@@ -268,6 +268,50 @@ async def test_async_integration_yaml_config_package_errors(
             )
 
 
+@pytest.mark.parametrize("depth", [1, 2, 3])
+@pytest.mark.parametrize("duplicate_first", [True, False])
+@pytest.mark.parametrize("strict", [True, False])
+async def test_async_integration_yaml_config_nested_package_duplicate(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    depth: int,
+    duplicate_first: bool,
+    strict: bool,
+) -> None:
+    """Report nested package duplicates without skipping valid sibling merges."""
+    mock_integration(hass, MockModule(DOMAIN))
+    config_path = tmp_path / "configuration.yaml"
+    base = "{key: base}"
+    duplicate = "{key: new, skipped: 1}"
+    expected: dict[str, object] = {"key": "base"}
+    for _ in range(depth):
+        base = f"{{nested: {base}}}"
+        duplicate = f"{{nested: {duplicate}}}"
+        expected = {"nested": expected}
+
+    siblings = (duplicate[1:-1], "other: {added: 2}")
+    package = ", ".join(siblings if duplicate_first else reversed(siblings))
+    config_path.write_text(
+        f"homeassistant:\n  packages:\n    test_package:\n"
+        f"      {DOMAIN}: {{{package}}}\n{DOMAIN}: {base}\n",
+        encoding="utf-8",
+    )
+
+    with patch.object(config, "YAML_CONFIG_FILE", str(config_path)):
+        if strict:
+            with pytest.raises(HomeAssistantError, match="duplicate key 'key'"):
+                await async_integration_yaml_config(
+                    hass, DOMAIN, raise_on_package_error=True
+                )
+        else:
+            result = await async_integration_yaml_config(
+                hass, DOMAIN, raise_on_failure=True
+            )
+            assert result[DOMAIN] == {**expected, "other": {"added": 2}}
+            assert "duplicate key 'key'" in caplog.text
+
+
 async def test_async_integration_failing_yaml_config(hass: HomeAssistant) -> None:
     """Test reloading yaml config for an integration fails.
 

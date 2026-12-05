@@ -670,7 +670,8 @@ def _recursive_merge(conf: dict[str, Any], package: dict[str, Any]) -> str | Non
             if not pack_conf:
                 continue
             conf[key] = conf.get(key, OrderedDict())
-            duplicate_key = _recursive_merge(conf=conf[key], package=pack_conf)
+            if nested_duplicate := _recursive_merge(conf=conf[key], package=pack_conf):
+                duplicate_key = nested_duplicate
 
         elif isinstance(pack_conf, list):
             conf[key] = cv.remove_falsy(
