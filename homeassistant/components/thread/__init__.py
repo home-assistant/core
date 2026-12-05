@@ -9,6 +9,7 @@ from .const import DOMAIN
 from .dataset_store import (
     DatasetAddResult,
     DatasetEntry,
+    active_timestamp,
     async_add_dataset,
     async_get_dataset,
     async_get_preferred_dataset,
@@ -17,10 +18,13 @@ from .dataset_store import (
 from .pending_dataset import (
     DatasetChangeRefused,
     PropagationWindows,
+    after,
     async_check_not_stopping,
     async_dataset_change_lock,
     async_get_dataset_lock,
     async_get_propagation_windows,
+    async_get_unconfirmed_changes,
+    async_read_back_later,
     async_run_dataset_change,
     async_setup_dataset_changes,
 )
@@ -32,6 +36,8 @@ __all__ = [
     "DatasetChangeRefused",
     "DatasetEntry",
     "PropagationWindows",
+    "active_timestamp",
+    "after",
     "async_add_dataset",
     "async_check_not_stopping",
     "async_dataset_change_lock",
@@ -40,6 +46,8 @@ __all__ = [
     "async_get_preferred_dataset",
     "async_get_propagation_windows",
     "async_get_store",
+    "async_get_unconfirmed_changes",
+    "async_read_back_later",
     "async_run_dataset_change",
 ]
 

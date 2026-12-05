@@ -38,8 +38,14 @@
     "dataset_changed": {
       "message": "The Thread dataset was changed while the border router was being prepared. Try again."
     },
+    "dataset_changed_during_write": {
+      "message": "The Thread dataset was changed while it was being written to the border router, so the router was left off. Try again."
+    },
     "dataset_propagating": {
       "message": "This network is still mid-change: a pending dataset sent from Home Assistant has {remaining} seconds of its delay left. Wait for it to complete, then try again."
+    },
+    "dataset_unconfirmed": {
+      "message": "A change to this Thread network is not confirmed yet: Home Assistant is still reading back its border routers, so the stored dataset may be out of date. Try again once it is confirmed."
     },
     "pending_dataset_in_place": {
       "message": "Another change to the Thread network is still in progress. Wait for it to complete, then try again."

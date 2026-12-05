@@ -20,6 +20,8 @@ from homeassistant.components.thread import (
     async_dataset_change_lock,
     async_get_dataset,
     async_get_propagation_windows,
+    async_get_store,
+    async_get_unconfirmed_changes,
     async_run_dataset_change,
 )
 from homeassistant.config_entries import ConfigEntryState
@@ -371,11 +373,15 @@ async def websocket_set_network(
                     f"using channel {allowed_channel}",
                 )
 
-            # Until its window closes, the mesh is leaving the stored dataset.
+            # Until its window closes, the mesh is leaving the stored dataset, and
+            # until the store follows the change, the stored dataset may be the old.
             if xpan := dataset.get(MeshcopTLVType.EXTPANID):
                 windows = await async_get_propagation_windows(hass)
                 if remaining := windows.seconds_left(str(xpan).lower()):
                     raise _WriteRefused("dataset_propagating", remaining=str(remaining))
+                changes = await async_get_unconfirmed_changes(hass)
+                if changes.is_unconfirmed(str(xpan), await async_get_store(hass)):
+                    raise _WriteRefused("dataset_unconfirmed")
 
             await _async_check_not_mid_change(hass, data)
             _check_before_write(hass, data)
@@ -397,6 +403,11 @@ async def websocket_set_network(
                 await data.set_active_dataset_tlvs(bytes.fromhex(dataset_tlv))
             except HomeAssistantError as exc:
                 raise _WriteFailed("set_active_dataset_tlvs_failed", exc) from exc
+
+            # One imported during the write is not joined with the dataset it
+            # replaced: the router stays off, and a retry checks the new one.
+            if await async_get_dataset(hass, msg["dataset_id"]) != dataset_tlv:
+                raise _WriteFailed("dataset_changed_during_write")
 
             try:
                 await data.set_enabled(True)
