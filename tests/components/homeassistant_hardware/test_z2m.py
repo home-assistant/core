@@ -1,0 +1,313 @@
+"""Test the firmware version reported by Zigbee2MQTT."""
+
+from collections.abc import Generator
+import json
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from pytest_homeassistant.common import async_fire_mqtt_message
+from pytest_homeassistant.typing import MqttMockHAClient
+
+from homeassistant.components.hassio import AddonError
+from homeassistant.components.homeassistant_hardware.util import (
+    ApplicationType,
+    FirmwareInfo,
+)
+from homeassistant.components.homeassistant_hardware.z2m import (
+    async_track_z2m_firmware_info,
+    base_topic,
+    parse_ember_version,
+    serial_port,
+)
+from homeassistant.core import HomeAssistant
+
+DEVICE = "/dev/serial/by-id/usb-Nabu_Casa_ZBT-2_1234-if00"
+MODULE = "homeassistant.components.homeassistant_hardware.z2m"
+
+
+def bridge_info(
+    major: int = 9,
+    minor: int = 1,
+    patch: int = 1,
+    special: int = 2,
+    build: int = 0,
+    port: str | None = DEVICE,
+    coordinator_type: str = "EmberZNet",
+) -> str:
+    """Return a Zigbee2MQTT bridge/info payload."""
+    payload: dict[str, Any] = {
+        "coordinator": {
+            "type": coordinator_type,
+            "meta": {
+                "major": major,
+                "minor": minor,
+                "patch": patch,
+                "special": special,
+                "build": build,
+                "ezsp": 19,
+                "revision": f"{major}.{minor}.{patch} [GA]",
+            },
+        },
+        "config": {"serial": {"port": port}} if port is not None else {},
+    }
+    return json.dumps(payload)
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (json.loads(bridge_info()), "9.1.1.2 build 0"),
+        (json.loads(bridge_info(7, 4, 4, 0, 0)), "7.4.4.0 build 0"),
+        (json.loads(bridge_info(0, 0, 0, 0, 0)), None),
+        (json.loads(bridge_info(coordinator_type="zStack3x0")), None),
+        ({"coordinator": {"type": "EmberZNet", "meta": {"major": True}}}, None),
+        ({"coordinator": {"type": "EmberZNet"}}, None),
+        ({"coordinator": "EmberZNet"}, None),
+        ([], None),
+        (None, None),
+    ],
+)
+def test_parse_ember_version(payload: Any, expected: str | None) -> None:
+    """Test reading the EmberZNet version."""
+    assert parse_ember_version(payload) == expected
+
+
+def test_serial_port_and_base_topic() -> None:
+    """Test reading the serial port and the base topic."""
+    assert serial_port(json.loads(bridge_info())) == DEVICE
+    assert serial_port(json.loads(bridge_info(port=None))) is None
+    assert serial_port({"config": {"serial": {"port": 1}}}) is None
+    assert serial_port(None) is None
+
+    assert base_topic({"mqtt": {"base_topic": "z2m/house/"}}) == "z2m/house"
+    assert base_topic({"mqtt": {"base_topic": "/"}}) == "zigbee2mqtt"
+    assert base_topic({"mqtt": {}}) == "zigbee2mqtt"
+    assert base_topic(None) == "zigbee2mqtt"
+
+
+@pytest.fixture
+def z2m_owner() -> MagicMock:
+    """Return a running Zigbee2MQTT app."""
+    owner = MagicMock(slug="45df7312_zigbee2mqtt")
+    owner.is_running = AsyncMock(return_value=True)
+    return owner
+
+
+@pytest.fixture
+def mock_owners(z2m_owner: MagicMock) -> Generator[AsyncMock]:
+    """Make a Zigbee2MQTT app the owner of the device."""
+    with patch(
+        f"{MODULE}.guess_hardware_owners",
+        AsyncMock(
+            return_value=[
+                FirmwareInfo(
+                    device=DEVICE,
+                    firmware_type=ApplicationType.EZSP,
+                    firmware_version=None,
+                    source="zigbee2mqtt (45df7312_zigbee2mqtt)",
+                    owners=[z2m_owner],
+                )
+            ]
+        ),
+    ) as mock:
+        yield mock
+
+
+@pytest.fixture
+def mock_addon_manager() -> Generator[MagicMock]:
+    """Return the add-on manager of the Zigbee2MQTT app."""
+    manager = MagicMock()
+    manager.async_get_addon_info = AsyncMock(
+        return_value=MagicMock(options={"mqtt": {"base_topic": "zigbee2mqtt"}})
+    )
+    with patch(f"{MODULE}.get_z2m_addon_manager", return_value=manager):
+        yield manager
+
+
+@pytest.fixture
+def mock_notify() -> Generator[AsyncMock]:
+    """Capture the firmware info notifications."""
+    with (
+        patch(f"{MODULE}.async_notify_firmware_info", AsyncMock()) as mock,
+        patch(f"{MODULE}.async_is_firmware_update_in_progress", return_value=False),
+    ):
+        yield mock
+
+
+@pytest.mark.usefixtures("mock_owners", "mock_addon_manager")
+async def test_version_passed_on(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    mock_notify: AsyncMock,
+    z2m_owner: MagicMock,
+) -> None:
+    """Test the reported version is passed on once per change."""
+    stop = async_track_z2m_firmware_info(hass, DEVICE)
+    await hass.async_block_till_done()
+
+    async_fire_mqtt_message(hass, "zigbee2mqtt/bridge/info", bridge_info())
+    await hass.async_block_till_done()
+
+    mock_notify.assert_awaited_once_with(
+        hass,
+        "zigbee2mqtt",
+        FirmwareInfo(
+            device=DEVICE,
+            firmware_type=ApplicationType.EZSP,
+            firmware_version="9.1.1.2 build 0",
+            source="zigbee2mqtt (45df7312_zigbee2mqtt)",
+            owners=[z2m_owner],
+        ),
+    )
+
+    # The same version again is not passed on
+    async_fire_mqtt_message(hass, "zigbee2mqtt/bridge/info", bridge_info())
+    await hass.async_block_till_done()
+    assert mock_notify.await_count == 1
+
+    # A new version is
+    async_fire_mqtt_message(hass, "zigbee2mqtt/bridge/info", bridge_info(9, 2, 0))
+    await hass.async_block_till_done()
+    assert mock_notify.await_count == 2
+    assert mock_notify.await_args.args[2].firmware_version == "9.2.0.2 build 0"
+
+    stop()
+    async_fire_mqtt_message(hass, "zigbee2mqtt/bridge/info", bridge_info(9, 3, 0))
+    await hass.async_block_till_done()
+    assert mock_notify.await_count == 2
+
+
+@pytest.mark.usefixtures("mock_owners")
+async def test_custom_base_topic(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    mock_addon_manager: MagicMock,
+    mock_notify: AsyncMock,
+) -> None:
+    """Test the base topic of the app is followed."""
+    mock_addon_manager.async_get_addon_info.return_value = MagicMock(
+        options={"mqtt": {"base_topic": "house/zigbee"}}
+    )
+    stop = async_track_z2m_firmware_info(hass, DEVICE)
+    await hass.async_block_till_done()
+
+    async_fire_mqtt_message(hass, "zigbee2mqtt/bridge/info", bridge_info())
+    await hass.async_block_till_done()
+    assert mock_notify.await_count == 0
+
+    async_fire_mqtt_message(hass, "house/zigbee/bridge/info", bridge_info())
+    await hass.async_block_till_done()
+    assert mock_notify.await_count == 1
+    stop()
+
+
+@pytest.mark.usefixtures("mock_owners", "mock_addon_manager")
+@pytest.mark.parametrize(
+    "payload",
+    [
+        bridge_info(port="/dev/serial/by-id/another-adapter"),
+        bridge_info(0, 0, 0),
+        bridge_info(coordinator_type="zStack3x0"),
+        "not json",
+        "",
+    ],
+)
+async def test_message_ignored(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    mock_notify: AsyncMock,
+    payload: str,
+) -> None:
+    """Test messages that say nothing about the device's version."""
+    stop = async_track_z2m_firmware_info(hass, DEVICE)
+    await hass.async_block_till_done()
+
+    async_fire_mqtt_message(hass, "zigbee2mqtt/bridge/info", payload)
+    await hass.async_block_till_done()
+    assert mock_notify.await_count == 0
+    stop()
+
+
+@pytest.mark.usefixtures("mock_owners", "mock_addon_manager")
+async def test_app_not_running(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    mock_notify: AsyncMock,
+    z2m_owner: MagicMock,
+) -> None:
+    """Test a stale message of a stopped app is not passed on."""
+    z2m_owner.is_running.return_value = False
+    stop = async_track_z2m_firmware_info(hass, DEVICE)
+    await hass.async_block_till_done()
+
+    async_fire_mqtt_message(hass, "zigbee2mqtt/bridge/info", bridge_info())
+    await hass.async_block_till_done()
+    assert mock_notify.await_count == 0
+    stop()
+
+
+@pytest.mark.usefixtures("mock_owners", "mock_addon_manager")
+async def test_flash_in_progress(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    mock_notify: AsyncMock,
+) -> None:
+    """Test nothing is passed on while the adapter is flashed."""
+    stop = async_track_z2m_firmware_info(hass, DEVICE)
+    await hass.async_block_till_done()
+
+    with patch(f"{MODULE}.async_is_firmware_update_in_progress", return_value=True):
+        async_fire_mqtt_message(hass, "zigbee2mqtt/bridge/info", bridge_info())
+        await hass.async_block_till_done()
+    assert mock_notify.await_count == 0
+    stop()
+
+
+@pytest.mark.usefixtures("mock_notify")
+async def test_no_zigbee2mqtt(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    mock_addon_manager: MagicMock,
+) -> None:
+    """Test nothing is subscribed when no Zigbee2MQTT app uses the device."""
+    with patch(f"{MODULE}.guess_hardware_owners", AsyncMock(return_value=[])):
+        stop = async_track_z2m_firmware_info(hass, DEVICE)
+        await hass.async_block_till_done()
+
+    assert not [
+        call
+        for call in mqtt_mock.async_subscribe.call_args_list
+        if call.args[0].endswith("/bridge/info")
+    ]
+    mock_addon_manager.async_get_addon_info.assert_not_called()
+    stop()
+
+
+@pytest.mark.usefixtures("mock_owners", "mock_notify")
+async def test_addon_info_failure(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    mock_addon_manager: MagicMock,
+) -> None:
+    """Test nothing is subscribed when the app cannot be read."""
+    mock_addon_manager.async_get_addon_info.side_effect = AddonError("boom")
+    stop = async_track_z2m_firmware_info(hass, DEVICE)
+    await hass.async_block_till_done()
+
+    assert not [
+        call
+        for call in mqtt_mock.async_subscribe.call_args_list
+        if call.args[0].endswith("/bridge/info")
+    ]
+    stop()
+
+
+@pytest.mark.usefixtures("mock_owners", "mock_addon_manager", "mock_notify")
+async def test_no_mqtt(hass: HomeAssistant) -> None:
+    """Test nothing happens without MQTT."""
+    with patch(f"{MODULE}.mqtt.async_subscribe") as mock_subscribe:
+        stop = async_track_z2m_firmware_info(hass, DEVICE)
+        await hass.async_block_till_done()
+    mock_subscribe.assert_not_called()
+    stop()
