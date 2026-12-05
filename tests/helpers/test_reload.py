@@ -268,18 +268,24 @@ async def test_async_integration_yaml_config_package_errors(
             )
 
 
-@pytest.mark.parametrize("depth", [1, 2, 3])
-@pytest.mark.parametrize("duplicate_first", [True, False])
-@pytest.mark.parametrize("strict", [True, False])
-async def test_async_integration_yaml_config_nested_package_duplicate(
+@pytest.fixture(
+    params=[
+        pytest.param((depth, duplicate_first), id=f"depth-{depth}-{ordering}")
+        for depth in (1, 2, 3)
+        for duplicate_first, ordering in (
+            (True, "duplicate-first"),
+            (False, "duplicate-last"),
+        )
+    ]
+)
+def nested_package_duplicate(
     hass: HomeAssistant,
     tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
-    depth: int,
-    duplicate_first: bool,
-    strict: bool,
-) -> None:
-    """Report nested package duplicates without skipping valid sibling merges."""
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> dict[str, object]:
+    """Write a package with a nested duplicate and a valid sibling."""
+    depth, duplicate_first = request.param
     mock_integration(hass, MockModule(DOMAIN))
     config_path = tmp_path / "configuration.yaml"
     base = "{key: base}"
@@ -298,18 +304,28 @@ async def test_async_integration_yaml_config_nested_package_duplicate(
         encoding="utf-8",
     )
 
-    with patch.object(config, "YAML_CONFIG_FILE", str(config_path)):
-        if strict:
-            with pytest.raises(HomeAssistantError, match="duplicate key 'key'"):
-                await async_integration_yaml_config(
-                    hass, DOMAIN, raise_on_package_error=True
-                )
-        else:
-            result = await async_integration_yaml_config(
-                hass, DOMAIN, raise_on_failure=True
-            )
-            assert result[DOMAIN] == {**expected, "other": {"added": 2}}
-            assert "duplicate key 'key'" in caplog.text
+    monkeypatch.setattr(config, "YAML_CONFIG_FILE", str(config_path))
+    return {**expected, "other": {"added": 2}}
+
+
+@pytest.mark.usefixtures("nested_package_duplicate")
+async def test_async_integration_yaml_config_rejects_nested_package_duplicate(
+    hass: HomeAssistant,
+) -> None:
+    """Reject a partially merged package in strict mode."""
+    with pytest.raises(HomeAssistantError, match="duplicate key 'key'"):
+        await async_integration_yaml_config(hass, DOMAIN, raise_on_package_error=True)
+
+
+async def test_async_integration_yaml_config_logs_nested_package_duplicate(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    nested_package_duplicate: dict[str, object],
+) -> None:
+    """Log the duplicate while keeping the usable merge in default mode."""
+    result = await async_integration_yaml_config(hass, DOMAIN, raise_on_failure=True)
+    assert result[DOMAIN] == nested_package_duplicate
+    assert "duplicate key 'key'" in caplog.text
 
 
 async def test_async_integration_failing_yaml_config(hass: HomeAssistant) -> None:
