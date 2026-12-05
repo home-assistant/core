@@ -13325,6 +13325,7 @@ async def test_unserializable_entry_removed(
     assert issue is not None
     assert issue.is_fixable
     assert issue.is_persistent
+    assert issue.severity is ir.IssueSeverity.ERROR
     assert issue.translation_key == "config_entry_unserializable_removed"
     assert issue.translation_placeholders == {
         "backup_path": str(backup_path),

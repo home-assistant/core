@@ -3402,7 +3402,7 @@ class ConfigEntries:
             f"{ISSUE_UNSERIALIZABLE_ENTRIES_REMOVED}_{timestamp}",
             is_fixable=True,
             is_persistent=True,
-            severity=ir.IssueSeverity.WARNING,
+            severity=ir.IssueSeverity.ERROR,
             translation_key=ISSUE_UNSERIALIZABLE_ENTRIES_REMOVED,
             translation_placeholders={
                 "backup_path": path,
