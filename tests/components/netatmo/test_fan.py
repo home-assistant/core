@@ -6,8 +6,8 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
@@ -47,7 +47,10 @@ async def test_switch_setup_and_services(
     fan_entity = "fan.centralized_ventilation_controler"
 
     assert hass.states.get(fan_entity).state == "on"
-    assert hass.states.get(fan_entity).attributes[ATTR_PRESET_MODE] == "slow"
+    assert (
+        hass.states.get(fan_entity).attributes[FanEntityStateAttribute.PRESET_MODE]
+        == "slow"
+    )
 
     # Test turning switch on
     with patch("pyatmo.home.Home.async_set_state") as mock_set_state:

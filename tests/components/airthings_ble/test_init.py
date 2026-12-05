@@ -25,13 +25,13 @@ from homeassistant.components.airthings_ble.const import (
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -967,8 +967,10 @@ async def test_connectivity_mode_issues_are_per_entry(
         ) as update_device:
             await hass.services.async_call(
                 HA_DOMAIN,
-                SERVICE_UPDATE_ENTITY,
-                {ATTR_ENTITY_ID: "sensor.airthings_corentium_home_2_123456_battery"},
+                HomeAssistantService.UPDATE_ENTITY,
+                {
+                    CommonServiceArgument.ENTITY_ID: "sensor.airthings_corentium_home_2_123456_battery"
+                },
                 blocking=True,
             )
             freezer.tick(timedelta(seconds=REQUEST_REFRESH_DEFAULT_COOLDOWN + 1))
@@ -1014,8 +1016,10 @@ async def test_connectivity_mode_issue_not_created_after_remove(
         update = hass.async_create_task(
             hass.services.async_call(
                 HA_DOMAIN,
-                SERVICE_UPDATE_ENTITY,
-                {ATTR_ENTITY_ID: "sensor.airthings_corentium_home_2_123456_battery"},
+                HomeAssistantService.UPDATE_ENTITY,
+                {
+                    CommonServiceArgument.ENTITY_ID: "sensor.airthings_corentium_home_2_123456_battery"
+                },
                 blocking=True,
             )
         )
@@ -1073,8 +1077,10 @@ async def test_connectivity_mode_issue_ignores_read_after_reload(
         update = hass.async_create_task(
             hass.services.async_call(
                 HA_DOMAIN,
-                SERVICE_UPDATE_ENTITY,
-                {ATTR_ENTITY_ID: "sensor.airthings_corentium_home_2_123456_battery"},
+                HomeAssistantService.UPDATE_ENTITY,
+                {
+                    CommonServiceArgument.ENTITY_ID: "sensor.airthings_corentium_home_2_123456_battery"
+                },
                 blocking=True,
             )
         )

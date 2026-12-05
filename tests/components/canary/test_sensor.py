@@ -16,10 +16,10 @@ from homeassistant.components.canary.sensor import (
 )
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
@@ -85,7 +85,7 @@ async def test_sensors_pro(
 
         state = hass.states.get(f"sensor.{sensor_id}")
         assert state
-        assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == data[2]
+        assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == data[2]
         assert state.state == data[1]
 
     device = device_registry.async_get_device_by_identifier(
@@ -252,7 +252,7 @@ async def test_sensors_flex(
 
         state = hass.states.get(f"sensor.{sensor_id}")
         assert state
-        assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == data[2]
+        assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == data[2]
         assert state.state == data[1]
 
     device = device_registry.async_get_device_by_identifier(

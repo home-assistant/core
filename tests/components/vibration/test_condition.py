@@ -18,7 +18,7 @@ from pytest_homeassistant.components.common import (
 )
 
 from homeassistant.components.vibration.condition import CONDITIONS
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 
 
@@ -74,13 +74,13 @@ def test_condition_target_support() -> None:
             condition="vibration.is_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "vibration"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "vibration"},
         ),
         *parametrize_condition_states_any(
             condition="vibration.is_not_detected",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "vibration"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "vibration"},
         ),
     ],
 )
@@ -118,13 +118,13 @@ async def test_vibration_binary_sensor_condition_behavior_any(
             condition="vibration.is_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "vibration"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "vibration"},
         ),
         *parametrize_condition_states_all(
             condition="vibration.is_not_detected",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "vibration"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "vibration"},
         ),
     ],
 )
@@ -181,12 +181,14 @@ async def test_vibration_condition_excludes_non_vibration_device_class(
     entity_id_motion = "binary_sensor.test_motion"
 
     hass.states.async_set(
-        entity_id_vibration, state_matching, {ATTR_DEVICE_CLASS: "vibration"}
+        entity_id_vibration,
+        state_matching,
+        {EntityStateAttribute.DEVICE_CLASS: "vibration"},
     )
     hass.states.async_set(
         entity_id_motion,
         state_matching,
-        {ATTR_DEVICE_CLASS: "motion"},
+        {EntityStateAttribute.DEVICE_CLASS: "motion"},
     )
     await hass.async_block_till_done()
 
@@ -202,7 +204,7 @@ async def test_vibration_condition_excludes_non_vibration_device_class(
     hass.states.async_set(
         entity_id_vibration,
         state_non_matching,
-        {ATTR_DEVICE_CLASS: "vibration"},
+        {EntityStateAttribute.DEVICE_CLASS: "vibration"},
     )
     await hass.async_block_till_done()
 

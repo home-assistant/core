@@ -4,7 +4,7 @@ from typing import Any, override
 
 from duotecno.unit import DimUnit
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -46,7 +46,7 @@ class DuotecnoLight(DuotecnoEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
-        if (val := kwargs.get(ATTR_BRIGHTNESS)) is not None:
+        if (val := kwargs.get(LightServiceArgument.BRIGHTNESS)) is not None:
             # set to a value
             val = max(int((val * 100) / 255), 1)
         else:
