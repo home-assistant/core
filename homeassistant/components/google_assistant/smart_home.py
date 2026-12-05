@@ -7,7 +7,13 @@ import logging
 import pprint
 from typing import Any
 
-from homeassistant.const import ATTR_ENTITY_ID, __version__
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    STATE_OFF,
+    STATE_UNKNOWN,
+    UnitOfTemperature,
+    __version__,
+)
 from homeassistant.core import (
     Event,
     EventStateChangedData,
@@ -17,7 +23,9 @@ from homeassistant.core import (
 )
 from homeassistant.helpers import instance_id
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.util import color as color_util
 from homeassistant.util.decorator import Registry
+from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import (
     ERR_DEVICE_OFFLINE,
@@ -201,52 +209,95 @@ def _state_signature(state: State | None) -> tuple[str, dict[str, Any]] | None:
     return (state.state, state.attributes)
 
 
-def _expected_state(command_payload: dict[str, Any]) -> tuple[str, Any] | None:
-    """Return the state/attribute a Google command is expected to produce.
+GOOGLE_TO_HVAC_MODE = {
+    "heat": "heat",
+    "cool": "cool",
+    "heatcool": "heat_cool",
+    "auto": "auto",
+    "fan-only": "fan_only",
+    "dry": "dry",
+}
 
-    Returns (kind, value); kind is a coarse dimension so that several commands
-    for one entity can be merged (last one wins per dimension).
+
+def _expected_state(
+    command_payload: dict[str, Any], state: State
+) -> list[tuple[str, Any]] | None:
+    """Return the attribute values a Google command should produce.
+
+    Returns a list of (kind, value) pairs; several commands for one entity are
+    merged by kind (last command wins), so e.g. OnOff + Brightness both apply.
     """
     command = command_payload.get("command")
     params = command_payload.get("params") or {}
 
     if command == "action.devices.commands.OnOff" and "on" in params:
-        return ("on_off", bool(params["on"]))
+        return [("on_off", bool(params["on"]))]
 
     if (
         command == "action.devices.commands.BrightnessAbsolute"
         and "brightness" in params
     ):
-        return ("brightness", int(params["brightness"]))
+        brightness = int(params["brightness"])
+        # Brightness 0 turns the light off and clears the brightness attribute.
+        if brightness == 0:
+            return [("on_off", False)]
+        return [("brightness", brightness), ("on_off", True)]
 
     if command == "action.devices.commands.ColorAbsolute":
         color = params.get("color") or {}
-        if "temperatureK" in color:
-            return ("color_temp", int(color["temperatureK"]))
-        if "spectrumHsv" in color:
-            return ("color_hsv", color["spectrumHsv"])
-        return None
+        expected: list[tuple[str, Any]] = []
+        if "temperature" in color:
+            expected.append(("color_temp", int(color["temperature"])))
+        elif "spectrumRGB" in color:
+            expected.append(
+                (
+                    "color_hs",
+                    color_util.color_RGB_to_hs(
+                        *color_util.rgb_hex_to_rgb_list(f"{color['spectrumRGB']:06x}")
+                    ),
+                )
+            )
+        elif "spectrumHSV" in color:
+            hsv = color["spectrumHSV"]
+            expected.append(("color_hs", (hsv["hue"], hsv["saturation"] * 100)))
+            expected.append(("brightness", round(hsv["value"] * 100)))
+        else:
+            return None
+        expected.append(("on_off", True))
+        return expected
 
     if command == "action.devices.commands.LockUnlock" and "lock" in params:
-        return ("locked", bool(params["lock"]))
+        return [("locked", bool(params["lock"]))]
 
     if command == "action.devices.commands.OpenClose" and "openPercent" in params:
-        return ("position", int(params["openPercent"]))
+        return [("position", int(params["openPercent"]))]
 
     if (
         command == "action.devices.commands.ThermostatSetMode"
         and "thermostatMode" in params
     ):
-        return ("hvac_mode", params["thermostatMode"])
+        mode = params["thermostatMode"]
+        if mode == "on":
+            return [("on_off", True)]
+        if mode == "off":
+            return [("on_off", False)]
+        if mode == "eco":
+            return [("preset", "eco")]
+        if (hvac_mode := GOOGLE_TO_HVAC_MODE.get(mode)) is None:
+            return None
+        return [("hvac_mode", hvac_mode)]
 
     if (
         command == "action.devices.commands.ThermostatTemperatureSetpoint"
         and "thermostatTemperatureSetpoint" in params
     ):
-        return ("target_temp", float(params["thermostatTemperatureSetpoint"]))
+        return [("setpoint", float(params["thermostatTemperatureSetpoint"]))]
 
     if command == "action.devices.commands.SetFanSpeed" and "fanSpeed" in params:
-        return ("fan_speed", params["fanSpeed"])
+        if state.domain != "climate":
+            # Ordered fan speeds are converted to percentages by the trait.
+            return None
+        return [("fan_mode", params["fanSpeed"])]
 
     return None
 
@@ -256,7 +307,8 @@ def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
     kind, value = expected
 
     if kind == "on_off":
-        return state.state == ("on" if value else "off")
+        # OnOffTrait reports on for anything that is not off/unknown.
+        return (state.state not in (STATE_OFF, STATE_UNKNOWN)) == value
 
     if kind == "brightness":
         brightness = state.attributes.get("brightness")
@@ -264,16 +316,13 @@ def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
 
     if kind == "color_temp":
         temp = state.attributes.get("color_temp_kelvin")
-        return temp is not None and abs(temp - value) <= 100
+        return temp is not None and abs(temp - value) <= 1
 
-    if kind == "color_hsv":
+    if kind == "color_hs":
         hs_color = state.attributes.get("hs_color")
         if not hs_color:
             return False
-        return (
-            abs(hs_color[0] - value.get("hue", 0)) <= 5
-            and abs(hs_color[1] - value.get("saturation", 0)) <= 5
-        )
+        return abs(hs_color[0] - value[0]) <= 2 and abs(hs_color[1] - value[1]) <= 2
 
     if kind == "locked":
         return state.state == ("locked" if value else "unlocked")
@@ -282,7 +331,9 @@ def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
         if (position := state.attributes.get("current_position")) is not None:
             return position == value
         if value == 0:
-            return state.state in ("closed", "closing")
+            # Without a position, a closing cover still reports openPercent 100,
+            # so only "closed" counts as confirmation.
+            return state.state == "closed"
         if value == 100:
             return state.state in ("open", "opening")
         return False
@@ -290,31 +341,40 @@ def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
     if kind == "hvac_mode":
         return state.state == value
 
-    if kind == "target_temp":
-        target = state.attributes.get("temperature")
-        return target is not None and abs(target - value) <= 0.5
+    if kind == "preset":
+        return state.attributes.get("preset_mode") == value
 
-    if kind == "fan_speed":
-        return value in (
-            state.attributes.get("fan_mode"),
-            state.attributes.get("percentage"),
-        )
+    if kind == "setpoint":
+        target = state.attributes.get("temperature")
+        if target is None:
+            return False
+        unit = state.attributes.get("temperature_unit", UnitOfTemperature.CELSIUS)
+        converted = TemperatureConverter.convert(value, UnitOfTemperature.CELSIUS, unit)
+        if unit == UnitOfTemperature.FAHRENHEIT:
+            converted = round(converted)
+        return abs(target - converted) <= 0.1
+
+    if kind == "fan_mode":
+        return state.attributes.get("fan_mode") == value
 
     return False
 
 
-def _expected_states(executions: list[Any]) -> dict[str, Any]:
-    """Merge the expectations of all commands, last command wins per dimension."""
+def _expected_states(
+    state: State, executions: list[Any]
+) -> tuple[dict[str, Any], bool]:
+    """Merge expectations of all commands, last command wins per dimension."""
     expected: dict[str, Any] = {}
+    unmapped = False
     for execution in executions:
-        if (result := _expected_state(execution)) is not None:
-            expected[result[0]] = result[1]
-    return expected
+        if (result := _expected_state(execution, state)) is None:
+            unmapped = True
+            continue
+        expected |= dict(result)
+    return expected, unmapped
 
 
-async def _async_confirm_state(
-    entity: GoogleEntity, before: State | None, executions: list[Any]
-) -> None:
+async def _async_confirm_state(entity: GoogleEntity, executions: list[Any]) -> None:
     """Wait briefly for the entity to reflect the executed commands.
 
     Integrations that are not optimistic (Zigbee, Z-Wave, ...) only update the
@@ -324,53 +384,37 @@ async def _async_confirm_state(
 
     Fixes https://github.com/home-assistant/core/issues/89521
     """
-    if before is None:
+    hass = entity.hass
+    current = hass.states.get(entity.entity_id)
+    if current is None:
         return
 
-    expected = _expected_states(executions)
-    # Commands we cannot map: fall back to "something changed".
-    fallback = not expected
-    before_sig = _state_signature(before)
+    expected, unmapped = _expected_states(current, executions)
+    pending = {
+        kind: value
+        for kind, value in expected.items()
+        if not _state_matches(current, (kind, value))
+    }
+    if not pending and not unmapped:
+        return
 
-    if not fallback:
-        pending = {
-            kind: value
-            for kind, value in expected.items()
-            if not _state_matches(before, (kind, value))
-        }
-        if not pending:
-            return
-    else:
-        pending = {}
-
-    hass = entity.hass
+    before_sig = _state_signature(current)
     done = asyncio.Event()
 
     @callback
     def _state_changed(event: Event[EventStateChangedData]) -> None:
         if (new_state := event.data["new_state"]) is None:
             return
-        if fallback:
-            if _state_signature(new_state) != before_sig:
-                done.set()
-        elif all(
+        if pending and not all(
             _state_matches(new_state, (kind, value)) for kind, value in pending.items()
         ):
-            done.set()
+            return
+        if unmapped and _state_signature(new_state) == before_sig:
+            return
+        done.set()
 
     unsub = async_track_state_change_event(hass, [entity.entity_id], _state_changed)
     try:
-        # The state may have changed before the listener was attached.
-        current = hass.states.get(entity.entity_id)
-        if current is not None:
-            if fallback:
-                if _state_signature(current) != before_sig:
-                    return
-            elif all(
-                _state_matches(current, (kind, value))
-                for kind, value in pending.items()
-            ):
-                return
         async with asyncio.timeout(EXECUTE_STATE_TIMEOUT):
             await done.wait()
     except TimeoutError:
@@ -388,8 +432,6 @@ async def _entity_execute(entity, data, executions):
 
     Returns a dict if a special result needs to be set.
     """
-    before = entity.state
-
     for execution in executions:
         try:
             await entity.execute(data, execution)
@@ -401,7 +443,7 @@ async def _entity_execute(entity, data, executions):
             }
 
     if executions:
-        await _async_confirm_state(entity, before, executions)
+        await _async_confirm_state(entity, executions)
 
     return None
 
