@@ -38,6 +38,8 @@ from .const import (
 )
 from .coordinator import GoogleWifiCoordinator
 
+PARALLEL_UPDATES = 0  # Coordinator fetches the data
+
 
 @dataclass(frozen=True, kw_only=True)
 class GoogleWifiSensorEntityDescription(SensorEntityDescription):
