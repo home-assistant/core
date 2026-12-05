@@ -10,7 +10,8 @@
       "invalid_station": "Could not find a station with the specified name",
       "more_stations": "Found multiple stations with the specified name",
       "no_trains": "No train found",
-      "station_not_found": "Could not find the configured station. It may no longer be listed by Trafikverket"
+      "station_not_found": "Could not find the configured station. It may no longer be listed by Trafikverket",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
       "initial": {

@@ -400,7 +400,7 @@ async def test_reauth_flow(
         ),
         (
             Exception,
-            {"base": "cannot_connect"},
+            {"base": "unknown"},
         ),
     ],
 )
@@ -470,6 +470,57 @@ async def test_reauth_flow_error(
         "time": "10:00",
         "weekday": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
     }
+
+
+async def test_reauth_flow_unmigrated_entry(
+    hass: HomeAssistant, get_train_stations: list[StationInfoModel]
+) -> None:
+    """Test reauth for an entry that still holds station names.
+
+    Migration starts reauth when the stored key is rejected, before the
+    entry has been moved to station signatures.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_API_KEY: "1234567890",
+            CONF_NAME: "Stockholm C to Uppsala C at 10:00",
+            CONF_FROM: "Stockholm C",
+            CONF_TO: "Uppsala C",
+            CONF_TIME: "10:00",
+            CONF_WEEKDAY: WEEKDAYS,
+        },
+        version=1,
+        minor_version=2,
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+
+    with (
+        patch(
+            "homeassistant.components.trafikverket_train.config_flow.TrafikverketTrain.async_search_train_stations",
+            return_value=[get_train_stations[0]],
+        ) as mock_search,
+        patch(
+            "homeassistant.components.trafikverket_train.config_flow.TrafikverketTrain.async_get_train_station_from_signature",
+        ) as mock_get_station,
+        patch(
+            "homeassistant.components.trafikverket_train.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_API_KEY: "1234567891"},
+        )
+        await hass.async_block_till_done()
+
+    mock_search.assert_any_call("Stockholm C")
+    mock_get_station.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_API_KEY] == "1234567891"
 
 
 @pytest.mark.parametrize(
