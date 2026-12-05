@@ -172,7 +172,7 @@
     "error": {
       "add_holiday_error": "[%key:component::workday::config::error::add_holiday_error%]",
       "add_holiday_range_error": "[%key:component::workday::config::error::add_holiday_range_error%]",
-      "already_configured": "Service with this configuration already exist",
+      "already_configured": "A service with this configuration already exists.",
       "remove_holiday_error": "[%key:component::workday::config::error::remove_holiday_error%]",
       "remove_holiday_range_error": "[%key:component::workday::config::error::remove_holiday_range_error%]"
     },
