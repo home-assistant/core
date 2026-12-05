@@ -486,6 +486,7 @@ async def test_media_player_play_media_action_legacy(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -514,6 +515,7 @@ async def test_media_player_play_media_action_legacy(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -542,6 +544,7 @@ async def test_media_player_play_media_action_legacy(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -575,6 +578,7 @@ async def test_media_player_play_media_action_legacy(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -613,6 +617,7 @@ async def test_media_player_play_media_action_legacy(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -644,6 +649,7 @@ async def test_media_player_play_media_action_legacy(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -690,6 +696,7 @@ async def test_media_player_play_media_action(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -718,6 +725,7 @@ async def test_media_player_play_media_action(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -746,6 +754,7 @@ async def test_media_player_play_media_action(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -778,6 +787,7 @@ async def test_media_player_play_media_action(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -818,6 +828,7 @@ async def test_media_player_play_media_action(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -850,6 +861,7 @@ async def test_media_player_play_media_action(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -894,6 +906,7 @@ async def test_media_player_play_media_default_user(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -934,6 +947,7 @@ async def test_media_player_play_media_default_user_older_server(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -974,6 +988,7 @@ async def test_media_player_play_media_explicit_user_override(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -1119,6 +1134,7 @@ async def test_media_player_play_media_start_item(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -1180,6 +1196,7 @@ async def test_media_player_play_media_shuffle(
         sort_direction=None,
         shuffle=shuffle,
         start_from_beginning=False,
+        start_position=None,
         require_schema=51,
     )
 
@@ -1250,6 +1267,7 @@ async def test_media_player_standard_play_media_default_user(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -1302,6 +1320,7 @@ async def test_media_player_standard_play_media_grouped_player(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -1367,6 +1386,7 @@ async def test_media_player_play_media_action_grouped_player(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
