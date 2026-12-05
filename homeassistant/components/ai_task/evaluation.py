@@ -130,6 +130,64 @@ def _is_probability(value: Any) -> bool:
     )
 
 
+def _is_distribution(probabilities: list[Any], size: int) -> bool:
+    """Return whether probabilities cover all criteria and sum to one."""
+    return (
+        len(probabilities) == size
+        and all(_is_probability(value) for value in probabilities)
+        and isclose(sum(probabilities), 1, abs_tol=1e-6)
+    )
+
+
+def _is_valid_noul(answer: Any) -> bool:
+    """Return whether a noul answer is a probability."""
+    return isinstance(answer, NoulAnswer) and _is_probability(answer.noul)
+
+
+def _is_valid_choice(criteria: dict[str, str], answer: Any) -> bool:
+    """Return whether a choice answer picks its most likely criterion."""
+    if not (
+        isinstance(answer, ChoiceAnswer)
+        and isinstance(answer.probabilities, dict)
+        and answer.probabilities.keys() == criteria.keys()
+        and isinstance(answer.choice, str)
+        and answer.choice in criteria
+    ):
+        return False
+    probabilities = list(answer.probabilities.values())
+    return _is_distribution(probabilities, len(criteria)) and (
+        answer.probabilities[answer.choice] == max(probabilities)
+    )
+
+
+def _is_valid_score(criteria: list[str], answer: Any) -> bool:
+    """Return whether a score answer is the expected level index."""
+    if not (
+        isinstance(answer, ScoreAnswer)
+        and isinstance(answer.probabilities, list)
+        and not isinstance(answer.score, bool)
+        and isinstance(answer.score, (int, float))
+        and 0 <= answer.score <= len(criteria) - 1
+    ):
+        return False
+    return _is_distribution(answer.probabilities, len(criteria)) and isclose(
+        answer.score,
+        sum(index * value for index, value in enumerate(answer.probabilities)),
+        abs_tol=1e-6,
+    )
+
+
+def _is_valid_answer(question: EvaluationQuestion, answer: Any) -> bool:
+    """Return whether an answer matches its question."""
+    match question["type"]:
+        case "noul":
+            return _is_valid_noul(answer)
+        case "choice":
+            return _is_valid_choice(question["criteria"], answer)
+        case "score":
+            return _is_valid_score(question["criteria"], answer)
+
+
 def validate_result(
     questions: dict[str, EvaluationQuestion], result: EvaluationTaskResult
 ) -> None:
@@ -145,46 +203,7 @@ def validate_result(
         )
 
     for question_id, question in questions.items():
-        answer = result.answers[question_id]
-        valid = False
-        probabilities: list[float] = []
-        if question["type"] == "noul" and isinstance(answer, NoulAnswer):
-            valid = _is_probability(answer.noul)
-        elif question["type"] == "choice" and isinstance(answer, ChoiceAnswer):
-            if (
-                isinstance(answer.probabilities, dict)
-                and answer.probabilities.keys() == question["criteria"].keys()
-                and isinstance(answer.choice, str)
-                and answer.choice in question["criteria"]
-            ):
-                probabilities = list(answer.probabilities.values())
-                valid = True
-        elif question["type"] == "score" and isinstance(answer, ScoreAnswer):
-            if (
-                isinstance(answer.probabilities, list)
-                and len(answer.probabilities) == len(question["criteria"])
-                and not isinstance(answer.score, bool)
-                and isinstance(answer.score, (int, float))
-                and 0 <= answer.score <= len(question["criteria"]) - 1
-            ):
-                probabilities = answer.probabilities
-                valid = True
-
-        if probabilities:
-            valid = (
-                valid
-                and all(_is_probability(value) for value in probabilities)
-                and isclose(sum(probabilities), 1, abs_tol=1e-6)
-            )
-        if valid and isinstance(answer, ChoiceAnswer):
-            valid = answer.probabilities[answer.choice] == max(probabilities)
-        elif valid and isinstance(answer, ScoreAnswer):
-            valid = isclose(
-                answer.score,
-                sum(index * value for index, value in enumerate(probabilities)),
-                abs_tol=1e-6,
-            )
-        if not valid:
+        if not _is_valid_answer(question, result.answers[question_id]):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="invalid_evaluation_answer",
