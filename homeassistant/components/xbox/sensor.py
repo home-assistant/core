@@ -396,7 +396,7 @@ class XboxStorageDeviceSensorEntity(
     @property
     @override
     def available(self) -> bool:
-        """Return if entity is available."""
+        """Return whether the entity is available."""
         return (
             super().available
             and self.coordinator.data.get(self._console.id) is not None
