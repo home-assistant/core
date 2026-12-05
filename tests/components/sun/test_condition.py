@@ -2,6 +2,7 @@
 
 from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime, timedelta
+from typing import Any
 
 from freezegun import freeze_time
 import probatio
@@ -1936,3 +1937,61 @@ async def test_golden_blue_hour_condition_period_validation(
     config = {"condition": condition_key, "options": {"period": period}}
     with expectation:
         await async_validate_condition_config(hass, config)
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"condition": "sun", "after": "bad"},
+            [(["after"], "expected 'sunset' or 'sunrise' at 'after'")],
+            id="top_level",
+        ),
+        pytest.param(
+            {"condition": "sun", "after": "bad", "before_offset": "bad"},
+            [
+                (
+                    ["before_offset"],
+                    "offset bad should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at 'before_offset'",
+                ),
+                (["after"], "expected 'sunset' or 'sunrise' at 'after'"),
+            ],
+            id="top_level_multiple",
+        ),
+        pytest.param(
+            {"condition": "sun", "options": {"after": "bad"}},
+            [
+                (
+                    ["options", "after"],
+                    "expected 'sunset' or 'sunrise' at 'options.after'",
+                )
+            ],
+            id="options",
+        ),
+        pytest.param(
+            {"condition": "sun"},
+            [([], "at least one of ['before', 'after'] is required")],
+            id="top_level_missing_fields",
+        ),
+        pytest.param(
+            {"condition": "sun", "options": {}},
+            [
+                (
+                    ["options"],
+                    "at least one of ['before', 'after'] is required at 'options'",
+                )
+            ],
+            id="options_missing_fields",
+        ),
+    ],
+)
+async def test_legacy_condition_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_condition_config(hass, config)
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors

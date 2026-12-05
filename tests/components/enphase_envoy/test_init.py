@@ -3,10 +3,11 @@
 import asyncio
 from datetime import timedelta
 import logging
+from random import randint
+from typing import Any
 from unittest.mock import DEFAULT, AsyncMock, MagicMock, PropertyMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from jwt import encode
 from pyenphase import (
     Envoy,
     EnvoyAuthenticationError,
@@ -40,6 +41,16 @@ from homeassistant.components.enphase_envoy.coordinator import (
     SCAN_INTERVAL,
     TOKEN_REPAIR_ID,
 )
+from homeassistant.components.number import (
+    DOMAIN as NUMBER_DOMAIN,
+    NumberService,
+    NumberServiceArgument,
+)
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectService,
+    SelectServiceArgument,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
@@ -48,6 +59,7 @@ from homeassistant.const import (
     CONF_TOKEN,
     CONF_USERNAME,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
@@ -56,9 +68,13 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 from homeassistant.setup import async_setup_component
 
-from . import TOKEN_SIGNING_KEY, envoy_token, setup_integration
+from . import envoy_token, setup_integration
+
+GENERATOR_EXERCISE_DAY_ENTITY = "select.generator_1234_exercise_day"
+GENERATOR_EXERCISE_DURATION_ENTITY = "number.generator_1234_exercise_duration"
 
 
 async def test_with_pre_v7_firmware(
@@ -77,17 +93,12 @@ async def test_with_pre_v7_firmware(
     assert entity_state.state == "116"
 
 
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_token_in_config_file(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator with token provided from config."""
-    token = encode(
-        payload={"name": "envoy", "exp": 1907837780},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    token = envoy_token()
     entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id="45a36e55aaddb2007c5f6602e0c38e72",
@@ -109,18 +120,12 @@ async def test_token_in_config_file(
 
 
 @respx.mock
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_expired_token_in_config(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator with expired token provided from config."""
-    current_token = encode(
-        # some time in 2021
-        payload={"name": "envoy", "exp": 1627314600},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    current_token = envoy_token(-1)
 
     # mock envoy with expired token in config
     entry = MockConfigEntry(
@@ -315,18 +320,12 @@ async def test_coordinator_update_authentication_error(
     assert entity_state.state == STATE_UNAVAILABLE
 
 
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_coordinator_token_refresh_error(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator with expired token and failure to refresh."""
-    token = encode(
-        # some time in 2021
-        payload={"name": "envoy", "exp": 1627314600},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    token = envoy_token(-1)
     entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id="45a36e55aaddb2007c5f6602e0c38e72",
@@ -354,19 +353,12 @@ async def test_coordinator_token_refresh_error(
 
 
 @respx.mock
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_coordinator_first_update_auth_error(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator update error handling."""
-    current_token = encode(
-        # some time in future
-        payload={"name": "envoy", "exp": 1927314600},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
-
+    current_token = envoy_token()
     # mock envoy with expired token in config
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -846,18 +838,13 @@ async def test_coordinator_interface_information_mac_also_in_other_device(
     }
 
 
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_retry_timeout_settings(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test coordinator with token provided from config."""
-    token = encode(
-        payload={"name": "envoy", "exp": 1907837780},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    token = envoy_token()
     entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id="45a36e55aaddb2007c5f6602e0c38e72",
@@ -1219,7 +1206,6 @@ async def test_init_no_solar(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test envoy options are passed to class at load."""
-    caplog.set_level(logging.DEBUG)
 
     token = envoy_token()
     entry = MockConfigEntry(
@@ -1279,3 +1265,80 @@ async def test_init_no_solar(
         f"Using options: {EnvoyOptions.V2_ACB_MODE.name} for Envoy Envoy 1234"
         in caplog.text
     )
+
+
+@pytest.mark.parametrize(
+    ("mock_envoy", "day", "duration"),
+    [pytest.param("envoy_metered_batt_relay", "wed", 20, id="select_number")],
+    indirect=["mock_envoy"],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_concurrent_control_writes_keep_both_changes(
+    hass: HomeAssistant,
+    mock_envoy: AsyncMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    day: str,
+    duration: int,
+) -> None:
+    """Test overlapping platform calls don't clutter data."""
+    with patch(
+        "homeassistant.components.enphase_envoy.PLATFORMS",
+        [Platform.SELECT, Platform.NUMBER],
+    ):
+        await setup_integration(hass, config_entry)
+
+    update_generator_schedule = mock_envoy.update_generator_schedule
+
+    async def slow_update_generator_schedule(
+        new_data: dict[str, Any], refresh: bool = False
+    ) -> dict[str, Any]:
+        """Write with a suspension point, which a real link has and a mock lacks."""
+        exercise_day = mock_envoy.data.generator_schedule.exercise_day
+        exercise_duration = mock_envoy.data.generator_schedule.exercise_duration
+        await asyncio.sleep(0)
+        mock_envoy.data.generator_schedule.exercise_day = exercise_day
+        mock_envoy.data.generator_schedule.exercise_duration = exercise_duration
+        # update raw to force coordinator data update
+        mock_envoy.data.raw.update({randint(1, 100): {"target": new_data}})
+        # mock the new values
+        for key, value in new_data.items():
+            if key == "exercise_day":
+                mock_envoy.data.generator_schedule.exercise_day = value
+            if key == "exercise_duration":
+                mock_envoy.data.generator_schedule.exercise_duration = value
+        await update_generator_schedule(new_data, refresh)
+        # skip any debouncer time
+        freezer.tick(timedelta(seconds=REQUEST_REFRESH_DEFAULT_COOLDOWN))
+        async_fire_time_changed(hass)
+
+    mock_envoy.update_generator_schedule = slow_update_generator_schedule
+
+    await asyncio.gather(
+        hass.services.async_call(
+            SELECT_DOMAIN,
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: GENERATOR_EXERCISE_DAY_ENTITY,
+                SelectServiceArgument.OPTION: day,
+            },
+            blocking=True,
+        ),
+        hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {
+                TargetKey.ENTITY_ID: GENERATOR_EXERCISE_DURATION_ENTITY,
+                NumberServiceArgument.VALUE: duration,
+            },
+            blocking=True,
+        ),
+    )
+
+    state = hass.states.get(GENERATOR_EXERCISE_DAY_ENTITY)
+    assert state is not None
+    assert state.state == day
+
+    state = hass.states.get(GENERATOR_EXERCISE_DURATION_ENTITY)
+    assert state is not None
+    assert state.state == str(duration)

@@ -8,11 +8,10 @@ from miio import ChuangmiIr, DeviceException
 import probatio
 
 from homeassistant.components.remote import (
-    ATTR_DELAY_SECS,
-    ATTR_NUM_REPEATS,
     DEFAULT_DELAY_SECS,
     PLATFORM_SCHEMA as REMOTE_PLATFORM_SCHEMA,
     RemoteEntity,
+    RemoteServiceArgument,
 )
 from homeassistant.const import (
     CONF_COMMAND,
@@ -179,9 +178,9 @@ class XiaomiMiioRemote(RemoteEntity):
     @override
     def send_command(self, command, **kwargs):
         """Send a command."""
-        num_repeats = kwargs.get(ATTR_NUM_REPEATS)
+        num_repeats = kwargs.get(RemoteServiceArgument.NUM_REPEATS)
 
-        delay = kwargs.get(ATTR_DELAY_SECS, DEFAULT_DELAY_SECS)
+        delay = kwargs.get(RemoteServiceArgument.DELAY_SECS, DEFAULT_DELAY_SECS)
 
         for _ in range(num_repeats):
             for payload in command:
