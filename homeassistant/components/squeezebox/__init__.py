@@ -210,12 +210,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: SqueezeboxConfigEntry) -
         async def _discovered_player(player: Player) -> None:
             """Handle a (re)discovered player."""
             if player.player_id in entry.runtime_data.known_player_ids:
-                await player.async_update()
+                player_coordinator = entry.runtime_data.player_coordinators[
+                    player.player_id
+                ]
+                if player_coordinator.available:
+                    return
+                # Update the coordinator's player instead of the new instance, so
+                # pysqueezebox only fetches the full playlist when it has changed
+                await player_coordinator.player.async_update()
                 async_dispatcher_send(
                     hass,
                     SIGNAL_PLAYER_REDISCOVERED + entry.entry_id,
                     player.player_id,
-                    player.connected,
+                    player_coordinator.player.connected,
                 )
             else:
                 _LOGGER.debug("Adding new entity: %s", player)
