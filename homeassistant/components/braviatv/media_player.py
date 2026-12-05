@@ -229,6 +229,7 @@ class BraviaTVMediaPlayer(BraviaTVEntity, MediaPlayerEntity):
 
         return BrowseMedia(
             title="Applications",
+            thumbnail="/api/brands/integration/braviatv/logo.png",
             media_class=MediaClass.DIRECTORY,
             media_content_id="apps",
             media_content_type=MediaType.APPS,
@@ -258,6 +259,7 @@ class BraviaTVMediaPlayer(BraviaTVEntity, MediaPlayerEntity):
 
         return BrowseMedia(
             title="Channels",
+            thumbnail="/api/brands/integration/braviatv/logo.png",
             media_class=MediaClass.DIRECTORY,
             media_content_id="channels",
             media_content_type=MediaType.CHANNELS,

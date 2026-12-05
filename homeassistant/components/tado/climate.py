@@ -17,10 +17,11 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
+from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -327,6 +328,8 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
 
         self._current_tado_hvac_mode = self._tado_zone_data.current_hvac_mode
         self._current_tado_hvac_action = self._tado_zone_data.current_hvac_action
+        if self._tado_zone_data.target_temp is not None:
+            self._target_temp = self._tado_zone_data.target_temp
 
         if self._is_valid_setting_for_hvac_mode(TADO_FANLEVEL_SETTING):
             self._current_tado_fan_level = self._tado_zone_data.current_fan_level
@@ -481,7 +484,7 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
 
         if self._current_tado_hvac_mode not in (
@@ -627,8 +630,18 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
         # This can happen when we switch from Off to On
         if self._target_temp is None:
             self._target_temp = self._tado_zone_data.current_temp
-        elif self._current_tado_hvac_mode == CONST_MODE_COOL:
-            self._target_temp = adjust_temp(self._cool_min_temp, self._cool_max_temp)
+        if self._target_temp is None:
+            return
+
+        # tado silently ignores an overlay whose temperature is outside the mode limits
+        capabilities: str | dict[str, Any] = self._current_tado_capabilities.get(
+            self._current_tado_hvac_mode, {}
+        )
+        if isinstance(capabilities, dict) and "temperatures" in capabilities:
+            celsius = capabilities["temperatures"]["celsius"]
+            self._target_temp = adjust_temp(
+                float(celsius["min"]), float(celsius["max"])
+            )
         elif self._current_tado_hvac_mode == CONST_MODE_HEAT:
             self._target_temp = adjust_temp(self._heat_min_temp, self._heat_max_temp)
 

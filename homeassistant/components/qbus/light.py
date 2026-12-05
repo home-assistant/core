@@ -3,22 +3,20 @@
 from typing import Any, override
 
 from qbusmqttapi.discovery import QbusMqttOutput
-from qbusmqttapi.state import (
-    MultiColorRegime,
+from qbusmqttapi.state import StateType
+from qbusmqttapi.state.analog import QbusMqttAnalogState
+from qbusmqttapi.state.light import (
+    LightRegime,
     MultiColorStateProperty,
-    QbusMqttAnalogState,
     QbusMqttMultiColorState,
-    StateType,
 )
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
     EFFECT_OFF,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.components.mqtt import client as mqtt
 from homeassistant.core import HomeAssistant
@@ -82,7 +80,7 @@ class QbusLight(QbusEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the entity on."""
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
         state = QbusMqttAnalogState(id=self._mqtt_output.id)
 
         if brightness is None:
@@ -130,8 +128,6 @@ class QbusMultiColor(QbusEntity, LightEntity):
 
         super().__init__(mqtt_output)
 
-        self._attr_supported_features |= LightEntityFeature.TRANSITION
-
         preset_movie: dict = mqtt_output.properties.get(
             MultiColorStateProperty.PRESET_MOVIE, {}
         )
@@ -155,9 +151,9 @@ class QbusMultiColor(QbusEntity, LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the entity on."""
 
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
-        hs_color = kwargs.get(ATTR_HS_COLOR)
-        effect = kwargs.get(ATTR_EFFECT)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
+        effect = kwargs.get(LightServiceArgument.EFFECT)
 
         state = QbusMqttMultiColorState(id=self._mqtt_output.id, type=StateType.STATE)
 
@@ -173,7 +169,7 @@ class QbusMultiColor(QbusEntity, LightEntity):
             state.write_saturation(hs_color[1])
 
         if effect == EFFECT_OFF:
-            state.write_current_regime(MultiColorRegime.COLOR_WHEEL)
+            state.write_current_regime(LightRegime.COLOR_WHEEL)
         elif effect is not None:
             movie = self._effect_name_to_value.get(effect)
 
@@ -205,7 +201,7 @@ class QbusMultiColor(QbusEntity, LightEntity):
 
         regime = state.read_current_regime()
 
-        if regime == MultiColorRegime.MOVIE_SELECT:
+        if regime == LightRegime.MOVIE_SELECT:
             movie = state.read_preset_movie()
             if movie is None:
                 movie = -1

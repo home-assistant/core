@@ -8,15 +8,15 @@ from PyViCare.PyViCareUtils import PyViCareNotSupportedFeatureError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
-    ATTR_HVAC_MODES,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_HVAC_MODE,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_component, entity_registry as er
 
@@ -110,11 +110,13 @@ async def test_hvac_action_compressor_phase(
     climate_states = [
         state
         for state in hass.states.async_all("climate")
-        if state.attributes.get(ATTR_HVAC_ACTION) is not None
+        if state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) is not None
     ]
     assert climate_states, "no climate entity exposed hvac_action"
     for state in climate_states:
-        assert state.attributes[ATTR_HVAC_ACTION] == expected_action
+        assert (
+            state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == expected_action
+        )
 
 
 async def test_hvac_action_multi_compressor_cooling_takes_precedence(
@@ -161,11 +163,14 @@ async def test_hvac_action_multi_compressor_cooling_takes_precedence(
     climate_states = [
         state
         for state in hass.states.async_all("climate")
-        if state.attributes.get(ATTR_HVAC_ACTION) is not None
+        if state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) is not None
     ]
     assert climate_states, "no climate entity exposed hvac_action"
     for state in climate_states:
-        assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.COOLING
+        assert (
+            state.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
+            == HVACAction.COOLING
+        )
 
 
 async def test_hvac_mode_cooling(
@@ -192,7 +197,9 @@ async def test_hvac_mode_cooling(
     state = hass.states.get("climate.model0_heating")
     assert state is not None
     assert state.state == HVACMode.COOL
-    assert HVACMode.COOL in state.attributes[ATTR_HVAC_MODES]
+    assert (
+        HVACMode.COOL in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
 
 
 async def test_set_hvac_mode_off_uses_standby(
@@ -215,8 +222,11 @@ async def test_set_hvac_mode_off_uses_standby(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: "climate.model0_heating", ATTR_HVAC_MODE: HVACMode.OFF},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: "climate.model0_heating",
+            ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+        },
         blocking=True,
     )
 
