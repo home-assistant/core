@@ -270,6 +270,8 @@ class HomeAssistantSnapshotSerializer(AmberDataSerializer):
         serialized.pop("compat_aliases")
         serialized.pop("compat_name")
         serialized.pop("original_name_unprefixed")
+        # Temporary, until the snapshots are updated in a follow-up
+        serialized.pop("original_unit_of_measurement")
         serialized.pop("_cache")
         serialized["aliases"] = er._serialize_aliases(serialized["aliases"])
         return cls._remove_created_and_modified_at(serialized)
