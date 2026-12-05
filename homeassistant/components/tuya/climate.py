@@ -969,10 +969,6 @@ class TuyaInfraredAcEntity(TuyaEntity, RestoreClimate, ClimateEntity):
             # not lost and can be replayed when the AC is turned on again.
             self._temperature_pending = True
             self._attr_native_target_temperature = target_temperature
-        else:
-            # Save the current temperature as pending when switching off
-            # without an explicit temperature, so it is preserved.
-            self._temperature_pending = True
         self.async_write_ha_state()
 
     @override
