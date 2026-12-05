@@ -674,7 +674,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "pilight",
     "ping",
     "pioneer",
-    "pjlink",
     "plaato",
     "plant",
     "plex",
