@@ -665,11 +665,14 @@ async def test_get_mesh_info_slave_role_with_cached_topology(
     }
 
 
+@pytest.mark.usefixtures("fc_class_mock", "fh_class_mock")
 async def test_get_mesh_info_service_raises_on_invalid_entry(
     hass: HomeAssistant,
 ) -> None:
     """Service should raise when no matching device target is found."""
-    assert await async_setup_component(hass, DOMAIN, {})
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     with pytest.raises(ServiceValidationError):
