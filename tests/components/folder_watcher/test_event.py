@@ -23,6 +23,7 @@ from watchdog.events import (
 
 from homeassistant.components.folder_watcher import create_event_handler
 from homeassistant.components.folder_watcher.const import DOMAIN
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
@@ -93,7 +94,6 @@ async def test_event_entity(
 @pytest.mark.timeout(15)
 async def test_renamed_samba_directory_remains_watched(
     hass: HomeAssistant,
-    load_int: MockConfigEntry,
     tmp_path: Path,
 ) -> None:
     """Watch a directory renamed before its queued create event is handled.
@@ -102,7 +102,22 @@ async def test_renamed_samba_directory_remains_watched(
     immediately. If the inotify reader handles the create after that rename,
     watchdog must still register a watch for the final directory.
     """
+    # Do not use load_int: its frozen clock prevents watchdog's delayed
+    # inotify move-event queue from advancing.
+    path = str(tmp_path)
+    hass.config.allowlist_external_dirs = {path}
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_USER,
+        title="Folder Watcher test",
+        data={},
+        options={"folder": path, "patterns": ["*"]},
+        entry_id="1",
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
     temp_dir = tmp_path / ".::TMPNAME:D:recordings"
     day_dir = tmp_path / "20261102"
     initial_file = day_dir / "initial.mp4"
