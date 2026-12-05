@@ -146,7 +146,7 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
         return await super().async_create_stream()
 
     @property
-    def _is_power(self) -> bool:
+    def _is_power_ok(self) -> bool:
         """Return true if power allows camera to monitor."""
         return self.device.alim_status == NETATMO_ALIM_STATUS_ONLINE
 
@@ -154,7 +154,7 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
     @override
     def is_on(self) -> bool:
         """Return true if effective monitoring is possible for the camera (power allows)."""
-        return self._monitoring and self._is_power
+        return self._monitoring and self._is_power_ok
 
     @property
     @override
@@ -476,7 +476,7 @@ class NetatmoCamera(NetatmoBaseCamera):
     async def async_turn_off(self) -> None:
         """Turn off camera."""
         async with self._lock:
-            if not self._is_power:
+            if not self._is_power_ok:
                 return
             try:
                 await self.device.async_monitoring_off()
@@ -489,7 +489,7 @@ class NetatmoCamera(NetatmoBaseCamera):
     async def async_turn_on(self) -> None:
         """Turn on camera."""
         async with self._lock:
-            if not self.is_on:
+            if not self._is_power_ok:
                 return
             try:
                 await self.device.async_monitoring_on()
