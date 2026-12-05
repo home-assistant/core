@@ -74,14 +74,19 @@ def mock_device() -> MagicMock:
 
 
 @pytest.fixture
-def mock_emby_server(mock_device: MagicMock) -> Generator[MagicMock]:
-    """Mock the Emby server."""
+def mock_emby_server_class(mock_device: MagicMock) -> Generator[MagicMock]:
+    """Mock the Emby server class."""
     with patch(
         "homeassistant.components.emby.media_player.EmbyServer", autospec=True
     ) as server_class:
-        server = server_class.return_value
-        server.devices = {DEVICE_ID: mock_device}
-        yield server
+        server_class.return_value.devices = {DEVICE_ID: mock_device}
+        yield server_class
+
+
+@pytest.fixture
+def mock_emby_server(mock_emby_server_class: MagicMock) -> MagicMock:
+    """Mock the Emby server."""
+    return mock_emby_server_class.return_value
 
 
 @pytest.fixture
@@ -99,6 +104,12 @@ async def setup_emby(hass: HomeAssistant, mock_emby_server: MagicMock) -> None:
     new_devices_callback = mock_emby_server.add_new_devices_callback.call_args[0][0]
     new_devices_callback(None)
     await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("setup_emby")
+async def test_server_created_without_loop(mock_emby_server_class: MagicMock) -> None:
+    """Test that the server is created without the deprecated loop argument."""
+    mock_emby_server_class.assert_called_once_with("localhost", "test-key", 8096, False)
 
 
 @pytest.mark.usefixtures("setup_emby")
