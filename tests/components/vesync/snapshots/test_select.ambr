@@ -367,6 +367,14 @@
     'state': 'default',
   })
 # ---
+# name: test_select_state[Aura Thermostat][devices]
+  list([
+  ])
+# ---
+# name: test_select_state[Aura Thermostat][entities]
+  list([
+  ])
+# ---
 # name: test_select_state[CS158-AF Air Fryer Cooking][devices]
   list([
   ])

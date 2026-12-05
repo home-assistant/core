@@ -7,7 +7,7 @@ import logging
 from motionblinds import DEVICE_TYPES_GATEWAY, DEVICE_TYPES_WIFI, AsyncMotionMulticast
 
 from homeassistant.const import CONF_API_KEY, CONF_HOST, EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType
@@ -91,7 +91,8 @@ async def async_setup_entry(
             await multicast.Start_listen()
 
             # register stop callback to shutdown listening for local pushes
-            def stop_motion_multicast(event):
+            @callback
+            def stop_motion_multicast(event: Event) -> None:
                 """Stop multicast thread."""
                 _LOGGER.debug("Shutting down Motion Listener")
                 multicast.Stop_listen()
