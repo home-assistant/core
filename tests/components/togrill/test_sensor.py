@@ -9,6 +9,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 from syrupy.assertion import SnapshotAssertion
+from togrill_bluetooth.estimator import Estimate, Phase
 from togrill_bluetooth.packets import (
     AlarmType,
     PacketA0Notify,
@@ -256,3 +257,46 @@ async def test_estimate(
     state = hass.states.get("sensor.pro_05_probe_2_cook_phase")
     assert state
     assert state.state == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("offsets", "expected"),
+    [
+        pytest.param([0, 50, -50, 40, -40], "12:30:00", id="jitter_kept"),
+        pytest.param([0, 60, -60], "12:30:00", id="exactly_one_minute_kept"),
+        pytest.param([0, 61], "12:31:01", id="more_than_one_minute_updates"),
+        pytest.param([0, 20, 40, 60], "12:30:00", id="slow_drift_kept"),
+        pytest.param([0, 20, 40, 60, 80], "12:31:20", id="slow_drift_updates"),
+        pytest.param([0, None], "unknown", id="unknown_updates"),
+        pytest.param([0, None, 30], "12:30:30", id="known_again_updates"),
+    ],
+)
+async def test_estimated_done_hysteresis(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    offsets: list[int | None],
+    expected: str,
+) -> None:
+    """Test estimated done only changes when it moves more than a minute."""
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+    await setup_entry(hass, mock_entry, [Platform.SENSOR])
+
+    coordinator = mock_entry.runtime_data
+    done = dt_util.parse_datetime("2026-01-01T12:30:00+00:00")
+    for offset in offsets:
+        coordinator.estimates[1] = Estimate(
+            phase=Phase.HEATING,
+            temperature=40.0,
+            rate=1.0,
+            remaining=None,
+            done=None if offset is None else done + timedelta(seconds=offset),
+            ambient=None,
+        )
+        coordinator.async_update_listeners()
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.pro_05_probe_1_estimated_done")
+    assert state
+    assert state.state == (
+        expected if expected == "unknown" else f"2026-01-01T{expected}+00:00"
+    )

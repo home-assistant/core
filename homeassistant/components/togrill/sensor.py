@@ -15,7 +15,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
@@ -118,13 +118,13 @@ class ToGrillEstimateSensorEntityDescription(SensorEntityDescription):
 
     value_fn: Callable[[Estimate], StateType | datetime]
     probe_number: int
+    min_change: timedelta | None = None
 
 
-def _round_to_minute(value: datetime | None) -> datetime | None:
-    """Round to whole minutes, so the state does not change on every sample."""
+def _round_to_second(value: datetime | None) -> datetime | None:
     if value is None:
         return None
-    return (value + timedelta(seconds=30)).replace(second=0, microsecond=0)
+    return (value + timedelta(milliseconds=500)).replace(microsecond=0)
 
 
 # Phase.UNKNOWN means the temperature is not changing, "unknown" is a reserved state
@@ -139,7 +139,8 @@ def _get_estimate_descriptions(
             key=f"estimated_done_{probe_number}",
             translation_key="estimated_done",
             device_class=SensorDeviceClass.TIMESTAMP,
-            value_fn=lambda estimate: _round_to_minute(estimate.done),
+            value_fn=lambda estimate: _round_to_second(estimate.done),
+            min_change=timedelta(minutes=1),
             probe_number=probe_number,
         ),
         ToGrillEstimateSensorEntityDescription(
@@ -222,13 +223,27 @@ class ToGrillEstimateSensor(ToGrillEntity, SensorEntity):
         super().__init__(coordinator, entity_description.probe_number)
         self.entity_description = entity_description
         self._attr_unique_id = f"{coordinator.address}_{entity_description.key}"
+        self._attr_native_value = self._get_value()
 
-    @property
-    @override
-    def native_value(self) -> StateType | datetime:
-        """Get current value."""
+    def _get_value(self) -> StateType | datetime:
         if estimate := self.coordinator.estimates.get(
             self.entity_description.probe_number
         ):
             return self.entity_description.value_fn(estimate)
         return None
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        value = self._get_value()
+        current = self._attr_native_value
+        min_change = self.entity_description.min_change
+        # Estimates jitter from sample to sample, only update on a significant change
+        if (
+            min_change is None
+            or value is None
+            or current is None
+            or abs(cast(datetime, value) - cast(datetime, current)) > min_change
+        ):
+            self._attr_native_value = value
+        super()._handle_coordinator_update()
