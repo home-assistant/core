@@ -27,7 +27,7 @@ from homeassistant.helpers import device_registry as dr, llm
 from homeassistant.helpers.json import json_dumps
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, LOGGER
+from .const import CONF_REASONING_EFFORT, DOMAIN, LOGGER
 from .coordinator import LiteLLMConfigEntry, LiteLLMDataUpdateCoordinator
 
 MAX_TOOL_ITERATIONS = 10
@@ -148,10 +148,13 @@ class LiteLLMEntity(CoordinatorEntity[LiteLLMDataUpdateCoordinator]):
         chat_log: conversation.ChatLog,
     ) -> None:
         """Generate an answer for the chat log."""
-        model_args = {
+        model_args: dict[str, Any] = {
             "model": self.model,
             "user": chat_log.conversation_id,
         }
+
+        if reasoning_effort := self.subentry.data.get(CONF_REASONING_EFFORT):
+            model_args["reasoning_effort"] = reasoning_effort
 
         tools: list[ChatCompletionFunctionToolParam] | None = None
         if chat_log.llm_api:
