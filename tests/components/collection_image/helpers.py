@@ -1,4 +1,4 @@
-"""Helper utilities for collection image tests."""
+"""Helper utilities for Photo album tests."""
 
 from typing import Any
 

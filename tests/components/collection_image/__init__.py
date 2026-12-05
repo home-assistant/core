@@ -1,1 +1,1 @@
-"""Tests for the Collection Image component."""
+"""Tests for the Photo album component."""
