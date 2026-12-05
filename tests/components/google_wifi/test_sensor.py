@@ -317,7 +317,7 @@ async def test_yaml_import_failure_creates_issue(
             "sensor",
             {"sensor": {"platform": "google_wifi", "host": host}},
         )
-    await hass.async_block_till_done()
+        await hass.async_block_till_done()
 
     issue = issue_registry.async_get_issue(
         const.DOMAIN, f"deprecated_yaml_import_issue_{reason}"
