@@ -6,6 +6,7 @@ import datetime as dt
 from http import HTTPStatus
 import logging
 import math
+import re
 import threading
 import time
 from typing import Any
@@ -2182,3 +2183,31 @@ async def test_waiters_released_after_unexpected_write_error(
         influx_thread.run()
 
     assert done.is_set()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "23.5 °C",
+        "23 °C",
+        "1.2.3",
+        "abc",
+        "7",
+        "a1b2",
+        "12",
+        "v1.0",
+        ".5",
+        "5.",
+        "1.23",
+        "x 12 y 34",
+        "[1796252400, 1796253300]",
+        "2026-12-03T10:00:00+01:00",
+        "",
+        ".",
+        "1.a2",
+    ],
+)
+def test_has_digit_tail_matches_old_regex(value: str) -> None:
+    """Test the digit tail check matches what the old regex matched."""
+    old_regex = re.compile(r"^[^\.]*\d+\.?\d+[^\.]*$")
+    assert influxdb._has_digit_tail(value) is (old_regex.match(value) is not None)
