@@ -18,6 +18,7 @@ from homeassistant.components.fuelprices_dk.const import (
     DOMAIN,
     SUBENTRY_TYPE_CHARGING_STATION,
 )
+from homeassistant.components.sensor import ATTR_STATE_CLASS
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import (
     ATTR_UNIT_OF_MEASUREMENT,
@@ -210,6 +211,7 @@ async def test_mixed_station_prices(
     updated_price = hass.states.get(charging_price.entity_id)
     assert updated_price.state == "4.29"
     assert updated_price.attributes[ATTR_UNIT_OF_MEASUREMENT] == "DKK/min"
+    assert ATTR_STATE_CLASS not in updated_price.attributes
 
 
 @pytest.mark.parametrize("mock_config_entry", [2], indirect=True)

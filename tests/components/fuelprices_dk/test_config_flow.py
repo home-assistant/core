@@ -471,6 +471,10 @@ async def test_subentry_flow_create(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "station_selection"
+    assert result["data_schema"].schema["station"].config["options"] == [
+        {"value": "1234", "label": "Aarhus C — 1234"},
+        {"value": "4321", "label": "Aarhus C — 4321"},
+    ]
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"station": str(new_station["id"])}

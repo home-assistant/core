@@ -62,11 +62,7 @@ def _station_selection_schema(stations: Flist[dict[str, Any]]) -> probatio.Schem
                     options=[
                         SelectOptionDict(
                             value=str(station["id"]),
-                            label=(
-                                f"{station['name']} — {address}"
-                                if (address := station.get("address"))
-                                else station["name"]
-                            ),
+                            label=f"{station['name']} — {station.get('address') or station['id']}",
                         )
                         for station in stations
                     ],

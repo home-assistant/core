@@ -36,7 +36,6 @@ FUEL_PRICE = SensorEntityDescription(
 )
 CHARGING_PRICE = SensorEntityDescription(
     key="price",
-    state_class=SensorStateClass.MEASUREMENT,
     translation_key="charging_price",
 )
 
