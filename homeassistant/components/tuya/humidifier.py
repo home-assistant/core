@@ -25,6 +25,26 @@ from .entity import TuyaEntity, TuyaEntityDescription
 from .util import ActionDPCodeNotFoundError
 
 
+def _normalize_humidity(
+    humidity: int, *, min_humidity: float, max_humidity: float, step: float
+) -> int:
+    """Round humidity to the nearest supported step."""
+    min_value = round(min_humidity)
+    step_value = round(step)
+    if step_value <= 1:
+        return humidity
+    max_supported = (
+        min_value + ((round(max_humidity) - min_value) // step_value) * step_value
+    )
+    return min(
+        max(
+            min_value + round((humidity - min_value) / step_value) * step_value,
+            min_value,
+        ),
+        max_supported,
+    )
+
+
 @dataclass(frozen=True)
 class TuyaHumidifierEntityDescription(
     TuyaEntityDescription, HumidifierEntityDescription
@@ -181,8 +201,12 @@ class TuyaHumidifierEntity(TuyaEntity, HumidifierEntity):
                 self.entity_description.humidity,
             )
         # Tuya devices only accept values that are a multiple of the step.
-        if (step := self._target_humidity_wrapper.value_step) > 1:
-            humidity = int(round(humidity / step) * step)
+        humidity = _normalize_humidity(
+            humidity,
+            min_humidity=self.min_humidity,
+            max_humidity=self.max_humidity,
+            step=self._target_humidity_wrapper.value_step,
+        )
         await self._async_send_wrapper_updates(self._target_humidity_wrapper, humidity)
 
     @override
