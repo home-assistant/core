@@ -586,7 +586,7 @@ def test_collect_tests_caches_files_with_no_collected_tests(tree: Path) -> None:
 
 
 def test_collect_batch_treats_exit_code_5_as_empty_collection() -> None:
-    """pytest exit code 5 (no tests collected) is an empty success.
+    """Pytest exit code 5 (no tests collected) is an empty success.
 
     Helper modules named test_*.py without test functions of their own exit
     5 when they end up alone in a collection batch; that must not abort the
