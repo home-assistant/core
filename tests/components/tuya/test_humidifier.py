@@ -90,6 +90,36 @@ async def test_action(
 
 @pytest.mark.parametrize(
     "mock_device_code",
+    ["cs_u0wirz487erb0eka"],
+)
+async def test_set_humidity_rounds_to_step(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Test setting humidity rounds to the supported step."""
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    await hass.services.async_call(
+        HUMIDIFIER_DOMAIN,
+        HumidifierService.SET_HUMIDITY,
+        {
+            TargetKey.ENTITY_ID: (
+                "humidifier.deshumidificateur_silencieux_omnidry_20l_avec_mode_linge"
+            ),
+            HumidifierServiceArgument.HUMIDITY: 33,
+        },
+        blocking=True,
+    )
+    mock_manager.send_commands.assert_called_once_with(
+        mock_device.id,
+        [{"code": "dehumidify_set_value", "value": 35}],
+    )
+
+
+@pytest.mark.parametrize(
+    "mock_device_code",
     ["cs_zibqa9dutqyaxym2"],
 )
 @pytest.mark.parametrize(

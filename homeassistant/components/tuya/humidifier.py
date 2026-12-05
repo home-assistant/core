@@ -119,6 +119,9 @@ class TuyaHumidifierEntity(TuyaEntity, HumidifierEntity):
             self._attr_max_humidity = round(
                 definition.target_humidity_wrapper.max_value
             )
+            self._attr_target_humidity_step = (
+                definition.target_humidity_wrapper.value_step
+            )
 
         # Determine mode support and provided modes
         if definition.mode_wrapper:
@@ -177,6 +180,9 @@ class TuyaHumidifierEntity(TuyaEntity, HumidifierEntity):
                 self.device,
                 self.entity_description.humidity,
             )
+        # Tuya devices only accept values that are a multiple of the step.
+        if (step := self._target_humidity_wrapper.value_step) > 1:
+            humidity = int(round(humidity / step) * step)
         await self._async_send_wrapper_updates(self._target_humidity_wrapper, humidity)
 
     @override
