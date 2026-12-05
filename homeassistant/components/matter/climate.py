@@ -1,11 +1,16 @@
 """Matter climate platform."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any, override
 
 from chip.clusters import Objects as clusters
+from chip.clusters.Types import NullValue
+from matter_server.client.exceptions import MatterClientException, ServerVersionTooOld
 from matter_server.client.models import device_types
+from matter_server.common.errors import MatterError
 from matter_server.common.helpers.util import create_attribute_path_from_attribute
 
 from homeassistant.components.climate import (
@@ -24,12 +29,22 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
+from .const import (
+    ATTR_COOLING_SETPOINT,
+    ATTR_HEATING_SETPOINT,
+    ATTR_PRESET_NAME,
+    ATTR_PRESET_SCENARIO,
+    DOMAIN,
+    PRESET_SCENARIO_REVERSE_MAP,
+)
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry
 from .models import MatterDiscoverySchema
+from .thermostat_helpers import remove_thermostat_preset, set_thermostat_preset
 
 HUMIDITY_SCALING_FACTOR = 100
 TEMPERATURE_SCALING_FACTOR = 100
@@ -53,6 +68,140 @@ PRESET_SCENARIO_TO_HA_PRESET: dict[int, str] = {
     clusters.Thermostat.Enums.PresetScenarioEnum.kVacation: "vacation",
     clusters.Thermostat.Enums.PresetScenarioEnum.kGoingToSleep: "going_to_sleep",
 }
+
+
+def _unique_preset_name(name: str, used_names: set[str]) -> str:
+    """Return `name`, with a counter suffix if another preset already uses it."""
+    candidate, counter = name, 1
+    while candidate in used_names:
+        counter += 1
+        candidate = f"{name} {counter}"
+    return candidate
+
+
+def _preset_handle(
+    preset: clusters.Thermostat.Structs.PresetStruct,
+) -> bytes | None:
+    """Return the preset's handle, or None if the device reported none."""
+    return preset.presetHandle if isinstance(preset.presetHandle, bytes) else None
+
+
+def _preset_identity(
+    preset: clusters.Thermostat.Structs.PresetStruct,
+) -> tuple[int, str]:
+    """Return the fields of `preset` its assigned name depends on."""
+    device_name = "" if preset.name in (None, NullValue) else str(preset.name).strip()
+    return (preset.presetScenario, device_name)
+
+
+def _assign_preset_names(
+    indexed_presets: list[tuple[int, clusters.Thermostat.Structs.PresetStruct]],
+    *,
+    claimed_scenarios: set[int],
+    used_names: set[str],
+) -> dict[int, str]:
+    """Return a name for each (original list index, preset) pair.
+
+    The plain scenario name goes to the scenario's built-in preset, or to its
+    lowest handle when none is built in, unless `claimed_scenarios` already
+    has an owner for it. Other presets of that scenario get their device
+    name, which is unique per scenario, or their handle appended. A
+    user-defined name gets its handle appended too, but only if it actually
+    collides with a name already claimed (`used_names`, or `none`, which is
+    PRESET_NONE's own name and reserved unconditionally). A nameless preset
+    of a scenario Home Assistant doesn't translate keeps the pre-existing
+    `Preset{n}` fallback, numbered by its original position in the device's
+    list. `used_names` seeds names already taken elsewhere, so these avoid
+    them too.
+    """
+    order = sorted(
+        range(len(indexed_presets)),
+        key=lambda i: (
+            indexed_presets[i][1].builtIn is not True,
+            _preset_handle(indexed_presets[i][1]) or b"",
+        ),
+    )
+    owners: set[int] = set()
+    claimed_scenarios = set(claimed_scenarios)
+    for i in order:
+        scenario = indexed_presets[i][1].presetScenario
+        if (
+            scenario in PRESET_SCENARIO_TO_HA_PRESET
+            and scenario not in claimed_scenarios
+        ):
+            claimed_scenarios.add(scenario)
+            owners.add(i)
+
+    # Only `none` needs a preemptive check: it is PRESET_NONE's own name but
+    # never in `used_names`, since that sentinel is added outside this
+    # function. An actual scenario-name collision is already caught below.
+    reserved_names = {PRESET_NONE}
+    names: dict[int, str] = {}
+    used_names = set(used_names)
+    for i in sorted(order, key=lambda i: i not in owners):
+        original_index, preset = indexed_presets[i]
+        handle = _preset_handle(preset)
+        handle_suffix = handle.hex() if handle is not None else str(original_index + 1)
+        device_name = (
+            "" if preset.name in (None, NullValue) else str(preset.name).strip()
+        )
+        if translation := PRESET_SCENARIO_TO_HA_PRESET.get(preset.presetScenario):
+            name = translation
+            if i not in owners:
+                name = f"{translation} ({device_name or handle_suffix})"
+        elif not device_name:
+            name = f"Preset{original_index + 1}"
+        elif device_name in reserved_names:
+            name = f"{device_name} ({handle_suffix})"
+        else:
+            name = device_name
+        if name in used_names:
+            name = f"{name} ({handle_suffix})"
+        name = _unique_preset_name(name, used_names)
+        used_names.add(name)
+        names[original_index] = name
+    return names
+
+
+def _sync_preset_names(
+    presets: list[clusters.Thermostat.Structs.PresetStruct],
+    sticky_names: dict[bytes | None, str],
+    sticky_identities: dict[bytes, tuple[int, str]],
+) -> list[str]:
+    """Return a name for each of `presets`, keeping a handle's existing name.
+
+    Recomputing every name from scratch on each update can move an existing
+    name to a different preset when one is added or removed elsewhere, or
+    when a removed preset leaves a sibling as the sole survivor of its
+    scenario. Instead, a handle whose scenario and device name haven't
+    changed since it was last named keeps that name; only a new, changed, or
+    previously unseen handle gets one computed fresh, avoiding the names and
+    scenario ownership a stable preset already has.
+    """
+    names: dict[int, str] = {}
+    changed: list[tuple[int, clusters.Thermostat.Structs.PresetStruct]] = []
+    claimed_scenarios: set[int] = set()
+    used_names: set[str] = set()
+
+    for index, preset in enumerate(presets):
+        handle = _preset_handle(preset)
+        if handle is None or sticky_identities.get(handle) != _preset_identity(preset):
+            changed.append((index, preset))
+            continue
+        name = sticky_names[handle]
+        names[index] = name
+        used_names.add(name)
+        if name == PRESET_SCENARIO_TO_HA_PRESET.get(preset.presetScenario):
+            claimed_scenarios.add(preset.presetScenario)
+
+    if changed:
+        names.update(
+            _assign_preset_names(
+                changed, claimed_scenarios=claimed_scenarios, used_names=used_names
+            )
+        )
+    return [names[index] for index in range(len(presets))]
+
 
 SINGLE_SETPOINT_DEVICES: set[tuple[int, int]] = {
     # Some devices only have a single setpoint while the matter spec
@@ -210,14 +359,20 @@ class MatterClimateEntityDescription(ClimateEntityDescription, MatterEntityDescr
 
 @dataclass
 class MatterClimateExtraStoredData(ExtraStoredData):
-    """Store the last running mode separately from the current device state."""
+    """Store the last running mode and sticky preset names separately from the device state."""
 
-    last_hvac_mode: HVACMode
+    last_hvac_mode: HVACMode | None
+    preset_identities: dict[str, tuple[int, str]]
+    preset_names: dict[str, str]
 
     @override
     def as_dict(self) -> dict[str, Any]:
         """Return a dict representation of the stored data."""
-        return {"last_hvac_mode": self.last_hvac_mode}
+        return {
+            "last_hvac_mode": self.last_hvac_mode,
+            "preset_identities": self.preset_identities,
+            "preset_names": self.preset_names,
+        }
 
 
 class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
@@ -240,29 +395,69 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         # MatterEntity.__init__() calls _update_from_device()
         # which needs this attribute
         self._matter_presets = []
+        self._preset_writes_in_progress = 0
         self._preset_handle_by_name: dict[str, bytes | None] = {}
         self._preset_name_by_handle: dict[bytes | None, str] = {}
+        self._preset_identity_by_handle: dict[bytes, tuple[int, str]] = {}
         super().__init__(*args, **kwargs)
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Restore the last running mode without changing the device state."""
+        """Restore the last running mode and sticky preset names without changing device state."""
         await super().async_added_to_hass()
-        if self._last_hvac_mode is not None:
-            return
         if (extra_data := await self.async_get_last_extra_data()) is None:
             return
-        last_hvac_mode = extra_data.as_dict().get("last_hvac_mode")
-        if last_hvac_mode in self.hvac_modes and last_hvac_mode != HVACMode.OFF:
-            self._last_hvac_mode = HVACMode(last_hvac_mode)
+        data = extra_data.as_dict()
+        if self._last_hvac_mode is None:
+            last_hvac_mode = data.get("last_hvac_mode")
+            if last_hvac_mode in self.hvac_modes and last_hvac_mode != HVACMode.OFF:
+                self._last_hvac_mode = HVACMode(last_hvac_mode)
+        self._restore_sticky_preset_names(data)
+
+    def _restore_sticky_preset_names(self, data: dict[str, Any]) -> None:
+        """Re-apply a previous session's handle-to-name preset assignments.
+
+        Runs after this entity's own cold-start naming pass (`__init__` calls
+        `_update_from_device()` before `async_added_to_hass`), whose guesses
+        this replaces outright rather than layers onto: a handle added while
+        Home Assistant was stopped has no restored entry, so if that guess
+        were kept, a lower-handle addition could claim the same plain name
+        the restored data is about to hand back to its previous owner. The
+        following `_update_presets()` call then names that handle fresh,
+        around the restored assignments.
+        """
+        restored_identities: dict[str, Any] | None = data.get("preset_identities")
+        restored_names: dict[str, str] | None = data.get("preset_names")
+        if not restored_identities or not restored_names:
+            return
+        self._preset_identity_by_handle = {}
+        self._preset_name_by_handle = {}
+        for handle_hex, name in restored_names.items():
+            if (identity := restored_identities.get(handle_hex)) is None:
+                continue
+            handle = bytes.fromhex(handle_hex)
+            self._preset_identity_by_handle[handle] = (identity[0], identity[1])
+            self._preset_name_by_handle[handle] = name
+        self._update_presets()
 
     @property
     @override
     def extra_restore_state_data(self) -> MatterClimateExtraStoredData | None:
-        """Return the last running mode for restoration."""
-        if self._last_hvac_mode is None:
+        """Return the last running mode and sticky preset names for restoration."""
+        if self._last_hvac_mode is None and not self._preset_identity_by_handle:
             return None
-        return MatterClimateExtraStoredData(self._last_hvac_mode)
+        return MatterClimateExtraStoredData(
+            self._last_hvac_mode,
+            {
+                handle.hex(): identity
+                for handle, identity in self._preset_identity_by_handle.items()
+            },
+            {
+                handle.hex(): name
+                for handle, name in self._preset_name_by_handle.items()
+                if handle is not None
+            },
+        )
 
     @override
     async def async_turn_on(self) -> None:
@@ -361,6 +556,127 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         )
         self._endpoint.set_attribute_value(active_preset_path, preset_handle)
 
+    def _get_preset_handle(self, preset_mode: str) -> bytes | None:
+        """Return the handle of a named preset, raising if it is unknown."""
+        if preset_mode not in self._preset_handle_by_name:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="preset_unknown",
+                translation_placeholders={"preset_mode": preset_mode},
+            )
+        return self._preset_handle_by_name[preset_mode]
+
+    @contextmanager
+    def _preset_write(self) -> Iterator[None]:
+        """Translate client errors of a preset write and refresh presets after it.
+
+        While a write runs, an empty Presets report is an intermediate state of
+        the atomic write and is not shown; a write that ends with no presets
+        left applies that result itself (see `async_clear_thermostat_preset`),
+        rather than relying on this guard.
+        """
+        self._preset_writes_in_progress += 1
+        try:
+            yield
+        except ServerVersionTooOld as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="preset_server_too_old"
+            ) from err
+        except (MatterError, MatterClientException) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="preset_update_failed"
+            ) from err
+        finally:
+            self._update_presets()
+            self._preset_writes_in_progress -= 1
+            self.async_write_ha_state()
+
+    async def async_set_thermostat_preset(self, **kwargs: Any) -> None:
+        """Create a new thermostat preset, or edit an existing one."""
+        preset_mode: str | None = kwargs.get(ClimateServiceArgument.PRESET_MODE)
+        preset_scenario_str: str | None = kwargs.get(ATTR_PRESET_SCENARIO)
+        preset_handle: bytes | None = None
+        if preset_mode is not None:
+            if preset_scenario_str is not None:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="preset_scenario_not_editable",
+                )
+            preset_handle = self._get_preset_handle(preset_mode)
+            if preset_handle is None:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="preset_not_editable",
+                    translation_placeholders={"preset_mode": preset_mode},
+                )
+        preset_scenario = (
+            PRESET_SCENARIO_REVERSE_MAP[preset_scenario_str]
+            if preset_scenario_str is not None
+            else None
+        )
+        heating_setpoint: float | None = kwargs.get(ATTR_HEATING_SETPOINT)
+        cooling_setpoint: float | None = kwargs.get(ATTR_COOLING_SETPOINT)
+        with self._preset_write():
+            next_presets = await set_thermostat_preset(
+                self.matter_client,
+                self._endpoint,
+                preset_handle=preset_handle,
+                preset_scenario=preset_scenario,
+                name=kwargs.get(ATTR_PRESET_NAME),
+                heating_setpoint=(
+                    round(heating_setpoint * TEMPERATURE_SCALING_FACTOR)
+                    if heating_setpoint is not None
+                    else None
+                ),
+                cooling_setpoint=(
+                    round(cooling_setpoint * TEMPERATURE_SCALING_FACTOR)
+                    if cooling_setpoint is not None
+                    else None
+                ),
+            )
+        if next_presets is not None:
+            # Editing a preset keeps its handle, so the written list can be
+            # applied directly instead of waiting on the device's own report
+            # of it. Adding one returns None: the device assigns the new
+            # preset's handle, so there is nothing to apply optimistically.
+            self._update_presets(next_presets)
+            self.async_write_ha_state()
+
+    async def async_clear_thermostat_preset(self, **kwargs: Any) -> None:
+        """Remove a thermostat preset."""
+        preset_mode: str = kwargs[ClimateServiceArgument.PRESET_MODE]
+        preset_handle = self._get_preset_handle(preset_mode)
+        if preset_handle is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="preset_not_removable",
+                translation_placeholders={"preset_mode": preset_mode},
+            )
+        if any(
+            p.presetHandle == preset_handle and p.builtIn is True
+            for p in self._matter_presets
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="preset_builtin_not_removable",
+            )
+        if preset_handle == self.get_matter_attribute_value(
+            clusters.Thermostat.Attributes.ActivePresetHandle
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="preset_active_not_removable"
+            )
+        with self._preset_write():
+            is_empty = await remove_thermostat_preset(
+                self.matter_client, self._endpoint, preset_handle
+            )
+        if is_empty:
+            # The device confirmed the removed preset was the last one; apply
+            # that directly rather than wait for its own report of it, which
+            # the guard above would otherwise still be suppressing.
+            self._update_presets([])
+            self.async_write_ha_state()
+
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
@@ -414,8 +730,16 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         self._update_temperature_limits()
 
     @callback
-    def _update_presets(self) -> None:
-        """Update preset modes and active preset."""
+    def _update_presets(
+        self, presets: list[clusters.Thermostat.Structs.PresetStruct] | None = None
+    ) -> None:
+        """Update preset modes and active preset.
+
+        `presets` overrides the device's cached report with the result of a
+        write already known to have succeeded, since that cache can still
+        reflect the state from before it until the device's own report
+        catches up.
+        """
         # Check if the device supports presets feature before attempting to load.
         # Use the already computed supported features instead of re-reading
         # the FeatureMap attribute to keep a single source of truth and avoid
@@ -425,46 +749,38 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             # Device does not support presets, skip preset update
             self._preset_handle_by_name.clear()
             self._preset_name_by_handle.clear()
+            self._preset_identity_by_handle.clear()
             self._attr_preset_modes = []
             self._attr_preset_mode = None
             return
 
-        self._matter_presets = (
-            self.get_matter_attribute_value(clusters.Thermostat.Attributes.Presets)
-            or []
+        if presets is not None:
+            self._matter_presets = presets
+        else:
+            presets = (
+                self.get_matter_attribute_value(clusters.Thermostat.Attributes.Presets)
+                or []
+            )
+            # The device may report an empty list in the middle of an atomic write.
+            if presets or not self._preset_writes_in_progress:
+                self._matter_presets = presets
+
+        names = _sync_preset_names(
+            self._matter_presets,
+            self._preset_name_by_handle,
+            self._preset_identity_by_handle,
         )
-        # Build preset mapping: use device-provided name if
-        # available, else generate unique name
-        self._preset_handle_by_name.clear()
-        self._preset_name_by_handle.clear()
-        if self._matter_presets:
-            used_names = set()
-            for i, preset in enumerate(self._matter_presets, start=1):
-                preset_translation = PRESET_SCENARIO_TO_HA_PRESET.get(
-                    preset.presetScenario
+        self._preset_handle_by_name = {}
+        self._preset_name_by_handle = {}
+        self._preset_identity_by_handle = {}
+        for preset, preset_name in zip(self._matter_presets, names, strict=True):
+            preset_handle = _preset_handle(preset)
+            self._preset_handle_by_name[preset_name] = preset_handle
+            self._preset_name_by_handle[preset_handle] = preset_name
+            if preset_handle is not None:
+                self._preset_identity_by_handle[preset_handle] = _preset_identity(
+                    preset
                 )
-                if preset_translation:
-                    preset_name = preset_translation.lower()
-                else:
-                    name = str(preset.name) if preset.name is not None else ""
-                    name = name.strip()
-                    if name:
-                        preset_name = name
-                    else:
-                        # Ensure fallback name is unique
-                        j = i
-                        preset_name = f"Preset{j}"
-                        while preset_name in used_names:
-                            j += 1
-                            preset_name = f"Preset{j}"
-                used_names.add(preset_name)
-                preset_handle = (
-                    preset.presetHandle
-                    if isinstance(preset.presetHandle, (bytes, type(None)))
-                    else None
-                )
-                self._preset_handle_by_name[preset_name] = preset_handle
-                self._preset_name_by_handle[preset_handle] = preset_name
 
         # Always include PRESET_NONE to allow users to clear the preset
         self._preset_handle_by_name[PRESET_NONE] = None
