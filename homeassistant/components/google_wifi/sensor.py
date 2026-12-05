@@ -128,7 +128,7 @@ async def async_setup_platform(
         DOMAIN, context={"source": SOURCE_IMPORT}, data=dict(config)
     )
     if (
-        result.get("type") is FlowResultType.ABORT
+        result["type"] is FlowResultType.ABORT
         and result["reason"] != "already_configured"
     ):
         reason = result["reason"]
@@ -191,12 +191,6 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
                 f"{self.entity_description.key}"
             )
         return super().suggested_object_id
-
-    @property
-    @override
-    def available(self) -> bool:
-        """Check if the entity is available."""
-        return super().available and self.coordinator.data is not None
 
     @property
     @override

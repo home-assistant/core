@@ -7,7 +7,6 @@ from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import DOMAIN as DOMAIN
 from .coordinator import GoogleWifiCoordinator
 
 _PLATFORMS = [Platform.SENSOR]

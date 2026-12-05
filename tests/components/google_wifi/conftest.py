@@ -9,17 +9,20 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.components.google_wifi import CONF_HOST, DOMAIN
-from homeassistant.core import HomeAssistant
+from homeassistant.components.google_wifi.const import DOMAIN
+from homeassistant.const import CONF_HOST
 
 from .const import DEFAULT_RESPONSE, RESOURCE_URL
 
 
 @pytest.fixture
-async def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
+def mock_config_entry() -> MockConfigEntry:
     """Return a Google Wifi config entry."""
     return MockConfigEntry(
-        domain=DOMAIN, title="Google Wifi", data={CONF_HOST: "192.168.86.1"}
+        domain=DOMAIN,
+        title="Google Wifi",
+        data={CONF_HOST: "192.168.86.1"},
+        entry_id="01KC3W9QGZ8H6M2T4V7X5N0B1D",
     )
 
 
