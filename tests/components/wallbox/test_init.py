@@ -7,9 +7,15 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+import requests
 
 from homeassistant.components.number import NumberService, NumberServiceArgument
-from homeassistant.components.wallbox.const import CHARGER_JWT_TTL, CONF_STATION, DOMAIN
+from homeassistant.components.wallbox.const import (
+    CHARGER_JWT_TTL,
+    CONF_STATION,
+    DOMAIN,
+    REQUEST_TIMEOUT,
+)
 from homeassistant.components.wallbox.coordinator import (
     InsufficientRights,
     check_token_validity,
@@ -55,6 +61,44 @@ async def test_wallbox_setup_unload_entry(
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_wallbox_setup_uses_request_timeout(
+    hass: HomeAssistant, entry: MockConfigEntry, mock_wallbox
+) -> None:
+    """Test the Wallbox client is created with a request timeout."""
+
+    with patch("homeassistant.components.wallbox.Wallbox") as mock_wallbox_class:
+        mock_wallbox_class.return_value = mock_wallbox
+        await setup_integration(hass, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert mock_wallbox_class.call_args.kwargs["requestGetTimeout"] == REQUEST_TIMEOUT
+
+
+@pytest.mark.parametrize(
+    "side_effect",
+    [requests.exceptions.Timeout, requests.exceptions.ConnectionError],
+)
+async def test_wallbox_refresh_failed_request_error(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    mock_wallbox,
+    caplog: pytest.LogCaptureFixture,
+    side_effect: type[Exception],
+) -> None:
+    """Test a timed out or failed API request is handled as a failed update."""
+
+    await setup_integration(hass, entry)
+    assert entry.state is ConfigEntryState.LOADED
+
+    with patch.object(mock_wallbox, "getChargerStatus", side_effect=side_effect):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=120), True)
+        await hass.async_block_till_done()
+
+    assert not entry.runtime_data.last_update_success
+    assert "Error communicating with Wallbox API" in caplog.text
+    assert "Unexpected error" not in caplog.text
 
 
 async def test_wallbox_refresh_failed_connection_error_too_many_requests(
