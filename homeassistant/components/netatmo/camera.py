@@ -398,7 +398,6 @@ class NetatmoCamera(NetatmoBaseCamera):
                     event_type,
                 )
                 self._override_connection = True
-                self._override_on = None
             elif event_type == EVENT_TYPE_ON:
                 _LOGGER.debug(
                     "Camera %s has received %s event, turning monitoring on",
