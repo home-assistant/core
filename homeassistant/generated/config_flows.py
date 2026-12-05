@@ -952,6 +952,7 @@ FLOWS = {
         "watts",
         "watttime",
         "wattwaechter",
+        "waviot_home",
         "waze_travel_time",
         "weatherflow",
         "weatherflow_cloud",

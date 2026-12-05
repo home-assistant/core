@@ -1,0 +1,100 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "step": {
+      "user": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "username": "[%key:common::config_flow::data::username%]"
+        },
+        "data_description": {
+          "password": "The password of your WAVIoT HOME account.",
+          "username": "The login of your WAVIoT HOME account."
+        },
+        "description": "Enter the login and password of your WAVIoT HOME account.",
+        "title": "Connect your WAVIoT HOME account"
+      }
+    }
+  },
+  "device": {
+    "ladoga": {
+      "name": "Leak sensor {modem_id}"
+    },
+    "phobos": {
+      "name": "Electricity meter {modem_id}"
+    },
+    "wallhub": {
+      "name": "Smart hub {modem_id}"
+    },
+    "wbox": {
+      "name": "Charger {modem_id}"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery_voltage": {
+        "name": "Battery voltage"
+      },
+      "charger_state": {
+        "name": "Charger state",
+        "state": {
+          "charging": "Charging",
+          "disabled": "Disabled",
+          "free": "Free",
+          "ground_lost": "Ground lost",
+          "overheat": "Overheat",
+          "paused": "Paused",
+          "rcd_error": "RCD error",
+          "state_d": "State D",
+          "unknown": "Unknown",
+          "waiting_start": "Waiting for start"
+        }
+      },
+      "current_phase_a": {
+        "name": "Current phase A"
+      },
+      "current_phase_b": {
+        "name": "Current phase B"
+      },
+      "current_phase_c": {
+        "name": "Current phase C"
+      },
+      "power_phase_a": {
+        "name": "Power phase A"
+      },
+      "power_phase_b": {
+        "name": "Power phase B"
+      },
+      "power_phase_c": {
+        "name": "Power phase C"
+      },
+      "session_energy": {
+        "name": "Session energy"
+      },
+      "voltage_phase_a": {
+        "name": "Voltage phase A"
+      },
+      "voltage_phase_b": {
+        "name": "Voltage phase B"
+      },
+      "voltage_phase_c": {
+        "name": "Voltage phase C"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Unable to connect to the WAVIoT HOME cloud"
+    },
+    "invalid_auth": {
+      "message": "The WAVIoT HOME session expired and the stored password was rejected. Remove the integration and add it again."
+    }
+  }
+}
