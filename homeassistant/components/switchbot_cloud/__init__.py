@@ -170,6 +170,8 @@ async def make_device_data(
                     devices_data.buttons.append((device, coordinator))
                 case "switchMode":
                     devices_data.switches.append((device, coordinator))
+                case "customizeMode":
+                    devices_data.buttons.append((device, coordinator))
                 case _:
                     pass
 
