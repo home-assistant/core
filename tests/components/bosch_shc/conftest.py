@@ -27,6 +27,7 @@ from boschshcpy import (
     SHCInformation,
     SHCIntrusionSystem,
     SHCLightControl,
+    SHCLightSwitch,
     SHCLightSwitchBSM,
     SHCMicromoduleBlinds,
     SHCMicromoduleDimmer,
@@ -739,6 +740,32 @@ def light_control_device(
     device.status = "AVAILABLE"
     device.powerconsumption = power
     device.energyconsumption = energy
+    return device
+
+
+def light_attached_device(
+    device_id: str = "hdm:ZigBee:lightcontrol1#2",
+    name: str = "Light channel",
+    serial: str = "serial-lightcontrol1",
+    child_lock: bool = False,
+) -> SHCLightSwitch:
+    """Build a minimal device double for the micromodule_light_attached bucket.
+
+    Channels of one Light Control II module share the module serial; the
+    channel number is the ``#<n>`` suffix of the device ID.
+    """
+    device = create_autospec(SHCLightSwitch, instance=True, spec_set=True)
+    device.name = name
+    device.id = device_id
+    device.root_device_id = "test-mac"
+    device.serial = serial
+    device.manufacturer = "Bosch"
+    device.device_model = "MICROMODULE_LIGHT_ATTACHED"
+    device.device_services = []
+    device.deleted = False
+    device.status = "AVAILABLE"
+    device.child_lock = child_lock
+    device.device_service_ids = {"ChildProtection"}
     return device
 
 

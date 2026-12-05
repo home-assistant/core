@@ -30,7 +30,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import BoschConfigEntry
-from .entity import SHCEntity
+from .entity import SHCEntity, light_attached_child_lock_suffixes
 
 PARALLEL_UPDATES = 1
 
@@ -442,12 +442,26 @@ async def async_setup_entry(
         for switch in (
             *session.device_helper.micromodule_shutter_controls,
             *session.device_helper.micromodule_blinds,
-            *session.device_helper.micromodule_light_attached,
             *session.device_helper.micromodule_relays,
             *session.device_helper.micromodule_impulse_relays,
             *session.device_helper.micromodule_dimmers,
             *session.device_helper.light_switches_bsm,
         )
+        if "ChildProtection" in switch.device_service_ids
+    )
+
+    light_attached = session.device_helper.micromodule_light_attached
+    light_attached_suffixes = light_attached_child_lock_suffixes(light_attached)
+    entities.extend(
+        SHCSwitch(
+            hass=hass,
+            device=switch,
+            parent_id=shc_info.unique_id,
+            entry_id=config_entry.entry_id,
+            description=SWITCH_TYPES["child_lock"],
+            unique_id_suffix=light_attached_suffixes[switch.id],
+        )
+        for switch in light_attached
         if "ChildProtection" in switch.device_service_ids
     )
 
