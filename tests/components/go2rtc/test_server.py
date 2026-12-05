@@ -253,6 +253,27 @@ async def test_server_waits_for_process_after_kill(
 
 
 @pytest.mark.usefixtures("rest_client", "mock_write_config_file")
+async def test_server_stop_when_killed_process_cannot_be_waited_for(
+    mock_create_subprocess: MagicMock,
+    server: Server,
+    mock_remove_config_file: Mock,
+    config_file: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the server is stopped when waiting for the killed process hangs."""
+    await server.start()
+    process = mock_create_subprocess.return_value
+    process.wait.side_effect = asyncio.Event().wait
+
+    with patch("homeassistant.components.go2rtc.server._TERMINATE_TIMEOUT", new=0.1):
+        await server.stop()
+
+    process.kill.assert_called_once()
+    assert "Could not wait for the killed go2rtc server" in caplog.text
+    mock_remove_config_file.assert_called_once_with(config_file)
+
+
+@pytest.mark.usefixtures("rest_client", "mock_write_config_file")
 async def test_server_stop_cancelled_is_completed_by_next_stop(
     mock_create_subprocess: MagicMock,
     server: Server,

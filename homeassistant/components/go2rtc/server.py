@@ -379,7 +379,13 @@ class Server:
                 _LOGGER.warning("Go2rtc server didn't terminate gracefully. Killing it")
                 with suppress(ProcessLookupError):
                     process.kill()
-                await process.wait()
+                # Before Python 3.14.7, waiting also waits for the output pipe to be
+                # closed, which is not seen once the log output task is cancelled and
+                # its buffer is full
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=_TERMINATE_TIMEOUT)
+                except TimeoutError:
+                    _LOGGER.warning("Could not wait for the killed go2rtc server")
             else:
                 _LOGGER.debug("Go2rtc server has been stopped")
             self._process = None
