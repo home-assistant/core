@@ -1,7 +1,7 @@
 """Test sensors for ToGrill integration."""
 
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 
 from habluetooth import BluetoothServiceInfoBleak
@@ -199,21 +199,23 @@ async def test_ambient_sensor_not_created_without_config(
             lambda seconds: 20 + seconds / 60,
             50.0,
             "heating",
-            "2026-01-01T12:30:00+00:00",
+            pytest.approx(
+                datetime(2026, 1, 1, 12, 30, tzinfo=UTC), abs=timedelta(seconds=1)
+            ),
             id="heating_with_target",
         ),
         pytest.param(
             lambda seconds: 20 + seconds / 60,
             None,
             "heating",
-            "unknown",
+            None,
             id="heating_without_target",
         ),
         pytest.param(
             lambda seconds: 21.0,
             50.0,
             "idle",
-            "unknown",
+            None,
             id="idle",
         ),
     ],
@@ -225,7 +227,7 @@ async def test_estimate(
     temperature: Callable[[float], float],
     target: float | None,
     expected_phase: str,
-    expected_done: str,
+    expected_done: object,
 ) -> None:
     """Test the estimate sensors follow the probe temperature."""
     inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
@@ -252,7 +254,7 @@ async def test_estimate(
 
     state = hass.states.get("sensor.pro_05_probe_1_estimated_done")
     assert state
-    assert state.state == expected_done
+    assert dt_util.parse_datetime(state.state) == expected_done
 
     state = hass.states.get("sensor.pro_05_probe_2_cook_phase")
     assert state

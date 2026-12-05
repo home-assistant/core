@@ -121,12 +121,6 @@ class ToGrillEstimateSensorEntityDescription(SensorEntityDescription):
     min_change: timedelta | None = None
 
 
-def _round_to_second(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    return (value + timedelta(milliseconds=500)).replace(microsecond=0)
-
-
 # Phase.UNKNOWN means the temperature is not changing, "unknown" is a reserved state
 PHASE_STATES = {phase: phase.value for phase in Phase} | {Phase.UNKNOWN: "idle"}
 
@@ -139,7 +133,7 @@ def _get_estimate_descriptions(
             key=f"estimated_done_{probe_number}",
             translation_key="estimated_done",
             device_class=SensorDeviceClass.TIMESTAMP,
-            value_fn=lambda estimate: _round_to_second(estimate.done),
+            value_fn=lambda estimate: estimate.done,
             min_change=timedelta(minutes=1),
             probe_number=probe_number,
         ),
