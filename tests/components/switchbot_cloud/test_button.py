@@ -105,8 +105,8 @@ async def test_switchmode_bot_no_button_entity(
 @pytest.mark.parametrize(
     ("entity_id", "command"),
     [
-        ("button.bot_1_turn_on", "turnOn"),
-        ("button.bot_1_turn_off", "turnOff"),
+        ("button.bot_1_mode_on", "turnOn"),
+        ("button.bot_1_mode_off", "turnOff"),
     ],
 )
 async def test_customize_mode_bot_buttons(
