@@ -802,7 +802,9 @@ async def test_reload_from_changed_automation(
 
 
 async def test_reload_when_an_automation_fails_to_unload(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant,
+    calls: list[ServiceCall],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """An automation failing to unload does not stop the others from reloading."""
     config = {
@@ -811,7 +813,12 @@ async def test_reload_when_an_automation_fails_to_unload(
                 "id": automation_id,
                 "alias": automation_id,
                 "triggers": [{"trigger": "event", "event_type": automation_id}],
-                "actions": [],
+                "actions": [
+                    {
+                        "action": "test.automation",
+                        "data": {"event": "{{ trigger.event.event_type }}"},
+                    }
+                ],
             }
             for automation_id in ("failing", "bystander")
         ]
@@ -828,7 +835,7 @@ async def test_reload_when_an_automation_fails_to_unload(
     with (
         patch("homeassistant.config.load_yaml_config_file", return_value=new_config),
         patch.object(
-            failing, "async_will_remove_from_hass", side_effect=RuntimeError("boom")
+            failing.action_script, "async_unload", side_effect=RuntimeError("boom")
         ),
     ):
         await hass.services.async_call(
@@ -839,6 +846,11 @@ async def test_reload_when_an_automation_fails_to_unload(
     assert hass.states.get("automation.bystander").state == STATE_ON
     assert "Error unloading automation.failing" in caplog.text
     assert "boom" in caplog.text
+
+    hass.bus.async_fire("failing")
+    hass.bus.async_fire("bystander")
+    await hass.async_block_till_done()
+    assert [call.data["event"] for call in calls] == ["failing", "bystander"]
 
 
 async def test_reload_cancellation_preserves_serialization(hass: HomeAssistant) -> None:
