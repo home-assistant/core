@@ -8,14 +8,11 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.vacuum import (
     ATTR_FAN_SPEED,
     DOMAIN as VACUUM_DOMAIN,
-    SERVICE_LOCATE,
-    SERVICE_PAUSE,
-    SERVICE_RETURN_TO_BASE,
-    SERVICE_SET_FAN_SPEED,
-    SERVICE_START,
     VacuumActivity,
+    VacuumService,
+    VacuumServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
@@ -86,16 +83,16 @@ async def test_states(
 @pytest.mark.parametrize(
     ("service_call", "module_name", "method", "params"),
     [
-        (SERVICE_START, Module.Clean, "start", {}),
-        (SERVICE_PAUSE, Module.Clean, "pause", {}),
-        (SERVICE_RETURN_TO_BASE, Module.Clean, "return_home", {}),
+        (VacuumService.START, Module.Clean, "start", {}),
+        (VacuumService.PAUSE, Module.Clean, "pause", {}),
+        (VacuumService.RETURN_TO_BASE, Module.Clean, "return_home", {}),
         (
-            SERVICE_SET_FAN_SPEED,
+            VacuumService.SET_FAN_SPEED,
             Module.Clean,
             "set_fan_speed_preset",
-            {ATTR_FAN_SPEED: "quiet"},
+            {VacuumServiceArgument.FAN_SPEED: "quiet"},
         ),
-        (SERVICE_LOCATE, Module.Speaker, "locate", {}),
+        (VacuumService.LOCATE, Module.Speaker, "locate", {}),
     ],
 )
 async def test_vacuum_module(
@@ -115,7 +112,7 @@ async def test_vacuum_module(
 
     mock_method = getattr(module, method)
 
-    service_data = {ATTR_ENTITY_ID: ENTITY_ID}
+    service_data = {TargetKey.ENTITY_ID: ENTITY_ID}
     service_data |= params
 
     await hass.services.async_call(

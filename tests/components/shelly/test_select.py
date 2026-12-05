@@ -9,17 +9,17 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
 from homeassistant.components.shelly.const import DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -87,7 +87,7 @@ async def test_rpc_device_virtual_enum(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_OPTIONS) == [
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
         "Title 1",
         "option 2",
         "option 3",
@@ -305,7 +305,7 @@ async def test_rpc_cury_mode_select(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "hall"
-    assert state.attributes.get(ATTR_OPTIONS) == [
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
         "hall",
         "bedroom",
         "living_room",
@@ -314,7 +314,7 @@ async def test_rpc_cury_mode_select(
         "reception",
         "workplace",
     ]
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Test name Mode"
+    assert state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "Test name Mode"
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-cury:0-cury_mode"

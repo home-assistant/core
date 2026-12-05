@@ -11,6 +11,7 @@ from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
 from pyvesync.const import (
     RUNNING_STATUSES,
     AirFryerFeatures,
+    AirQualityLevel,
     TemperatureUnits,
     TimeUnits,
 )
@@ -47,7 +48,7 @@ from .common import (
     is_purifier,
     rgetattr,
 )
-from .const import AIR_FRYER_MODE_MAP, VS_DEVICES, VS_DISCOVERY
+from .const import AIR_FRYER_MODE_MAP, VS_DISCOVERY
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
 from .entity import VeSyncBaseEntity
 
@@ -100,6 +101,16 @@ END_TIME_VARIANCE_SECONDS = timedelta(seconds=5)
 END_TIME_VARIANCE_MINUTES = timedelta(seconds=90)
 
 
+def _get_air_quality(device: VeSyncBaseDevice) -> str | None:
+    """Return the air quality level, mapping unknown to None."""
+    if not is_purifier(device):
+        return None
+    value = device.state.air_quality_string
+    if value == str(AirQualityLevel.UNKNOWN):
+        return None
+    return value
+
+
 SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
     VeSyncSensorEntityDescription(
         key="filter-life",
@@ -124,7 +135,9 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
     VeSyncSensorEntityDescription(
         key="air-quality",
         translation_key="air_quality",
-        value_fn=lambda device: device.state.air_quality_string,
+        device_class=SensorDeviceClass.ENUM,
+        options=["excellent", "good", "moderate", "poor"],
+        value_fn=_get_air_quality,
         exists_fn=(
             lambda device: rgetattr(device, "state.air_quality_string") is not None
         ),
@@ -331,7 +344,9 @@ async def async_setup_entry(
         _setup_entities(devices, async_add_entities, coordinator)
 
     config_entry.async_on_unload(
-        async_dispatcher_connect(hass, VS_DISCOVERY.format(VS_DEVICES), discover)
+        async_dispatcher_connect(
+            hass, VS_DISCOVERY.format(config_entry.entry_id), discover
+        )
     )
 
     _setup_entities(
@@ -366,7 +381,7 @@ def _setup_entities(
     async_add_entities(entities, update_before_add=True)
 
 
-class VeSyncSensorEntity(VeSyncBaseEntity, SensorEntity):
+class VeSyncSensorEntity(VeSyncBaseEntity[VeSyncBaseDevice], SensorEntity):
     """Representation of a sensor describing a VeSync device."""
 
     entity_description: VeSyncSensorEntityDescription
@@ -426,7 +441,9 @@ class VeSyncSensorEntity(VeSyncBaseEntity, SensorEntity):
     @override
     def native_unit_of_measurement(self) -> str | None:
         """Return the unit the value was reported in by the sensor."""
-        if self.entity_description.use_device_temperature_unit:
+        if self.entity_description.use_device_temperature_unit and is_air_fryer(
+            self.device
+        ):
             if self.device.temp_unit == TemperatureUnits.CELSIUS:
                 return UnitOfTemperature.CELSIUS
             if self.device.temp_unit == TemperatureUnits.FAHRENHEIT:

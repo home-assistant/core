@@ -32,6 +32,9 @@
       "active_zone_minutes": {
         "name": "Active zone minutes"
       },
+      "average_heart_rate": {
+        "name": "Average heart rate"
+      },
       "body_fat": {
         "name": "Body fat"
       },
@@ -59,6 +62,9 @@
       "floors": {
         "name": "Floors"
       },
+      "heart_rate": {
+        "name": "Heart rate"
+      },
       "heart_rate_variability": {
         "name": "Heart rate variability"
       },
@@ -73,6 +79,12 @@
       },
       "light_activity": {
         "name": "Light activity"
+      },
+      "maximum_heart_rate": {
+        "name": "Maximum heart rate"
+      },
+      "minimum_heart_rate": {
+        "name": "Minimum heart rate"
       },
       "moderate_activity": {
         "name": "Moderate activity"

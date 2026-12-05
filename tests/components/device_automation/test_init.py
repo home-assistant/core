@@ -1325,7 +1325,7 @@ async def test_automation_with_integration_without_device_trigger(
 BAD_AUTOMATIONS = [
     (
         {"device_id": "very_unique", "domain": "light"},
-        "required key not provided at '{platform_path}entity_id'",
+        "required key not provided at '{path}entity_id'",
     ),
     (
         {"device_id": "wrong", "domain": "light"},
@@ -1341,7 +1341,7 @@ BAD_AUTOMATIONS = [
     ),
     (
         {"device_id": "very_unique", "domain": "light"},
-        "required key not provided at '{platform_path}entity_id'",
+        "required key not provided at '{path}entity_id'",
     ),
     (
         {"device_id": "very_unique", "domain": "light", "entity_id": "wrong"},
@@ -1349,15 +1349,15 @@ BAD_AUTOMATIONS = [
     ),
     (
         {"device_id": "", "domain": ""},
-        "required value is empty at '{platform_path}device_id'",
+        "required value is empty at '{path}device_id'",
     ),
     (
         {"device_id": "", "domain": "light"},
-        "required value is empty at '{platform_path}device_id'",
+        "required value is empty at '{path}device_id'",
     ),
     (
         {"device_id": "very_unique", "domain": ""},
-        "required value is empty at '{platform_path}domain'",
+        "required value is empty at '{path}domain'",
     ),
 ]
 
@@ -1386,15 +1386,15 @@ BAD_TRIGGERS = [
     ({"domain": "light"}, "required key not provided at '{path}device_id'"),
     (
         {"device_id": "", "domain": ""},
-        "required value is empty at '{platform_path}device_id'",
+        "required value is empty at '{path}device_id'",
     ),
     (
         {"device_id": "", "domain": "light"},
-        "required value is empty at '{platform_path}device_id'",
+        "required value is empty at '{path}device_id'",
     ),
     (
         {"device_id": "very_unique", "domain": ""},
-        "required value is empty at '{platform_path}domain'",
+        "required value is empty at '{path}domain'",
     ),
 ]
 
@@ -1430,10 +1430,7 @@ async def test_automation_with_bad_action(
         },
     )
 
-    assert (
-        expected_error.format(path="actions.", platform_path="actions[0].")
-        in caplog.text
-    )
+    assert expected_error.format(path="action.") in caplog.text
 
 
 @patch("homeassistant.helpers.device_registry.DeviceEntry", MockDeviceEntry)
@@ -1467,10 +1464,7 @@ async def test_automation_with_bad_condition_action(
         },
     )
 
-    assert (
-        expected_error.format(path="actions.", platform_path="actions[0].")
-        in caplog.text
-    )
+    assert expected_error.format(path="action.") in caplog.text
 
 
 @patch("homeassistant.helpers.device_registry.DeviceEntry", MockDeviceEntry)
@@ -1504,10 +1498,7 @@ async def test_automation_with_bad_condition(
         },
     )
 
-    assert (
-        expected_error.format(path="conditions.", platform_path="conditions[0].")
-        in caplog.text
-    )
+    assert expected_error.format(path="condition.") in caplog.text
 
 
 async def test_automation_with_sub_condition(
@@ -1673,9 +1664,7 @@ async def test_automation_with_bad_sub_condition(
         },
     )
 
-    path = "conditions.conditions[0]."
-    platform_path = "conditions[0].conditions[0]."
-    assert expected_error.format(path=path, platform_path=platform_path) in caplog.text
+    assert expected_error.format(path="condition.conditions[0].") in caplog.text
 
 
 @patch("homeassistant.helpers.device_registry.DeviceEntry", MockDeviceEntry)
@@ -1708,10 +1697,7 @@ async def test_automation_with_bad_trigger(
         },
     )
 
-    assert (
-        expected_error.format(path="triggers[0].", platform_path="triggers[0].")
-        in caplog.text
-    )
+    assert expected_error.format(path="trigger.") in caplog.text
 
 
 async def test_websocket_device_not_found(
@@ -2047,6 +2033,64 @@ async def test_validate_config_empty_device_id_or_domain(
     assert excinfo.value.error_message == "required value is empty"
     assert excinfo.value.path == path
     assert excinfo.value.code == "required"
+
+
+@pytest.mark.parametrize(
+    ("validator", "base_config"),
+    [
+        pytest.param(
+            device_trigger.async_validate_trigger_config,
+            {"platform": "device"},
+            id="trigger",
+        ),
+        pytest.param(
+            device_condition.DeviceCondition.async_validate_complete_config,
+            {"condition": "device"},
+            id="condition",
+        ),
+        pytest.param(device_action.async_validate_action_config, {}, id="action"),
+    ],
+)
+@pytest.mark.parametrize(
+    "entity_id",
+    [
+        pytest.param(1, id="int"),
+        pytest.param(-1, id="negative_int"),
+        pytest.param(True, id="bool"),
+        pytest.param(["light.kitchen"], id="list"),
+        pytest.param({"light": "kitchen"}, id="dict"),
+    ],
+)
+async def test_validate_config_non_string_entity_id(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    validator: Callable[[HomeAssistant, ConfigType], Awaitable[ConfigType]],
+    base_config: ConfigType,
+    entity_id: Any,
+) -> None:
+    """Test a non-string entity ID is a validation error."""
+    config_entry = MockConfigEntry(domain="fake_integration")
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+
+    with pytest.raises(probatio.TypeInvalid) as excinfo:
+        await validator(
+            hass,
+            base_config
+            | {
+                "device_id": device.id,
+                "domain": "light",
+                "entity_id": entity_id,
+                "type": "turned_on",
+            },
+        )
+
+    assert excinfo.value.error_message == "expected str"
+    assert excinfo.value.path == ["entity_id"]
+    assert excinfo.value.code == "type"
 
 
 def _mock_device_trigger_platform(hass: HomeAssistant, domain: str) -> None:
