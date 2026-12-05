@@ -1,9 +1,11 @@
 """Test Mikrotik setup process."""
 
+from asyncio import Event, wait_for
 from collections.abc import Callable
 from datetime import timedelta
+from threading import Event as ThreadEvent
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from librouteros.exceptions import ConnectionClosed, LibRouterosError, TrapError
@@ -937,3 +939,54 @@ async def test_remove_departed_client_and_rediscover(
     device_entry, entity_id = client_entries()
     assert device_entry is not None
     assert entity_id is not None
+
+
+async def test_api_commands_and_disconnect_are_serialized(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+) -> None:
+    """Keep the connection exclusively owned until an API command finishes."""
+    entry = await setup_mikrotik_entry(hass)
+    api = entry.runtime_data.api
+    mock_api.reset_mock()
+    loop = hass.loop
+    entered = Event()
+    release = ThreadEvent()
+    attempted = Event()
+    original_lock = api._api_lock
+
+    class ObservedLock:
+        """Observe lock acquisition attempts without changing locking behavior."""
+
+        def __enter__(self) -> None:
+            loop.call_soon_threadsafe(attempted.set)
+            original_lock.acquire()
+
+        def __exit__(self, *args: object) -> None:
+            original_lock.release()
+
+    def respond(cmd: str, **params: Any) -> list[dict[str, Any]]:
+        if cmd == "/system/reboot":
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(5)
+        return []
+
+    mock_api.side_effect = respond
+
+    with patch.object(api, "_api_lock", ObservedLock()):
+        reboot = hass.async_add_executor_job(api.command, "/system/reboot")
+        await wait_for(entered.wait(), timeout=5)
+        attempted.clear()
+        disconnect = hass.async_add_executor_job(api.disconnect)
+        try:
+            await wait_for(attempted.wait(), timeout=5)
+            assert not disconnect.done()
+            mock_api.close.assert_not_called()
+        finally:
+            release.set()
+        await wait_for(reboot, timeout=5)
+        await wait_for(disconnect, timeout=5)
+
+    assert mock_api.call_args_list == [call("/system/reboot")]
+    mock_api.close.assert_called_once()
+    assert api.api is None

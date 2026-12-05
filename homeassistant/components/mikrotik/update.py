@@ -1,6 +1,6 @@
 """Support for update entities."""
 
-from asyncio import sleep, timeout
+from asyncio import shield, sleep, timeout
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast, override
@@ -34,7 +34,7 @@ from .coordinator import MikrotikConfigEntry
 from .entity import MikrotikEntity
 from .utils import mikrotik_config_entry_errors
 
-PARALLEL_UPDATES = 0
+PARALLEL_UPDATES = 1
 REBOOT_CONFIRM_TIMEOUT = 180
 REBOOT_CONFIRM_INTERVAL = 10
 
@@ -190,7 +190,13 @@ class MikrotikUpdateEntity(MikrotikEntity, UpdateEntity):
         async with timeout(REBOOT_CONFIRM_TIMEOUT):
             while True:
                 await sleep(REBOOT_CONFIRM_INTERVAL)
-                await self.coordinator.async_refresh()
+                # A cancelled executor await does not stop its worker.
+                await shield(
+                    self.hass.async_create_background_task(
+                        self.coordinator.async_refresh(),
+                        "Confirm RouterBOARD firmware activation",
+                    )
+                )
                 if (
                     self.coordinator.last_update_success
                     and self.installed_version == target_version
