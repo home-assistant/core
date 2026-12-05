@@ -184,11 +184,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         except Exception:
             _LOGGER.warning("Could not start go2rtc server", exc_info=True)
             await session.close()
+            await hass.async_add_executor_job(
+                lambda: shutil.rmtree(temp_dir, ignore_errors=True)
+            )
             return False
 
         async def on_stop(event: Event) -> None:
             await server.stop()
             await session.close()
+            await hass.async_add_executor_job(
+                lambda: shutil.rmtree(temp_dir, ignore_errors=True)
+            )
 
         hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, on_stop)
 
@@ -344,16 +350,6 @@ class WebRTCProvider(CameraWebRTCProvider):
         except HomeAssistantError as err:
             send_message(WebRTCError("go2rtc_webrtc_offer_failed", str(err)))
             return
-        except Go2RtcClientError:
-            # Not logged, as the client error can contain the stream source
-            # with its credentials
-            send_message(
-                WebRTCError(
-                    "go2rtc_webrtc_offer_failed",
-                    "Unable to update the stream in go2rtc",
-                )
-            )
-            return
 
         ws_client = Go2RtcWsClient(
             self._session, self._url, source=get_camera_identifier(camera)
@@ -457,25 +453,30 @@ class WebRTCProvider(CameraWebRTCProvider):
                 case Orientation.ROTATE_RIGHT:
                     stream_source += "#rotate=90"
 
-        streams = await self._rest_client.streams.list()
         identifier = get_camera_identifier(camera)
+        try:
+            streams = await self._rest_client.streams.list()
 
-        if (stream := streams.get(identifier)) is None or not any(
-            self._is_added_stream_source(identifier, stream_source, producer.url)
-            for producer in stream.producers
-        ):
-            await self._rest_client.streams.add(
-                identifier,
-                [
-                    stream_source,
-                    # We are setting any ffmpeg rtsp related logs to debug
-                    # Connection problems to the camera will be
-                    # logged by the first stream
-                    # Therefore setting it to debug will not hide any important logs
-                    f"ffmpeg:{identifier}#audio=opus#query=log_level=debug",
-                ],
-            )
-            self._added_stream_sources[identifier] = stream_source
+            if (stream := streams.get(identifier)) is None or not any(
+                self._is_added_stream_source(identifier, stream_source, producer.url)
+                for producer in stream.producers
+            ):
+                await self._rest_client.streams.add(
+                    identifier,
+                    [
+                        stream_source,
+                        # We are setting any ffmpeg rtsp related logs to debug
+                        # Connection problems to the camera will be
+                        # logged by the first stream
+                        # Therefore setting it to debug will not hide any important logs
+                        f"ffmpeg:{identifier}#audio=opus#query=log_level=debug",
+                    ],
+                )
+                self._added_stream_sources[identifier] = stream_source
+        except Go2RtcClientError:
+            # Not chained, as the client error can contain the stream source
+            # with its credentials
+            raise HomeAssistantError("Unable to update the stream in go2rtc") from None
 
     def _is_added_stream_source(
         self, identifier: str, stream_source: str, producer_url: str
@@ -502,14 +503,7 @@ class WebRTCProvider(CameraWebRTCProvider):
 
         if camera_prefs.preload_stream:
             # We need to first add the stream source otherwise preload enabling will fail
-            try:
-                await self._update_stream_source(camera)
-            except Go2RtcClientError:
-                # Not chained, as the client error can contain the stream source
-                # with its credentials
-                raise HomeAssistantError(
-                    "Unable to update the preload stream in go2rtc"
-                ) from None
+            await self._update_stream_source(camera)
             await self._rest_client.preload.enable(identifier)
         else:
             await self._rest_client.preload.disable(identifier)
