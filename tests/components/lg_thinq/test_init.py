@@ -255,6 +255,11 @@ async def test_cleanup_device_registry_keeps_device_with_foreign_identifier(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test cleanup keeps a device that also carries another integration's identifier."""
+    # The entry must be registered with Home Assistant before devices can be
+    # linked to it, otherwise async_get_or_create() raises HomeAssistantError
+    # ("Can't link device to unknown config entry").
+    mock_config_entry.add_to_hass(hass)
+
     device_registry = dr.async_get(hass)
     kept_device = device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id,
