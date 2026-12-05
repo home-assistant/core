@@ -5,6 +5,7 @@ from collections.abc import Generator
 import dataclasses
 from datetime import UTC, datetime
 from ipaddress import ip_address
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import uuid4
@@ -7662,7 +7663,10 @@ def _usb_path_options(result: dict[str, Any]) -> dict[str, str] | None:
     """Return the serial ports offered by a form, None when it has no such field."""
     for key, validator in result["data_schema"].schema.items():
         if key == CONF_USB_PATH:
-            return dict(validator.container)
+            return {
+                option["value"]: option["label"]
+                for option in validator.config["options"]
+            }
     return None
 
 
@@ -7688,8 +7692,8 @@ async def test_reconfigure_manual_set_usb_path(
 
     options = _usb_path_options(result)
     assert options is not None
-    assert list(options) == ["", "/test", "/new", "/no_vid"]
-    assert _usb_path_suggestion(result) == ""
+    assert list(options) == ["not_connected", "/test", "/new", "/no_vid"]
+    assert _usb_path_suggestion(result) == "not_connected"
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"url": "ws://localhost:3000", "usb_path": "/test"}
@@ -7725,7 +7729,7 @@ async def test_reconfigure_manual_usb_path_stored_by_id(
     assert entry.data["usb_path"] == "/dev/serial/by-id/test"
 
 
-@pytest.mark.parametrize("user_input", [{"usb_path": ""}, {}])
+@pytest.mark.parametrize("user_input", [{"usb_path": "not_connected"}, {}])
 async def test_reconfigure_manual_clear_usb_path(
     hass: HomeAssistant,
     integration: MockConfigEntry,
@@ -7891,6 +7895,33 @@ async def test_usb_discovery_external_server_adapter_matched_by_id(
         DOMAIN,
         context={"source": config_entries.SOURCE_USB},
         data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("supervisor", "addon_info")
+async def test_usb_discovery_external_server_adapter_matched_by_device_node(
+    hass: HomeAssistant,
+    tmp_path: Path,
+) -> None:
+    """Test a stored alias without a by-id path is matched by its device node."""
+    device = tmp_path / "ttyACM0"
+    device.touch()
+    alias = tmp_path / "zwave"
+    alias.symlink_to(device)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000", "usb_path": str(alias)},
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=dataclasses.replace(USB_DISCOVERY_INFO, device=str(device)),
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"

@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import asdict, dataclass, fields
 import logging
+import os
 from pathlib import Path
 from typing import Any, Self, cast, override
 
@@ -215,6 +216,9 @@ def get_manual_schema(user_input: dict[str, Any]) -> probatio.Schema:
     return probatio.Schema({probatio.Required(CONF_URL, default=default_url): str})
 
 
+USB_PATH_NOT_CONNECTED = "not_connected"
+
+
 def get_manual_reconfigure_schema(
     user_input: dict[str, Any], ports: dict[str, str]
 ) -> probatio.Schema:
@@ -225,15 +229,29 @@ def get_manual_reconfigure_schema(
     """
     schema = dict(get_manual_schema(user_input).schema)
 
-    usb_path = user_input.get(CONF_USB_PATH) or ""
-    if usb_path and usb_path not in ports:
+    usb_path = user_input.get(CONF_USB_PATH) or USB_PATH_NOT_CONNECTED
+    if usb_path != USB_PATH_NOT_CONNECTED and usb_path not in ports:
         # Keep a stored port selectable while the adapter is unplugged
         ports = {**ports, usb_path: usb_path}
 
     if ports:
         schema[
             probatio.Optional(CONF_USB_PATH, description={"suggested_value": usb_path})
-        ] = probatio.In({"": "Not connected to this system", **ports})
+        ] = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[
+                    selector.SelectOptionDict(
+                        value=USB_PATH_NOT_CONNECTED, label=USB_PATH_NOT_CONNECTED
+                    ),
+                    *(
+                        selector.SelectOptionDict(value=path, label=name)
+                        for path, name in ports.items()
+                    ),
+                ],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_USB_PATH,
+            )
+        )
 
     return probatio.Schema(schema)
 
@@ -834,9 +852,13 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         if not usb_paths:
             return False
 
+        def _names(path: str) -> set[str]:
+            # The by-id path, and the device node for ports without one
+            return {usb.get_serial_by_id(path), os.path.realpath(path)}
+
         def _same_device() -> bool:
-            discovered = usb.get_serial_by_id(device)
-            return any(usb.get_serial_by_id(path) == discovered for path in usb_paths)
+            discovered = _names(device)
+            return any(_names(path) & discovered for path in usb_paths)
 
         return await self.hass.async_add_executor_job(_same_device)
 
@@ -1536,6 +1558,8 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="different_device")
 
             usb_path: str | None = user_input.get(CONF_USB_PATH) or None
+            if usb_path == USB_PATH_NOT_CONNECTED:
+                usb_path = None
             if usb_path is not None:
                 usb_path = await self.hass.async_add_executor_job(
                     usb.get_serial_by_id, usb_path

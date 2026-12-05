@@ -732,6 +732,11 @@
         "awake": "Awake",
         "dead": "Dead"
       }
+    },
+    "usb_path": {
+      "options": {
+        "not_connected": "Not connected to this system"
+      }
     }
   },
   "services": {
