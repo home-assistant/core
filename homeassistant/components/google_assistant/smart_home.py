@@ -8,8 +8,9 @@ import pprint
 from typing import Any
 
 from homeassistant.const import ATTR_ENTITY_ID, __version__
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.helpers import instance_id
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util.decorator import Registry
 
 from .const import (
@@ -25,6 +26,7 @@ from .error import SmartHomeError
 from .helpers import GoogleEntity, RequestData, async_get_entities
 
 EXECUTE_LIMIT = 2  # Wait 2 seconds for execute to finish
+EXECUTE_STATE_TIMEOUT = 1  # Wait up to 1 second for the device to report back
 
 HANDLERS: Registry[
     str,
@@ -186,11 +188,95 @@ async def async_devices_query_response(hass, config, payload_devices):
     return {"devices": devices}
 
 
+def _state_signature(state: State | None) -> tuple[str, dict[str, Any]] | None:
+    """Return the parts of a state that end up in an EXECUTE response."""
+    if state is None:
+        return None
+    return (state.state, state.attributes)
+
+
+def _command_requests_current_state(
+    state: State, command_payload: dict[str, Any]
+) -> bool:
+    """Return True if the command would not change the entity state."""
+    command = command_payload.get("command")
+    params = command_payload.get("params") or {}
+
+    if command == "action.devices.commands.OnOff" and "on" in params:
+        return state.state == ("on" if params["on"] else "off")
+
+    if (
+        command == "action.devices.commands.BrightnessAbsolute"
+        and "brightness" in params
+        and (brightness := state.attributes.get("brightness")) is not None
+    ):
+        return abs(round(brightness / 255 * 100) - params["brightness"]) <= 2
+
+    if command == "action.devices.commands.LockUnlock" and "lock" in params:
+        return state.state == ("locked" if params["lock"] else "unlocked")
+
+    if (
+        command == "action.devices.commands.OpenClose"
+        and params.get("openPercent") in (0, 100)
+    ):
+        return state.state == ("closed" if params["openPercent"] == 0 else "open")
+
+    return False
+
+
+async def _async_confirm_state(
+    entity: GoogleEntity, before: State | None, command_payload: dict[str, Any]
+) -> None:
+    """Wait briefly for the entity to reflect the executed command.
+
+    Integrations that are not optimistic (Zigbee, Z-Wave, ...) only update the
+    state machine when the device reports back, which happens after the service
+    call returns. The EXECUTE response must contain the new state, so wait for
+    the report instead of serializing the state from before the command.
+
+    Fixes https://github.com/home-assistant/core/issues/89521
+    """
+    before_sig = _state_signature(before)
+    if before_sig is None or (
+        before is not None
+        and _command_requests_current_state(before, command_payload)
+    ):
+        return
+
+    hass = entity.hass
+    changed = asyncio.Event()
+
+    @callback
+    def _state_changed(event: Event[EventStateChangedData]) -> None:
+        if (new_state := event.data["new_state"]) is not None and (
+            _state_signature(new_state) != before_sig
+        ):
+            changed.set()
+
+    unsub = async_track_state_change_event(hass, [entity.entity_id], _state_changed)
+    try:
+        # The state may have changed before the listener was attached.
+        if _state_signature(hass.states.get(entity.entity_id)) != before_sig:
+            return
+        async with asyncio.timeout(EXECUTE_STATE_TIMEOUT):
+            await changed.wait()
+    except TimeoutError:
+        _LOGGER.debug(
+            "State for %s did not change within %s seconds after executing",
+            entity.entity_id,
+            EXECUTE_STATE_TIMEOUT,
+        )
+    finally:
+        unsub()
+
+
 async def _entity_execute(entity, data, executions):
     """Execute all commands for an entity.
 
     Returns a dict if a special result needs to be set.
     """
+    before = entity.state
+
     for execution in executions:
         try:
             await entity.execute(data, execution)
@@ -200,6 +286,9 @@ async def _entity_execute(entity, data, executions):
                 "status": "ERROR",
                 **err.to_response(),
             }
+
+    if executions:
+        await _async_confirm_state(entity, before, executions[-1])
 
     return None
 
