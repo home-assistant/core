@@ -1,6 +1,7 @@
 """Tests for the reload helper."""
 
 import logging
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import probatio
@@ -228,6 +229,43 @@ async def test_async_integration_yaml_config(hass: HomeAssistant) -> None:
             hass, DOMAIN, raise_on_failure=True
         )
         assert processed_config == {DOMAIN: [{"name": "one"}, {"name": "two"}]}
+
+
+@pytest.mark.parametrize(
+    ("packages", "error"),
+    [
+        pytest.param(
+            "{test_package: {test_domain: []}}",
+            "cannot be merged, expected a dict",
+            id="invalid-integration",
+        ),
+        pytest.param(
+            "{test_package: []}", "Invalid package definition", id="invalid-package"
+        ),
+        pytest.param("[]", "Invalid package configuration", id="invalid-packages"),
+    ],
+)
+async def test_async_integration_yaml_config_package_errors(
+    hass: HomeAssistant, tmp_path: Path, packages: str, error: str
+) -> None:
+    """Reject package errors only when strict package validation is requested."""
+    mock_integration(hass, MockModule(DOMAIN))
+    config_path = tmp_path / "configuration.yaml"
+    config_path.write_text(
+        f"homeassistant:\n  packages: {packages}\n{DOMAIN}: {{name: base}}\n",
+        encoding="utf-8",
+    )
+
+    with patch.object(config, "YAML_CONFIG_FILE", str(config_path)):
+        result = await async_integration_yaml_config(
+            hass, DOMAIN, raise_on_failure=True
+        )
+        assert result[DOMAIN] == {"name": "base"}
+
+        with pytest.raises(HomeAssistantError, match=error):
+            await async_integration_yaml_config(
+                hass, DOMAIN, raise_on_package_error=True
+            )
 
 
 async def test_async_integration_failing_yaml_config(hass: HomeAssistant) -> None:
