@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import logging
 import math
 import queue
+import re
 import threading
 import time
 from typing import Any, override
@@ -91,8 +92,6 @@ from .const import (
     QUERY_ERROR,
     QUEUE_BACKLOG_SECONDS,
     RE_DECIMAL,
-    RE_DIGIT_DOT_DIGIT,
-    RE_DIGIT_PAIR,
     RESUMED_MESSAGE,
     RETRY_DELAY,
     TEST_QUERY_V1,
@@ -105,6 +104,10 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 type InfluxDBConfigEntry = ConfigEntry[InfluxThread]
+
+
+RE_DIGIT_PAIR = re.compile(r"\d\d")
+RE_DIGIT_DOT_DIGIT = re.compile(r"\d\.\d")
 
 
 def _has_digit_tail(value: str) -> bool:
