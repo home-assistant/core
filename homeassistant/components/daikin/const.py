@@ -24,6 +24,8 @@ ATTR_STATE_OFF = "off"
 KEY_MAC = "mac"
 KEY_IP = "ip"
 
+CONF_TARGET_TEMPERATURE_STEP_STATUS = "target_temperature_step_status"
+
 ZONE_NAME_UNCONFIGURED = "-"
 
 TIMEOUT_SEC = 120
