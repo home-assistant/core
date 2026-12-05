@@ -14,9 +14,10 @@ from homeassistant.components.number import (
     NumberService,
     NumberServiceArgument,
 )
+from homeassistant.components.tuya.const import DOMAIN
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er, json
+from homeassistant.helpers import device_registry as dr, entity_registry as er, json
 from homeassistant.util import json as json_util
 from homeassistant.util.unit_system import (
     METRIC_SYSTEM,
@@ -141,6 +142,39 @@ async def test_set_value(
     )
     mock_manager.send_commands.assert_called_once_with(
         mock_device.id, [{"code": "delay_set", "value": 18}]
+    )
+
+
+@pytest.mark.parametrize("mock_device_code", ["cz_z6pht25s3p0gs26q"])
+async def test_set_socket_countdown(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test setting the countdown of one channel of a multi-socket device."""
+    entity_id = "number.6294ha_channel_2_countdown"
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None, f"{entity_id} does not exist"
+    device = device_registry.async_get(entry.device_id)
+    assert device is not None
+    assert (DOMAIN, f"{mock_device.id}_channel_2") in device.identifiers
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            NumberServiceArgument.VALUE: 600,
+        },
+        blocking=True,
+    )
+    mock_manager.send_commands.assert_called_once_with(
+        mock_device.id, [{"code": "countdown_2", "value": 600}]
     )
 
 
