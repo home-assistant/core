@@ -61,10 +61,23 @@ class ThinQEntity(CoordinatorEntity[DeviceDataUpdateCoordinator]):
             Location.OVEN,
             coordinator.sub_id,
         ):
-            self._attr_translation_placeholders = {"location": self.location}
+            self._attr_translation_placeholders = {
+                "location": self.coordinator.config_entry.runtime_data.location_names.get(
+                    self.location, self.location.replace("_", " ").capitalize()
+                )
+            }
             self._attr_translation_key = (
                 f"{entity_description.translation_key}_for_location"
             )
+
+    @property
+    @override
+    def suggested_object_id(self) -> str | None:
+        """Keep raw location identifiers in entity IDs."""
+        if self.location is not None and (key := self._name_translation_key):
+            if name := self.platform_data.object_id_platform_translations.get(key):
+                return name.format(location=self.location)
+        return super().suggested_object_id
 
     @property
     def data(self) -> PropertyState:
