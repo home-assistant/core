@@ -64,7 +64,6 @@ def _get_retry_after(e: TeslaFleetError) -> float:
     return 10.0
 
 
-VEHICLE_INTERVAL = timedelta(seconds=60)
 VEHICLE_WAIT = timedelta(minutes=15)
 METADATA_INTERVAL = timedelta(hours=1)
 # A paired Powerwall's LAN gateway is not on the stream, so it is polled: the
@@ -94,8 +93,8 @@ TARIFF_SKIP_KEYS = ["daily_charges", "demand_charges", "energy_charges", "season
 ISSUE_MISSING_SCOPES = "missing_scopes"
 MISSING_SCOPES_URL = "https://teslemetry.com/login?prompt_missing_scopes=1"
 
-# Insufficient credits will not resolve themselves quickly, so back off polling
-# instead of hammering the API at the coordinator's normal interval.
+# Insufficient credits will not resolve themselves quickly, so back off setup
+# retries instead of hammering the API at the normal retry backoff.
 INSUFFICIENT_CREDITS_RETRY_AFTER = timedelta(hours=1).total_seconds()
 
 ENDPOINTS = [
@@ -173,10 +172,6 @@ class TeslemetryVehicleDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             config_entry=config_entry,
             name="Teslemetry Vehicle",
         )
-        if product["command_signing"] == "off":
-            # Only allow automatic polling if its included
-            self.update_interval = VEHICLE_INTERVAL
-
         self.api = api
         self.vin = product["vin"]
         self.data = flatten(product)
@@ -227,14 +222,35 @@ class TeslemetryVehicleDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass, DOMAIN, f"{ISSUE_MISSING_SCOPES}_{self.config_entry.entry_id}"
         )
         data = flatten(data)
+        self.async_update_sw_version(data)
+        return data
+
+    @override
+    @callback
+    def async_set_updated_data(self, data: dict[str, Any]) -> None:
+        """Log recovery when pushed data restores the coordinator."""
+        if not self.last_update_success:
+            self.logger.info("Fetching %s data recovered", self.name)
+        super().async_set_updated_data(data)
+
+    @override
+    @callback
+    def async_set_update_error(self, err: Exception) -> None:
+        """Log the stream disconnect at info, as the stream recovers on its own."""
+        self.last_exception = err
+        if self.last_update_success:
+            self.logger.info("%s is unavailable: %s", self.name, err)
+            self.last_update_success = False
+            self.async_update_listeners()
+
+    @callback
+    def async_update_sw_version(self, data: dict[str, Any]) -> None:
+        """Update the device firmware from vehicle data."""
         if version := data.get("vehicle_state_car_version"):
-            # Consume firmware opportunistically rather than through a listener
-            # that would keep this coordinator polling after every entity is
-            # disabled. Drop the build suffix (e.g. "2024.44.25 x" -> "2024.44.25").
+            # Drop the build suffix (e.g. "2024.44.25 x" -> "2024.44.25").
             async_update_device_sw_version(
                 self.hass, self.vin, self.config_entry.entry_id, version.split(" ")[0]
             )
-        return data
 
 
 def _index_wall_connectors(data: dict[str, Any]) -> dict[str, Any]:
