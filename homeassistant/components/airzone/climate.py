@@ -31,19 +31,16 @@ from aioairzone.const import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -242,15 +239,18 @@ class AirzoneClimate(AirzoneZoneEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         params = {}
-        if ATTR_TEMPERATURE in kwargs:
-            params[API_SET_POINT] = kwargs[ATTR_TEMPERATURE]
-        if ATTR_TARGET_TEMP_LOW in kwargs and ATTR_TARGET_TEMP_HIGH in kwargs:
-            params[API_COOL_SET_POINT] = kwargs[ATTR_TARGET_TEMP_HIGH]
-            params[API_HEAT_SET_POINT] = kwargs[ATTR_TARGET_TEMP_LOW]
+        if ClimateServiceArgument.TEMPERATURE in kwargs:
+            params[API_SET_POINT] = kwargs[ClimateServiceArgument.TEMPERATURE]
+        if (
+            ClimateServiceArgument.TARGET_TEMP_LOW in kwargs
+            and ClimateServiceArgument.TARGET_TEMP_HIGH in kwargs
+        ):
+            params[API_COOL_SET_POINT] = kwargs[ClimateServiceArgument.TARGET_TEMP_HIGH]
+            params[API_HEAT_SET_POINT] = kwargs[ClimateServiceArgument.TARGET_TEMP_LOW]
         await self._async_update_hvac_params(params)
 
-        if ATTR_HVAC_MODE in kwargs:
-            await self.async_set_hvac_mode(kwargs[ATTR_HVAC_MODE])
+        if ClimateServiceArgument.HVAC_MODE in kwargs:
+            await self.async_set_hvac_mode(kwargs[ClimateServiceArgument.HVAC_MODE])
 
     @callback
     @override

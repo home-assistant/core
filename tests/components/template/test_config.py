@@ -16,7 +16,6 @@ from homeassistant.components.template import DOMAIN
 from homeassistant.components.template.config import (
     CONFIG_SECTION_SCHEMA,
     async_validate_config,
-    async_validate_config_section,
 )
 from homeassistant.components.template.const import (
     BINARY_SENSOR_DEPRECATED_ATTRIBUTES,
@@ -943,7 +942,7 @@ async def test_combined_state_variables(
     hass: HomeAssistant, config: dict, expected: dict
 ) -> None:
     """Tests combining variables for state based template entities."""
-    validated = await async_validate_config_section(hass, config)
+    validated = (await async_validate_config(hass, {DOMAIN: config}))[DOMAIN][0]
     assert "variables" not in validated
     variables: ScriptVariables = validated["button"][0]["variables"]
     assert variables.as_dict() == expected
@@ -1123,6 +1122,76 @@ async def test_setup_component_bad_config_logs_error(
     assert expected_error in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("invalid_section", "expected_error"),
+    [
+        pytest.param(
+            {
+                "triggers": [
+                    {"trigger": "event", "event_type": "valid"},
+                    {
+                        "trigger": "device",
+                        "device_id": "70c5f67ec2f82f9ba128fe6e99eb7dfa",
+                        "domain": "light",
+                        "type": "turned_on",
+                        "entity_id": "light.test",
+                    },
+                ],
+            },
+            "Invalid config for 'template':"
+            " Unknown device '70c5f67ec2f82f9ba128fe6e99eb7dfa' 'triggers', got"
+            " [{'event_type': 'valid', 'platform': 'event'},"
+            " {'device_id': '70c5f67ec2f82f9ba128fe6e99eb7dfa', 'domain': 'light',"
+            " 'type': 'turned_on', 'entity_id': 'light.test', 'platform': 'device'}]\n",
+            id="trigger",
+        ),
+        pytest.param(
+            {
+                "triggers": {"trigger": "event", "event_type": "valid"},
+                "conditions": {
+                    "condition": "device",
+                    "device_id": "70c5f67ec2f82f9ba128fe6e99eb7dfa",
+                    "domain": "light",
+                    "type": "is_on",
+                    "entity_id": "light.test",
+                },
+            },
+            "Invalid config for 'template':"
+            " Unknown device '70c5f67ec2f82f9ba128fe6e99eb7dfa' 'conditions', got"
+            " [{'condition': 'device', 'device_id': '70c5f67ec2f82f9ba128fe6e99eb7dfa',"
+            " 'domain': 'light', 'type': 'is_on', 'entity_id': 'light.test'}]\n",
+            id="condition",
+        ),
+    ],
+)
+async def test_setup_component_unknown_device_skips_section(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    invalid_section: ConfigType,
+    expected_error: str,
+) -> None:
+    """Test a section with an unknown device is skipped, other sections are set up."""
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: [
+                {
+                    **invalid_section,
+                    "binary_sensor": {"name": "invalid", "state": "{{ true }}"},
+                },
+                {"binary_sensor": {"name": "valid", "state": "{{ true }}"}},
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.async_entity_ids() == ["binary_sensor.valid"]
+    assert expected_error in caplog.text
+    assert "Setup failed for 'template'" not in caplog.text
+    assert "Traceback" not in caplog.text
+
+
 @pytest.mark.parametrize(("platform", "config"), TRIGGER_PLATFORM_CONFIGURATIONS)
 @pytest.mark.parametrize(
     ("extra_section_config", "breadcrumb"),
@@ -1261,7 +1330,7 @@ async def test_combined_trigger_variables(
 ) -> None:
     """Tests variable are not combined for trigger based template entities."""
     empty = ScriptVariables({})
-    validated = await async_validate_config_section(hass, config)
+    validated = (await async_validate_config(hass, {DOMAIN: config}))[DOMAIN][0]
     root_variables: ScriptVariables = validated.get("variables", empty)
     assert root_variables.as_dict() == expected_root
     variables: ScriptVariables = validated["binary_sensor"][0].get("variables", empty)
