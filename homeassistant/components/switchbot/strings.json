@@ -56,7 +56,7 @@
           "encryption_key": "The encryption key for the device",
           "key_id": "The ID of the encryption key"
         },
-        "description": "The {name} device requires encryption key, details on how to obtain it can be found in the documentation."
+        "description": "The {name} device requires an encryption key. See the documentation for details on how to obtain it."
       },
       "password": {
         "data": {

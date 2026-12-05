@@ -52,7 +52,7 @@
       "title": "Entity has non-numeric state"
     },
     "entity_unavailable": {
-      "description": "The state of these configured entities are currently not available:",
+      "description": "The state of these configured entities is currently not available:",
       "title": "Entity unavailable"
     },
     "entity_unexpected_device_class": {
