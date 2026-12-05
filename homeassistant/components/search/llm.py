@@ -20,6 +20,7 @@ from homeassistant.helpers import (
     floor_registry as fr,
     label_registry as lr,
 )
+from homeassistant.helpers.entity import entity_sources
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
     LLMContext,
@@ -31,7 +32,7 @@ from homeassistant.helpers.llm import (
 )
 from homeassistant.util.json import JsonObjectType
 
-from . import DOMAIN
+from . import DOMAIN, ItemType, Searcher
 
 _LIMIT = 5
 _OWN_TYPE_DOMAINS = {AUTOMATION_DOMAIN, SCRIPT_DOMAIN, SCENE_DOMAIN}
@@ -40,6 +41,14 @@ _INSTRUCTIONS = (
     "type, call this tool again with the same query, set type to that type, "
     "and set offset to its next_offset."
 )
+
+_RELATED_LIMIT = 50
+_RELATED_INSTRUCTIONS = (
+    f"Each type shows at most {_RELATED_LIMIT} results. To get the next results "
+    "of one type, call this tool again with the same item, set type to that "
+    "type, and set offset to its next_offset."
+)
+_ITEM_TYPES = [item_type.value for item_type in ItemType]
 
 type _Item = tuple[str, str | None, Iterable[str], Iterable[str], Iterable[str]]
 """ID, display name, names, aliases and other fields of an item."""
@@ -258,6 +267,146 @@ class SearchTool(Tool):
         return ToolResult(data=result)
 
 
+def _name(hass: HomeAssistant, item_type: ItemType, item_id: str) -> str | None:
+    """Return the name of an item.
+
+    Raises KeyError if the item does not exist.
+    """
+    match item_type:
+        case ItemType.AREA:
+            return ar.async_get(hass).areas[item_id].name
+        case ItemType.FLOOR:
+            return fr.async_get(hass).floors[item_id].name
+        case ItemType.LABEL:
+            return lr.async_get(hass).labels[item_id].name
+        case ItemType.DEVICE:
+            if device := dr.async_get(hass).async_get(item_id):
+                return device.name_by_user or device.name
+        case ItemType.CONFIG_ENTRY:
+            if entry := hass.config_entries.async_get_entry(item_id):
+                return entry.title
+        case ItemType.INTEGRATION:
+            if item_id in hass.config.components or hass.config_entries.async_entries(
+                item_id
+            ):
+                return None
+        case ItemType.AUTOMATION_BLUEPRINT | ItemType.SCRIPT_BLUEPRINT:
+            # A blueprint is a file, it is only known when something uses it
+            return None
+        case _:
+            if item_type != ItemType.ENTITY and not item_id.startswith(f"{item_type}."):
+                raise KeyError(item_id)
+            if state := hass.states.get(item_id):
+                return state.name
+            if entity := er.async_get(hass).async_get(item_id):
+                return er.async_get_full_entity_name(hass, entity) or None
+    raise KeyError(item_id)
+
+
+class GetRelatedTool(Tool):
+    """LLM Tool to get the items that are related to an item."""
+
+    name = "search__get_related"
+    title = "Get related items"
+    description = (
+        "Get the items that are related to an item. For an entity, device, area, "
+        "floor or label: the automations, scripts, scenes and groups that use it. "
+        "For an automation, script or scene: the entities, devices and areas that "
+        "it uses. For a config entry or an integration: its devices and entities. "
+        "Use this before you delete or rename an item, to find what depends on it. "
+        "Dashboards are not searched. Returns the ID and name of each related "
+        "item, grouped by type."
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "item_type", description="The type of the item."
+            ): probatio.In(_ITEM_TYPES),
+            probatio.Required(
+                "item_id",
+                description=(
+                    "The ID of the item. This is the entity_id for an entity, "
+                    "automation, script, scene, group or person, the domain for "
+                    "an integration, and the path for a blueprint."
+                ),
+            ): probatio.All(str, probatio.NonEmpty()),
+            probatio.Optional(
+                "type", description="Return only related items of this type."
+            ): probatio.In(_ITEM_TYPES),
+            probatio.Optional(
+                "offset",
+                description=(
+                    "Number of results to skip. Requires type. Use the "
+                    "next_offset of the previous result."
+                ),
+                default=0,
+            ): probatio.All(probatio.Coerce(int), probatio.Range(min=0)),
+            probatio.Optional(
+                "include_disabled",
+                description="Also return disabled entities.",
+                default=False,
+            ): probatio.All(probatio.Boolean(), bool),
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the related items."""
+        args = self.parameters(tool_input.tool_args)
+        item_type = ItemType(args["item_type"])
+        item_id: str = args["item_id"]
+        related_type: str | None = args.get("type")
+        offset: int = args["offset"]
+
+        if offset and related_type is None:
+            return ToolResult(
+                data={"error": "Set type to get more results of that type."},
+                error=True,
+            )
+        try:
+            _name(hass, item_type, item_id)
+        except KeyError:
+            return ToolResult(
+                data={"error": f"The {item_type} '{item_id}' does not exist."},
+                error=True,
+            )
+
+        related = Searcher(
+            hass,
+            entity_sources(hass),
+            include_disabled_entities=args["include_disabled"],
+        ).async_search(item_type, item_id)
+
+        result: JsonObjectType = {}
+        has_more = False
+        for type_, item_ids in sorted(related.items()):
+            if related_type is not None and type_ != related_type:
+                continue
+            results: JsonObjectType = {}
+            for related_id in sorted(item_ids)[offset : offset + _RELATED_LIMIT]:
+                try:
+                    results[related_id] = _name(hass, ItemType(type_), related_id)
+                except KeyError:
+                    # An automation can use an entity that does not exist
+                    results[related_id] = None
+            group: JsonObjectType = {"total": len(item_ids), "results": results}
+            if (next_offset := offset + _RELATED_LIMIT) < len(item_ids):
+                group["next_offset"] = next_offset
+                has_more = True
+            # The types of the searcher are enum members
+            result[str(type_)] = group
+
+        if related_type is None and has_more:
+            result["instructions"] = _RELATED_INSTRUCTIONS
+        return ToolResult(data=result)
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -266,4 +415,4 @@ def async_get_tools(
     if api_id != LLM_API_HOME_ASSISTANT:
         return None
 
-    return LLMTools(tools=[SearchTool()])
+    return LLMTools(tools=[SearchTool(), GetRelatedTool()])

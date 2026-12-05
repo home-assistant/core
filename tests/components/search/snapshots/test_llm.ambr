@@ -39,6 +39,73 @@
     'type': 'object',
   })
 # ---
+# name: test_related_parameters_openapi
+  dict({
+    'additionalProperties': False,
+    'properties': dict({
+      'include_disabled': dict({
+        'default': False,
+        'description': 'Also return disabled entities.',
+        'type': 'boolean',
+      }),
+      'item_id': dict({
+        'description': 'The ID of the item. This is the entity_id for an entity, automation, script, scene, group or person, the domain for an integration, and the path for a blueprint.',
+        'type': 'string',
+      }),
+      'item_type': dict({
+        'description': 'The type of the item.',
+        'enum': list([
+          'area',
+          'automation',
+          'automation_blueprint',
+          'config_entry',
+          'device',
+          'entity',
+          'floor',
+          'group',
+          'integration',
+          'label',
+          'person',
+          'scene',
+          'script',
+          'script_blueprint',
+        ]),
+        'type': 'string',
+      }),
+      'offset': dict({
+        'default': 0,
+        'description': 'Number of results to skip. Requires type. Use the next_offset of the previous result.',
+        'minimum': 0,
+        'type': 'integer',
+      }),
+      'type': dict({
+        'description': 'Return only related items of this type.',
+        'enum': list([
+          'area',
+          'automation',
+          'automation_blueprint',
+          'config_entry',
+          'device',
+          'entity',
+          'floor',
+          'group',
+          'integration',
+          'label',
+          'person',
+          'scene',
+          'script',
+          'script_blueprint',
+        ]),
+        'type': 'string',
+      }),
+    }),
+    'required': list([
+      'item_type',
+      'item_id',
+    ]),
+    'type': 'object',
+  })
+# ---
 # name: test_search[all_types]
   dict({
     'area': dict({
