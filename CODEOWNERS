@@ -645,6 +645,8 @@ AGENTS.md @home-assistant/core
 /tests/components/flux_led/ @icemanch
 /homeassistant/components/foreca/ @EetuPelkonen @hyvatti-foreca
 /tests/components/foreca/ @EetuPelkonen @hyvatti-foreca
+/homeassistant/components/forecast/ @home-assistant/core
+/tests/components/forecast/ @home-assistant/core
 /homeassistant/components/forecast_solar/ @klaasnicolaas @frenck
 /tests/components/forecast_solar/ @klaasnicolaas @frenck
 /homeassistant/components/forked_daapd/ @uvjustin
