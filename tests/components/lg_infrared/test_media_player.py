@@ -14,18 +14,9 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.lg_infrared.const import LGDeviceType
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_UP,
+    MediaPlayerService,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -66,16 +57,16 @@ async def test_entities(
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_code"),
     [
-        (SERVICE_TURN_ON, {}, LGTVCode.POWER_ON),
-        (SERVICE_TURN_OFF, {}, LGTVCode.POWER_OFF),
-        (SERVICE_VOLUME_UP, {}, LGTVCode.VOLUME_UP),
-        (SERVICE_VOLUME_DOWN, {}, LGTVCode.VOLUME_DOWN),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": True}, LGTVCode.MUTE),
-        (SERVICE_MEDIA_NEXT_TRACK, {}, LGTVCode.CHANNEL_UP),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, {}, LGTVCode.CHANNEL_DOWN),
-        (SERVICE_MEDIA_PLAY, {}, LGTVCode.PLAY),
-        (SERVICE_MEDIA_PAUSE, {}, LGTVCode.PAUSE),
-        (SERVICE_MEDIA_STOP, {}, LGTVCode.STOP),
+        (MediaPlayerService.TURN_ON, {}, LGTVCode.POWER_ON),
+        (MediaPlayerService.TURN_OFF, {}, LGTVCode.POWER_OFF),
+        (MediaPlayerService.VOLUME_UP, {}, LGTVCode.VOLUME_UP),
+        (MediaPlayerService.VOLUME_DOWN, {}, LGTVCode.VOLUME_DOWN),
+        (MediaPlayerService.VOLUME_MUTE, {"is_volume_muted": True}, LGTVCode.MUTE),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, {}, LGTVCode.CHANNEL_UP),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, {}, LGTVCode.CHANNEL_DOWN),
+        (MediaPlayerService.MEDIA_PLAY, {}, LGTVCode.PLAY),
+        (MediaPlayerService.MEDIA_PAUSE, {}, LGTVCode.PAUSE),
+        (MediaPlayerService.MEDIA_STOP, {}, LGTVCode.STOP),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -90,7 +81,7 @@ async def test_media_player_action_sends_correct_code(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -112,16 +103,20 @@ async def test_media_player_availability_follows_ir_entity(
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_code"),
     [
-        (SERVICE_TURN_ON, {}, LGHomeTheaterCode.POWER),
-        (SERVICE_TURN_OFF, {}, LGHomeTheaterCode.POWER),
-        (SERVICE_VOLUME_UP, {}, LGHomeTheaterCode.VOLUME_UP),
-        (SERVICE_VOLUME_DOWN, {}, LGHomeTheaterCode.VOLUME_DOWN),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": True}, LGHomeTheaterCode.MUTE),
-        (SERVICE_MEDIA_NEXT_TRACK, {}, LGHomeTheaterCode.SKIP_FORWARD),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, {}, LGHomeTheaterCode.SKIP_BACKWARD),
-        (SERVICE_MEDIA_PLAY, {}, LGHomeTheaterCode.PLAY),
-        (SERVICE_MEDIA_PAUSE, {}, LGHomeTheaterCode.PAUSE),
-        (SERVICE_MEDIA_STOP, {}, LGHomeTheaterCode.STOP),
+        (MediaPlayerService.TURN_ON, {}, LGHomeTheaterCode.POWER),
+        (MediaPlayerService.TURN_OFF, {}, LGHomeTheaterCode.POWER),
+        (MediaPlayerService.VOLUME_UP, {}, LGHomeTheaterCode.VOLUME_UP),
+        (MediaPlayerService.VOLUME_DOWN, {}, LGHomeTheaterCode.VOLUME_DOWN),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {"is_volume_muted": True},
+            LGHomeTheaterCode.MUTE,
+        ),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, {}, LGHomeTheaterCode.SKIP_FORWARD),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, {}, LGHomeTheaterCode.SKIP_BACKWARD),
+        (MediaPlayerService.MEDIA_PLAY, {}, LGHomeTheaterCode.PLAY),
+        (MediaPlayerService.MEDIA_PAUSE, {}, LGHomeTheaterCode.PAUSE),
+        (MediaPlayerService.MEDIA_STOP, {}, LGHomeTheaterCode.STOP),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -136,7 +131,7 @@ async def test_home_theater_media_player_action_sends_correct_code(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: HOME_THEATER_MEDIA_PLAYER_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: HOME_THEATER_MEDIA_PLAYER_ENTITY_ID, **service_data},
         blocking=True,
     )
 

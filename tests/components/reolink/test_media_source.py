@@ -3,7 +3,7 @@
 from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -21,6 +21,7 @@ from homeassistant.components.media_source import (
 from homeassistant.components.reolink.config_flow import DEFAULT_PROTOCOL
 from homeassistant.components.reolink.const import CONF_BC_PORT, CONF_USE_HTTPS, DOMAIN
 from homeassistant.components.reolink.media_source import VOD_SPLIT_TIME
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -58,6 +59,7 @@ TEST_END = f"{TEST_YEAR}{TEST_MONTH}{TEST_DAY}{TEST_HOUR}{TEST_MINUTE + 5}"
 TEST_START_TIME = datetime(TEST_YEAR, TEST_MONTH, TEST_DAY, 0, 0)
 TEST_END_TIME = datetime(TEST_YEAR, TEST_MONTH, TEST_DAY, 23, 59, 59)
 TEST_FILE_NAME = f"{TEST_START}00"
+TEST_USER_NAME = "user_cam_name"
 TEST_THUMBNAIL_TIME = f"{TEST_YEAR}{TEST_MONTH}{TEST_DAY}000005"
 TEST_THUMBNAIL_TIME_BATTERY = f"{TEST_YEAR}{TEST_MONTH}{TEST_DAY}000000"
 TEST_STREAM = "main"
@@ -74,13 +76,16 @@ async def setup_component(hass: HomeAssistant) -> None:
 
 async def test_platform_loads_before_config_entry(
     hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
+    reolink_host: MagicMock,
+    config_entry: MockConfigEntry,
 ) -> None:
-    """Test that the platform can be loaded before the config entry."""
-    # Fake that the config entry is not loaded before the media_source platform
-    assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
-    assert mock_setup_entry.call_count == 0
+    """Test that the media source works while the config entry isn't loaded."""
+    reolink_host.get_host_data.side_effect = ReolinkError("Test error")
+    assert not await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    browse = await async_browse_media(hass, f"{URI_SCHEME}{DOMAIN}")
+    assert browse.children == []
 
 
 async def test_resolve(
@@ -128,10 +133,9 @@ async def test_browsing(
 ) -> None:
     """Test browsing the Reolink three."""
     entry_id = config_entry.entry_id
-    reolink_host.supported.return_value = 1
+    reolink_host.supported.side_effect = lambda ch, key: key != "replay_trigger"
     reolink_host.model = "Reolink TrackMix PoE"
     reolink_host.is_dual_lens = True
-    reolink_host.is_nvr = False
 
     with patch("homeassistant.components.reolink.PLATFORMS", [Platform.CAMERA]):
         assert await hass.config_entries.async_setup(entry_id) is True
@@ -139,7 +143,8 @@ async def test_browsing(
 
     entries = dr.async_entries_for_config_entry(device_registry, entry_id)
     assert len(entries) > 0
-    device_registry.async_update_device(entries[0].id, name_by_user=TEST_CAM_NAME)
+    for device in entries:
+        device_registry.async_update_device(device.id, name_by_user=TEST_USER_NAME)
 
     # browse root
     browse = await async_browse_media(hass, f"{URI_SCHEME}{DOMAIN}")
@@ -149,7 +154,7 @@ async def test_browsing(
     assert browse.title == "Reolink"
     assert browse.identifier is None
     assert browse.children[0].identifier == browse_root_id
-    assert browse.children[0].title == f"{TEST_CAM_NAME} lens 0"
+    assert browse.children[0].title == f"{TEST_USER_NAME} lens 0"
 
     # browse resolution select
     browse = await async_browse_media(hass, f"{URI_SCHEME}{DOMAIN}/{browse_root_id}")
@@ -248,8 +253,8 @@ async def test_browsing(
     reolink_host.model = TEST_HOST_MODEL
     reolink_host.is_dual_lens = False
 
-    # browse event trigger person on a NVR
-    reolink_host.is_nvr = True
+    # browse event trigger person on a device supporting replay triggers
+    reolink_host.supported.side_effect = None
     browse_event_person_id = (
         f"EVE|{entry_id}|{TEST_CHANNEL}|{TEST_STREAM}"
         f"|{TEST_YEAR}|{TEST_MONTH}|{TEST_DAY}"
@@ -307,7 +312,6 @@ async def test_browsing_autotrack_thumbnail(
 ) -> None:
     """Test recordings of an autotrack stream have a telephoto thumbnail."""
     entry_id = config_entry.entry_id
-    reolink_host.is_nvr = False
 
     with patch("homeassistant.components.reolink.PLATFORMS", [Platform.CAMERA]):
         assert await hass.config_entries.async_setup(entry_id) is True
@@ -321,7 +325,9 @@ async def test_browsing_autotrack_thumbnail(
     mock_vod_file.file_name = TEST_FILE_NAME
     mock_vod_file.triggers = VOD_trigger.PERSON
     reolink_host.request_vod_files.return_value = ([], [mock_vod_file])
-    reolink_host.supported.side_effect = lambda ch, key: battery or key != "battery"
+    reolink_host.supported.side_effect = lambda ch, key: (
+        key != "replay_trigger" and (battery or key != "battery")
+    )
 
     browse_day_id = (
         f"DAY|{entry_id}|{TEST_CHANNEL}|{stream}|{TEST_YEAR}|{TEST_MONTH}|{TEST_DAY}"

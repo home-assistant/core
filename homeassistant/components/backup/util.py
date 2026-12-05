@@ -221,6 +221,9 @@ def _get_expected_archives(backup: AgentBackup) -> set[str]:
         expected_archives.add(addon.slug)
     for folder in backup.folders:
         expected_archives.add(folder.value.replace("/", "_"))
+        if folder is Folder.ADDONS:
+            # Newer Supervisors name this archive apps_local
+            expected_archives.add("apps_local")
     return expected_archives
 
 

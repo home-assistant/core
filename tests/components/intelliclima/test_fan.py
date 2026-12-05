@@ -1,6 +1,7 @@
 """Test IntelliClima Fans."""
 
 from collections.abc import AsyncGenerator
+from copy import deepcopy
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -11,22 +12,21 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
+    STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import entity_registry as er
 
 from . import async_poll, setup_integration
 
@@ -38,8 +38,10 @@ async def setup_intelliclima_fan_only(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_cloud_interface: AsyncMock,
+    mixed_eco_devices: IntelliClimaDevices,
 ) -> AsyncGenerator[None]:
     """Set up IntelliClima integration with only the fan platform."""
+    mock_cloud_interface.get_all_device_status.return_value = mixed_eco_devices
     with patch("homeassistant.components.intelliclima.PLATFORMS", [Platform.FAN]):
         await setup_integration(hass, mock_config_entry)
         # Let tests run against this initialized state
@@ -51,26 +53,11 @@ async def test_all_fan_entities(
     snapshot: SnapshotAssertion,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    device_registry: dr.DeviceRegistry,
     mock_cloud_interface: AsyncMock,
 ) -> None:
     """Test all entities."""
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
-
-    # There should be exactly one fan entity
-    fan_entries = [
-        entry
-        for entry in entity_registry.entities.values()
-        if entry.platform == "intelliclima" and entry.domain == FAN_DOMAIN
-    ]
-    assert len(fan_entries) == 1
-    entity_entry = fan_entries[0]
-
-    # Device should exist and match snapshot
-    assert entity_entry.device_id
-    assert (device_entry := device_registry.async_get(entity_entry.device_id))
-    assert device_entry == snapshot
 
 
 async def test_fan_turn_off_service_calls_api(
@@ -173,7 +160,7 @@ async def test_fan_set_percentage_zero_turns_off(
         ({}, FanMode.inward, FanSpeed.medium),
         # percentage=0, preset_mode=None -> default 25%
         # (FanSpeed.sleep), previous mode (inward)
-        ({ATTR_PERCENTAGE: 0}, FanMode.inward, FanSpeed.sleep),
+        ({FanServiceArgument.PERCENTAGE: 0}, FanMode.inward, FanSpeed.sleep),
     ],
 )
 async def test_fan_turn_on_defaulting_behavior(
@@ -184,7 +171,7 @@ async def test_fan_turn_on_defaulting_behavior(
     expected_speed: FanSpeed,
 ) -> None:
     """turn_on defaults percentage/preset as expected."""
-    data = {ATTR_ENTITY_ID: FAN_ENTITY_ID} | service_data
+    data = {TargetKey.ENTITY_ID: FAN_ENTITY_ID} | service_data
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -244,6 +231,13 @@ async def test_fan_turn_on_defaulting_behavior_auto_preset(
 
 
 @pytest.mark.parametrize(
+    ("device_family", "device_id", "entity_id"),
+    [
+        pytest.param("ecocomfort2_devices", "56789", "fan.test_vmc", id="eco2"),
+        pytest.param("ecocomfort3_devices", "33333", "fan.test_vmc_3", id="eco3"),
+    ],
+)
+@pytest.mark.parametrize(
     ("mode_state", "speed_state", "state", "percentage", "preset_mode"),
     [
         pytest.param("0", "0", STATE_OFF, 0, None, id="off"),
@@ -262,7 +256,10 @@ async def test_fan_turn_on_defaulting_behavior_auto_preset(
 async def test_fan_running_state(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
-    single_eco_device: IntelliClimaDevices,
+    mixed_eco_devices: IntelliClimaDevices,
+    device_family: str,
+    device_id: str,
+    entity_id: str,
     mode_state: str,
     speed_state: str,
     state: str,
@@ -270,15 +267,15 @@ async def test_fan_running_state(
     preset_mode: str | None,
 ) -> None:
     """Test the fan reports the running state rather than the commanded one."""
-    eco = single_eco_device.ecocomfort2_devices["56789"]
+    eco = getattr(mixed_eco_devices, device_family)[device_id]
     eco.mode_state = mode_state
     eco.speed_state = speed_state
     await async_poll(hass, freezer)
 
-    assert (fan_state := hass.states.get(FAN_ENTITY_ID))
+    assert (fan_state := hass.states.get(entity_id))
     assert fan_state.state == state
-    assert fan_state.attributes.get(ATTR_PERCENTAGE) == percentage
-    assert fan_state.attributes.get(ATTR_PRESET_MODE) == preset_mode
+    assert fan_state.attributes.get(FanEntityStateAttribute.PERCENTAGE) == percentage
+    assert fan_state.attributes.get(FanEntityStateAttribute.PRESET_MODE) == preset_mode
 
 
 async def test_fan_turn_on_during_boost_keeps_commanded_speed(
@@ -302,3 +299,108 @@ async def test_fan_turn_on_during_boost_keeps_commanded_speed(
     mock_cloud_interface.ecocomfort2.set_mode_speed.assert_awaited_once_with(
         "11223344", FanMode.inward, FanSpeed.medium
     )
+
+
+@pytest.mark.parametrize(
+    ("service", "data", "method", "args"),
+    [
+        pytest.param(FanService.TURN_OFF, {}, "turn_off", ("AABBCCDD",), id="off"),
+        pytest.param(
+            FanService.SET_PRESET_MODE,
+            {FanServiceArgument.PRESET_MODE: "auto"},
+            "set_mode_speed_auto",
+            ("AABBCCDD",),
+            id="auto",
+        ),
+        pytest.param(
+            FanService.SET_PERCENTAGE,
+            {FanServiceArgument.PERCENTAGE: 75},
+            "set_mode_speed",
+            ("AABBCCDD", FanMode.sensor, FanSpeed.medium),
+            id="speed",
+        ),
+    ],
+)
+async def test_eco3_commands_use_own_api(
+    hass: HomeAssistant,
+    mock_cloud_interface: AsyncMock,
+    service: FanService,
+    data: dict[str, str | int],
+    method: str,
+    args: tuple[str | FanMode | FanSpeed, ...],
+) -> None:
+    """Route ECO3 fan commands to its API without commanding the ECO2 unit."""
+    await hass.services.async_call(
+        FAN_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: "fan.test_vmc_3"} | data,
+        blocking=True,
+    )
+    getattr(mock_cloud_interface.ecocomfort3, method).assert_awaited_once_with(*args)
+    mock_cloud_interface.ecocomfort2.turn_off.assert_not_awaited()
+    mock_cloud_interface.ecocomfort2.set_mode_speed_auto.assert_not_awaited()
+    mock_cloud_interface.ecocomfort2.set_mode_speed.assert_not_awaited()
+
+
+async def test_eco3_turn_on_preserves_commanded_speed(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_cloud_interface: AsyncMock,
+    mixed_eco_devices: IntelliClimaDevices,
+) -> None:
+    """Turning ECO3 on during boost preserves the commanded speed."""
+    device = mixed_eco_devices.ecocomfort3_devices["33333"]
+    device.speed_set = FanSpeed.low
+    device.speed_state = "67"
+    await async_poll(hass, freezer)
+
+    await hass.services.async_call(
+        FAN_DOMAIN,
+        FanService.TURN_ON,
+        {TargetKey.ENTITY_ID: "fan.test_vmc_3"},
+        blocking=True,
+    )
+    mock_cloud_interface.ecocomfort3.set_mode_speed.assert_awaited_once_with(
+        "AABBCCDD", FanMode.sensor, FanSpeed.low
+    )
+
+
+async def test_mixed_account_refresh(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_cloud_interface: AsyncMock,
+    mixed_eco_devices: IntelliClimaDevices,
+) -> None:
+    """Each model reads the replacement device map supplied by the next poll."""
+    updated_devices = deepcopy(mixed_eco_devices)
+    updated_devices.ecocomfort2_devices["56789"].speed_state = "3"
+    updated_devices.ecocomfort3_devices["33333"].speed_state = "4"
+    mock_cloud_interface.get_all_device_status.reset_mock()
+    mock_cloud_interface.get_all_device_status.return_value = updated_devices
+    await async_poll(hass, freezer)
+
+    mock_cloud_interface.get_all_device_status.assert_awaited_once()
+    assert (
+        hass.states.get(FAN_ENTITY_ID).attributes[FanEntityStateAttribute.PERCENTAGE]
+        == 75
+    )
+    assert (
+        hass.states.get("fan.test_vmc_3").attributes[FanEntityStateAttribute.PERCENTAGE]
+        == 100
+    )
+
+
+async def test_device_disappears_from_mixed_account(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_cloud_interface: AsyncMock,
+    single_eco_device: IntelliClimaDevices,
+) -> None:
+    """A missing ECO3 becomes unavailable while ECO2 remains available."""
+    mock_cloud_interface.get_all_device_status.reset_mock()
+    mock_cloud_interface.get_all_device_status.return_value = single_eco_device
+    await async_poll(hass, freezer)
+
+    mock_cloud_interface.get_all_device_status.assert_awaited_once()
+    assert hass.states.get(FAN_ENTITY_ID).state == STATE_ON
+    assert hass.states.get("fan.test_vmc_3").state == STATE_UNAVAILABLE

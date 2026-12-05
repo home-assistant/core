@@ -150,7 +150,9 @@ async def test_user(
             "homeassistant.components.fritz.coordinator.FritzBoxTools._update_device_info",
             return_value=MOCK_FIRMWARE_INFO,
         ),
-        patch("homeassistant.components.fritz.async_setup_entry") as mock_setup_entry,
+        patch(
+            "homeassistant.components.fritz.async_setup_entry", return_value=None
+        ) as mock_setup_entry,
         patch(
             "requests.get",
         ) as mock_request_get,
@@ -424,7 +426,7 @@ async def test_reauth_successful(
             return_value=MOCK_FIRMWARE_INFO,
         ),
         patch(
-            "homeassistant.components.fritz.async_setup_entry",
+            "homeassistant.components.fritz.async_setup_entry", return_value=None
         ) as mock_setup_entry,
         patch(
             "requests.get",
@@ -576,7 +578,7 @@ async def test_reconfigure_successful(
             return_value=MOCK_FIRMWARE_INFO,
         ),
         patch(
-            "homeassistant.components.fritz.async_setup_entry",
+            "homeassistant.components.fritz.async_setup_entry", return_value=None
         ) as mock_setup_entry,
         patch(
             "requests.get",
@@ -629,9 +631,7 @@ async def test_reconfigure_not_successful(
             "homeassistant.components.fritz.coordinator.FritzBoxTools._update_device_info",
             return_value=MOCK_FIRMWARE_INFO,
         ),
-        patch(
-            "homeassistant.components.fritz.async_setup_entry",
-        ),
+        patch("homeassistant.components.fritz.async_setup_entry", return_value=None),
         patch(
             "requests.get",
         ) as mock_request_get,
@@ -808,7 +808,9 @@ async def test_ssdp(hass: HomeAssistant, fc_class_mock) -> None:
             "homeassistant.components.fritz.config_flow.socket.gethostbyname",
             return_value=MOCK_IPS["fritz.box"],
         ),
-        patch("homeassistant.components.fritz.async_setup_entry") as mock_setup_entry,
+        patch(
+            "homeassistant.components.fritz.async_setup_entry", return_value=None
+        ) as mock_setup_entry,
         patch("requests.get") as mock_request_get,
         patch("requests.post") as mock_request_post,
     ):

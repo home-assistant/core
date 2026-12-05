@@ -14,10 +14,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bring.const import DOMAIN
 from homeassistant.components.todo import (
-    ATTR_DESCRIPTION,
-    ATTR_ITEM,
-    ATTR_RENAME,
     DOMAIN as TODO_DOMAIN,
+    TodoServiceArgument,
     TodoServices,
 )
 from homeassistant.config_entries import ConfigEntryState
@@ -82,7 +80,10 @@ async def test_add_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        service_data={ATTR_ITEM: "Äpfel", ATTR_DESCRIPTION: "rot"},
+        service_data={
+            TodoServiceArgument.ITEM: "Äpfel",
+            TodoServiceArgument.DESCRIPTION: "rot",
+        },
         target={TargetKey.ENTITY_ID: "todo.einkauf"},
         blocking=True,
     )
@@ -113,7 +114,10 @@ async def test_add_item_exception(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.ADD_ITEM,
-            service_data={ATTR_ITEM: "Äpfel", ATTR_DESCRIPTION: "rot"},
+            service_data={
+                TodoServiceArgument.ITEM: "Äpfel",
+                TodoServiceArgument.DESCRIPTION: "rot",
+            },
             target={TargetKey.ENTITY_ID: "todo.einkauf"},
             blocking=True,
         )
@@ -139,9 +143,9 @@ async def test_update_item(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
         service_data={
-            ATTR_ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de",
-            ATTR_RENAME: "Paprika",
-            ATTR_DESCRIPTION: "Rot",
+            TodoServiceArgument.ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de",
+            TodoServiceArgument.RENAME: "Paprika",
+            TodoServiceArgument.DESCRIPTION: "Rot",
         },
         target={TargetKey.ENTITY_ID: "todo.einkauf"},
         blocking=True,
@@ -177,9 +181,9 @@ async def test_update_item_exception(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
             service_data={
-                ATTR_ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de",
-                ATTR_RENAME: "Paprika",
-                ATTR_DESCRIPTION: "Rot",
+                TodoServiceArgument.ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de",
+                TodoServiceArgument.RENAME: "Paprika",
+                TodoServiceArgument.DESCRIPTION: "Rot",
             },
             target={TargetKey.ENTITY_ID: "todo.einkauf"},
             blocking=True,
@@ -206,9 +210,9 @@ async def test_rename_item(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
         service_data={
-            ATTR_ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de",
-            ATTR_RENAME: "Gurke",
-            ATTR_DESCRIPTION: "",
+            TodoServiceArgument.ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de",
+            TodoServiceArgument.RENAME: "Gurke",
+            TodoServiceArgument.DESCRIPTION: "",
         },
         target={TargetKey.ENTITY_ID: "todo.einkauf"},
         blocking=True,
@@ -252,9 +256,9 @@ async def test_rename_item_exception(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
             service_data={
-                ATTR_ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de",
-                ATTR_RENAME: "Gurke",
-                ATTR_DESCRIPTION: "",
+                TodoServiceArgument.ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de",
+                TodoServiceArgument.RENAME: "Gurke",
+                TodoServiceArgument.DESCRIPTION: "",
             },
             target={TargetKey.ENTITY_ID: "todo.einkauf"},
             blocking=True,
@@ -280,7 +284,7 @@ async def test_delete_items(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.REMOVE_ITEM,
-        service_data={ATTR_ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de"},
+        service_data={TodoServiceArgument.ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de"},
         target={TargetKey.ENTITY_ID: "todo.einkauf"},
         blocking=True,
     )
@@ -315,7 +319,9 @@ async def test_delete_items_exception(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.REMOVE_ITEM,
-            service_data={ATTR_ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de"},
+            service_data={
+                TodoServiceArgument.ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de"
+            },
             target={TargetKey.ENTITY_ID: "todo.einkauf"},
             blocking=True,
         )

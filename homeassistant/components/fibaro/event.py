@@ -24,12 +24,9 @@ async def async_setup_entry(
 
     # Each scene event represents a button on a device
     async_add_entities(
-        (
-            FibaroEventEntity(device, scene_event, controller)
-            for device in controller.fibaro_devices[Platform.EVENT]
-            for scene_event in device.central_scene_event
-        ),
-        True,
+        FibaroEventEntity(device, scene_event, controller)
+        for device in controller.fibaro_devices[Platform.EVENT]
+        for scene_event in device.central_scene_event
     )
 
 
