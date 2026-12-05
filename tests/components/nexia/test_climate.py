@@ -140,18 +140,25 @@ async def test_set_hvac_run_mode(
 
 
 @pytest.mark.parametrize(
-    ("requested_mode", "expected_heat", "expected_cool"),
+    ("requested_mode", "target", "expected_heat", "expected_cool"),
     [
-        pytest.param(OPERATION_MODE_HEAT, 59, 62, id="heat"),
-        pytest.param(OPERATION_MODE_COOL, 56, 59, id="cool"),
+        pytest.param(OPERATION_MODE_HEAT, 15, 59, 62, id="heat"),
+        pytest.param(OPERATION_MODE_COOL, 15, 56, 59, id="cool"),
+        # 14 °C is 57.2 °F, next to the 55 °F lower limit
+        pytest.param(OPERATION_MODE_HEAT, 14, 57.2, 60.2, id="heat_near_min"),
+        pytest.param(OPERATION_MODE_COOL, 14, 55, 58, id="cool_near_min"),
+        # 37 °C is 98.6 °F, next to the 99 °F upper limit
+        pytest.param(OPERATION_MODE_HEAT, 37, 96, 99, id="heat_near_max"),
+        pytest.param(OPERATION_MODE_COOL, 37, 95.6, 98.6, id="cool_near_max"),
     ],
 )
 async def test_set_same_low_and_high_temperature_again(
     hass: HomeAssistant,
     patch_nexia_home: NexiaHome,
     requested_mode: str,
-    expected_heat: int,
-    expected_cool: int,
+    target: float,
+    expected_heat: float,
+    expected_cool: float,
 ) -> None:
     """Test sending the same target as low and high keeps the mode's setpoint.
 
@@ -170,14 +177,15 @@ async def test_set_same_low_and_high_temperature_again(
         SERVICE_SET_TEMPERATURE,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
-            ATTR_TARGET_TEMP_LOW: 15,
-            ATTR_TARGET_TEMP_HIGH: 15,
+            ATTR_TARGET_TEMP_LOW: target,
+            ATTR_TARGET_TEMP_HIGH: target,
         },
         blocking=True,
     )
 
-    zone.set_heat_cool_temp.assert_called_once_with(
-        heat_temperature=expected_heat,
-        cool_temperature=expected_cool,
-        set_temperature=None,
-    )
+    zone.set_heat_cool_temp.assert_called_once()
+    assert zone.set_heat_cool_temp.call_args.kwargs == {
+        "heat_temperature": pytest.approx(expected_heat),
+        "cool_temperature": pytest.approx(expected_cool),
+        "set_temperature": None,
+    }
