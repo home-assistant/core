@@ -152,15 +152,15 @@ async def test_coil_cover(hass: HomeAssistant, expected, mock_do_cycle) -> None:
         ),
         (
             [0x80],
-            CoverState.OPEN,
+            STATE_UNKNOWN,
         ),
         (
             [0xFE],
-            CoverState.OPEN,
+            STATE_UNKNOWN,
         ),
         (
             [0xFF],
-            CoverState.OPEN,
+            STATE_UNKNOWN,
         ),
         (
             [0x01],
@@ -204,6 +204,46 @@ async def test_service_cover_update(hass: HomeAssistant, mock_modbus_ha) -> None
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == CoverState.OPEN
+
+
+@pytest.mark.parametrize(
+    "do_config",
+    [
+        {
+            CONF_COVERS: [
+                {
+                    CONF_NAME: TEST_ENTITY_NAME,
+                    CONF_ADDRESS: 1234,
+                    CONF_STATUS_REGISTER_TYPE: CALL_TYPE_REGISTER_HOLDING,
+                }
+            ]
+        },
+    ],
+)
+async def test_service_cover_update_unknown_value(
+    hass: HomeAssistant, mock_modbus_ha
+) -> None:
+    """Test a status value that matches no configured state keeps the state."""
+    await hass.services.async_call(
+        HOMEASSISTANT_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    assert hass.states.get(ENTITY_ID).state == CoverState.CLOSED
+    for value, expected in (
+        (0x600, CoverState.CLOSED),
+        (0x01, CoverState.OPEN),
+        (0x600, CoverState.OPEN),
+    ):
+        mock_modbus_ha.read_holding_registers.return_value = ReadResult([value])
+        await hass.services.async_call(
+            HOMEASSISTANT_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+        assert hass.states.get(ENTITY_ID).state == expected
 
 
 STATUS_REGISTER_COVER_CONFIG = {
