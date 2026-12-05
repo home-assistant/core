@@ -1,6 +1,7 @@
 """Support for alexa Smart Home Skill API."""
 
 import asyncio
+from contextlib import nullcontext
 import logging
 from typing import Any, override
 
@@ -118,8 +119,13 @@ class AlexaConfig(AbstractConfig):
             ):
                 replacement._auth = self._auth
 
-            if replacement.should_report_state:
-                await replacement.async_enable_proactive_mode()
+            async with (
+                self._auth.async_replace_with(replacement._auth)
+                if self._auth is not None and self._auth is not replacement._auth
+                else nullcontext()
+            ):
+                if replacement.should_report_state:
+                    await replacement.async_enable_proactive_mode()
 
             self._active = False
             await self.async_disable_proactive_mode()
@@ -226,6 +232,9 @@ class AlexaConfig(AbstractConfig):
     @override
     def async_invalidate_access_token(self) -> None:
         """Invalidate access token."""
+        if not self._active:
+            return
+
         assert self._auth is not None
         self._auth.async_invalidate_access_token()
 
