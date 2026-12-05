@@ -26,7 +26,35 @@
     }
   },
   "entity": {
+    "button": {
+      "pause_print": {
+        "name": "Pause print"
+      },
+      "resume_print": {
+        "name": "Resume print"
+      },
+      "stop_print": {
+        "name": "Stop print"
+      }
+    },
+    "camera": {
+      "chamber": {
+        "name": "Camera"
+      }
+    },
+    "light": {
+      "chamber_light": {
+        "name": "Chamber light"
+      }
+    },
     "sensor": {
+      "active_nozzle": {
+        "name": "Active nozzle",
+        "state": {
+          "left": "Left",
+          "right": "Right"
+        }
+      },
       "bed_temperature": {
         "name": "Bed temperature"
       },
@@ -35,6 +63,12 @@
       },
       "current_layer": {
         "name": "Current layer"
+      },
+      "left_nozzle_temperature": {
+        "name": "Left nozzle temperature"
+      },
+      "nozzle_temperature": {
+        "name": "Nozzle temperature"
       },
       "print_finish": {
         "name": "Print finish"
@@ -55,6 +89,9 @@
           "slicing": "Slicing"
         }
       },
+      "right_nozzle_temperature": {
+        "name": "Right nozzle temperature"
+      },
       "total_layers": {
         "name": "Total layers",
         "unit_of_measurement": "layers"
@@ -64,6 +101,9 @@
   "exceptions": {
     "cannot_connect": {
       "message": "Could not connect to the printer at {host}."
+    },
+    "command_error": {
+      "message": "Could not send the command to the printer."
     },
     "invalid_auth": {
       "message": "The printer rejected the access code."

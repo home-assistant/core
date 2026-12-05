@@ -17,9 +17,7 @@ from homeassistant.components.weather import (
     ATTR_FORECAST_PRECIPITATION_PROBABILITY,
     ATTR_FORECAST_TIME,
     ATTR_FORECAST_WIND_BEARING,
-    ATTR_WEATHER_PRECIPITATION_UNIT,
     DOMAIN as WEATHER_DOMAIN,
-    UNIT_CONVERSIONS,
     Forecast,
     SingleCoordinatorWeatherEntity,
     WeatherEntityFeature,
@@ -39,6 +37,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.sun import is_up
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import DistanceConverter
 
 from .const import (
     CLEAR_CONDITIONS,
@@ -348,9 +347,7 @@ class TomorrowioWeatherEntity(TomorrowioEntity, SingleCoordinatorWeatherEntity):
             if (
                 precipitation := native.get(ATTR_FORECAST_NATIVE_PRECIPITATION)
             ) is not None:
-                forecast[ATTR_FORECAST_PRECIPITATION] = UNIT_CONVERSIONS[
-                    ATTR_WEATHER_PRECIPITATION_UNIT
-                ](
+                forecast[ATTR_FORECAST_PRECIPITATION] = DistanceConverter.convert(
                     precipitation,
                     UnitOfPrecipitationDepth.MILLIMETERS,
                     self._precipitation_unit,

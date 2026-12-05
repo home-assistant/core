@@ -150,6 +150,7 @@ class AudioRun:
     ) -> None:
         """Start relaying the audio and reading the app's answers."""
         self.wake_word: WakeWordAccepted | WakeWordRejected | None = None
+        self.wake_word_timed_out = False
         self.speech_started_ms: int | None = None
         """Milliseconds from the first audio of the run."""
         self.speech_ended_ms: int | None = None
@@ -179,6 +180,7 @@ class AudioRun:
             async with asyncio.timeout(WAKE_WORD_VERDICT_SECONDS):
                 await self._wake_word_known.wait()
         except TimeoutError:
+            self.wake_word_timed_out = True
             _LOGGER.debug("No wake word verdict within %ss", WAKE_WORD_VERDICT_SECONDS)
         return self.wake_word
 

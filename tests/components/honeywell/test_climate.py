@@ -14,13 +14,13 @@ from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
 
 from homeassistant.components.climate import (
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_DIFFUSE,
     FAN_ON,
     PRESET_AWAY,
     PRESET_NONE,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -1315,7 +1315,7 @@ async def test_preset_mode(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
 
     device.raw_ui_data["StatusHeat"] = MODE_TEMPORARY_HOLD
     device.raw_ui_data["StatusCool"] = MODE_TEMPORARY_HOLD
@@ -1324,7 +1324,7 @@ async def test_preset_mode(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_HOLD
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_HOLD
 
     device.raw_ui_data["StatusHeat"] = MODE_PERMANENT_HOLD
     device.raw_ui_data["StatusCool"] = MODE_PERMANENT_HOLD
@@ -1333,7 +1333,7 @@ async def test_preset_mode(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_HOLD
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_HOLD
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -1346,7 +1346,7 @@ async def test_preset_mode(
     )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_AWAY
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_AWAY
 
     device.raw_ui_data["StatusHeat"] = 3
     device.raw_ui_data["StatusCool"] = 3
@@ -1354,7 +1354,7 @@ async def test_preset_mode(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
 
 
 @pytest.mark.parametrize(
@@ -1710,7 +1710,10 @@ async def test_set_hold_until_away_preset(
         },
         blocking=True,
     )
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_PRESET_MODE] == PRESET_AWAY
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.PRESET_MODE]
+        == PRESET_AWAY
+    )
 
     device.set_hold_heat.side_effect = side_effect
     with expectation:
@@ -1727,4 +1730,7 @@ async def test_set_hold_until_away_preset(
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_PRESET_MODE] == preset_mode
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.PRESET_MODE]
+        == preset_mode
+    )

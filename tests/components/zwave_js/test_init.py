@@ -18,7 +18,11 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.typing import WebSocketGenerator
 from zwave_js_server.client import Client
-from zwave_js_server.const import SecurityClass
+from zwave_js_server.const import (
+    MAX_SERVER_SCHEMA_VERSION,
+    MIN_SERVER_SCHEMA_VERSION,
+    SecurityClass,
+)
 from zwave_js_server.event import Event
 from zwave_js_server.exceptions import (
     BaseZwaveJSServerError,
@@ -31,6 +35,7 @@ from zwave_js_server.model.version import VersionInfo
 
 from homeassistant.components.persistent_notification import async_dismiss
 from homeassistant.components.zwave_js import DOMAIN
+from homeassistant.components.zwave_js.addon import get_addon_manager
 from homeassistant.components.zwave_js.helpers import (
     get_device_id,
     get_device_id_ext,
@@ -1074,6 +1079,7 @@ async def test_start_addon(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "addon_not_running"
     assert install_addon.call_count == 0
     assert set_addon_options.call_count == 1
     assert set_addon_options.call_args == call(
@@ -1162,6 +1168,7 @@ async def test_install_addon(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "addon_not_installed"
     assert install_addon.call_count == 1
     assert install_addon.call_args == call("core_zwave_js")
     assert set_addon_options.call_count == 1
@@ -1353,8 +1360,193 @@ async def test_update_addon(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "addon_invalid_server_version"
+    assert entry.error_reason_translation_placeholders == {"server_version": "b"}
     assert create_backup.call_count == backup_calls
     assert update_addon.call_count == update_calls
+
+
+@pytest.mark.usefixtures("addon_running", "create_backup")
+async def test_raise_addon_update_in_progress(
+    hass: HomeAssistant,
+    client: MagicMock,
+    addon_info: AsyncMock,
+    update_addon: AsyncMock,
+    addon_options: dict[str, Any],
+) -> None:
+    """Test entry setup retry reason while the add-on update is in progress."""
+    addon_options["device"] = "/test"
+    addon_info.return_value.update_available = True
+    update_started = asyncio.Event()
+    update_event = asyncio.Event()
+
+    async def update_addon_side_effect(*args: Any, **kwargs: Any) -> None:
+        update_started.set()
+        await update_event.wait()
+
+    update_addon.side_effect = update_addon_side_effect
+    client.connect.side_effect = InvalidServerVersion(
+        VersionInfo("a", "b", 1, 1, 1), 1, "Invalid version"
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Z-Wave JS",
+        data={"url": "ws://host1:3001", "use_addon": True, "usb_path": "/test"},
+    )
+    entry.add_to_hass(hass)
+
+    # The update task is not done until the update event is set,
+    # so don't wait for all tasks to be done before that.
+    await hass.config_entries.async_setup(entry.entry_id)
+    await update_started.wait()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "addon_invalid_server_version"
+    assert entry.error_reason_translation_placeholders == {"server_version": "b"}
+    assert update_addon.call_count == 1
+
+    await hass.config_entries.async_reload(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "addon_update_in_progress"
+    assert update_addon.call_count == 1
+
+    update_event.set()
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("addon_running", "addon_info", "client")
+async def test_raise_addon_task_in_progress_on_invalid_server_version(
+    hass: HomeAssistant,
+    client: MagicMock,
+    restart_addon: AsyncMock,
+    update_addon: AsyncMock,
+) -> None:
+    """Test no add-on update is scheduled while another add-on task is running."""
+    restart_started = asyncio.Event()
+    restart_event = asyncio.Event()
+
+    async def restart_addon_side_effect(*args: Any, **kwargs: Any) -> None:
+        restart_started.set()
+        await restart_event.wait()
+
+    restart_addon.side_effect = restart_addon_side_effect
+
+    async def connect() -> None:
+        # Another add-on task starts after the add-on checks have passed.
+        get_addon_manager(hass).async_schedule_restart_addon()
+        await restart_started.wait()
+        raise InvalidServerVersion(VersionInfo("a", "b", 1, 1, 1), 1, "Invalid version")
+
+    client.connect.side_effect = connect
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Z-Wave JS",
+        data={"url": "ws://host1:3001", "use_addon": True, "usb_path": "/test"},
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "addon_task_in_progress"
+    assert update_addon.call_count == 0
+
+    restart_event.set()
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("addon_info", "set_addon_options", "start_addon")
+async def test_raise_addon_install_in_progress_while_downloading(
+    hass: HomeAssistant,
+    install_addon: AsyncMock,
+) -> None:
+    """Test entry setup retry reason while the add-on is being downloaded."""
+    install_started = asyncio.Event()
+    install_event = asyncio.Event()
+    install_side_effect = install_addon.side_effect
+
+    async def install_addon_side_effect(*args: Any, **kwargs: Any) -> None:
+        install_started.set()
+        await install_event.wait()
+        await install_side_effect(*args, **kwargs)
+
+    install_addon.side_effect = install_addon_side_effect
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Z-Wave JS",
+        data={"url": "ws://host1:3001", "use_addon": True, "usb_path": "/test"},
+    )
+    entry.add_to_hass(hass)
+
+    # The add-on task is not done until the install event is set,
+    # so don't wait for all tasks to be done before that.
+    await hass.config_entries.async_setup(entry.entry_id)
+    await install_started.wait()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "addon_not_installed"
+
+    await hass.config_entries.async_reload(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "addon_install_in_progress"
+    assert install_addon.call_count == 1
+
+    install_event.set()
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("install_addon", "set_addon_options")
+@pytest.mark.parametrize(
+    ("addon_state_fixture", "first_reason", "in_progress_reason"),
+    [
+        ("addon_info", "addon_not_installed", "addon_install_in_progress"),
+        ("addon_installed", "addon_not_running", "addon_task_in_progress"),
+    ],
+)
+async def test_raise_addon_install_or_start_in_progress(
+    hass: HomeAssistant,
+    request: pytest.FixtureRequest,
+    start_addon: AsyncMock,
+    addon_state_fixture: str,
+    first_reason: str,
+    in_progress_reason: str,
+) -> None:
+    """Test entry setup retry reason while the add-on install or start is in progress."""
+    request.getfixturevalue(addon_state_fixture)
+    start_started = asyncio.Event()
+    start_event = asyncio.Event()
+
+    async def start_addon_side_effect(*args: Any, **kwargs: Any) -> None:
+        start_started.set()
+        await start_event.wait()
+
+    start_addon.side_effect = start_addon_side_effect
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Z-Wave JS",
+        data={"url": "ws://host1:3001", "use_addon": True, "usb_path": "/test"},
+    )
+    entry.add_to_hass(hass)
+
+    # The add-on task is not done until the start event is set,
+    # so don't wait for all tasks to be done before that.
+    await hass.config_entries.async_setup(entry.entry_id)
+    await start_started.wait()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == first_reason
+    assert start_addon.call_count == 1
+
+    await hass.config_entries.async_reload(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == in_progress_reason
+    assert start_addon.call_count == 1
+
+    start_event.set()
+    await hass.async_block_till_done()
 
 
 async def test_issue_registry(
@@ -1389,6 +1581,9 @@ async def test_issue_registry(
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert other_entry.state is ConfigEntryState.SETUP_RETRY
     for config_entry in (entry, other_entry):
+        assert config_entry.error_reason_translation_key is None
+        assert config_entry.reason
+        assert config_entry.reason.startswith("Invalid server version")
         issue = issue_registry.async_get_issue(
             DOMAIN, f"invalid_server_version.{config_entry.entry_id}"
         )
@@ -1415,6 +1610,212 @@ async def test_issue_registry(
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
     assert not issue_registry.async_get_issue(DOMAIN, issue_id)
+
+
+@pytest.mark.usefixtures("addon_running")
+@pytest.mark.parametrize("use_addon", [True, False])
+async def test_server_version_too_new(
+    hass: HomeAssistant,
+    client: MagicMock,
+    addon_info: AsyncMock,
+    create_backup: AsyncMock,
+    update_addon: AsyncMock,
+    issue_registry: ir.IssueRegistry,
+    use_addon: bool,
+) -> None:
+    """Test a server that is too new is reported and the app is not updated."""
+    addon_info.return_value.update_available = True
+    client.version = VersionInfo(
+        "a", "1.2.3", 1, MAX_SERVER_SCHEMA_VERSION + 1, MAX_SERVER_SCHEMA_VERSION + 1
+    )
+    client.connect.side_effect = InvalidServerVersion(
+        client.version, MIN_SERVER_SCHEMA_VERSION, "Invalid version"
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Z-Wave JS",
+        data={
+            "url": "ws://host1:3001",
+            "use_addon": use_addon,
+            "usb_path": "/test",
+            "network_key": "abc123",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "server_version_too_new"
+    assert entry.error_reason_translation_placeholders == {"server_version": "1.2.3"}
+    assert create_backup.call_count == 0
+    assert update_addon.call_count == 0
+    issue_id = f"server_version_too_new.{entry.entry_id}"
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue
+    assert issue.config_entry_id == entry.entry_id
+    assert issue.translation_key == "server_version_too_new"
+    assert issue.translation_placeholders == {"server_version": "1.2.3"}
+
+    async def connect():
+        await asyncio.sleep(0)
+        client.connected = True
+
+    client.connect = AsyncMock(side_effect=connect)
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert not issue_registry.async_get_issue(DOMAIN, issue_id)
+
+
+@pytest.mark.usefixtures("addon_running")
+async def test_server_version_too_new_then_too_old_with_addon(
+    hass: HomeAssistant,
+    client: MagicMock,
+    addon_info: AsyncMock,
+    update_addon: AsyncMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the too new issue is removed when the app server becomes too old."""
+    addon_info.return_value.update_available = True
+    client.version = VersionInfo(
+        "a", "1.2.3", 1, MAX_SERVER_SCHEMA_VERSION + 1, MAX_SERVER_SCHEMA_VERSION + 1
+    )
+    client.connect.side_effect = InvalidServerVersion(
+        client.version, MIN_SERVER_SCHEMA_VERSION, "Invalid version"
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Z-Wave JS",
+        data={
+            "url": "ws://host1:3001",
+            "use_addon": True,
+            "usb_path": "/test",
+            "network_key": "abc123",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    too_new_issue_id = f"server_version_too_new.{entry.entry_id}"
+    too_old_issue_id = f"invalid_server_version.{entry.entry_id}"
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "server_version_too_new"
+    assert issue_registry.async_get_issue(DOMAIN, too_new_issue_id)
+
+    client.version = VersionInfo("a", "0.0.1", 1, 0, 0)
+    client.connect.side_effect = InvalidServerVersion(
+        client.version, MIN_SERVER_SCHEMA_VERSION, "Invalid version"
+    )
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert not issue_registry.async_get_issue(DOMAIN, too_new_issue_id)
+    assert entry.error_reason_translation_key == "addon_invalid_server_version"
+    assert update_addon.call_count == 1
+    assert not issue_registry.async_get_issue(DOMAIN, too_old_issue_id)
+
+
+async def test_server_version_too_new_then_too_old_without_addon(
+    hass: HomeAssistant,
+    client: MagicMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the too new issue is replaced by the too old issue without the app."""
+    client.version = VersionInfo(
+        "a", "1.2.3", 1, MAX_SERVER_SCHEMA_VERSION + 1, MAX_SERVER_SCHEMA_VERSION + 1
+    )
+    client.connect.side_effect = InvalidServerVersion(
+        client.version, MIN_SERVER_SCHEMA_VERSION, "Invalid version"
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Z-Wave JS",
+        data={
+            "url": "ws://host1:3001",
+            "use_addon": False,
+            "usb_path": "/test",
+            "network_key": "abc123",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    too_new_issue_id = f"server_version_too_new.{entry.entry_id}"
+    too_old_issue_id = f"invalid_server_version.{entry.entry_id}"
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "server_version_too_new"
+    assert issue_registry.async_get_issue(DOMAIN, too_new_issue_id)
+
+    client.version = VersionInfo("a", "0.0.1", 1, 0, 0)
+    client.connect.side_effect = InvalidServerVersion(
+        client.version, MIN_SERVER_SCHEMA_VERSION, "Invalid version"
+    )
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert not issue_registry.async_get_issue(DOMAIN, too_new_issue_id)
+    assert entry.error_reason_translation_key is None
+    issue = issue_registry.async_get_issue(DOMAIN, too_old_issue_id)
+    assert issue
+    assert issue.translation_key == "invalid_server_version"
+
+
+async def test_server_version_too_old_then_too_new(
+    hass: HomeAssistant,
+    client: MagicMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the too old issue is removed when the server becomes too new."""
+    client.version = VersionInfo("a", "0.0.1", 1, 0, 0)
+    client.connect.side_effect = InvalidServerVersion(
+        client.version, MIN_SERVER_SCHEMA_VERSION, "Invalid version"
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Z-Wave JS",
+        data={
+            "url": "ws://host1:3001",
+            "use_addon": False,
+            "usb_path": "/test",
+            "network_key": "abc123",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    too_new_issue_id = f"server_version_too_new.{entry.entry_id}"
+    too_old_issue_id = f"invalid_server_version.{entry.entry_id}"
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert issue_registry.async_get_issue(DOMAIN, too_old_issue_id)
+
+    client.version = VersionInfo(
+        "a", "1.2.3", 1, MAX_SERVER_SCHEMA_VERSION + 1, MAX_SERVER_SCHEMA_VERSION + 1
+    )
+    client.connect.side_effect = InvalidServerVersion(
+        client.version, MIN_SERVER_SCHEMA_VERSION, "Invalid version"
+    )
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "server_version_too_new"
+    assert not issue_registry.async_get_issue(DOMAIN, too_old_issue_id)
+    assert issue_registry.async_get_issue(DOMAIN, too_new_issue_id)
 
 
 @pytest.mark.usefixtures("addon_running", "client")
