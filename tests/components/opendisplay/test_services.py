@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Generator
 import io
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 from opendisplay import (
@@ -12,6 +12,7 @@ from opendisplay import (
     AuthenticationRequiredError,
     BLEConnectionError,
     DitherMode,
+    DriveModeSubstitutedError,
     Sec2KeyRequiredError,
 )
 from PIL import Image as PILImage
@@ -521,3 +522,118 @@ async def test_upload_image_invalid_encryption_key_format(
 
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert any(f["context"]["source"] == config_entries.SOURCE_REAUTH for f in flows)
+
+
+IMAGE_DATA = {
+    "media_content_id": "media-source://local/test.png",
+    "media_content_type": "image/png",
+}
+
+
+async def test_upload_image_drive_mode(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_upload_device: MagicMock,
+    mock_resolve_media: MagicMock,
+) -> None:
+    """Test that a drive mode sends the image through the drive-mode path."""
+    device_id = _device_id(hass, mock_config_entry)
+    mock_upload_device.display.show = AsyncMock(return_value=None)
+
+    await hass.services.async_call(
+        DOMAIN,
+        "upload_image",
+        {
+            "device_id": device_id,
+            "image": IMAGE_DATA,
+            "drive_mode": "gray4",
+            "dither_mode": "none",
+        },
+        blocking=True,
+    )
+
+    mock_upload_device.display.drive_mode.assert_called_once_with("gray4")
+    mock_upload_device.display.show.assert_awaited_once()
+    kwargs = mock_upload_device.display.show.call_args.kwargs
+    assert kwargs["mode"] == "gray4"
+    assert kwargs["dither_mode"] is DitherMode.NONE
+    mock_upload_device.legacy.upload_image.assert_not_called()
+
+
+async def test_upload_image_unknown_drive_mode(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_upload_device: MagicMock,
+    mock_resolve_media: MagicMock,
+) -> None:
+    """Test that a drive mode the device does not declare is reported clearly."""
+    device_id = _device_id(hass, mock_config_entry)
+    mock_upload_device.display.drive_mode.side_effect = ValueError("unknown")
+    mock_upload_device.display.show = AsyncMock()
+    mock_upload_device.profile.drive_mode_names = ("full", "gray4")
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            "upload_image",
+            {"device_id": device_id, "image": IMAGE_DATA, "drive_mode": "colour16"},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "unknown_drive_mode"
+    assert exc_info.value.translation_placeholders == {
+        "drive_mode": "colour16",
+        "available": "full, gray4",
+    }
+    mock_upload_device.display.show.assert_not_awaited()
+    mock_upload_device.legacy.upload_image.assert_not_called()
+
+
+async def test_upload_image_drive_mode_with_tone_compression(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connect: MagicMock,
+    mock_resolve_media: MagicMock,
+) -> None:
+    """Test that tone compression and a drive mode are rejected together."""
+    device_id = _device_id(hass, mock_config_entry)
+    mock_connect.reset_mock()
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            "upload_image",
+            {
+                "device_id": device_id,
+                "image": IMAGE_DATA,
+                "drive_mode": "gray4",
+                "tone_compression": 50,
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "drive_mode_tone_compression"
+    mock_connect.assert_not_called()
+
+
+async def test_upload_image_drive_mode_upload_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_upload_device: MagicMock,
+    mock_resolve_media: MagicMock,
+) -> None:
+    """Test that a failed drive-mode upload raises upload_error."""
+    device_id = _device_id(hass, mock_config_entry)
+    mock_upload_device.display.show = AsyncMock(
+        side_effect=DriveModeSubstitutedError("gray4", 0, 20)
+    )
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            "upload_image",
+            {"device_id": device_id, "image": IMAGE_DATA, "drive_mode": "gray4"},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "upload_error"
