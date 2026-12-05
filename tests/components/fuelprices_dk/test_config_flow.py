@@ -15,7 +15,7 @@ from homeassistant.components.fuelprices_dk.const import (
     SUBENTRY_TYPE_CHARGING_STATION,
     SUBENTRY_TYPE_STATION,
 )
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigSubentryData
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -316,13 +316,50 @@ async def test_overlapping_setup_flows_reject_duplicates(
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
+@pytest.mark.parametrize(
+    ("subentry_types", "category"),
+    [
+        pytest.param((SUBENTRY_TYPE_STATION,), CATEGORY_FUEL, id="fuel_only"),
+        pytest.param(
+            (SUBENTRY_TYPE_CHARGING_STATION,), CATEGORY_CHARGING, id="charging_only"
+        ),
+        pytest.param(
+            (SUBENTRY_TYPE_STATION, SUBENTRY_TYPE_CHARGING_STATION),
+            CATEGORY_FUEL,
+            id="fuel_first",
+        ),
+        pytest.param(
+            (SUBENTRY_TYPE_CHARGING_STATION, SUBENTRY_TYPE_STATION),
+            CATEGORY_CHARGING,
+            id="charging_first",
+        ),
+        pytest.param((), CATEGORY_FUEL, id="no_stations"),
+    ],
+)
 async def test_reauth_success(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
     mock_braendstofpriser: AsyncMock,
     mock_braendstofpriser_class: MagicMock,
+    subentry_types: tuple[str, ...],
+    category: str,
 ) -> None:
-    """Test reauthentication updates the API key."""
+    """Test reauthentication updates the API key for supported station types."""
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: TEST_API_KEY},
+        subentries_data=[
+            ConfigSubentryData(
+                subentry_type=subentry_type,
+                title=f"Station {station_id}",
+                unique_id=str(station_id),
+                data={
+                    "company": TEST_COMPANY,
+                    "station": {"id": station_id, "name": f"Station {station_id}"},
+                },
+            )
+            for station_id, subentry_type in enumerate(subentry_types, start=1)
+        ],
+    )
     mock_config_entry.add_to_hass(hass)
 
     result = await mock_config_entry.start_reauth_flow(hass)
@@ -338,6 +375,9 @@ async def test_reauth_success(
     assert mock_config_entry.data[CONF_API_KEY] == "new-api-key"
     mock_braendstofpriser_class.assert_called_once_with(
         "new-api-key", user_agent=SERVER_SOFTWARE
+    )
+    mock_braendstofpriser.list_companies.assert_awaited_once_with(
+        station_category=category
     )
 
 

@@ -32,12 +32,12 @@ FUEL_PRICE = SensorEntityDescription(
     key="price",
     native_unit_of_measurement="DKK/L",
     state_class=SensorStateClass.MEASUREMENT,
-    icon="mdi:gas-station",
+    translation_key="fuel_price",
 )
 CHARGING_PRICE = SensorEntityDescription(
     key="price",
     state_class=SensorStateClass.MEASUREMENT,
-    icon="mdi:ev-station",
+    translation_key="charging_price",
 )
 
 
@@ -91,7 +91,6 @@ class FuelpricesDkSensor(CoordinatorEntity[FuelPricesDKCoordinator], RestoreSens
         super().__init__(coordinator)
         if station.category == CATEGORY_CHARGING:
             self.entity_description = CHARGING_PRICE
-            self._attr_native_unit_of_measurement = station.price_units.get(product_key)
             model = "Charging station"
         else:
             self.entity_description = FUEL_PRICE
@@ -119,6 +118,16 @@ class FuelpricesDkSensor(CoordinatorEntity[FuelPricesDKCoordinator], RestoreSens
     def available(self) -> bool:
         """Return whether the entity is available."""
         return super().available and self._station_id in self.coordinator.data
+
+    @property
+    @override
+    def native_unit_of_measurement(self) -> str | None:
+        """Return the current price unit."""
+        if self.entity_description is FUEL_PRICE:
+            return super().native_unit_of_measurement
+        if (station := self.coordinator.data.get(self._station_id)) is None:
+            return None
+        return station.price_units.get(self._product_key)
 
     @property
     @override

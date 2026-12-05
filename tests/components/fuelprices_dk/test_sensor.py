@@ -155,8 +155,9 @@ async def test_mixed_station_prices(
     mock_braendstofpriser: AsyncMock,
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test mixed station categories have their own models and price units."""
+    """Test mixed station categories and charging price unit updates."""
     charging = await async_load_json_array_fixture(hass, "charging_prices.json", DOMAIN)
     mock_braendstofpriser.get_prices_bulk.return_value.extend(charging)
     charging_station = charging[0]["station"]
@@ -199,6 +200,16 @@ async def test_mixed_station_prices(
     )
     assert charging_device is not None
     assert charging_device.model == "Charging station"
+
+    charging[0]["prices"]["DC"] = "4.29"
+    charging[0]["price_units"]["DC"] = "DKK/min"
+    freezer.tick(3600)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    updated_price = hass.states.get(charging_price.entity_id)
+    assert updated_price.state == "4.29"
+    assert updated_price.attributes[ATTR_UNIT_OF_MEASUREMENT] == "DKK/min"
 
 
 @pytest.mark.parametrize("mock_config_entry", [2], indirect=True)
