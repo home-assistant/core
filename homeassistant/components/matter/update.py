@@ -117,24 +117,26 @@ class MatterUpdate(MatterEntity, UpdateEntity):
         installed_software_version: int | None = self.get_matter_attribute_value(
             clusters.BasicInformation.Attributes.SoftwareVersion
         )
-        installed_version_changed = (
-            self._installed_software_version is not None
-            and self._installed_software_version != installed_software_version
-        )
         self._installed_software_version = installed_software_version
         self._attr_installed_version = self.get_matter_attribute_value(
             clusters.BasicInformation.Attributes.SoftwareVersionString
         )
-        if installed_version_changed:
-            # The device was updated without using this update entity, so the
-            # cached update information describes a version we can no longer
-            # offer. Reset it until the next update check.
+
+        if self._software_update is not None and (
+            installed_software_version is None
+            or self._software_update.software_version > installed_software_version
+        ):
+            # The cached update is still newer than the installed version, so
+            # keep offering it. Reformat it in case the installed version
+            # string was reported after the numeric version.
+            self._attr_latest_version = self._format_latest_version(
+                self._software_update
+            )
+        else:
+            # The device caught up with the cached update, or there is no
+            # cached update. Reset it until the next update check.
             self._software_update = None
             self._attr_release_url = None
-
-        if self._software_update is None:
-            # Keep latest_version in sync when there is no cached update. The
-            # version attributes can be reported in separate callbacks.
             self._attr_latest_version = self._attr_installed_version
 
         update_state: clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum = (
