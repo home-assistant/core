@@ -117,6 +117,7 @@ class DoorBirdCamera(DoorBirdEntity, Camera):
         self._last_update = _NEVER
         self._attr_unique_id = f"{self._mac_addr}_{camera_id}"
         self._refresh_event_names = refresh_event_names or []
+        self._event_generation = 0
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -132,6 +133,7 @@ class DoorBirdCamera(DoorBirdEntity, Camera):
     @callback
     def _async_handle_event(self) -> None:
         """Fetch a fresh image on the next request."""
+        self._event_generation += 1
         self._last_update = _NEVER
 
     @override
@@ -149,6 +151,7 @@ class DoorBirdCamera(DoorBirdEntity, Camera):
         if self._last_image and now - self._last_update < self._interval:
             return self._last_image
 
+        generation = self._event_generation
         try:
             self._last_image = await self._door_station.device.get_image(
                 self._url, timeout=_TIMEOUT
@@ -163,5 +166,7 @@ class DoorBirdCamera(DoorBirdEntity, Camera):
             )
             return self._last_image
 
-        self._last_update = now
+        # An event during the fetch means this image predates it
+        if generation == self._event_generation:
+            self._last_update = now
         return self._last_image

@@ -1,5 +1,6 @@
 """Test DoorBird cameras."""
 
+import asyncio
 from pathlib import Path
 from unittest.mock import patch
 
@@ -145,6 +146,33 @@ async def test_live_camera_refreshes_on_event(
     await mock_webhook_call(doorbird_entry.entry, client, event)
 
     assert (await async_get_image(hass, entity_id)).content == b"visitor"
+
+
+async def test_live_camera_event_during_fetch(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    doorbird_mocker: DoorbirdMockerType,
+) -> None:
+    """Test an image fetched while an event arrives is not cached as fresh."""
+    doorbird_entry = await doorbird_mocker()
+    client = await hass_client()
+    api = doorbird_entry.api
+    release = asyncio.Event()
+
+    async def slow_get_image(*args: object, **kwargs: object) -> bytes:
+        await release.wait()
+        return b"before"
+
+    api.get_image.side_effect = slow_get_image
+    in_flight = hass.async_create_task(async_get_image(hass, LIVE_CAMERA_ENTITY_ID))
+    await asyncio.sleep(0)
+    await mock_webhook_call(doorbird_entry.entry, client, "mydoorbird_doorbell")
+    release.set()
+    assert (await in_flight).content == b"before"
+
+    api.get_image.side_effect = None
+    api.get_image.return_value = b"visitor"
+    assert (await async_get_image(hass, LIVE_CAMERA_ENTITY_ID)).content == b"visitor"
 
 
 async def test_live_camera_snapshot_from_event_automation(
