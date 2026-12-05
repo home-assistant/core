@@ -258,6 +258,46 @@ TEST_BACKUP_DETAILS_5 = supervisor_backups.BackupComplete(
     type=TEST_BACKUP_5.type,
 )
 
+TEST_BACKUP_6 = supervisor_backups.Backup(
+    compressed=False,
+    content=supervisor_backups.BackupContent(
+        addons=["ssl"],
+        folders=[supervisor_backups.Folder.SHARE],
+        homeassistant=True,
+    ),
+    date=datetime.fromisoformat("1970-01-01T00:00:00Z"),
+    location_attributes={
+        LOCATION_LOCAL_STORAGE: supervisor_backups.BackupLocationAttributes(
+            protected=False, size_bytes=1048576
+        )
+    },
+    name="Test",
+    slug="abc123",
+    type=supervisor_backups.BackupType.PARTIAL,
+)
+TEST_BACKUP_DETAILS_6 = supervisor_backups.BackupComplete(
+    addons=[
+        supervisor_backups.BackupAddon(
+            name="Terminal & SSH",
+            size=0.0,
+            slug="core_ssh",
+            version="9.14.0",
+        )
+    ],
+    compressed=TEST_BACKUP_6.compressed,
+    date=TEST_BACKUP_6.date,
+    extra=None,
+    folders=[supervisor_backups.Folder.SHARE],
+    homeassistant_exclude_database=False,
+    homeassistant="2024.12.0",
+    location_attributes=TEST_BACKUP_6.location_attributes,
+    name=TEST_BACKUP_6.name,
+    repositories=[],
+    slug=TEST_BACKUP_6.slug,
+    supervisor_version="2024.11.2",
+    type=TEST_BACKUP_6.type,
+)
+
 TEST_JOB_ID = "d17bd02be1f0437fa7264b16d38f700e"
 TEST_JOB_NOT_DONE = supervisor_jobs.Job(
     name="backup_manager_partial_backup",
@@ -2440,6 +2480,122 @@ async def test_reader_writer_restore_remote_backup(
     streams: list[AsyncGenerator[bytes]] = []
 
     async def download_and_track(backup_id: str, **kwargs: Any) -> AsyncIterator[bytes]:
+        """Download a backup and keep track of the stream."""
+        stream = await download_backup(backup_id, **kwargs)
+        streams.append(stream)
+        return stream
+
+    remote_agent.async_download_backup.side_effect = download_and_track
+    await _setup_backup_platform(
+        hass,
+        domain="test",
+        platform=Mock(
+            async_get_backup_agents=AsyncMock(return_value=[remote_agent]),
+            spec_set=BackupAgentPlatformProtocol,
+        ),
+    )
+
+    await client.send_json_auto_id({"type": "backup/subscribe_events"})
+    response = await client.receive_json()
+    assert response["event"] == {
+        "manager_state": "idle",
+    }
+    response = await client.receive_json()
+    assert response["success"]
+
+    await client.send_json_auto_id(
+        {"type": "backup/restore", "agent_id": "test.remote", "backup_id": backup_id}
+    )
+    response = await client.receive_json()
+    assert response["event"] == {
+        "manager_state": "restore_backup",
+        "reason": None,
+        "stage": None,
+        "state": "in_progress",
+    }
+
+    remote_agent.async_download_backup.assert_called_once_with(backup_id)
+    # The supervisor client is mocked and doesn't consume the stream
+    assert inspect.getasyncgenstate(streams[0]) == inspect.AGEN_CLOSED
+    assert len(remote_agent.async_get_backup.mock_calls) == 2
+    for call in remote_agent.async_get_backup.mock_calls:
+        assert call.args[0] == backup_id
+    supervisor_client.backups.partial_restore.assert_called_once_with(
+        backup_id,
+        supervisor_backups.PartialRestoreOptions(
+            addons=None,
+            background=True,
+            folders=None,
+            homeassistant=True,
+            location=LOCATION_CLOUD_BACKUP,
+            password=None,
+        ),
+    )
+
+    await client.send_json_auto_id(
+        {
+            "type": "supervisor/event",
+            "data": {"event": "job", "data": {"done": True, "uuid": TEST_JOB_ID}},
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+
+    response = await client.receive_json()
+    assert response["event"] == {
+        "manager_state": "restore_backup",
+        "reason": None,
+        "stage": None,
+        "state": "completed",
+    }
+
+    response = await client.receive_json()
+    assert response["event"] == {"manager_state": "idle"}
+
+    response = await client.receive_json()
+    assert response["success"]
+    assert response["result"] is None
+
+
+@pytest.mark.usefixtures("hassio_client", "setup_backup_integration")
+async def test_reader_writer_restore_remote_backup_consolidated(
+    hass: HomeAssistant,
+    hass_supervisor_ws_client: WebSocketGenerator,
+    supervisor_client: AsyncMock,
+) -> None:
+    """Test restoring a backup from a remote agent when Supervisor consolidates it.
+
+    The backup also exists in local storage, so after the upload Supervisor
+    consolidates the two copies and `.cloud_backup` is no longer listed in
+    the backup details. The restore must still complete.
+    """
+    client = await hass_supervisor_ws_client()
+    supervisor_client.backups.partial_restore.return_value.job_id = UUID(TEST_JOB_ID)
+    supervisor_client.backups.list.return_value = [TEST_BACKUP_5]
+    supervisor_client.backups.backup_info.return_value = TEST_BACKUP_DETAILS_6
+    supervisor_client.jobs.get_job.return_value = TEST_JOB_NOT_DONE
+
+    backup_id = "abc123"
+    test_backup = AgentBackup(
+        addons=[AddonInfo(name="Test", slug="test", version="1.0.0")],
+        backup_id=backup_id,
+        database_included=True,
+        date="1970-01-01T00:00:00.000Z",
+        extra_metadata={},
+        folders=[Folder.MEDIA, Folder.SHARE],
+        homeassistant_included=True,
+        homeassistant_version="2024.12.0",
+        name="Test",
+        protected=False,
+        size=0,
+    )
+    remote_agent = mock_backup_agent("remote", backups=[test_backup])
+    download_backup = remote_agent.async_download_backup.side_effect
+    streams: list[AsyncGenerator[bytes]] = []
+
+    async def download_and_track(
+        backup_id: str, **kwargs: Any
+    ) -> AsyncIterator[bytes]:
         """Download a backup and keep track of the stream."""
         stream = await download_backup(backup_id, **kwargs)
         streams.append(stream)
