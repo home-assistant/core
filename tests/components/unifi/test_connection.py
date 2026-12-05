@@ -797,6 +797,45 @@ async def test_polling_transport_failure_checks_session(
 
 
 @pytest.mark.parametrize(
+    ("probe_errors", "available"),
+    [
+        pytest.param([aiounifi.ServiceUnavailable(), None], True, id="recovers"),
+        pytest.param(
+            [aiounifi.ServiceUnavailable(), aiounifi.ServiceUnavailable()],
+            False,
+            id="still_unavailable",
+        ),
+    ],
+)
+async def test_polling_service_unavailable_retries_session_check(
+    hass: HomeAssistant,
+    hub: UnifiHub,
+    polled_coordinator: UnifiDataUpdateCoordinator,
+    probe_errors: list[Exception | None],
+    available: bool,
+) -> None:
+    """Retry a busy system-information endpoint before marking the session down."""
+    with (
+        patch(
+            "homeassistant.components.unifi.hub.connection.SESSION_CHECK_RETRY_DELAY",
+            0,
+        ),
+        patch.object(
+            polled_coordinator.handler, "update", side_effect=aiounifi.RequestError
+        ),
+        patch.object(
+            hub.api.system_information,
+            "update",
+            AsyncMock(side_effect=probe_errors),
+        ) as probe,
+    ):
+        await _advance(hass, IDLE_POLL_INTERVAL.total_seconds())
+
+    assert _available(hass) is available
+    assert probe.await_count == 2
+
+
+@pytest.mark.parametrize(
     "exception",
     [
         pytest.param(aiounifi.Unauthorized, id="unauthorized"),

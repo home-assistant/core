@@ -20,6 +20,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.unifi.const import CONF_BLOCK_CLIENT, DOMAIN
 from homeassistant.components.unifi.coordinator import (
+    FIREWALL_POLICY_POLL_INTERVAL,
     IDLE_POLL_INTERVAL,
     POLL_INTERVAL,
     UPDATE_TIMEOUT,
@@ -211,6 +212,38 @@ async def test_polling_coordinator_refreshes_after_interval(
         await hass.async_block_till_done()
 
     assert mock_update.call_count >= 1
+
+
+async def test_firewall_policy_coordinator_polls_less_often(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry_setup: MockConfigEntry,
+) -> None:
+    """Firewall policies use their interval only while entities are enabled."""
+    loader = config_entry_setup.runtime_data.entity_loader
+    handler = config_entry_setup.runtime_data.api.firewall_policies
+    coordinator = loader.get_data_update_coordinator(handler)
+
+    with (
+        patch.object(handler, "items", return_value=[("id", object())]),
+        patch.object(handler, "update", wraps=handler.update) as update,
+    ):
+        assert coordinator.update_interval == IDLE_POLL_INTERVAL
+        remove_listener = coordinator.async_add_listener(lambda: None)
+        assert coordinator.update_interval == FIREWALL_POLICY_POLL_INTERVAL
+
+        freezer.tick(FIREWALL_POLICY_POLL_INTERVAL - timedelta(seconds=2))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        update.assert_not_called()
+
+        freezer.tick(timedelta(seconds=3))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        update.assert_called_once()
+
+        remove_listener()
+        assert coordinator.update_interval == IDLE_POLL_INTERVAL
 
 
 async def test_idle_poll_discovers_new_objects(

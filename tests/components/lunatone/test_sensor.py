@@ -24,7 +24,7 @@ from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from . import setup_integration
+from . import enable_entities, setup_integration
 
 
 async def test_setup(
@@ -39,6 +39,9 @@ async def test_setup(
 ) -> None:
     """Test the Lunatone sensor setup."""
     await setup_integration(hass, mock_config_entry)
+    await enable_entities(
+        hass, entity_registry, mock_config_entry.entry_id, Platform.SENSOR
+    )
 
     entities = hass.states.async_all(Platform.SENSOR)
     for entity_state in entities:
@@ -65,6 +68,7 @@ async def test_sensor_value_update(
     mock_lunatone_sensors: AsyncMock,
     mock_lunatone_scan: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
     sensor_id: int,
     entity_id: str,
@@ -72,6 +76,9 @@ async def test_sensor_value_update(
 ) -> None:
     """Test the Lunatone sensor value update."""
     await setup_integration(hass, mock_config_entry)
+    await enable_entities(
+        hass, entity_registry, mock_config_entry.entry_id, Platform.SENSOR
+    )
 
     async def fake_update() -> None:
         for sensor_data in mock_lunatone_sensors.data.sensors:
@@ -91,6 +98,26 @@ async def test_sensor_value_update(
     entity = hass.states.get(entity_id)
     assert entity
     assert entity.state == expected_state
+
+
+async def test_disabled_by_default(
+    hass: HomeAssistant,
+    mock_lunatone_info: AsyncMock,
+    mock_lunatone_devices: AsyncMock,
+    mock_lunatone_sensors: AsyncMock,
+    mock_lunatone_scan: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test sensors that are disabled by default."""
+    entity_id = "sensor.test_cpu_temperature"
+
+    await setup_integration(hass, mock_config_entry)
+
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.disabled
+    assert entity_entry.disabled_by == er.RegistryEntryDisabler.INTEGRATION
 
 
 async def test_sensor_added_after_update(
