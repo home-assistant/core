@@ -2,8 +2,10 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any, cast, override
 
+from togrill_bluetooth.estimator import Estimate, Phase
 from togrill_bluetooth.packets import Packet, PacketA0Notify, PacketA1Notify
 
 from homeassistant.components.sensor import (
@@ -110,6 +112,47 @@ ENTITY_DESCRIPTIONS = (
 )
 
 
+@dataclass(kw_only=True, frozen=True)
+class ToGrillEstimateSensorEntityDescription(SensorEntityDescription):
+    """Description of an entity based on the probe estimate."""
+
+    value_fn: Callable[[Estimate], StateType | datetime]
+    probe_number: int
+
+
+def _round_to_minute(value: datetime | None) -> datetime | None:
+    """Round to whole minutes, so the state does not change on every sample."""
+    if value is None:
+        return None
+    return (value + timedelta(seconds=30)).replace(second=0, microsecond=0)
+
+
+# Phase.UNKNOWN means the temperature is not changing, "unknown" is a reserved state
+PHASE_STATES = {phase: phase.value for phase in Phase} | {Phase.UNKNOWN: "idle"}
+
+
+def _get_estimate_descriptions(
+    probe_number: int,
+) -> tuple[ToGrillEstimateSensorEntityDescription, ...]:
+    return (
+        ToGrillEstimateSensorEntityDescription(
+            key=f"estimated_done_{probe_number}",
+            translation_key="estimated_done",
+            device_class=SensorDeviceClass.TIMESTAMP,
+            value_fn=lambda estimate: _round_to_minute(estimate.done),
+            probe_number=probe_number,
+        ),
+        ToGrillEstimateSensorEntityDescription(
+            key=f"cook_phase_{probe_number}",
+            translation_key="cook_phase",
+            device_class=SensorDeviceClass.ENUM,
+            options=list(PHASE_STATES.values()),
+            value_fn=lambda estimate: PHASE_STATES[estimate.phase],
+            probe_number=probe_number,
+        ),
+    )
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ToGrillConfigEntry,
@@ -123,6 +166,11 @@ async def async_setup_entry(
         ToGrillSensor(coordinator, entity_description)
         for entity_description in ENTITY_DESCRIPTIONS
         if entity_description.entity_supported(entry.data)
+    )
+    async_add_entities(
+        ToGrillEstimateSensor(coordinator, entity_description)
+        for probe_number in range(1, entry.data[CONF_PROBE_COUNT] + 1)
+        for entity_description in _get_estimate_descriptions(probe_number)
     )
 
 
@@ -156,4 +204,31 @@ class ToGrillSensor(ToGrillEntity, SensorEntity):
             (self.entity_description.packet_type, None)
         ):
             return self.entity_description.packet_extract(packet)
+        return None
+
+
+class ToGrillEstimateSensor(ToGrillEntity, SensorEntity):
+    """Representation of a sensor based on the probe estimate."""
+
+    entity_description: ToGrillEstimateSensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: ToGrillCoordinator,
+        entity_description: ToGrillEstimateSensorEntityDescription,
+    ) -> None:
+        """Initialize sensor."""
+
+        super().__init__(coordinator, entity_description.probe_number)
+        self.entity_description = entity_description
+        self._attr_unique_id = f"{coordinator.address}_{entity_description.key}"
+
+    @property
+    @override
+    def native_value(self) -> StateType | datetime:
+        """Get current value."""
+        if estimate := self.coordinator.estimates.get(
+            self.entity_description.probe_number
+        ):
+            return self.entity_description.value_fn(estimate)
         return None

@@ -115,6 +115,20 @@
     "sensor": {
       "ambient_temperature": {
         "name": "Ambient temperature"
+      },
+      "cook_phase": {
+        "name": "Cook phase",
+        "state": {
+          "cooling": "Cooling",
+          "done": "Done",
+          "heating": "Heating",
+          "idle": "Idle",
+          "stall": "Stall",
+          "warming_up": "Warming up"
+        }
+      },
+      "estimated_done": {
+        "name": "Estimated done"
       }
     }
   },

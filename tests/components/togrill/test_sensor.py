@@ -1,5 +1,7 @@
 """Test sensors for ToGrill integration."""
 
+from collections.abc import Callable
+from datetime import timedelta
 from unittest.mock import Mock, patch
 
 from habluetooth import BluetoothServiceInfoBleak
@@ -7,11 +9,17 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 from syrupy.assertion import SnapshotAssertion
-from togrill_bluetooth.packets import PacketA0Notify, PacketA1Notify
+from togrill_bluetooth.packets import (
+    AlarmType,
+    PacketA0Notify,
+    PacketA1Notify,
+    PacketA8Notify,
+)
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from . import TOGRILL_SERVICE_INFO, setup_entry
 
@@ -181,3 +189,70 @@ async def test_ambient_sensor_not_created_without_config(
     # Verify it's not in the entity registry
     entry = entity_registry.async_get(entity_id)
     assert entry is None
+
+
+@pytest.mark.parametrize(
+    ("temperature", "target", "expected_phase", "expected_done"),
+    [
+        pytest.param(
+            lambda seconds: 20 + seconds / 60,
+            50.0,
+            "heating",
+            "2026-01-01T12:30:00+00:00",
+            id="heating_with_target",
+        ),
+        pytest.param(
+            lambda seconds: 20 + seconds / 60,
+            None,
+            "heating",
+            "unknown",
+            id="heating_without_target",
+        ),
+        pytest.param(
+            lambda seconds: 21.0,
+            50.0,
+            "idle",
+            "unknown",
+            id="idle",
+        ),
+    ],
+)
+async def test_estimate(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_client: Mock,
+    temperature: Callable[[float], float],
+    target: float | None,
+    expected_phase: str,
+    expected_done: str,
+) -> None:
+    """Test the estimate sensors follow the probe temperature."""
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+    await setup_entry(hass, mock_entry, [Platform.SENSOR])
+
+    start = dt_util.parse_datetime("2026-01-01T12:00:00+00:00")
+
+    mock_client.mocked_notify(
+        PacketA8Notify(
+            probe=1,
+            alarm_type=AlarmType.TEMPERATURE_TARGET if target else None,
+            temperature_1=target,
+        )
+    )
+    with patch("homeassistant.components.togrill.coordinator.dt_util.utcnow") as utcnow:
+        for seconds in range(0, 1200, 10):
+            utcnow.return_value = start + timedelta(seconds=seconds)
+            mock_client.mocked_notify(PacketA1Notify([temperature(seconds), None]))
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.pro_05_probe_1_cook_phase")
+    assert state
+    assert state.state == expected_phase
+
+    state = hass.states.get("sensor.pro_05_probe_1_estimated_done")
+    assert state
+    assert state.state == expected_done
+
+    state = hass.states.get("sensor.pro_05_probe_2_cook_phase")
+    assert state
+    assert state.state == "unknown"

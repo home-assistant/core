@@ -8,11 +8,14 @@ from typing import override
 
 from bleak.exc import BleakError
 from togrill_bluetooth.client import Client
+from togrill_bluetooth.estimator import Estimate, TemperatureEstimator
 from togrill_bluetooth.exceptions import DecodeError
 from togrill_bluetooth.packets import (
+    AlarmType,
     Packet,
     PacketA0Notify,
     PacketA1Notify,
+    PacketA8Notify,
     PacketA8Write,
 )
 
@@ -34,6 +37,7 @@ from homeassistant.helpers.device_registry import (
     DeviceInfo,
 )
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import CONF_HAS_AMBIENT, CONF_PROBE_COUNT, DOMAIN
 
@@ -78,6 +82,11 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
         self.address: str = config_entry.data[CONF_ADDRESS]
         self.data = {}
         self._packet_listeners: list[Callable[[Packet], None]] = []
+        self._estimators = {
+            probe: TemperatureEstimator()
+            for probe in range(1, config_entry.data[CONF_PROBE_COUNT] + 1)
+        }
+        self.estimates: dict[int, Estimate | None] = {}
 
         device_registry = dr.async_get(self.hass)
         self.device_id = device_registry.async_get_or_create(
@@ -193,9 +202,39 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
             return packet
         return None
 
+    def _get_target(self, probe: int) -> float | None:
+        packet = self.get_packet(PacketA8Notify, probe)
+        if packet is None or packet.alarm_type != AlarmType.TEMPERATURE_TARGET:
+            return None
+        return packet.temperature_1
+
+    def _update_estimate(self, probe: int) -> None:
+        self.estimates[probe] = self._estimators[probe].estimate(
+            self._get_target(probe)
+        )
+
+    def _add_temperatures(self, packet: PacketA1Notify) -> None:
+        now = dt_util.utcnow()
+        temperatures = packet.temperatures
+        ambient = (
+            temperatures[-1]
+            if temperatures and self.config_entry.data.get(CONF_HAS_AMBIENT)
+            else None
+        )
+        for probe, estimator in self._estimators.items():
+            temperature = (
+                temperatures[probe - 1] if probe <= len(temperatures) else None
+            )
+            estimator.add(now, temperature, ambient)
+            self._update_estimate(probe)
+
     def _notify_callback(self, packet: Packet):
         probe = getattr(packet, "probe", None)
         self.data[(packet.type, probe)] = packet
+        if isinstance(packet, PacketA1Notify):
+            self._add_temperatures(packet)
+        elif isinstance(packet, PacketA8Notify) and packet.probe in self._estimators:
+            self._update_estimate(packet.probe)
         self.async_update_packet_listeners(packet)
         self.async_update_listeners()
 
