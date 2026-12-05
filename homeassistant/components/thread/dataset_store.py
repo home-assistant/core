@@ -87,6 +87,16 @@ def _normalize_dataset(
     return normalized
 
 
+def active_timestamp(
+    dataset: dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem],
+) -> tuple[int, int]:
+    """Return the active timestamp's seconds and ticks, (0, 0) when absent."""
+    item = dataset.get(MeshcopTLVType.ACTIVETIMESTAMP)
+    if not isinstance(item, tlv_parser.Timestamp):
+        return (0, 0)
+    return (item.seconds, item.ticks)
+
+
 class DatasetPreferredError(HomeAssistantError):
     """Raised when attempting to delete the preferred dataset."""
 
@@ -395,6 +405,28 @@ class DatasetStore:
             )
 
         return DatasetAddResult.STORED
+
+    @callback
+    def async_would_discard(
+        self, dataset: dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem]
+    ) -> bool:
+        """Return whether async_add would discard a dataset for the one stored.
+
+        It would when the stored dataset of the network has a newer active
+        timestamp, or the same one and is not equivalent (see _normalize_dataset).
+        """
+        if (extended_pan_id := dataset.get(MeshcopTLVType.EXTPANID)) is None:
+            return False
+        timestamp = active_timestamp(dataset)
+        return any(
+            (stored := active_timestamp(entry.dataset)) > timestamp
+            or (
+                stored == timestamp
+                and _normalize_dataset(entry.dataset) != _normalize_dataset(dataset)
+            )
+            for entry in self.datasets.values()
+            if entry.dataset[MeshcopTLVType.EXTPANID] == extended_pan_id
+        )
 
     @callback
     def async_delete(self, dataset_id: str) -> None:
