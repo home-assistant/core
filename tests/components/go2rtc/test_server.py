@@ -436,6 +436,58 @@ async def test_server_start_cancelled_again_while_removing_config(
     assert not os.path.exists(config_file)
 
 
+@pytest.mark.usefixtures("rest_client", "mock_create_subprocess")
+async def test_server_start_cancelled_on_shutdown_while_writing_config(
+    hass: HomeAssistant, server: Server, config_file: str
+) -> None:
+    """Test no config is left behind when shutdown cancels a start writing it."""
+    writing = threading.Event()
+    removed = threading.Event()
+    written = threading.Event()
+    executor_jobs: list[asyncio.Future] = []
+    async_add_executor_job = hass.async_add_executor_job
+
+    def write_config_file(*args: Any, **kwargs: Any) -> None:
+        writing.set()
+        # A cleanup that doesn't wait for the write removes the file first.
+        # Otherwise the removal waits for this, so it can't be waited for.
+        removed.wait(0.1)
+        write_utf8_file(*args, **kwargs)
+        written.set()
+
+    def remove_config_file(config_file: str) -> None:
+        _remove_config_file(config_file)
+        removed.set()
+
+    def add_executor_job(*args: Any) -> asyncio.Future:
+        executor_jobs.append(job := async_add_executor_job(*args))
+        return job
+
+    # Not a mock, so it runs in the executor
+    with (
+        patch(
+            "homeassistant.components.go2rtc.server.write_utf8_file",
+            new=write_config_file,
+        ),
+        patch(
+            "homeassistant.components.go2rtc.server._remove_config_file",
+            new=remove_config_file,
+        ),
+        patch.object(hass, "async_add_executor_job", new=add_executor_job),
+    ):
+        start = asyncio.create_task(server.start())
+        assert await async_add_executor_job(writing.wait, 5)
+        # Shutdown cancels the background executor jobs, then the server
+        for job in executor_jobs:
+            job.cancel()
+        start.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+
+    assert await async_add_executor_job(written.wait, 5)
+    assert not os.path.exists(config_file)
+
+
 @pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_start_cancelled_stops_server(
     mock_create_subprocess: MagicMock,

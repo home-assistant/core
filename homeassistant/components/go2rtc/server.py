@@ -219,8 +219,10 @@ class Server:
             self._enable_ui, self._username, self._password, self._working_dir
         )
 
-        write_config_file = self._hass.async_add_executor_job(
-            partial(write_utf8_file, self._config_file, config, private=True)
+        # Not added as a job, which Home Assistant cancels on shutdown, as the
+        # cleanup needs to know when the file is written
+        write_config_file = self._hass.loop.run_in_executor(
+            None, partial(write_utf8_file, self._config_file, config, private=True)
         )
         try:
             await asyncio.shield(write_config_file)
