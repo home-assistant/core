@@ -1,8 +1,12 @@
 """Test DoorBird cameras."""
 
+from pathlib import Path
+from unittest.mock import patch
+
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.components.camera import (
@@ -26,7 +30,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.setup import async_setup_component
 
-from . import VALID_CONFIG, mock_not_found_exception
+from . import VALID_CONFIG, mock_not_found_exception, mock_webhook_call
 from .conftest import DoorbirdMockerType
 
 LIVE_CAMERA_ENTITY_ID = "camera.mydoorbird_live"
@@ -106,6 +110,78 @@ async def test_live_1080p_camera(
         await async_get_stream_source(hass, LIVE_1080P_CAMERA_ENTITY_ID)
         == doorbird_entry.api.rtsp_live_video_1080p_url
     )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    "entity_id",
+    [
+        pytest.param(LIVE_CAMERA_ENTITY_ID, id="live"),
+        pytest.param(LIVE_1080P_CAMERA_ENTITY_ID, id="live_1080p"),
+    ],
+)
+@pytest.mark.parametrize(
+    "event",
+    [
+        pytest.param("mydoorbird_doorbell", id="doorbell"),
+        pytest.param("mydoorbird_motion", id="motion"),
+    ],
+)
+async def test_live_camera_refreshes_on_event(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    doorbird_mocker: DoorbirdMockerType,
+    entity_id: str,
+    event: str,
+) -> None:
+    """Test a doorbell or motion event makes the live camera fetch a new image."""
+    doorbird_entry = await doorbird_mocker()
+    client = await hass_client()
+    api = doorbird_entry.api
+    assert (await async_get_image(hass, entity_id)).content == b"image"
+    api.get_image.return_value = b"visitor"
+    assert (await async_get_image(hass, entity_id)).content == b"image"
+
+    await mock_webhook_call(doorbird_entry.entry, client, event)
+
+    assert (await async_get_image(hass, entity_id)).content == b"visitor"
+
+
+async def test_live_camera_snapshot_from_event_automation(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    doorbird_mocker: DoorbirdMockerType,
+    tmp_path: Path,
+) -> None:
+    """Test an automation triggered by a ring snapshots the image taken after it."""
+    snapshot = tmp_path / "snapshot.jpg"
+    assert await async_setup_component(
+        hass,
+        AUTOMATION_DOMAIN,
+        {
+            AUTOMATION_DOMAIN: {
+                "triggers": {
+                    "trigger": "event",
+                    "event_type": "doorbird_mydoorbird_doorbell",
+                },
+                "actions": {
+                    "action": "camera.snapshot",
+                    "target": {"entity_id": LIVE_CAMERA_ENTITY_ID},
+                    "data": {"filename": str(snapshot)},
+                },
+            }
+        },
+    )
+    doorbird_entry = await doorbird_mocker()
+    client = await hass_client()
+    assert (await async_get_image(hass, LIVE_CAMERA_ENTITY_ID)).content == b"image"
+    doorbird_entry.api.get_image.return_value = b"visitor"
+
+    with patch.object(hass.config, "is_allowed_path", return_value=True):
+        await mock_webhook_call(doorbird_entry.entry, client, "mydoorbird_doorbell")
+        await hass.async_block_till_done()
+
+    assert snapshot.read_bytes() == b"visitor"
 
 
 @pytest.mark.parametrize(
