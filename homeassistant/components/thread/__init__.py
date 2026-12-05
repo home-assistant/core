@@ -9,6 +9,7 @@ from .const import DOMAIN
 from .dataset_store import (
     DatasetAddResult,
     DatasetEntry,
+    active_timestamp,
     async_add_dataset,
     async_get_dataset,
     async_get_dataset_source,
@@ -18,8 +19,11 @@ from .dataset_store import (
 )
 from .pending_dataset import (
     PropagationWindows,
+    after,
     async_get_dataset_lock,
     async_get_propagation_windows,
+    async_get_unconfirmed_changes,
+    async_read_back_later,
     async_run_dataset_change,
 )
 from .websocket_api import async_setup as async_setup_ws_api
@@ -29,6 +33,8 @@ __all__ = [
     "DatasetAddResult",
     "DatasetEntry",
     "PropagationWindows",
+    "active_timestamp",
+    "after",
     "async_add_dataset",
     "async_get_dataset",
     "async_get_dataset_lock",
@@ -36,6 +42,8 @@ __all__ = [
     "async_get_preferred_dataset",
     "async_get_propagation_windows",
     "async_get_store",
+    "async_get_unconfirmed_changes",
+    "async_read_back_later",
     "async_run_dataset_change",
     "async_update_dataset",
 ]

@@ -1417,3 +1417,45 @@ async def test_network_tlvs(hass: HomeAssistant) -> None:
 
     assert store.async_network_tlvs(xpan.upper()) == frozenset({DATASET_1})
     assert store.async_network_tlvs("0102030405060708") == frozenset()
+
+
+async def test_a_save_cut_off_goes_on(hass: HomeAssistant) -> None:
+    """Calling off what saves the store leaves the save running to its end."""
+    store = await dataset_store.async_get_store(hass)
+    saving = asyncio.Event()
+    release = asyncio.Event()
+    saved = asyncio.Event()
+
+    async def slow_save(*_args: Any) -> None:
+        saving.set()
+        await release.wait()
+        saved.set()
+
+    with patch(
+        "homeassistant.components.thread.dataset_store.Store.async_save",
+        side_effect=slow_save,
+    ):
+        task = asyncio.create_task(store.async_save())
+        await saving.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        release.set()
+        async with asyncio.timeout(1):
+            await saved.wait()
+
+
+async def test_a_save_takes_the_store_as_it_is_when_it_runs(
+    hass: HomeAssistant,
+) -> None:
+    """A dataset added while a save waits to run is saved with it."""
+    store = await dataset_store.async_get_store(hass)
+    with patch(
+        "homeassistant.components.thread.dataset_store.Store.async_save"
+    ) as save:
+        task = asyncio.create_task(store.async_save())
+        await asyncio.sleep(0)
+        store.async_add("test", DATASET_1, None, None)
+        await task
+
+    assert len(save.call_args.args[0]["datasets"]) == 1
