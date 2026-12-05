@@ -64,7 +64,7 @@ from homeassistant.components.go2rtc.util import (
 from homeassistant.components.stream import Orientation
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_URL, CONF_USERNAME, TargetKey
-from homeassistant.core import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import EVENT_HOMEASSISTANT_STOP, Event, EventBus
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
@@ -1506,6 +1506,48 @@ async def test_working_dir_removed_on_stop(
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
 
+    assert not server_dir.exists()
+
+
+@pytest.mark.usefixtures(
+    "mock_get_binary",
+    "mock_is_docker_env",
+    "mock_go2rtc_entry",
+    "rest_client",
+    "server",
+)
+async def test_working_dir_removed_when_stop_fails(
+    hass: HomeAssistant, server_dir: Path
+) -> None:
+    """Test the working directory and session are cleaned up if stopping fails."""
+    with (
+        patch(
+            "homeassistant.components.go2rtc.ClientSession", return_value=AsyncMock()
+        ) as mock_session_cls,
+        patch.object(
+            EventBus, "async_listen", autospec=True, side_effect=EventBus.async_listen
+        ) as mock_listen,
+    ):
+        assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert any(server_dir.glob("go2rtc_*.yaml"))
+    # Called directly, as an error raised by an event listener fails the test
+    [on_stop] = [
+        listener
+        for _, event_type, listener in (call.args for call in mock_listen.mock_calls)
+        if event_type == EVENT_HOMEASSISTANT_STOP
+    ]
+
+    with (
+        patch(
+            "homeassistant.components.go2rtc.server.os.remove",
+            side_effect=PermissionError,
+        ),
+        pytest.raises(PermissionError),
+    ):
+        await on_stop(Event(EVENT_HOMEASSISTANT_STOP))
+
+    mock_session_cls.return_value.close.assert_called_once()
     assert not server_dir.exists()
 
 

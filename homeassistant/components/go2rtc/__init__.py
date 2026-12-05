@@ -1,6 +1,7 @@
 """The go2rtc component."""
 
 from dataclasses import dataclass
+from functools import partial
 import logging
 import re
 from secrets import token_hex
@@ -179,22 +180,21 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             password=password,
             working_dir=temp_dir,
         )
+        remove_temp_dir = partial(shutil.rmtree, temp_dir, ignore_errors=True)
         try:
             await server.start()
         except Exception:
             _LOGGER.warning("Could not start go2rtc server", exc_info=True)
             await session.close()
-            await hass.async_add_executor_job(
-                lambda: shutil.rmtree(temp_dir, ignore_errors=True)
-            )
+            await hass.async_add_executor_job(remove_temp_dir)
             return False
 
         async def on_stop(event: Event) -> None:
-            await server.stop()
-            await session.close()
-            await hass.async_add_executor_job(
-                lambda: shutil.rmtree(temp_dir, ignore_errors=True)
-            )
+            try:
+                await server.stop()
+            finally:
+                await session.close()
+                await hass.async_add_executor_job(remove_temp_dir)
 
         hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, on_stop)
 
