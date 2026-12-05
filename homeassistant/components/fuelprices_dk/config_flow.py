@@ -1,7 +1,7 @@
 """Config flow for the Fuelprices.dk integration."""
 
 from collections.abc import Mapping
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from aiohttp import ClientConnectionError, ClientResponseError
 import probatio
@@ -16,15 +16,65 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import SERVER_SOFTWARE
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
 from . import FuelpricesDkConfigEntry
 from .const import (
+    CATEGORY_CHARGING,
+    CATEGORY_FUEL,
     CONF_COMPANY,
     CONF_STATION,
+    CONF_STATION_CATEGORY,
     DOMAIN,
+    STATION_SUBENTRY_TYPES,
+    SUBENTRY_TYPE_CHARGING_STATION,
     SUBENTRY_TYPE_STATION,
     WEBSITE_URL,
 )
+
+if TYPE_CHECKING:
+    from pybraendstofpriser import StationCategory
+
+STATION_CATEGORY_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_STATION_CATEGORY, default=CATEGORY_FUEL): SelectSelector(
+            SelectSelectorConfig(
+                options=[CATEGORY_FUEL, CATEGORY_CHARGING],
+                mode=SelectSelectorMode.LIST,
+                translation_key=CONF_STATION_CATEGORY,
+            )
+        )
+    }
+)
+
+
+def _station_selection_schema(stations: Flist[dict[str, Any]]) -> probatio.Schema:
+    """Build the station selector using API IDs."""
+    return probatio.Schema(
+        {
+            probatio.Required(CONF_STATION): SelectSelector(
+                SelectSelectorConfig(
+                    options=[
+                        SelectOptionDict(
+                            value=str(station["id"]),
+                            label=(
+                                f"{station['name']} — {address}"
+                                if (address := station.get("address"))
+                                else station["name"]
+                            ),
+                        )
+                        for station in stations
+                    ],
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            )
+        }
+    )
 
 
 def _get_api_error_key(exc: ClientResponseError) -> str:
@@ -38,10 +88,11 @@ def _get_api_error_key(exc: ClientResponseError) -> str:
 
 async def _async_fetch_companies(
     api: Braendstofpriser,
+    station_category: StationCategory,
 ) -> tuple[list[dict[str, Any]], str | None]:
-    """Fetch available fuel companies."""
+    """Fetch companies in the selected category."""
     try:
-        companies = await api.list_companies()
+        companies = await api.list_companies(station_category=station_category)
     except ClientResponseError as exc:
         return [], _get_api_error_key(exc)
     except ClientConnectionError, TimeoutError:
@@ -54,11 +105,13 @@ async def _async_fetch_companies(
 
 
 async def _async_fetch_stations(
-    api: Braendstofpriser, company_name: str
+    api: Braendstofpriser, company_name: str, station_category: StationCategory
 ) -> tuple[Flist[dict[str, Any]], str | None]:
-    """Fetch stations for a fuel company."""
+    """Fetch stations for a company in the selected category."""
     try:
-        stations = await api.list_stations(company_name=company_name)
+        stations = await api.list_stations(
+            company_name=company_name, station_category=station_category
+        )
     except ClientResponseError as exc:
         return Flist(), _get_api_error_key(exc)
     except ClientConnectionError, TimeoutError:
@@ -76,7 +129,8 @@ def _async_station_is_configured(hass: HomeAssistant, station_id: int) -> bool:
     return any(
         subentry.data[CONF_STATION]["id"] == station_id
         for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
-        for subentry in entry.get_subentries_of_type(SUBENTRY_TYPE_STATION)
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type in STATION_SUBENTRY_TYPES
     )
 
 
@@ -92,7 +146,10 @@ class FuelpricesDkConfigFlow(ConfigFlow, domain=DOMAIN):
         cls, config_entry: FuelpricesDkConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return subentries supported by this handler."""
-        return {"station": FuelpricesDkStationSubentryFlow}
+        return {
+            SUBENTRY_TYPE_STATION: FuelpricesDkStationSubentryFlow,
+            SUBENTRY_TYPE_CHARGING_STATION: FuelpricesDkStationSubentryFlow,
+        }
 
     def __init__(self) -> None:
         """Initialize the config flow."""
@@ -100,6 +157,7 @@ class FuelpricesDkConfigFlow(ConfigFlow, domain=DOMAIN):
         self.companies: list[dict[str, Any]] = []
         self.stations: Flist[dict[str, Any]] = Flist()
         self.company_name = ""
+        self.station_category: StationCategory
         self.user_input: dict[str, Any] = {}
 
     def _show_company_selection_form(self, errors: dict[str, str]) -> ConfigFlowResult:
@@ -120,13 +178,23 @@ class FuelpricesDkConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle the initial step - Enter API key."""
+        """Select the type of prices to track."""
+        if user_input is not None:
+            self.station_category = user_input[CONF_STATION_CATEGORY]
+            return await self.async_step_api_key()
+
+        return self.async_show_form(step_id="user", data_schema=STATION_CATEGORY_SCHEMA)
+
+    async def async_step_api_key(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Validate the API key and load companies."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
             self._async_abort_entries_match(user_input)
             api = Braendstofpriser(user_input[CONF_API_KEY], user_agent=SERVER_SOFTWARE)
-            companies, error = await _async_fetch_companies(api)
+            companies, error = await _async_fetch_companies(api, self.station_category)
             if error is None:
                 self.api = api
                 self.companies = companies
@@ -136,7 +204,7 @@ class FuelpricesDkConfigFlow(ConfigFlow, domain=DOMAIN):
             errors["base"] = error
 
         return self.async_show_form(
-            step_id="user",
+            step_id="api_key",
             data_schema=probatio.Schema(
                 {
                     probatio.Required(probatio.Secret(CONF_API_KEY)): str,
@@ -163,7 +231,9 @@ class FuelpricesDkConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle the station selection step."""
         if not self.stations:
-            stations, error = await _async_fetch_stations(self.api, self.company_name)
+            stations, error = await _async_fetch_stations(
+                self.api, self.company_name, self.station_category
+            )
             if error is not None:
                 return self._show_company_selection_form({"base": error})
             self.stations = stations
@@ -172,7 +242,7 @@ class FuelpricesDkConfigFlow(ConfigFlow, domain=DOMAIN):
             entry_data = {CONF_API_KEY: self.user_input[CONF_API_KEY]}
             self._async_abort_entries_match(entry_data)
             user_input[CONF_STATION] = self.stations.find(
-                "name", user_input[CONF_STATION]
+                "id", int(user_input[CONF_STATION])
             )
             if _async_station_is_configured(self.hass, user_input[CONF_STATION]["id"]):
                 return self.async_abort(reason="station_already_configured")
@@ -190,7 +260,11 @@ class FuelpricesDkConfigFlow(ConfigFlow, domain=DOMAIN):
                 data=entry_data,
                 subentries=[
                     {
-                        "subentry_type": "station",
+                        "subentry_type": (
+                            SUBENTRY_TYPE_CHARGING_STATION
+                            if self.station_category == CATEGORY_CHARGING
+                            else SUBENTRY_TYPE_STATION
+                        ),
                         "data": {
                             CONF_COMPANY: self.user_input[CONF_COMPANY],
                             CONF_STATION: self.user_input[CONF_STATION],
@@ -201,15 +275,9 @@ class FuelpricesDkConfigFlow(ConfigFlow, domain=DOMAIN):
                 ],
             )
 
-        stations = [s["name"] for s in self.stations]
-
         return self.async_show_form(
             step_id="station_selection",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(CONF_STATION): probatio.In(stations),
-                }
-            ),
+            data_schema=_station_selection_schema(self.stations),
         )
 
     async def async_step_reauth(
@@ -225,11 +293,24 @@ class FuelpricesDkConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            entry = self._get_reauth_entry()
+            station = next(
+                (
+                    subentry
+                    for subentry in entry.subentries.values()
+                    if subentry.subentry_type in STATION_SUBENTRY_TYPES
+                ),
+                None,
+            )
+            station_category = (
+                CATEGORY_CHARGING
+                if station and station.subentry_type == SUBENTRY_TYPE_CHARGING_STATION
+                else CATEGORY_FUEL
+            )
             api = Braendstofpriser(user_input[CONF_API_KEY], user_agent=SERVER_SOFTWARE)
-            _, error = await _async_fetch_companies(api)
+            _, error = await _async_fetch_companies(api, station_category)
             if error is None:
                 self._async_abort_entries_match(user_input)
-                entry = self._get_reauth_entry()
                 self.hass.config_entries.async_update_entry(
                     entry,
                     data={CONF_API_KEY: user_input[CONF_API_KEY]},
@@ -257,6 +338,7 @@ class FuelpricesDkStationSubentryFlow(ConfigSubentryFlow):
         self.companies: list[dict[str, Any]] = []
         self.stations: Flist[dict[str, Any]] = Flist()
         self.company_name = ""
+        self.station_category: StationCategory
         self.user_input: dict[str, Any] = {}
 
     def _show_company_selection_form(
@@ -283,12 +365,19 @@ class FuelpricesDkStationSubentryFlow(ConfigSubentryFlow):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Handle the initial step for adding a station subentry."""
+        """Load companies for the selected station type."""
+        self.station_category = (
+            CATEGORY_CHARGING
+            if self.handler[1] == SUBENTRY_TYPE_CHARGING_STATION
+            else CATEGORY_FUEL
+        )
         entry = self._get_entry()
         self.api = Braendstofpriser(
             entry.data[CONF_API_KEY], user_agent=SERVER_SOFTWARE
         )
-        self.companies, error = await _async_fetch_companies(self.api)
+        self.companies, error = await _async_fetch_companies(
+            self.api, self.station_category
+        )
         if error == "cannot_connect":
             return self.async_show_form(step_id="user", errors={"base": error})
         if error is not None:
@@ -313,7 +402,9 @@ class FuelpricesDkStationSubentryFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Handle the station selection step."""
         if not self.stations:
-            stations, error = await _async_fetch_stations(self.api, self.company_name)
+            stations, error = await _async_fetch_stations(
+                self.api, self.company_name, self.station_category
+            )
             if error is not None:
                 self.user_input[CONF_COMPANY] = self.company_name
                 return self._show_company_selection_form({"base": error})
@@ -321,7 +412,7 @@ class FuelpricesDkStationSubentryFlow(ConfigSubentryFlow):
 
         if user_input is not None:
             user_input[CONF_STATION] = self.stations.find(
-                "name", user_input[CONF_STATION]
+                "id", int(user_input[CONF_STATION])
             )
 
             if _async_station_is_configured(self.hass, user_input[CONF_STATION]["id"]):
@@ -330,15 +421,9 @@ class FuelpricesDkStationSubentryFlow(ConfigSubentryFlow):
             self.user_input.update(user_input)
             return await self._async_create_or_update_subentry()
 
-        stations = [s["name"] for s in self.stations]
-
         return self.async_show_form(
             step_id="station_selection",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(CONF_STATION): probatio.In(stations),
-                }
-            ),
+            data_schema=_station_selection_schema(self.stations),
         )
 
     async def _async_create_or_update_subentry(self) -> SubentryFlowResult:

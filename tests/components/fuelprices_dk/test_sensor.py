@@ -14,10 +14,18 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.fuelprices_dk.const import DOMAIN
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.components.fuelprices_dk.const import (
+    DOMAIN,
+    SUBENTRY_TYPE_CHARGING_STATION,
+)
+from homeassistant.config_entries import ConfigSubentry
+from homeassistant.const import (
+    ATTR_UNIT_OF_MEASUREMENT,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import client_error, setup_integration
 
@@ -140,6 +148,57 @@ async def test_bulk_updates(
     mock_braendstofpriser.get_prices_bulk.assert_awaited_once_with([1234, 4321])
     assert hass.states.get("sensor.aarhus_c_blyfri95").state == "16.29"
     assert hass.states.get("sensor.aarhus_n_blyfri95").state == "17.29"
+
+
+async def test_mixed_station_prices(
+    hass: HomeAssistant,
+    mock_braendstofpriser: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test mixed station categories have their own models and price units."""
+    charging = await async_load_json_array_fixture(hass, "charging_prices.json", DOMAIN)
+    mock_braendstofpriser.get_prices_bulk.return_value.extend(charging)
+    charging_station = charging[0]["station"]
+    mock_config_entry.add_to_hass(hass)
+    existing_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        config_subentry_id=next(iter(mock_config_entry.subentries)),
+        identifiers={(DOMAIN, "1234")},
+        entry_type=dr.DeviceEntryType.SERVICE,
+        name="Aarhus C",
+        model="Aarhus C",
+    )
+    charging_subentry = ConfigSubentry(
+        subentry_type=SUBENTRY_TYPE_CHARGING_STATION,
+        title="Test Charging - Aarhus Charging",
+        unique_id="Test Charging_5678",
+        data={"company": "Test Charging", "station": charging_station},
+    )
+    hass.config_entries.async_add_subentry(mock_config_entry, charging_subentry)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_braendstofpriser.get_prices_bulk.assert_awaited_once_with([1234, 5678])
+    fuel = hass.states.get("sensor.aarhus_c_blyfri95")
+    assert fuel.state == "14.29"
+    assert fuel.attributes[ATTR_UNIT_OF_MEASUREMENT] == "DKK/L"
+    charging_price = hass.states.get("sensor.aarhus_charging_dc")
+    assert charging_price.state == "3.49"
+    assert charging_price.attributes[ATTR_UNIT_OF_MEASUREMENT] == "DKK/kWh"
+    start_fee = hass.states.get("sensor.aarhus_charging_start_fee")
+    assert start_fee.state == "5.0"
+    assert start_fee.attributes[ATTR_UNIT_OF_MEASUREMENT] == "DKK"
+
+    fuel_device = device_registry.async_get(existing_device.id)
+    assert fuel_device is not None
+    assert fuel_device.name == existing_device.name
+    assert fuel_device.model == "Fuel station"
+    charging_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, str(charging_station["id"])), mock_config_entry.entry_id
+    )
+    assert charging_device is not None
+    assert charging_device.model == "Charging station"
 
 
 @pytest.mark.parametrize("mock_config_entry", [2], indirect=True)
