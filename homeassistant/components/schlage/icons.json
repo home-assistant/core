@@ -1,10 +1,5 @@
 {
   "entity": {
-    "event": {
-      "activity": {
-        "default": "mdi:lock-clock"
-      }
-    },
     "select": {
       "auto_lock_time": {
         "default": "mdi:lock-clock"

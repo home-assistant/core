@@ -51,19 +51,6 @@
         "name": "Keypad disabled"
       }
     },
-    "event": {
-      "activity": {
-        "name": "Activity",
-        "state_attributes": {
-          "event_type": {
-            "state": {
-              "locked": "Locked",
-              "unlocked": "Unlocked"
-            }
-          }
-        }
-      }
-    },
     "select": {
       "auto_lock_time": {
         "name": "Auto-lock time",
