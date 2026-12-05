@@ -109,6 +109,14 @@ class Alpha2BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 target_temperature,
             )
 
+            heat_area = self.data["heat_areas"][heat_area_id]
+            minimum = heat_area.get("T_TARGET_MIN", 0)
+            maximum = heat_area.get("T_TARGET_MAX", 30)
+            if target_temperature < minimum or target_temperature > maximum:
+                raise HomeAssistantError(
+                    "The target temperature must be within the current limits"
+                )
+
             update_data: dict[str, float | int] = {"T_TARGET": target_temperature}
             if (
                 active_temperature_attribute := self._get_active_temperature_attribute(
@@ -198,25 +206,22 @@ class Alpha2BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                     "Failed to set heat area mode, communication error with alpha2 base"
                 ) from http_err
 
-            self.data["heat_areas"][heat_area_id]["HEATAREA_MODE"] = heat_area_mode
-            is_cooling = self.get_cooling()
-            if heat_area_mode == 1:
-                if is_cooling:
-                    self.data["heat_areas"][heat_area_id]["T_TARGET"] = self.data[
-                        "heat_areas"
-                    ][heat_area_id]["T_COOL_DAY"]
-                else:
-                    self.data["heat_areas"][heat_area_id]["T_TARGET"] = self.data[
-                        "heat_areas"
-                    ][heat_area_id]["T_HEAT_DAY"]
-            elif heat_area_mode == 2:
-                if is_cooling:
-                    self.data["heat_areas"][heat_area_id]["T_TARGET"] = self.data[
-                        "heat_areas"
-                    ][heat_area_id]["T_COOL_NIGHT"]
-                else:
-                    self.data["heat_areas"][heat_area_id]["T_TARGET"] = self.data[
-                        "heat_areas"
-                    ][heat_area_id]["T_HEAT_NIGHT"]
+            heat_area = self.data["heat_areas"][heat_area_id]
+            heat_area["HEATAREA_MODE"] = heat_area_mode
+            updated_attributes: dict[str, float | int] = {
+                "HEATAREA_MODE": heat_area_mode
+            }
+            if active_temperature_attribute := self._get_active_temperature_attribute(
+                heat_area_id
+            ):
+                target_temperature = heat_area[active_temperature_attribute]
+                heat_area["T_TARGET"] = target_temperature
+                updated_attributes["T_TARGET"] = target_temperature
+
+            for attribute in updated_attributes:
+                key = heat_area_id, attribute
+                self._heat_area_write_revisions[key] = (
+                    self._heat_area_write_revisions.get(key, 0) + 1
+                )
 
             self.async_update_listeners()

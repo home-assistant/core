@@ -1,19 +1,23 @@
 """Tests for the Moehlenhoff Alpha2 climate."""
 
 import asyncio
+from datetime import timedelta
 from unittest.mock import call, patch
 
-from pytest_homeassistant.common import snapshot_platform
+from freezegun.api import FrozenDateTimeFactory
+from moehlenhoff_alpha2 import Alpha2Base
+from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import climate, number
-from homeassistant.components.moehlenhoff_alpha2.const import PRESET_NIGHT
+from homeassistant.components.moehlenhoff_alpha2.const import PRESET_DAY, PRESET_NIGHT
 from homeassistant.components.number import ATTR_VALUE, SERVICE_SET_VALUE
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from . import init_integration
+from . import init_integration, mock_update_data
 
 
 async def test_climate(
@@ -195,3 +199,148 @@ async def test_target_temperature_uses_mode_after_waiting_for_preset_write(
     assert heat_area["T_TARGET"] == 22.2
     assert (state := hass.states.get(hass.states.async_entity_ids(climate.DOMAIN)[0]))
     assert state.attributes[ATTR_TEMPERATURE] == 22.2
+
+
+async def test_target_temperature_rejected_after_limit_changes_while_waiting(
+    hass: HomeAssistant,
+) -> None:
+    """Test a target is rejected if its limit changes while waiting for the lock."""
+    with patch(
+        "homeassistant.components.moehlenhoff_alpha2.PLATFORMS",
+        [Platform.CLIMATE, Platform.NUMBER],
+    ):
+        entry = await init_integration(hass)
+
+    limit_write_started = asyncio.Event()
+    release_limit_write = asyncio.Event()
+
+    async def update_heat_area(
+        _heat_area_id: str, attributes: dict[str, float | int]
+    ) -> None:
+        if "T_TARGET_MAX" in attributes:
+            limit_write_started.set()
+            await release_limit_write.wait()
+
+    set_target_temperature = entry.runtime_data.async_set_target_temperature
+    target_write_started = asyncio.Event()
+
+    async def track_target_temperature(
+        heat_area_id: str, target_temperature: float
+    ) -> None:
+        target_write_started.set()
+        await set_target_temperature(heat_area_id, target_temperature)
+
+    with (
+        patch(
+            "homeassistant.components.moehlenhoff_alpha2.coordinator.Alpha2Base.update_heat_area",
+            side_effect=update_heat_area,
+        ) as mock_update_heat_area,
+        patch.object(
+            entry.runtime_data,
+            "async_set_target_temperature",
+            new=track_target_temperature,
+        ),
+    ):
+        limit_task = hass.async_create_task(
+            hass.services.async_call(
+                number.DOMAIN,
+                SERVICE_SET_VALUE,
+                {
+                    ATTR_ENTITY_ID: "number.buro_maximum_target_temperature",
+                    ATTR_VALUE: 20.0,
+                },
+                blocking=True,
+            )
+        )
+        await limit_write_started.wait()
+
+        target_task = hass.async_create_task(
+            hass.services.async_call(
+                climate.DOMAIN,
+                climate.SERVICE_SET_TEMPERATURE,
+                {
+                    ATTR_ENTITY_ID: hass.states.async_entity_ids(climate.DOMAIN)[0],
+                    ATTR_TEMPERATURE: 25.0,
+                },
+                blocking=True,
+            )
+        )
+        await target_write_started.wait()
+
+        target_waited_for_limit_write = mock_update_heat_area.await_args_list == [
+            call("Alpha2Test:1", {"T_TARGET_MAX": 20.0})
+        ]
+        release_limit_write.set()
+        results = await asyncio.gather(limit_task, target_task, return_exceptions=True)
+
+    await hass.async_block_till_done()
+
+    assert target_waited_for_limit_write
+    assert isinstance(results[1], HomeAssistantError)
+    mock_update_heat_area.assert_awaited_once_with(
+        "Alpha2Test:1", {"T_TARGET_MAX": 20.0}
+    )
+    heat_area = entry.runtime_data.data["heat_areas"]["Alpha2Test:1"]
+    assert heat_area["T_TARGET_MAX"] == 20.0
+    assert heat_area["T_TARGET"] == 21.0
+
+
+async def test_preset_write_revisions_preserve_round_trip_during_poll(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a preset round trip during a poll does not publish stale state."""
+    with patch(
+        "homeassistant.components.moehlenhoff_alpha2.PLATFORMS",
+        [Platform.CLIMATE],
+    ):
+        entry = await init_integration(hass)
+
+    poll_started = asyncio.Event()
+    allow_poll_snapshot = asyncio.Event()
+    poll_sampled = asyncio.Event()
+    release_poll = asyncio.Event()
+
+    async def delayed_update_data(base: Alpha2Base) -> None:
+        poll_started.set()
+        await allow_poll_snapshot.wait()
+        await mock_update_data(base, hass)
+        base._static_data["Devices"]["Device"]["HEATAREA"][0]["HEATAREA_MODE"] = "2"
+        base._static_data["Devices"]["Device"]["HEATAREA"][0]["T_TARGET"] = "19.0"
+        poll_sampled.set()
+        await release_poll.wait()
+
+    with (
+        patch(
+            "homeassistant.components.moehlenhoff_alpha2.coordinator.Alpha2Base.update_data",
+            new=delayed_update_data,
+        ),
+        patch(
+            "homeassistant.components.moehlenhoff_alpha2.coordinator.Alpha2Base.update_heat_area"
+        ),
+    ):
+        freezer.tick(timedelta(seconds=61))
+        async_fire_time_changed(hass)
+        await poll_started.wait()
+
+        climate_entity_id = hass.states.async_entity_ids(climate.DOMAIN)[0]
+        for preset in (PRESET_NIGHT, PRESET_DAY):
+            await hass.services.async_call(
+                climate.DOMAIN,
+                climate.SERVICE_SET_PRESET_MODE,
+                {
+                    ATTR_ENTITY_ID: climate_entity_id,
+                    climate.ATTR_PRESET_MODE: preset,
+                },
+                blocking=True,
+            )
+
+        allow_poll_snapshot.set()
+        await poll_sampled.wait()
+        release_poll.set()
+        await hass.async_block_till_done()
+
+    heat_area = entry.runtime_data.data["heat_areas"]["Alpha2Test:1"]
+    assert heat_area["HEATAREA_MODE"] == 1
+    assert heat_area["T_TARGET"] == 21.0
+    assert (state := hass.states.get(hass.states.async_entity_ids(climate.DOMAIN)[0]))
+    assert state.attributes[climate.ATTR_PRESET_MODE] == PRESET_DAY
