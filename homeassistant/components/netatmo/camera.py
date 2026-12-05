@@ -123,6 +123,23 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
         )
 
     @override
+    async def async_added_to_hass(self) -> None:
+        """Entity created."""
+        await super().async_added_to_hass()
+        signal_event = f"{EVENT}-{self.device.home.entity_id}"
+        await self.data_handler.subscribe(
+            EVENT, signal_event, None, home_id=self.device.home.entity_id
+        )
+
+        self.async_event_update_callback()
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Entity removed."""
+        await super().async_will_remove_from_hass()
+        await self.data_handler.unsubscribe(EVENT, None)
+
+    @override
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
@@ -337,7 +354,6 @@ class NetatmoCamera(NetatmoBaseCamera):
     async def async_added_to_hass(self) -> None:
         """Entity created."""
         await super().async_added_to_hass()
-        self.async_event_update_callback()
 
         for event_type in CAMERA_TRIGGERS:
             self.async_on_remove(
@@ -526,7 +542,6 @@ class NetatmoDoorbell(NetatmoBaseCamera):
     async def async_added_to_hass(self) -> None:
         """Entity created."""
         await super().async_added_to_hass()
-        self.async_event_update_callback()
 
         for event_type in DOORBELL_TRIGGERS:
             self.async_on_remove(
