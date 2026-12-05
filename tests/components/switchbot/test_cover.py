@@ -12,8 +12,6 @@ from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.cover import (
     ATTR_CURRENT_POSITION,
     ATTR_CURRENT_TILT_POSITION,
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverEntityCapabilityAttribute,
     CoverEntityFeature,
@@ -30,19 +28,7 @@ from homeassistant.components.switchbot.const import (
     ROLLER_SHADE_SPEED_PERFORMANCE,
     ROLLER_SHADE_SPEED_QUIET,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    SERVICE_CLOSE_COVER,
-    SERVICE_CLOSE_COVER_TILT,
-    SERVICE_OPEN_COVER,
-    SERVICE_OPEN_COVER_TILT,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_SET_COVER_TILT_POSITION,
-    SERVICE_STOP_COVER,
-    SERVICE_STOP_COVER_TILT,
-    TargetKey,
-)
+from homeassistant.const import ATTR_SUPPORTED_FEATURES, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 
@@ -446,6 +432,69 @@ async def test_blindtilt_setup(
         state = hass.states.get(entity_id)
         assert state.state == CoverState.OPEN
         assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 40
+        assert state.attributes[CoverEntityCapabilityAttribute.OPEN_TILT_POSITION] == 50
+        assert state.attributes[
+            CoverEntityCapabilityAttribute.CLOSED_TILT_POSITIONS
+        ] == [0, 100]
+
+
+@pytest.mark.parametrize(
+    ("tilt_position", "open_calls", "close_calls"),
+    [
+        pytest.param(0, 1, 0, id="closed_down"),
+        pytest.param(100, 1, 0, id="closed_up"),
+        pytest.param(50, 0, 1, id="open"),
+    ],
+)
+async def test_blindtilt_toggle(
+    hass: HomeAssistant,
+    mock_entry_factory: Callable[[str], MockConfigEntry],
+    tilt_position: int,
+    open_calls: int,
+    close_calls: int,
+) -> None:
+    """Test toggling the tilt opens the blind at both closed ends."""
+    inject_bluetooth_service_info(hass, WOBLINDTILT_SERVICE_INFO)
+
+    entry = mock_entry_factory(sensor_type="blind_tilt")
+    entity_id = "cover.test_name"
+    mock_restore_cache(
+        hass,
+        [
+            State(
+                entity_id,
+                CoverState.CLOSED,
+                {ATTR_CURRENT_TILT_POSITION: tilt_position},
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+    with (
+        patch(
+            "homeassistant.components.switchbot.cover.switchbot.SwitchbotBlindTilt.update",
+            new=AsyncMock(return_value=True),
+        ),
+        patch(
+            "homeassistant.components.switchbot.cover.switchbot.SwitchbotBlindTilt.open",
+            new=AsyncMock(return_value=True),
+        ) as mock_open,
+        patch(
+            "homeassistant.components.switchbot.cover.switchbot.SwitchbotBlindTilt.close",
+            new=AsyncMock(return_value=True),
+        ) as mock_close,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.TOGGLE_TILT,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+
+    assert mock_open.await_count == open_calls
+    assert mock_close.await_count == close_calls
 
 
 async def test_blindtilt_controlling(
@@ -880,7 +929,7 @@ async def test_roller_shade_speed(
             "curtain_3",
             WOCURTAIN3_SERVICE_INFO,
             "SwitchbotCurtain",
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             {},
             "close",
         ),
@@ -888,7 +937,7 @@ async def test_roller_shade_speed(
             "curtain_3",
             WOCURTAIN3_SERVICE_INFO,
             "SwitchbotCurtain",
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             {},
             "open",
         ),
@@ -896,7 +945,7 @@ async def test_roller_shade_speed(
             "curtain_3",
             WOCURTAIN3_SERVICE_INFO,
             "SwitchbotCurtain",
-            SERVICE_STOP_COVER,
+            CoverService.STOP,
             {},
             "stop",
         ),
@@ -904,23 +953,23 @@ async def test_roller_shade_speed(
             "curtain_3",
             WOCURTAIN3_SERVICE_INFO,
             "SwitchbotCurtain",
-            SERVICE_SET_COVER_POSITION,
-            {ATTR_POSITION: 50},
+            CoverService.SET_POSITION,
+            {CoverServiceArgument.POSITION: 50},
             "set_position",
         ),
         (
             "roller_shade",
             ROLLER_SHADE_SERVICE_INFO,
             "SwitchbotRollerShade",
-            SERVICE_SET_COVER_POSITION,
-            {ATTR_POSITION: 50},
+            CoverService.SET_POSITION,
+            {CoverServiceArgument.POSITION: 50},
             "set_position",
         ),
         (
             "roller_shade",
             ROLLER_SHADE_SERVICE_INFO,
             "SwitchbotRollerShade",
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             {},
             "open",
         ),
@@ -928,7 +977,7 @@ async def test_roller_shade_speed(
             "roller_shade",
             ROLLER_SHADE_SERVICE_INFO,
             "SwitchbotRollerShade",
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             {},
             "close",
         ),
@@ -936,7 +985,7 @@ async def test_roller_shade_speed(
             "roller_shade",
             ROLLER_SHADE_SERVICE_INFO,
             "SwitchbotRollerShade",
-            SERVICE_STOP_COVER,
+            CoverService.STOP,
             {},
             "stop",
         ),
@@ -944,15 +993,15 @@ async def test_roller_shade_speed(
             "blind_tilt",
             WOBLINDTILT_SERVICE_INFO,
             "SwitchbotBlindTilt",
-            SERVICE_SET_COVER_TILT_POSITION,
-            {ATTR_TILT_POSITION: 50},
+            CoverService.SET_TILT_POSITION,
+            {CoverServiceArgument.TILT_POSITION: 50},
             "set_position",
         ),
         (
             "blind_tilt",
             WOBLINDTILT_SERVICE_INFO,
             "SwitchbotBlindTilt",
-            SERVICE_OPEN_COVER_TILT,
+            CoverService.OPEN_TILT,
             {},
             "open",
         ),
@@ -960,7 +1009,7 @@ async def test_roller_shade_speed(
             "blind_tilt",
             WOBLINDTILT_SERVICE_INFO,
             "SwitchbotBlindTilt",
-            SERVICE_CLOSE_COVER_TILT,
+            CoverService.CLOSE_TILT,
             {},
             "close",
         ),
@@ -968,7 +1017,7 @@ async def test_roller_shade_speed(
             "blind_tilt",
             WOBLINDTILT_SERVICE_INFO,
             "SwitchbotBlindTilt",
-            SERVICE_STOP_COVER_TILT,
+            CoverService.STOP_TILT,
             {},
             "stop",
         ),
@@ -1005,7 +1054,7 @@ async def test_exception_handling_cover_service(
             await hass.services.async_call(
                 COVER_DOMAIN,
                 service,
-                {**service_data, ATTR_ENTITY_ID: entity_id},
+                {**service_data, TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -1013,8 +1062,8 @@ async def test_exception_handling_cover_service(
 @pytest.mark.parametrize(
     ("service", "mock_method"),
     [
-        (SERVICE_OPEN_COVER, "open"),
-        (SERVICE_CLOSE_COVER, "close"),
+        (CoverService.OPEN, "open"),
+        (CoverService.CLOSE, "close"),
     ],
 )
 async def test_garage_door_opener_controlling(
@@ -1042,7 +1091,7 @@ async def test_garage_door_opener_controlling(
         await hass.services.async_call(
             COVER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
         mocked_instance.assert_awaited_once()

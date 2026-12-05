@@ -130,7 +130,7 @@ async def async_setup_entry(
         if entity_description.key in device.properties
     )
 
-    async_add_entities(entities, True)
+    async_add_entities(entities)
 
 
 class FibaroSensor(FibaroEntity, SensorEntity):
@@ -156,9 +156,9 @@ class FibaroSensor(FibaroEntity, SensorEntity):
                 )
 
     @override
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Update the state."""
-        super().update()
+        super()._async_update_data()
         with suppress(TypeError):
             self._attr_native_value = self.fibaro_device.value.float_value()
 
@@ -182,9 +182,9 @@ class FibaroAdditionalSensor(FibaroEntity, SensorEntity):
         self._attr_unique_id = f"{self._attr_unique_id}_{entity_description.key}"
 
     @override
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Update the state."""
-        super().update()
+        super()._async_update_data()
         with suppress(KeyError, ValueError):
             self._attr_native_value = convert(
                 self.fibaro_device.properties[self.entity_description.key],
