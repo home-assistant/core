@@ -10,15 +10,17 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.roomba.const import CONF_BLID, DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_HOST,
     CONF_PASSWORD,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
+    UnitOfArea,
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 
 def _config_entry(blid: str) -> MockConfigEntry:
@@ -111,6 +113,36 @@ async def test_robot_without_dock_has_no_dock_sensor(
 
 
 @pytest.mark.parametrize(
+    ("phase", "expected"),
+    [
+        pytest.param("run", "cleaning", id="run"),
+        pytest.param("hmMidMsn", "recharging", id="recharging"),
+        pytest.param("refill", "refilling", id="refill"),
+        pytest.param("", STATE_UNKNOWN, id="no_phase"),
+        pytest.param("someNewPhase", STATE_UNKNOWN, id="unknown_phase"),
+    ],
+)
+async def test_status(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_roomba: AsyncMock,
+    phase: str,
+    expected: str,
+) -> None:
+    """Test the status sensor maps the mission phase to a translated state."""
+    mock_roomba.master_state["state"]["reported"]["cleanMissionStatus"] = {
+        "cycle": "clean",
+        "phase": phase,
+    }
+    with patch("homeassistant.components.roomba.PLATFORMS", [Platform.SENSOR]):
+        mock_config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.test_roomba_status").state == expected
+
+
+@pytest.mark.parametrize(
     ("reported", "expected"),
     [
         pytest.param({"bbchg3": {"nLithChrg": 310}}, "310", id="lithium"),
@@ -184,6 +216,37 @@ async def test_rssi_refreshes_on_wifi_only_message(
     assert hass.states.get(entity_id).state == "-62"
 
 
+async def test_total_cleaned_area_keeps_square_meters_for_existing_entity(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_roomba: AsyncMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an entity registered before the square feet change is still in m²."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    mock_roomba.master_state["state"]["reported"]["bbrun"] = {"sqft": 716}
+    mock_config_entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        f"total_cleaned_area_{mock_config_entry.data[CONF_BLID]}",
+        suggested_object_id="test_roomba_total_cleaned_area",
+        config_entry=mock_config_entry,
+        unit_of_measurement=UnitOfArea.SQUARE_METERS,
+    )
+
+    with patch("homeassistant.components.roomba.PLATFORMS", [Platform.SENSOR]):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_roomba_total_cleaned_area")
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfArea.SQUARE_METERS
+    )
+    assert state.state == "6651.857664"
+
+
 @pytest.mark.parametrize(
     ("bbrun", "runtime_stats"),
     [
@@ -235,7 +298,7 @@ async def test_lifetime_stats_from_run_report(
         hass.states.get("sensor.test_roomba_total_cleaning_time").state
         == "120.583333333333"
     )
-    assert hass.states.get("sensor.test_roomba_total_cleaned_area").state == "2322.5"
+    assert hass.states.get("sensor.test_roomba_total_cleaned_area").state == "2322.576"
     assert hass.states.get("sensor.test_roomba_scrubs").state == "1"
 
 
@@ -262,7 +325,9 @@ async def test_total_cleaning_time_keeps_hours_for_existing_entity(
         await hass.async_block_till_done()
 
     state = hass.states.get("sensor.test_roomba_total_cleaning_time")
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTime.HOURS
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfTime.HOURS
+    )
     assert state.state == "214.866666666667"
 
 

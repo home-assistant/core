@@ -11,15 +11,15 @@ from pytest_homeassistant.common import async_fire_time_changed, snapshot_platfo
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.lcn.climate import SCAN_INTERVAL
 from homeassistant.components.lcn.helpers import get_device_connection
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -188,7 +188,7 @@ async def test_set_temperature(hass: HomeAssistant, entry: MockConfigEntry) -> N
 
         state = hass.states.get(CLIMATE_CLIMATE1)
         assert state is not None
-        assert state.attributes[ATTR_TEMPERATURE] != 25.5
+        assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] != 25.5
 
         # command success
         var_abs.reset_mock(return_value=True)
@@ -208,7 +208,7 @@ async def test_set_temperature(hass: HomeAssistant, entry: MockConfigEntry) -> N
 
         state = hass.states.get(CLIMATE_CLIMATE1)
         assert state is not None
-        assert state.attributes[ATTR_TEMPERATURE] == 25.5
+        assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 25.5
 
 
 async def test_pushed_current_temperature_status_change(
@@ -230,8 +230,8 @@ async def test_pushed_current_temperature_status_change(
     state = hass.states.get(CLIMATE_CLIMATE1)
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 25.5
-    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 25.5
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
 
 
 async def test_pushed_setpoint_status_change(
@@ -253,8 +253,8 @@ async def test_pushed_setpoint_status_change(
     state = hass.states.get(CLIMATE_CLIMATE1)
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] is None
-    assert state.attributes[ATTR_TEMPERATURE] == 25.5
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 25.5
 
 
 async def test_pushed_lock_status_change(
@@ -276,8 +276,8 @@ async def test_pushed_lock_status_change(
     state = hass.states.get(CLIMATE_CLIMATE1)
     assert state is not None
     assert state.state == HVACMode.OFF
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] is None
-    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
 
 
 async def test_pushed_wrong_input(
@@ -293,8 +293,8 @@ async def test_pushed_wrong_input(
     await hass.async_block_till_done()
 
     state = hass.states.get(CLIMATE_CLIMATE1)
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] is None
-    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
 
 
 async def test_availability(

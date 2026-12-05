@@ -50,7 +50,7 @@ from homeassistant.components.assist_pipeline.pipeline import (
 from homeassistant.components.assist_pipeline.run import _PipelineProcessorRequest
 from homeassistant.components.llm import LLMTools
 from homeassistant.components.tts import TextToSpeechCommonOption
-from homeassistant.const import ATTR_FRIENDLY_NAME, MATCH_ALL
+from homeassistant.const import MATCH_ALL, EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -2115,13 +2115,17 @@ async def test_acknowledge(
     light_1 = entity_registry.async_get_or_create(
         "light", "demo", "1234", original_name="light 1"
     )
-    hass.states.async_set(light_1.entity_id, "off", {ATTR_FRIENDLY_NAME: "light 1"})
+    hass.states.async_set(
+        light_1.entity_id, "off", {EntityStateAttribute.FRIENDLY_NAME: "light 1"}
+    )
     light_1 = entity_registry.async_update_entity(light_1.entity_id, area_id=area_1.id)
 
     light_2 = entity_registry.async_get_or_create(
         "light", "demo", "5678", original_name="light 2"
     )
-    hass.states.async_set(light_2.entity_id, "off", {ATTR_FRIENDLY_NAME: "light 2"})
+    hass.states.async_set(
+        light_2.entity_id, "off", {EntityStateAttribute.FRIENDLY_NAME: "light 2"}
+    )
     light_2 = entity_registry.async_update_entity(light_2.entity_id, area_id=area_1.id)
 
     entry = MockConfigEntry()
@@ -2262,7 +2266,9 @@ async def test_acknowledge(
         assert len(turn_on) == 1
 
         # 7. Not in entity registry
-        hass.states.async_set("light.light_3", "off", {ATTR_FRIENDLY_NAME: "light 3"})
+        hass.states.async_set(
+            "light.light_3", "off", {EntityStateAttribute.FRIENDLY_NAME: "light 3"}
+        )
 
         _reset()
         await _run("turn on light 3")
@@ -2329,7 +2335,9 @@ async def test_acknowledge_child_device_inherits_area(
     light_1 = entity_registry.async_get_or_create(
         "light", "demo", "1234", original_name="light 1", device_id=light_device.id
     )
-    hass.states.async_set(light_1.entity_id, "off", {ATTR_FRIENDLY_NAME: "light 1"})
+    hass.states.async_set(
+        light_1.entity_id, "off", {EntityStateAttribute.FRIENDLY_NAME: "light 1"}
+    )
 
     turn_on = async_mock_service(hass, "light", "turn_on")
 
@@ -2386,13 +2394,17 @@ async def test_acknowledge_other_agents(
     light_1 = entity_registry.async_get_or_create(
         "light", "demo", "1234", original_name="light 1"
     )
-    hass.states.async_set(light_1.entity_id, "off", {ATTR_FRIENDLY_NAME: "light 1"})
+    hass.states.async_set(
+        light_1.entity_id, "off", {EntityStateAttribute.FRIENDLY_NAME: "light 1"}
+    )
     light_1 = entity_registry.async_update_entity(light_1.entity_id, area_id=area_1.id)
 
     light_2 = entity_registry.async_get_or_create(
         "light", "demo", "5678", original_name="light 2"
     )
-    hass.states.async_set(light_2.entity_id, "off", {ATTR_FRIENDLY_NAME: "light 2"})
+    hass.states.async_set(
+        light_2.entity_id, "off", {EntityStateAttribute.FRIENDLY_NAME: "light 2"}
+    )
     light_2 = entity_registry.async_update_entity(light_2.entity_id, area_id=area_1.id)
 
     entry = MockConfigEntry()

@@ -89,6 +89,10 @@ async def build_root_response(
         if folder.get("CollectionType") in SUPPORTED_COLLECTION_TYPES
     ]
 
+    for folder in children:
+        if folder.can_expand and not folder.thumbnail:
+            folder.thumbnail = "/api/brands/integration/jellyfin/logo.png"
+
     return BrowseMedia(
         media_content_id="",
         media_content_type="root",
