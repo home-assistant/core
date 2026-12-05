@@ -3,6 +3,12 @@
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientError
+from aiosolaredge.v2 import (
+    AuthenticationError,
+    RateLimitError,
+    Site,
+    SolarEdgeV2ConnectionError,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
@@ -10,13 +16,13 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.solaredge.const import CONF_SITE_ID, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_API_KEY, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_PASSWORD, CONF_TOKEN, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
-from .conftest import API_KEY, PASSWORD, SITE_ID, USERNAME
+from .conftest import PASSWORD, SITE_ID, TOKEN, USERNAME
 
 
 @patch(
@@ -27,12 +33,12 @@ async def test_setup_unload_api_key(
     mock_unload_platforms: AsyncMock,
     recorder_mock: Recorder,
     hass: HomeAssistant,
-    solaredge_api: Mock,
+    solaredge_client: Mock,
 ) -> None:
     """Test successful setup and unload of a config entry with API key."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_SITE_ID: SITE_ID, CONF_API_KEY: API_KEY},
+        data={CONF_SITE_ID: SITE_ID, CONF_TOKEN: TOKEN},
     )
     entry.add_to_hass(hass)
 
@@ -40,7 +46,8 @@ async def test_setup_unload_api_key(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
-    assert solaredge_api.get_details.await_count == 2
+    # The site fetched during setup is reused by the details sensor.
+    solaredge_client.site.assert_awaited_once()
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -94,7 +101,7 @@ async def test_setup_unload_both(
     mock_unload_platforms: AsyncMock,
     recorder_mock: Recorder,
     hass: HomeAssistant,
-    solaredge_api: Mock,
+    solaredge_client: Mock,
     solaredge_web_api: AsyncMock,
 ) -> None:
     """Test successful setup and unload of a config entry with both auth methods."""
@@ -102,7 +109,7 @@ async def test_setup_unload_both(
         domain=DOMAIN,
         data={
             CONF_SITE_ID: SITE_ID,
-            CONF_API_KEY: API_KEY,
+            CONF_TOKEN: TOKEN,
             CONF_USERNAME: USERNAME,
             CONF_PASSWORD: PASSWORD,
         },
@@ -113,7 +120,8 @@ async def test_setup_unload_both(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
-    assert solaredge_api.get_details.await_count == 2
+    # The site fetched during setup is reused by the details sensor.
+    solaredge_client.site.assert_awaited_once()
     solaredge_web_api.async_get_equipment.assert_awaited_once()
     solaredge_web_api.async_get_energy_data.assert_awaited_once()
 
@@ -125,13 +133,13 @@ async def test_setup_unload_both(
 
 
 async def test_api_key_config_not_ready(
-    recorder_mock: Recorder, hass: HomeAssistant, solaredge_api: Mock
+    recorder_mock: Recorder, hass: HomeAssistant, solaredge_client: Mock
 ) -> None:
     """Test for setup failure with API key."""
-    solaredge_api.get_details.side_effect = ClientError()
+    solaredge_client.site.side_effect = SolarEdgeV2ConnectionError()
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_SITE_ID: SITE_ID, CONF_API_KEY: API_KEY},
+        data={CONF_SITE_ID: SITE_ID, CONF_TOKEN: TOKEN},
     )
     entry.add_to_hass(hass)
 
@@ -139,6 +147,23 @@ async def test_api_key_config_not_ready(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_rate_limit_retry_after_is_preserved(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    solaredge_client: Mock,
+) -> None:
+    """Test setup preserves the provider retry delay."""
+    solaredge_client.site.side_effect = RateLimitError(120, False)
+    mock_config_entry.add_to_hass(hass)
+
+    with patch("homeassistant.config_entries.async_call_later") as mock_call:
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert int(mock_call.call_args.args[1]) == 120
 
 
 async def test_web_login_config_not_ready(
@@ -163,25 +188,27 @@ async def test_web_login_config_not_ready(
 
 
 @pytest.mark.parametrize(
-    ("get_details_response", "expected_state"),
+    ("site_call", "expected_state"),
     [
-        # Missing 'details' key → ConfigEntryNotReady → SETUP_RETRY
-        ({}, ConfigEntryState.SETUP_RETRY),
-        # Site status is not 'active' → ConfigEntryError → SETUP_ERROR
-        ({"details": {"status": "Disabled"}}, ConfigEntryState.SETUP_ERROR),
+        ({"side_effect": AuthenticationError()}, ConfigEntryState.SETUP_ERROR),
+        ({"side_effect": RateLimitError(None, True)}, ConfigEntryState.SETUP_RETRY),
+        (
+            {"return_value": Site.from_api({"activationStatus": "Disabled"})},
+            ConfigEntryState.SETUP_ERROR,
+        ),
     ],
-    ids=["missing_details_key", "site_not_active"],
+    ids=["unauthorized", "monthly_limit", "site_not_active"],
 )
-async def test_setup_api_key_failure(
+async def test_setup_failure(
     recorder_mock: Recorder,
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    solaredge_api: Mock,
-    get_details_response: dict,
+    solaredge_client: Mock,
+    site_call: dict,
     expected_state: ConfigEntryState,
 ) -> None:
-    """Test the API-key setup failure paths in async_setup_entry."""
-    solaredge_api.get_details.return_value = get_details_response
+    """Test the setup failure paths in async_setup_entry."""
+    solaredge_client.site.configure_mock(**site_call)
 
     await setup_integration(hass, mock_config_entry)
 
@@ -192,10 +219,10 @@ async def test_setup_site_not_active(
     recorder_mock: Recorder,
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    solaredge_api: Mock,
+    solaredge_client: Mock,
 ) -> None:
     """Test the setup error reason when the site is not active."""
-    solaredge_api.get_details.return_value = {"details": {"status": "Disabled"}}
+    solaredge_client.site.return_value = Site.from_api({"activationStatus": "Disabled"})
 
     await setup_integration(hass, mock_config_entry)
 
@@ -209,9 +236,9 @@ async def test_remove_device(
     hass_ws_client: WebSocketGenerator,
     device_registry: dr.DeviceRegistry,
     mock_config_entry: MockConfigEntry,
-    solaredge_api: Mock,
+    solaredge_client: Mock,
 ) -> None:
-    """Test removing a device is only allowed when no API key is configured."""
+    """Test removing a device is only allowed without monitoring credentials."""
     assert await async_setup_component(hass, "config", {})
     await setup_integration(hass, mock_config_entry)
 
@@ -222,12 +249,12 @@ async def test_remove_device(
 
     client = await hass_ws_client(hass)
 
-    # Cannot remove the device while the API key is configured.
+    # Cannot remove the device while OAuth monitoring is configured.
     response = await client.remove_device(device_entry.id)
     assert not response["success"]
     assert device_registry.async_get(device_entry.id) is not None
 
-    # After removing the API key (switching to web login only), the device can be removed.
+    # After switching to web login only, the device can be removed.
     hass.config_entries.async_update_entry(
         mock_config_entry,
         data={
@@ -239,3 +266,20 @@ async def test_remove_device(
     response = await client.remove_device(device_entry.id)
     assert response["success"]
     assert device_registry.async_get(device_entry.id) is None
+
+
+async def test_setup_monthly_limit_waits_for_reset(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    solaredge_client: Mock,
+) -> None:
+    """Without Retry-After, setup retries when the monthly allowance resets."""
+    solaredge_client.site.side_effect = RateLimitError(None, True)
+    with patch(
+        "homeassistant.components.solaredge.seconds_until_month_reset",
+        return_value=86400.0,
+    ) as reset:
+        await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    reset.assert_called_once()

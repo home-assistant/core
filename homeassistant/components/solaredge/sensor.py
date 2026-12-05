@@ -3,8 +3,6 @@
 from dataclasses import dataclass
 from typing import Any, override
 
-from aiosolaredge import SolarEdge
-
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -21,7 +19,7 @@ from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
 )
 
-from .const import CONF_SITE_ID, DATA_API_CLIENT, DATA_SERVICES, DOMAIN, LOGGER
+from .const import DATA_API_CLIENT, DATA_SERVICES, DOMAIN, LOGGER
 from .coordinator import (
     SolarEdgeDataService,
     SolarEdgeDetailsDataService,
@@ -29,6 +27,7 @@ from .coordinator import (
     SolarEdgeInventoryDataService,
     SolarEdgeOverviewDataService,
     SolarEdgePowerFlowDataService,
+    SolarEdgeSite,
     SolarEdgeStorageDataService,
 )
 from .types import SolarEdgeConfigEntry
@@ -39,6 +38,7 @@ class SolarEdgeSensorEntityDescription(SensorEntityDescription):
     """Sensor entity description for SolarEdge."""
 
     json_key: str
+    supported: bool = True
 
 
 SENSOR_TYPES = [
@@ -102,6 +102,7 @@ SENSOR_TYPES = [
         json_key="sensors",
         translation_key="sensors",
         entity_registry_enabled_default=False,
+        supported=False,
     ),
     SolarEdgeSensorEntityDescription(
         key="gateways",
@@ -293,8 +294,9 @@ async def async_setup_entry(
     if DATA_API_CLIENT not in entry.runtime_data:
         return
 
-    api = entry.runtime_data[DATA_API_CLIENT]
-    sensor_factory = SolarEdgeSensorFactory(hass, entry, entry.data[CONF_SITE_ID], api)
+    sensor_factory = SolarEdgeSensorFactory(
+        hass, entry, entry.runtime_data[DATA_API_CLIENT]
+    )
     entry.runtime_data[DATA_SERVICES] = sensor_factory.all_services
 
     # Set up and refresh base services first
@@ -343,17 +345,16 @@ class SolarEdgeSensorFactory:
         self,
         hass: HomeAssistant,
         config_entry: SolarEdgeConfigEntry,
-        site_id: str,
-        api: SolarEdge,
+        site: SolarEdgeSite,
     ) -> None:
         """Initialize the factory."""
 
-        details = SolarEdgeDetailsDataService(hass, config_entry, api, site_id)
-        overview = SolarEdgeOverviewDataService(hass, config_entry, api, site_id)
-        inventory = SolarEdgeInventoryDataService(hass, config_entry, api, site_id)
-        flow = SolarEdgePowerFlowDataService(hass, config_entry, api, site_id)
-        energy = SolarEdgeEnergyDetailsService(hass, config_entry, api, site_id)
-        storage = SolarEdgeStorageDataService(hass, config_entry, api, site_id)
+        details = SolarEdgeDetailsDataService(hass, config_entry, site)
+        overview = SolarEdgeOverviewDataService(hass, config_entry, site)
+        inventory = SolarEdgeInventoryDataService(hass, config_entry, site)
+        flow = SolarEdgePowerFlowDataService(hass, config_entry, site)
+        energy = SolarEdgeEnergyDetailsService(hass, config_entry, site)
+        storage = SolarEdgeStorageDataService(hass, config_entry, site)
 
         self.all_services: list[SolarEdgeDataService] = [
             details,
@@ -481,6 +482,12 @@ class SolarEdgeSensorEntity(
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, data_service.site_id)}, manufacturer="SolarEdge"
         )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the sensor is supported and its coordinator is available."""
+        return self.entity_description.supported and super().available
 
 
 class SolarEdgeOverviewSensor(SolarEdgeSensorEntity):
