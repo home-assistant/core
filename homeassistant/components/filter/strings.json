@@ -8,6 +8,7 @@
         "data": {
           "entity_id": "[%key:component::filter::config::step::user::data::entity_id%]",
           "filter": "[%key:component::filter::config::step::user::data::filter%]",
+          "max_sub_interval": "Max sub-interval",
           "precision": "[%key:component::filter::config::step::outlier::data::precision%]",
           "time_constant": "Time constant",
           "window_size": "[%key:component::filter::config::step::outlier::data::window_size%]"
@@ -15,6 +16,7 @@
         "data_description": {
           "entity_id": "[%key:component::filter::config::step::user::data_description::entity_id%]",
           "filter": "[%key:component::filter::config::step::user::data_description::filter%]",
+          "max_sub_interval": "Recalculates the filter when the source sensor has not reported a new value for this long. Leave empty to only update when the source changes.",
           "precision": "[%key:component::filter::config::step::outlier::data_description::precision%]",
           "time_constant": "Loosely relates to the amount of time it takes for a state to influence the output.",
           "window_size": "[%key:component::filter::config::step::outlier::data_description::window_size%]"
@@ -74,6 +76,7 @@
         "data": {
           "entity_id": "[%key:component::filter::config::step::user::data::entity_id%]",
           "filter": "[%key:component::filter::config::step::user::data::filter%]",
+          "max_sub_interval": "[%key:component::filter::config::step::lowpass::data::max_sub_interval%]",
           "precision": "[%key:component::filter::config::step::outlier::data::precision%]",
           "type": "Type",
           "window_size": "[%key:component::filter::config::step::outlier::data::window_size%]"
@@ -81,6 +84,7 @@
         "data_description": {
           "entity_id": "[%key:component::filter::config::step::user::data_description::entity_id%]",
           "filter": "[%key:component::filter::config::step::user::data_description::filter%]",
+          "max_sub_interval": "[%key:component::filter::config::step::lowpass::data_description::max_sub_interval%]",
           "precision": "[%key:component::filter::config::step::outlier::data_description::precision%]",
           "type": "Defines the type of Simple Moving Average.",
           "window_size": "[%key:component::filter::config::step::outlier::data_description::window_size%]"
@@ -91,12 +95,14 @@
         "data": {
           "entity_id": "[%key:component::filter::config::step::user::data::entity_id%]",
           "filter": "[%key:component::filter::config::step::user::data::filter%]",
+          "max_sub_interval": "[%key:component::filter::config::step::lowpass::data::max_sub_interval%]",
           "precision": "[%key:component::filter::config::step::outlier::data::precision%]",
           "window_size": "[%key:component::filter::config::step::outlier::data::window_size%]"
         },
         "data_description": {
           "entity_id": "[%key:component::filter::config::step::user::data_description::entity_id%]",
           "filter": "[%key:component::filter::config::step::user::data_description::filter%]",
+          "max_sub_interval": "[%key:component::filter::config::step::lowpass::data_description::max_sub_interval%]",
           "precision": "[%key:component::filter::config::step::outlier::data_description::precision%]",
           "window_size": "[%key:component::filter::config::step::outlier::data_description::window_size%]"
         },
@@ -126,6 +132,7 @@
         "data": {
           "entity_id": "[%key:component::filter::config::step::user::data::entity_id%]",
           "filter": "[%key:component::filter::config::step::user::data::filter%]",
+          "max_sub_interval": "[%key:component::filter::config::step::lowpass::data::max_sub_interval%]",
           "precision": "[%key:component::filter::config::step::outlier::data::precision%]",
           "time_constant": "[%key:component::filter::config::step::lowpass::data::time_constant%]",
           "window_size": "[%key:component::filter::config::step::outlier::data::window_size%]"
@@ -133,6 +140,7 @@
         "data_description": {
           "entity_id": "[%key:component::filter::config::step::user::data_description::entity_id%]",
           "filter": "[%key:component::filter::config::step::user::data_description::filter%]",
+          "max_sub_interval": "[%key:component::filter::config::step::lowpass::data_description::max_sub_interval%]",
           "precision": "[%key:component::filter::config::step::outlier::data_description::precision%]",
           "time_constant": "[%key:component::filter::config::step::lowpass::data_description::time_constant%]",
           "window_size": "[%key:component::filter::config::step::outlier::data_description::window_size%]"
@@ -192,6 +200,7 @@
         "data": {
           "entity_id": "[%key:component::filter::config::step::user::data::entity_id%]",
           "filter": "[%key:component::filter::config::step::user::data::filter%]",
+          "max_sub_interval": "[%key:component::filter::config::step::lowpass::data::max_sub_interval%]",
           "precision": "[%key:component::filter::config::step::outlier::data::precision%]",
           "type": "[%key:component::filter::config::step::time_simple_moving_average::data::type%]",
           "window_size": "[%key:component::filter::config::step::outlier::data::window_size%]"
@@ -199,6 +208,7 @@
         "data_description": {
           "entity_id": "[%key:component::filter::config::step::user::data_description::entity_id%]",
           "filter": "[%key:component::filter::config::step::user::data_description::filter%]",
+          "max_sub_interval": "[%key:component::filter::config::step::lowpass::data_description::max_sub_interval%]",
           "precision": "[%key:component::filter::config::step::outlier::data_description::precision%]",
           "type": "[%key:component::filter::config::step::time_simple_moving_average::data_description::type%]",
           "window_size": "[%key:component::filter::config::step::outlier::data_description::window_size%]"
@@ -209,12 +219,14 @@
         "data": {
           "entity_id": "[%key:component::filter::config::step::user::data::entity_id%]",
           "filter": "[%key:component::filter::config::step::user::data::filter%]",
+          "max_sub_interval": "[%key:component::filter::config::step::lowpass::data::max_sub_interval%]",
           "precision": "[%key:component::filter::config::step::outlier::data::precision%]",
           "window_size": "[%key:component::filter::config::step::outlier::data::window_size%]"
         },
         "data_description": {
           "entity_id": "[%key:component::filter::config::step::user::data_description::entity_id%]",
           "filter": "[%key:component::filter::config::step::user::data_description::filter%]",
+          "max_sub_interval": "[%key:component::filter::config::step::lowpass::data_description::max_sub_interval%]",
           "precision": "[%key:component::filter::config::step::outlier::data_description::precision%]",
           "window_size": "[%key:component::filter::config::step::outlier::data_description::window_size%]"
         },
