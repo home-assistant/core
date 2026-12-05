@@ -738,6 +738,65 @@ def test_lone_match_in_other_folder_is_not_used() -> None:
     assert mappings[0].unmatched == ["brightness"]
 
 
+def test_address_of_the_source_channel_is_not_kept() -> None:
+    """Test an address linked to the source channel is never device global.
+
+    A state address linked to a write-only object of the source channel by
+    mistake has no object to map from - it must not be kept for other channels.
+    """
+    project = _folder_project(
+        [
+            _dim_object(1, "CH-1", "6/0/1", function_text="Switch"),
+            # the state address is linked to the absolute value object
+            _dim_object(2, "CH-1", "6/0/2"),
+            _dim_object(11, "CH-2", "6/1/1", function_text="Switch"),
+            _dim_object(12, "CH-2", "6/1/2"),
+        ],
+        [],
+    )
+    mappings = derive_channel_mappings(
+        build_project_index(project),
+        [
+            SourceAddress("switch", "6/0/1", "write"),
+            SourceAddress("brightness_state", "6/0/2", "state"),
+        ],
+    )
+    assert len(mappings) == 1
+    assert mappings[0].addresses == {"switch": MappedAddress("6/1/1")}
+    assert mappings[0].unmatched == ["brightness_state"]
+
+
+def test_address_received_by_both_channels_is_not_kept_as_state() -> None:
+    """Test a state address only received by objects of the channels is cleared.
+
+    Being linked to both channels doesn't make it a state the target reports,
+    so it isn't kept as device global either.
+    """
+    project = _folder_project(
+        [
+            _dim_object(1, "CH-1", "6/0/1", function_text="Switch"),
+            _com_object(
+                2, "1.0.30", "Dim absolute", ["6/9/1"], channel="CH-1", write=True
+            ),
+            _dim_object(11, "CH-2", "6/1/1", function_text="Switch"),
+            _com_object(
+                12, "1.0.30", "Dim absolute", ["6/9/1"], channel="CH-2", write=True
+            ),
+        ],
+        [],
+    )
+    mappings = derive_channel_mappings(
+        build_project_index(project),
+        [
+            SourceAddress("switch", "6/0/1", "write"),
+            SourceAddress("brightness_state", "6/9/1", "state"),
+        ],
+    )
+    assert len(mappings) == 1
+    assert mappings[0].addresses == {"switch": MappedAddress("6/1/1")}
+    assert mappings[0].unmatched == ["brightness_state"]
+
+
 def test_lone_match_without_folder_is_used() -> None:
     """Test folders only rule a match out if both objects are in one."""
     project = _folder_project(

@@ -424,9 +424,21 @@ def derive_channel_mappings(
             if application
             else [source_ref.device]
         )
-        source_folders = _folder_paths(
-            index, _channels_of(index, source_ref.device)[source_ref.channel]
-        )
+        source_channel = _channels_of(index, source_ref.device)[source_ref.channel]
+        source_folders = _folder_paths(index, source_channel)
+        # an address linked to the source channel is not device global, even
+        # if no object of it can serve its role - eg. a state address linked
+        # to a write-only position object by mistake
+        channel_links = {
+            link
+            for com_object in source_channel
+            for link in com_object["group_address_links"]
+        }
+        unserved = [
+            reference
+            for reference, address in source_addresses.items()
+            if address in channel_links and reference not in source_objects
+        ]
         for device in devices:
             for channel, candidates in _channels_of(index, device).items():
                 target = ChannelRef(device, channel)
@@ -440,6 +452,7 @@ def derive_channel_mappings(
                     same_channel_identity=channel == source_ref.channel,
                     source_folders=source_folders,
                 )
+                mapping.unmatched.extend(unserved)
                 if any(
                     mapped.address != source_addresses[reference]
                     for reference, mapped in mapping.addresses.items()
