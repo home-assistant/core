@@ -180,62 +180,47 @@ async def test_action(
     )
 
 
+@pytest.mark.parametrize("mock_device_code", ["kt_ibmmirhhq62mmf1g"])
 @pytest.mark.parametrize(
-    "mock_device_code",
-    ["kt_ibmmirhhq62mmf1g"],
+    (
+        "min_value",
+        "max_value",
+        "step",
+        "humidity",
+        "expected_value",
+        "expected_step",
+    ),
+    [
+        pytest.param(35, 80, 5, 38, 40, 5, id="round-up"),
+        pytest.param(32, 80, 5, 32, 32, 5, id="offset-minimum"),
+        pytest.param(32, 80, 5, 80, 77, 5, id="above-highest-step"),
+        pytest.param(0, 100, 1, 33, 33, 1, id="step-one"),
+    ],
 )
 async def test_target_humidity_step(
     hass: HomeAssistant,
     mock_manager: Manager,
     mock_config_entry: MockConfigEntry,
     mock_device: CustomerDevice,
-) -> None:
-    """Test target humidity step and rounding."""
-    _add_humidity_set_datapoint(mock_device, step=5)
-    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
-
-    state = hass.states.get("climate.master_bedroom_ac")
-    assert state is not None
-    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_HUMIDITY_STEP] == 5
-
-    await hass.services.async_call(
-        CLIMATE_DOMAIN,
-        ClimateService.SET_HUMIDITY,
-        {
-            TargetKey.ENTITY_ID: "climate.master_bedroom_ac",
-            ClimateServiceArgument.HUMIDITY: 38,
-        },
-        blocking=True,
-    )
-    mock_manager.send_commands.assert_called_once_with(
-        mock_device.id,
-        [{"code": "humidity_set", "value": 40}],
-    )
-
-
-@pytest.mark.parametrize("mock_device_code", ["kt_ibmmirhhq62mmf1g"])
-@pytest.mark.parametrize(
-    ("humidity", "expected_value"),
-    [
-        pytest.param(32, 32, id="minimum"),
-        pytest.param(80, 77, id="above-highest-step"),
-    ],
-)
-async def test_target_humidity_step_offset_minimum(
-    hass: HomeAssistant,
-    mock_manager: Manager,
-    mock_config_entry: MockConfigEntry,
-    mock_device: CustomerDevice,
+    min_value: int,
+    max_value: int,
+    step: int,
     humidity: int,
     expected_value: int,
+    expected_step: int,
 ) -> None:
-    """Test rounding when the minimum is not aligned with the step."""
-    _add_humidity_set_datapoint(mock_device, step=5, min_value=32, max_value=80)
+    """Test target humidity step and rounding."""
+    _add_humidity_set_datapoint(
+        mock_device, step=step, min_value=min_value, max_value=max_value
+    )
     await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
 
     state = hass.states.get("climate.master_bedroom_ac")
     assert state is not None
-    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_HUMIDITY_STEP] == 5
+    assert (
+        state.attributes[ClimateEntityCapabilityAttribute.TARGET_HUMIDITY_STEP]
+        == expected_step
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -249,36 +234,6 @@ async def test_target_humidity_step_offset_minimum(
     mock_manager.send_commands.assert_called_once_with(
         mock_device.id,
         [{"code": "humidity_set", "value": expected_value}],
-    )
-
-
-@pytest.mark.parametrize("mock_device_code", ["kt_ibmmirhhq62mmf1g"])
-async def test_target_humidity_step_one(
-    hass: HomeAssistant,
-    mock_manager: Manager,
-    mock_config_entry: MockConfigEntry,
-    mock_device: CustomerDevice,
-) -> None:
-    """Test humidity is unchanged for a step-one device."""
-    _add_humidity_set_datapoint(mock_device, step=1, min_value=0, max_value=100)
-    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
-
-    state = hass.states.get("climate.master_bedroom_ac")
-    assert state is not None
-    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_HUMIDITY_STEP] == 1
-
-    await hass.services.async_call(
-        CLIMATE_DOMAIN,
-        ClimateService.SET_HUMIDITY,
-        {
-            TargetKey.ENTITY_ID: "climate.master_bedroom_ac",
-            ClimateServiceArgument.HUMIDITY: 33,
-        },
-        blocking=True,
-    )
-    mock_manager.send_commands.assert_called_once_with(
-        mock_device.id,
-        [{"code": "humidity_set", "value": 33}],
     )
 
 
