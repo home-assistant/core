@@ -13,9 +13,7 @@ from typing import Any, override
 
 from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -35,9 +33,9 @@ from .const import (
     ATTR_REGION_NAME,
     ATTR_WARNING_COUNT,
     CURRENT_WARNING_SENSOR,
-    DOMAIN,
 )
 from .coordinator import DwdWeatherWarningsConfigEntry, DwdWeatherWarningsCoordinator
+from .entity import DwdWeatherWarningsEntity
 
 SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
     SensorEntityDescription(
@@ -68,13 +66,8 @@ async def async_setup_entry(
     )
 
 
-class DwdWeatherWarningsSensor(
-    CoordinatorEntity[DwdWeatherWarningsCoordinator], SensorEntity
-):
+class DwdWeatherWarningsSensor(DwdWeatherWarningsEntity, SensorEntity):
     """Representation of a DWD-Weather-Warnings sensor."""
-
-    _attr_attribution = "Data provided by DWD"
-    _attr_has_entity_name = True
 
     def __init__(
         self,
@@ -83,16 +76,11 @@ class DwdWeatherWarningsSensor(
         unique_id: str,
     ) -> None:
         """Initialize a DWD-Weather-Warnings sensor."""
-        super().__init__(coordinator)
+        super().__init__(coordinator, unique_id)
 
         self.entity_description = description
-        self._attr_unique_id = f"{unique_id}-{description.key}"
 
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, unique_id)},
-            name=coordinator.api.warncell_name,
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        self._attr_unique_id = f"{unique_id}-{description.key}"
 
     def _filter_expired_warnings(
         self, warnings: list[dict[str, Any]] | None
