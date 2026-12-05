@@ -17,14 +17,11 @@ from homeassistant.components.humidifier import (
     ATTR_CURRENT_HUMIDITY,
     ATTR_HUMIDITY,
     DOMAIN as HUMIDIFIER_DOMAIN,
-    SERVICE_SET_HUMIDITY,
-    SERVICE_SET_MODE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     HumidifierService,
+    HumidifierServiceArgument,
 )
 from homeassistant.components.midea.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_MODE, Platform, TargetKey
+from homeassistant.const import ATTR_MODE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -47,7 +44,7 @@ async def _assert_service_call(
     await hass.services.async_call(
         HUMIDIFIER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id, **service_data},
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
         blocking=True,
     )
     assert device.calls == expected_calls
@@ -153,23 +150,23 @@ async def test_a1_humidifier_services(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_HUMIDITY,
-        {ATTR_HUMIDITY: 65},
+        HumidifierService.SET_HUMIDITY,
+        {HumidifierServiceArgument.HUMIDITY: 65},
         [("set_attribute", "target_humidity", 65)],
         device,
     )
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_MODE,
-        {ATTR_MODE: "continuous"},
+        HumidifierService.SET_MODE,
+        {HumidifierServiceArgument.MODE: "continuous"},
         [("set_attribute", "mode", "continuous")],
         device,
     )
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_OFF,
+        HumidifierService.TURN_OFF,
         {},
         [("set_attribute", "power", False)],
         device,
@@ -177,7 +174,7 @@ async def test_a1_humidifier_services(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
+        HumidifierService.TURN_ON,
         {},
         [("set_attribute", "power", True)],
         device,

@@ -29,16 +29,16 @@ from homeassistant.components.logbook import DOMAIN, websocket_api
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.recorder.util import get_instance
 from homeassistant.components.script import EVENT_SCRIPT_STARTED
-from homeassistant.components.sensor import ATTR_STATE_CLASS, SensorDeviceClass
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
+)
 from homeassistant.components.websocket_api import TYPE_RESULT
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     ATTR_DOMAIN,
     ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
     ATTR_NAME,
     ATTR_SERVICE,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_DOMAINS,
     CONF_ENTITIES,
     CONF_EXCLUDE,
@@ -49,6 +49,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import Event, HomeAssistant, ServiceCall, State, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -393,7 +394,7 @@ async def test_get_events_entities_filtered_away(
     hass.states.async_set(
         "sensor.filtered",
         STATE_ON,
-        {"brightness": 100, ATTR_UNIT_OF_MEASUREMENT: "any"},
+        {"brightness": 100, EntityStateAttribute.UNIT_OF_MEASUREMENT: "any"},
     )
     await hass.async_block_till_done()
     hass.states.async_set("light.kitchen", STATE_OFF, {"brightness": 200})
@@ -401,7 +402,7 @@ async def test_get_events_entities_filtered_away(
     hass.states.async_set(
         "sensor.filtered",
         STATE_OFF,
-        {"brightness": 300, ATTR_UNIT_OF_MEASUREMENT: "any"},
+        {"brightness": 300, EntityStateAttribute.UNIT_OF_MEASUREMENT: "any"},
     )
 
     await async_wait_recording_done(hass)
@@ -1474,7 +1475,7 @@ async def test_subscribe_unsubscribe_logbook_stream(
     hass.states.async_set(
         automation_entity_id_test,
         STATE_ON,
-        {ATTR_FRIENDLY_NAME: "Alarm Automation"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Alarm Automation"},
         context=context,
     )
     entity_id_test = "alarm_control_panel.area_001"
@@ -2750,7 +2751,7 @@ async def test_subscribe_all_entities_are_continuous(
         for entity_id in entity_ids:
             for state in ("1", "2", "3"):
                 hass.states.async_set(
-                    entity_id, state, {ATTR_UNIT_OF_MEASUREMENT: "any"}
+                    entity_id, state, {EntityStateAttribute.UNIT_OF_MEASUREMENT: "any"}
                 )
                 hass.states.async_set("counter.any", state)
                 hass.states.async_set("image.any", state)
@@ -2811,7 +2812,7 @@ async def test_subscribe_all_entities_have_uom_multiple(
         for entity_id in entity_ids:
             for state in ("1", "2", "3"):
                 hass.states.async_set(
-                    entity_id, state, {ATTR_UNIT_OF_MEASUREMENT: "any"}
+                    entity_id, state, {EntityStateAttribute.UNIT_OF_MEASUREMENT: "any"}
                 )
 
     # We will compare event subscriptions after closing the websocket connection,
@@ -2871,7 +2872,7 @@ async def test_subscribe_entities_some_have_uom_multiple(
         for entity_id in filtered_entity_ids:
             for state in ("1", "2", "3"):
                 hass.states.async_set(
-                    entity_id, state, {ATTR_UNIT_OF_MEASUREMENT: "any"}
+                    entity_id, state, {EntityStateAttribute.UNIT_OF_MEASUREMENT: "any"}
                 )
         for entity_id in non_filtered_entity_ids:
             for state in (STATE_ON, STATE_OFF):
@@ -3100,7 +3101,7 @@ async def test_subscribe_all_entities_are_continuous_with_device(
         for entity_id in entity_ids:
             for state in ("1", "2", "3"):
                 hass.states.async_set(
-                    entity_id, state, {ATTR_UNIT_OF_MEASUREMENT: "any"}
+                    entity_id, state, {EntityStateAttribute.UNIT_OF_MEASUREMENT: "any"}
                 )
                 hass.states.async_set("counter.any", state)
                 hass.states.async_set("image.any", state)
@@ -3256,27 +3257,27 @@ async def test_live_stream_with_changed_state_change(
     [
         (
             "light.kitchen",
-            {ATTR_UNIT_OF_MEASUREMENT: "any", "brightness": 100},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: "any", "brightness": 100},
             1,  # Light is not a filterable domain
         ),
         (
             "sensor.sensor0",
-            {ATTR_UNIT_OF_MEASUREMENT: "any"},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: "any"},
             0,  # Sensor with UoM is always filtered
         ),
         (
             "sensor.sensor1",
-            {ATTR_DEVICE_CLASS: SensorDeviceClass.AQI},
+            {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.AQI},
             0,  # Sensor with a numeric device class is always filtered
         ),
         (
             "sensor.sensor2",
-            {ATTR_DEVICE_CLASS: SensorDeviceClass.ENUM},
+            {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.ENUM},
             1,  # Sensor with a non-numeric device class is not filtered
         ),
         (
             "sensor.sensor3",
-            {ATTR_STATE_CLASS: "any"},
+            {SensorEntityCapabilityAttribute.STATE_CLASS: "any"},
             0,  # Sensor with state class is always filtered
         ),
         (
@@ -3286,7 +3287,7 @@ async def test_live_stream_with_changed_state_change(
         ),
         (
             "number.number0",
-            {ATTR_UNIT_OF_MEASUREMENT: "any"},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: "any"},
             1,  # Non-sensor domains are not filtered by presence of UoM
         ),
         (
@@ -3296,7 +3297,7 @@ async def test_live_stream_with_changed_state_change(
         ),
         (
             "input_number.number0",
-            {ATTR_UNIT_OF_MEASUREMENT: "any"},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: "any"},
             1,  # Non-sensor domains are not filtered by presence of UoM
         ),
         (
@@ -3589,7 +3590,7 @@ async def test_logbook_stream_parent_context_bridges_historical_to_live(
     hass.states.async_set(
         "switch.heater",
         STATE_ON,
-        {ATTR_FRIENDLY_NAME: "Heater"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Heater"},
         context=child_context,
     )
     await async_wait_recording_done(hass)
@@ -3634,7 +3635,7 @@ async def test_logbook_stream_parent_context_bridges_historical_to_live(
     hass.states.async_set(
         "switch.heater",
         STATE_OFF,
-        {ATTR_FRIENDLY_NAME: "Heater"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Heater"},
         context=child_context,
     )
     await hass.async_block_till_done()
@@ -3813,7 +3814,7 @@ async def test_logbook_stream_live_parent_service_call_only(
     hass.states.async_set(
         "switch.heater",
         STATE_ON,
-        {ATTR_FRIENDLY_NAME: "Heater"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Heater"},
         context=child_context,
     )
     await hass.async_block_till_done()

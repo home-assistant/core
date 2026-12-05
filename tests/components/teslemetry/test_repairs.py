@@ -44,7 +44,7 @@ from tesla_fleet_api.tesla.powerwall import (
 )
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.components.repairs import ConfirmRepairFlow, FlowType
+from homeassistant.components.repairs import ConfirmRepairFlow, FlowType, RepairsFlow
 from homeassistant.components.teslemetry.const import (
     CONF_LEGACY_GATEWAY,
     CONF_SITE_ID,
@@ -59,10 +59,8 @@ from homeassistant.components.teslemetry.coordinator import (
     METADATA_INTERVAL,
     VEHICLE_INTERVAL,
 )
-from homeassistant.components.teslemetry.repairs import (
-    BluetoothKeyRepairFlow,
-    async_create_fix_flow,
-)
+from homeassistant.components.teslemetry.repairs import async_create_fix_flow
+from homeassistant.components.teslemetry.services import TeslemetryService
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
     ConfigEntryState,
@@ -73,16 +71,17 @@ from homeassistant.const import (
     CONF_ADDRESS,
     CONF_HOST,
     CONF_PASSWORD,
+    CommonServiceArgument,
     Platform,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.setup import async_setup_component
 
-from . import mock_config_entry, setup_paired_platform, setup_platform
+from . import mock_config_entry, setup_platform
 from .const import COMMAND_OK, METADATA, PRODUCTS
 
 VEHICLE_VIN = "LRW3F7EK4NC700000"
@@ -1245,19 +1244,37 @@ async def test_ble_key_fix_flow_aborts_when_issue_clears_mid_flow(
     bluetooth_vehicles[VEHICLE_VIN].handshakeVehicleSecurity.assert_not_awaited()
 
 
-async def test_ble_key_fix_flow_aborts_when_issue_already_gone(
+@pytest.mark.usefixtures("enable_bluetooth")
+async def test_ble_key_fix_flow_aborts_when_issue_clears_while_starting(
     hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
-    """The flow aborts at the first step when the issue no longer exists."""
-    flow = BluetoothKeyRepairFlow("entry_id", "subentry_id")
-    flow.hass = hass
-    flow.handler = DOMAIN
-    flow.context = {"issue_id": BLE_KEY_ISSUE_ID}
+    """A Bluetooth success that clears the issue while the flow starts aborts the flow."""
+    _, bluetooth_vehicles = await _raise_ble_key_issue(hass)
+    bluetooth_vehicles[VEHICLE_VIN].flash_lights.side_effect = None
+    bluetooth_vehicles[VEHICLE_VIN].flash_lights.return_value = COMMAND_OK
 
-    result = await flow.async_step_init()
+    async def _clear_issue_then_create_fix_flow(
+        hass: HomeAssistant,
+        issue_id: str,
+        data: dict[str, str | int | float | None] | None,
+    ) -> RepairsFlow:
+        # The repairs manager has looked up the issue, the first step has not run yet
+        await _press_flash_lights(hass, MagicMock())
+        return await async_create_fix_flow(hass, issue_id, data)
 
+    client = await hass_client()
+    with patch(
+        "homeassistant.components.teslemetry.repairs.async_create_fix_flow",
+        _clear_issue_then_create_fix_flow,
+    ):
+        result = await start_repair_fix_flow(client, DOMAIN, BLE_KEY_ISSUE_ID)
+
+    assert issue_registry.async_get_issue(DOMAIN, BLE_KEY_ISSUE_ID) is None
     assert result["type"] == FlowResultType.ABORT
     assert result["reason"] == "issue_resolved"
+    bluetooth_vehicles[VEHICLE_VIN].handshakeVehicleSecurity.assert_not_awaited()
 
 
 async def _unload_entry(hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -1629,21 +1646,47 @@ def _products_without_battery() -> dict[str, Any]:
     return products
 
 
+async def _resume_battery_operation(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """Call a cloud-signed battery service, which refuses an unpaired site."""
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, str(SITE_ID)), entry.entry_id
+    )
+    assert device
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            TeslemetryService.RESUME_BATTERY_OPERATION,
+            {CommonServiceArgument.DEVICE_ID: device.id},
+            blocking=True,
+        )
+
+
 @pytest.mark.parametrize(
     "paired", [pytest.param(False, id="not_paired"), pytest.param(None, id="unknown")]
 )
-async def test_energy_site_repair_issue_created(
+async def test_energy_site_repair_issue_created_by_command(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     issue_registry: ir.IssueRegistry,
     paired: bool | None,
 ) -> None:
-    """Test a repair issue is created for a battery site Teslemetry cannot sign for."""
+    """Test only a refused battery command raises the repair, not setup or metadata."""
     with patch(
         "tesla_fleet_api.teslemetry.Teslemetry.metadata",
         return_value=_metadata_with_paired(paired),
     ):
         entry = await setup_platform(hass, [])
-    assert entry.state is ConfigEntryState.LOADED
+        assert entry.state is ConfigEntryState.LOADED
+        assert issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry)) is None
+
+        freezer.tick(METADATA_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry)) is None
+
+        await _resume_battery_operation(hass, entry)
 
     issue = issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry))
     assert issue is not None
@@ -1661,34 +1704,10 @@ async def test_energy_site_repair_issue_created(
     }
 
 
-async def test_no_energy_site_repair_issue_when_paired(
-    hass: HomeAssistant, issue_registry: ir.IssueRegistry
-) -> None:
-    """Test no repair issue is created when Teslemetry is paired with the gateway."""
-    entry = await setup_platform(hass, [])
-    assert entry.state is ConfigEntryState.LOADED
-
-    assert issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry)) is None
-
-
-async def test_no_energy_site_repair_issue_with_local_control(
-    hass: HomeAssistant, issue_registry: ir.IssueRegistry
-) -> None:
-    """Test no repair issue is created when the site has local control."""
-    with patch(
-        "tesla_fleet_api.teslemetry.Teslemetry.metadata",
-        return_value=_metadata_with_paired(False),
-    ):
-        entry = await setup_paired_platform(hass, [])
-    assert entry.state is ConfigEntryState.LOADED
-
-    assert issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry)) is None
-
-
 async def test_no_energy_site_repair_issue_without_battery(
     hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:
-    """Test no repair issue is created for a site without a Powerwall."""
+    """Test a refused battery command raises no repair for a site without a Powerwall."""
     with (
         patch(
             "tesla_fleet_api.teslemetry.Teslemetry.metadata",
@@ -1700,48 +1719,84 @@ async def test_no_energy_site_repair_issue_without_battery(
         ),
     ):
         entry = await setup_platform(hass, [])
-    assert entry.state is ConfigEntryState.LOADED
+        await _resume_battery_operation(hass, entry)
 
     assert issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry)) is None
 
 
-@pytest.mark.parametrize(
-    ("before", "after", "issue_before", "issue_after"),
-    [
-        pytest.param(False, True, True, False, id="becomes_paired"),
-        pytest.param(True, False, False, True, id="becomes_unpaired"),
-    ],
-)
-async def test_energy_site_repair_issue_follows_metadata(
+async def test_energy_site_repair_issue_cleared_when_paired(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     issue_registry: ir.IssueRegistry,
-    before: bool,
-    after: bool,
-    issue_before: bool,
-    issue_after: bool,
 ) -> None:
-    """Test the repair issue follows the paired flag on each metadata poll."""
+    """Test the repair issue is deleted once a metadata poll reports the site paired."""
     with patch(
         "tesla_fleet_api.teslemetry.Teslemetry.metadata",
-        return_value=_metadata_with_paired(before),
+        return_value=_metadata_with_paired(False),
     ):
         entry = await setup_platform(hass, [])
-    assert (
-        issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry)) is not None
-    ) is issue_before
+        await _resume_battery_operation(hass, entry)
+    assert issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry)) is not None
 
     with patch(
         "tesla_fleet_api.teslemetry.Teslemetry.metadata",
-        return_value=_metadata_with_paired(after),
+        return_value=_metadata_with_paired(True),
     ):
         freezer.tick(METADATA_INTERVAL)
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
+    assert issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry)) is None
+
+
+def _products_without_site() -> dict[str, Any]:
+    """Return a copy of the products without the energy site."""
+    products = deepcopy(PRODUCTS)
+    products["response"] = [
+        product
+        for product in products["response"]
+        if product.get("energy_site_id") != SITE_ID
+    ]
+    return products
+
+
+@pytest.mark.parametrize(
+    ("paired", "products", "kept"),
+    [
+        pytest.param(False, PRODUCTS, True, id="still_unpaired"),
+        pytest.param(True, PRODUCTS, False, id="paired"),
+        pytest.param(False, _products_without_site(), False, id="site_removed"),
+    ],
+)
+async def test_energy_site_repair_issue_refreshed_on_setup(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    paired: bool,
+    products: dict[str, Any],
+    kept: bool,
+) -> None:
+    """Test setup keeps the repair only while its battery site is still unpaired."""
+    with patch(
+        "tesla_fleet_api.teslemetry.Teslemetry.metadata",
+        return_value=_metadata_with_paired(False),
+    ):
+        entry = await setup_platform(hass, [])
+        await _resume_battery_operation(hass, entry)
+    assert issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry)) is not None
+
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.Teslemetry.metadata",
+            return_value=_metadata_with_paired(paired),
+        ),
+        patch("tesla_fleet_api.teslemetry.Teslemetry.products", return_value=products),
+    ):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
     assert (
         issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry)) is not None
-    ) is issue_after
+    ) is kept
 
 
 async def test_energy_site_repair_fix_flow(
@@ -1758,6 +1813,7 @@ async def test_energy_site_repair_fix_flow(
         return_value=_metadata_with_paired(False),
     ):
         entry = await setup_platform(hass, [])
+        await _resume_battery_operation(hass, entry)
     issue_id = _energy_issue_id(entry)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
 

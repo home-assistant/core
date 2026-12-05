@@ -890,32 +890,43 @@ async def test_code_interpreter(
     assert mock_create_stream.mock_calls[1][2]["input"][2]["status"] == status
 
 
-async def test_flex_tier_retry(
+@pytest.mark.parametrize(
+    ("mock_conversation_subentry_data", "message", "body", "fallback_tier"),
+    [
+        pytest.param(
+            {CONF_SERVICE_TIER: "flex"},
+            "Resource Unavailable",
+            None,
+            "default",
+            id="flex",
+        ),
+        pytest.param(
+            {CONF_CHAT_MODEL: "gpt-6-astra", CONF_SERVICE_TIER: "ultrafast"},
+            "Rate limit reached for tokens per minute",
+            {"type": "tokens", "code": "rate_limit_exceeded"},
+            "priority",
+            id="ultrafast",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_init_component")
+async def test_service_tier_retry(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_init_component,
-    mock_create_stream,
+    mock_create_stream: AsyncMock,
+    mock_conversation_subentry_data: dict[str, str],
+    message: str,
+    body: dict[str, str] | None,
+    fallback_tier: str,
 ) -> None:
-    """Test retry with default tier if flex tier unavailable."""
-    subentry = next(iter(mock_config_entry.subentries.values()))
-    hass.config_entries.async_update_subentry(
-        mock_config_entry,
-        subentry,
-        data={
-            **subentry.data,
-            CONF_SERVICE_TIER: "flex",
-        },
-    )
-    await hass.config_entries.async_reload(mock_config_entry.entry_id)
-
+    """Test retrying on the fallback tier when the configured tier is rate limited."""
     mock_create_stream.return_value = [
         RateLimitError(
             response=httpx2.Response(
                 status_code=429,
                 request=httpx2.Request("POST", "https://api.openai.com/v1/responses"),
             ),
-            body=None,
-            message="Resource Unavailable",
+            body=body,
+            message=message,
         ),
         create_message_item(id="msg_A", text="How can I assist?", output_index=0),
     ]
@@ -928,13 +939,16 @@ async def test_flex_tier_retry(
         agent_id="conversation.openai_conversation",
     )
 
-    assert mock_create_stream.call_count == 2
     assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
     assert result.response.speech["plain"]["speech"] == "How can I assist?", (
         result.response.speech
     )
-    assert mock_create_stream.mock_calls[0][2]["service_tier"] == "flex"
-    assert mock_create_stream.mock_calls[1][2]["service_tier"] == "default"
+    assert [
+        call.kwargs["service_tier"] for call in mock_create_stream.await_args_list
+    ] == [
+        mock_conversation_subentry_data[CONF_SERVICE_TIER],
+        fallback_tier,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -963,6 +977,7 @@ async def test_flex_tier_retry(
             CONF_CHAT_MODEL: "gpt-6-astra",
             CONF_REASONING_EFFORT: "high",
             CONF_REASONING_SUMMARY: "off",
+            CONF_SERVICE_TIER: "ultrafast",
             CONF_VERBOSITY: "high",
         },
         {CONF_CHAT_MODEL: "gpt-6-luna"},

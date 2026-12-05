@@ -26,9 +26,6 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import DOMAIN as COVER_DOMAIN, CoverService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
     STATE_CLOSED,
     STATE_CLOSING,
     STATE_OPEN,
@@ -115,8 +112,8 @@ async def test_cover_state_after_poll(
 @pytest.mark.parametrize(
     ("service", "door_state", "expected_state", "expected_value"),
     [
-        (SERVICE_OPEN_COVER, DoorState.OPEN, STATE_OPEN, True),
-        (SERVICE_CLOSE_COVER, DoorState.CLOSED, STATE_CLOSED, False),
+        (CoverService.OPEN, DoorState.OPEN, STATE_OPEN, True),
+        (CoverService.CLOSE, DoorState.CLOSED, STATE_CLOSED, False),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -137,7 +134,7 @@ async def test_cover_service_calls(
     await hass.services.async_call(
         COVER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -194,8 +191,8 @@ async def test_cover_state_settles_after_poll(
 @pytest.mark.parametrize(
     ("service", "message"),
     [
-        (SERVICE_OPEN_COVER, "An error occurred while opening the door"),
-        (SERVICE_CLOSE_COVER, "An error occurred while closing the door"),
+        (CoverService.OPEN, "An error occurred while opening the door"),
+        (CoverService.CLOSE, "An error occurred while closing the door"),
     ],
     ids=["open", "close"],
 )
@@ -215,7 +212,7 @@ async def test_cover_failure(
         await hass.services.async_call(
             COVER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 
@@ -371,8 +368,8 @@ async def test_dynamic_device_discovery(
 @pytest.mark.parametrize(
     ("service", "expected_state"),
     [
-        (SERVICE_OPEN_COVER, STATE_OPENING),
-        (SERVICE_CLOSE_COVER, STATE_CLOSING),
+        (CoverService.OPEN, STATE_OPENING),
+        (CoverService.CLOSE, STATE_CLOSING),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -396,7 +393,7 @@ async def test_cover_optimistic_state(
     await hass.services.async_call(
         COVER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
