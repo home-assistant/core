@@ -487,17 +487,24 @@ async def test_reload_disabling_does_not_reset_startup_credentials(
     alexa_yaml.write_text(f"smart_home:\n{original_credentials}", encoding="utf-8")
     assert await async_setup_component(hass, DOMAIN, await async_hass_config_yaml(hass))
     view = hass.data[DATA_SMART_HOME_VIEW]
-    original_auth = view.smart_home_config._auth
+    original = view.smart_home_config
+    replacement_yaml = (
+        "smart_home:\n  client_id: replacement\n  client_secret: replacement\n"
+    )
+
+    alexa_yaml.write_text(replacement_yaml, encoding="utf-8")
+    with pytest.raises(ServiceValidationError) as exc:
+        await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
+    assert exc.value.translation_key == "restart_required"
+    assert view.smart_home_config is original
+    assert original.is_active()
 
     alexa_yaml.write_text("{}\n", encoding="utf-8")
     await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
     disabled = view.smart_home_config
     assert not disabled.is_active()
 
-    alexa_yaml.write_text(
-        "smart_home:\n  client_id: replacement\n  client_secret: replacement\n",
-        encoding="utf-8",
-    )
+    alexa_yaml.write_text(replacement_yaml, encoding="utf-8")
     with pytest.raises(ServiceValidationError) as exc:
         await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
     assert exc.value.translation_key == "restart_required"
@@ -507,7 +514,7 @@ async def test_reload_disabling_does_not_reset_startup_credentials(
     alexa_yaml.write_text(f"smart_home:\n{original_credentials}", encoding="utf-8")
     await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
     assert view.smart_home_config.is_active()
-    assert view.smart_home_config._auth is original_auth
+    assert view.smart_home_config._auth is original._auth
 
 
 async def test_reload_unchanged_credentials_preserves_tokens(
