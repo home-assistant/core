@@ -2,11 +2,12 @@
 
 import asyncio
 from collections.abc import Generator
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerator
 import python_otbr_api
@@ -1246,6 +1247,108 @@ async def test_a_channel_change_records_its_propagation_window(
     assert windows.seconds_left("f642646da209b1c0") == 300
 
 
+@pytest.mark.usefixtures("otbr_config_entry_thread")
+async def test_a_network_is_held_until_its_change_is_confirmed(
+    hass: HomeAssistant,
+    websocket_client: MockHAClientWebSocket,
+    get_active_dataset_tlvs: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """No router joins a changed network before the store has followed the change."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch("python_otbr_api.OTBR.set_channel"),
+    ):
+        msg = await _dataset_write(hass, websocket_client, "set_channel")
+    assert msg["success"]
+
+    # Through, but the router cannot be read back.
+    get_active_dataset_tlvs.side_effect = python_otbr_api.OTBRError("unreachable")
+    freezer.tick(300)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    store = await thread.dataset_store.async_get_store(hass)
+    (entry,) = store.datasets.values()
+    with patch(
+        "python_otbr_api.OTBR.get_extended_address",
+        return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+    ):
+        await websocket_client.send_json_auto_id(
+            {
+                "type": "otbr/set_network",
+                "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+                "dataset_id": entry.id,
+            }
+        )
+        msg = await websocket_client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "dataset_unconfirmed"
+
+    moved = tlv_parser.parse_tlv(DATASET_CH16.hex())
+    moved[MeshcopTLVType.CHANNEL] = tlv_parser.Channel.from_channel(12)
+    moved[MeshcopTLVType.ACTIVETIMESTAMP] = tlv_parser.Timestamp.from_values(
+        MeshcopTLVType.ACTIVETIMESTAMP, seconds=2
+    )
+    get_active_dataset_tlvs.side_effect = None
+    get_active_dataset_tlvs.return_value = bytes.fromhex(tlv_parser.encode_tlv(moved))
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    changes = await thread.async_get_unconfirmed_changes(hass)
+    assert not changes.is_unconfirmed("f642646da209b1c0", store)
+
+
+@pytest.mark.usefixtures("otbr_config_entry_thread")
+async def test_a_channel_change_is_stored_once_the_router_runs_it(
+    hass: HomeAssistant,
+    websocket_client: MockHAClientWebSocket,
+    hass_storage: dict[str, Any],
+    get_active_dataset_tlvs: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The store follows a channel change once it is through."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch("python_otbr_api.OTBR.set_channel"),
+    ):
+        msg = await _dataset_write(hass, websocket_client, "set_channel")
+    assert msg["success"]
+
+    moved = tlv_parser.parse_tlv(DATASET_CH16.hex())
+    moved[MeshcopTLVType.CHANNEL] = tlv_parser.Channel.from_channel(12)
+    moved[MeshcopTLVType.ACTIVETIMESTAMP] = tlv_parser.Timestamp.from_values(
+        MeshcopTLVType.ACTIVETIMESTAMP, seconds=2
+    )
+    get_active_dataset_tlvs.return_value = bytes.fromhex(tlv_parser.encode_tlv(moved))
+    freezer.tick(300)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    store = await thread.dataset_store.async_get_store(hass)
+    stored = next(
+        tlv_parser.parse_tlv(entry.tlv)
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() == "f642646da209b1c0"
+    )
+    assert cast(tlv_parser.Channel, stored[MeshcopTLVType.CHANNEL]).channel == 12
+    on_disk = [
+        cast(
+            tlv_parser.Channel,
+            tlv_parser.parse_tlv(saved["tlv"])[MeshcopTLVType.CHANNEL],
+        ).channel
+        for saved in hass_storage[thread.dataset_store.STORAGE_KEY]["data"]["datasets"]
+    ]
+    assert on_disk == [12]
+
+
 async def test_a_refused_channel_change_records_nothing(
     hass: HomeAssistant,
     otbr_config_entry_thread: None,
@@ -1306,6 +1409,39 @@ async def test_set_network_refused_when_its_dataset_changes_meanwhile(
     assert msg["error"]["code"] == "dataset_changed"
     set_active_dataset.assert_not_called()
     assert [call.args for call in set_enabled.call_args_list] == [(False,), (True,)]
+
+
+async def test_set_network_leaves_the_router_off_when_its_dataset_changes_during_the_write(
+    hass: HomeAssistant,
+    otbr_config_entry_thread: None,
+    websocket_client: MockHAClientWebSocket,
+) -> None:
+    """A dataset replaced while it is written is not joined with."""
+    newer = tlv_parser.parse_tlv(DATASET_CH15.hex())
+    newer[MeshcopTLVType.ACTIVETIMESTAMP] = tlv_parser.Timestamp.from_values(
+        MeshcopTLVType.ACTIVETIMESTAMP, seconds=100
+    )
+
+    async def write_and_import(dataset: bytes) -> None:
+        await thread.async_add_dataset(hass, "test", tlv_parser.encode_tlv(newer))
+
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=None),
+        patch("python_otbr_api.OTBR.set_enabled") as set_enabled,
+        patch(
+            "python_otbr_api.OTBR.set_active_dataset_tlvs",
+            side_effect=write_and_import,
+        ),
+    ):
+        msg = await _dataset_write(hass, websocket_client, "set_network")
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "dataset_changed_during_write"
+    assert [call.args for call in set_enabled.call_args_list] == [(False,)]
 
 
 @pytest.mark.parametrize("command", ["set_network", "set_channel"])

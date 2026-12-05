@@ -1,6 +1,6 @@
 """Persistently store thread datasets."""
 
-from asyncio import Event, Task, wait
+from asyncio import Event, Task, shield, wait
 import dataclasses
 from datetime import datetime
 from enum import StrEnum
@@ -417,6 +417,19 @@ class DatasetStore:
         )
 
     @callback
+    def async_newest_timestamp(self, extended_pan_id: str) -> tuple[int, int] | None:
+        """Return the newest active timestamp stored for a network, None for none."""
+        key = extended_pan_id.lower()
+        return max(
+            (
+                active_timestamp(entry.dataset)
+                for entry in self.datasets.values()
+                if entry.extended_pan_id.lower() == key
+            ),
+            default=None,
+        )
+
+    @callback
     def async_would_discard(
         self, dataset: dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem]
     ) -> bool:
@@ -611,6 +624,18 @@ class DatasetStore:
     def async_schedule_save(self) -> None:
         """Schedule saving the dataset store."""
         self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+
+    async def async_save(self) -> None:
+        """Write the dataset store now, ahead of any scheduled save."""
+
+        # Taken once the save runs, so as not to replace a newer save
+        # scheduled meanwhile.
+        async def save() -> None:
+            await self._store.async_save(self._data_to_save())
+
+        # A save cut off, as by calling a read-back off, would land after the
+        # next one and undo it.
+        await shield(save())
 
     @callback
     def _data_to_save(self) -> dict[str, list[dict[str, str | None]]]:
