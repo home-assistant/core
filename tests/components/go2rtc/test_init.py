@@ -64,7 +64,7 @@ from homeassistant.components.go2rtc.util import (
 from homeassistant.components.stream import Orientation
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_URL, CONF_USERNAME, TargetKey
-from homeassistant.core import EVENT_HOMEASSISTANT_STOP, Event, EventBus
+from homeassistant.core import EVENT_HOMEASSISTANT_STOP
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
@@ -1145,6 +1145,8 @@ async def test_async_get_image_go2rtc_error(
         await async_get_image(hass, init_test_integration.entity_id)
 
     assert (exc_info.value.__cause__ is snapshot_error) is expected_chained
+    assert (exc_info.value.__cause__ is None) is not expected_chained
+    assert exc_info.value.__suppress_context__ is True
 
     client = await hass_client()
     response = await client.get(f"/api/camera_proxy/{init_test_integration.entity_id}")
@@ -1181,6 +1183,8 @@ async def test_snapshot_service_go2rtc_error(
         )
 
     assert (exc_info.value.__cause__ is snapshot_error) is expected_chained
+    assert (exc_info.value.__cause__ is None) is not expected_chained
+    assert exc_info.value.__suppress_context__ is True
     assert not snapshot_file.exists()
     assert init_test_integration.stream is None
 
@@ -1517,36 +1521,23 @@ async def test_working_dir_removed_on_stop(
     "server",
 )
 async def test_working_dir_removed_when_stop_fails(
-    hass: HomeAssistant, server_dir: Path
+    hass: HomeAssistant, server_dir: Path, server_stop: AsyncMock
 ) -> None:
     """Test the working directory and session are cleaned up if stopping fails."""
-    with (
-        patch(
-            "homeassistant.components.go2rtc.ClientSession", return_value=AsyncMock()
-        ) as mock_session_cls,
-        patch.object(
-            EventBus, "async_listen", autospec=True, side_effect=EventBus.async_listen
-        ) as mock_listen,
-    ):
+    with patch(
+        "homeassistant.components.go2rtc.ClientSession", return_value=AsyncMock()
+    ) as mock_session_cls:
         assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
         await hass.async_block_till_done(wait_background_tasks=True)
-    assert any(server_dir.glob("go2rtc_*.yaml"))
-    # Called directly, as an error raised by an event listener fails the test
-    [on_stop] = [
-        listener
-        for _, event_type, listener in (call.args for call in mock_listen.mock_calls)
-        if event_type == EVENT_HOMEASSISTANT_STOP
-    ]
+    assert (server_dir / "go2rtc.yaml").exists()
 
-    with (
-        patch(
-            "homeassistant.components.go2rtc.server.os.remove",
-            side_effect=PermissionError,
-        ),
-        pytest.raises(PermissionError),
-    ):
-        await on_stop(Event(EVENT_HOMEASSISTANT_STOP))
+    # Cancelled rather than another error, as an error raised by an event
+    # listener fails the test
+    server_stop.side_effect = asyncio.CancelledError
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
 
+    server_stop.assert_called_once()
     mock_session_cls.return_value.close.assert_called_once()
     assert not server_dir.exists()
 

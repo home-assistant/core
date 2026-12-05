@@ -3,11 +3,12 @@
 import asyncio
 from collections.abc import Generator
 import logging
+import os
 from pathlib import Path
 import subprocess
 import threading
 from typing import Any
-from unittest.mock import DEFAULT, AsyncMock, MagicMock, Mock, patch
+from unittest.mock import ANY, DEFAULT, AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from syrupy.assertion import SnapshotAssertion
@@ -15,6 +16,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.go2rtc.server import Server
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util.file import write_utf8_file
 
 TEST_BINARY = "/bin/go2rtc"
 
@@ -76,14 +78,18 @@ def mock_remove_config_file() -> Generator[Mock]:
 
 
 @pytest.fixture
-def mock_tempfile(mock_remove_config_file: Mock) -> Generator[Mock]:
-    """Fixture to mock NamedTemporaryFile, and removing it."""
+def mock_write_config_file(mock_remove_config_file: Mock) -> Generator[Mock]:
+    """Fixture to mock writing the config file, and removing it."""
     with patch(
-        "homeassistant.components.go2rtc.server.NamedTemporaryFile", autospec=True
-    ) as mock_tempfile:
-        file = mock_tempfile.return_value.__enter__.return_value
-        file.name = "test.yaml"
-        yield file
+        "homeassistant.components.go2rtc.server.write_utf8_file"
+    ) as mock_write_config_file:
+        yield mock_write_config_file
+
+
+@pytest.fixture
+def config_file(server_dir: Path) -> str:
+    """Fixture to provide the path of the config file."""
+    return str(server_dir / "go2rtc.yaml")
 
 
 def _assert_server_output_logged(
@@ -157,8 +163,9 @@ async def test_server_run_success(
     server_stdout: list[str],
     server: Server,
     caplog: pytest.LogCaptureFixture,
-    mock_tempfile: Mock,
+    mock_write_config_file: Mock,
     mock_remove_config_file: Mock,
+    config_file: str,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test that the server runs successfully."""
@@ -168,15 +175,15 @@ async def test_server_run_success(
     mock_create_subprocess.assert_called_once_with(
         TEST_BINARY,
         "-c",
-        "test.yaml",
+        config_file,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         close_fds=False,
     )
 
-    # Verify that the config file was written
-    calls = mock_tempfile.write.call_args_list
-    assert calls == snapshot()
+    # Verify that the config file was written, only readable by its owner
+    mock_write_config_file.assert_called_once_with(config_file, ANY, private=True)
+    assert mock_write_config_file.call_args[0][1] == snapshot()
 
     # Verify go2rtc binary stdout was logged with debug level
     assert_server_output_logged(server_stdout, caplog, logging.DEBUG)
@@ -185,24 +192,27 @@ async def test_server_run_success(
     await server.stop()
     mock_create_subprocess.return_value.terminate.assert_called_once()
     # The config file is removed, as go2rtc also writes stream sources to it
-    mock_remove_config_file.assert_called_once_with("test.yaml")
+    mock_remove_config_file.assert_called_once_with(config_file)
 
     # Verify go2rtc binary stdout was not logged with warning level
     assert_server_output_not_logged(server_stdout, caplog, logging.WARNING)
 
 
-@pytest.mark.usefixtures("mock_tempfile", "rest_client")
+@pytest.mark.usefixtures("mock_write_config_file", "rest_client")
 async def test_server_config_file_already_removed(
-    mock_create_subprocess: MagicMock, server: Server, mock_remove_config_file: Mock
+    mock_create_subprocess: MagicMock,
+    server: Server,
+    mock_remove_config_file: Mock,
+    config_file: str,
 ) -> None:
     """Test stopping the server when the config file is already gone."""
     mock_remove_config_file.side_effect = FileNotFoundError
     await server.start()
     await server.stop()
-    mock_remove_config_file.assert_called_once_with("test.yaml")
+    mock_remove_config_file.assert_called_once_with(config_file)
 
 
-@pytest.mark.usefixtures("mock_tempfile")
+@pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_timeout_on_stop(
     mock_create_subprocess: MagicMock, rest_client: AsyncMock, server: Server
 ) -> None:
@@ -224,7 +234,7 @@ async def test_server_timeout_on_stop(
     mock_create_subprocess.return_value.kill.assert_called_once()
 
 
-@pytest.mark.usefixtures("rest_client", "mock_tempfile")
+@pytest.mark.usefixtures("rest_client", "mock_write_config_file")
 async def test_server_waits_for_process_after_kill(
     mock_create_subprocess: MagicMock, server: Server
 ) -> None:
@@ -242,11 +252,12 @@ async def test_server_waits_for_process_after_kill(
     assert process.wait.await_count == 2
 
 
-@pytest.mark.usefixtures("rest_client", "mock_tempfile")
+@pytest.mark.usefixtures("rest_client", "mock_write_config_file")
 async def test_server_stop_cancelled_is_completed_by_next_stop(
     mock_create_subprocess: MagicMock,
     server: Server,
     mock_remove_config_file: Mock,
+    config_file: str,
 ) -> None:
     """Test a stop that is cancelled while waiting is completed by the next stop."""
     await server.start()
@@ -270,10 +281,12 @@ async def test_server_stop_cancelled_is_completed_by_next_stop(
     exited.set()
     await server.stop()
     assert process.terminate.call_count == 2
-    mock_remove_config_file.assert_called_once_with("test.yaml")
+    mock_remove_config_file.assert_called_once_with(config_file)
 
 
-@pytest.mark.usefixtures("rest_client", "mock_create_subprocess", "mock_tempfile")
+@pytest.mark.usefixtures(
+    "rest_client", "mock_create_subprocess", "mock_write_config_file"
+)
 async def test_server_retries_failed_config_removal(
     server: Server, mock_remove_config_file: Mock
 ) -> None:
@@ -289,39 +302,47 @@ async def test_server_retries_failed_config_removal(
 
 
 @pytest.mark.usefixtures("rest_client", "mock_create_subprocess")
-async def test_server_start_cancelled_while_creating_config(
-    hass: HomeAssistant, server: Server, mock_remove_config_file: Mock
+async def test_server_start_cancelled_twice_while_writing_config(
+    hass: HomeAssistant, server: Server, config_file: str
 ) -> None:
-    """Test the config is removed when the start is cancelled while creating it."""
-    creating = threading.Event()
-    created = threading.Event()
+    """Test the config is removed when start is cancelled twice while writing it."""
+    writing = threading.Event()
+    resume = threading.Event()
+    written = threading.Event()
 
-    def create_temp_file(*args: Any) -> str:
-        creating.set()
-        created.wait()
-        return "test.yaml"
+    def write_config_file(*args: Any, **kwargs: Any) -> None:
+        writing.set()
+        resume.wait()
+        write_utf8_file(*args, **kwargs)
+        written.set()
 
     # Not a mock, so it runs in the executor
     with patch(
-        "homeassistant.components.go2rtc.server._create_temp_file",
-        new=create_temp_file,
+        "homeassistant.components.go2rtc.server.write_utf8_file",
+        new=write_config_file,
     ):
         start = asyncio.create_task(server.start())
-        await hass.async_add_executor_job(creating.wait)
+        await hass.async_add_executor_job(writing.wait)
         start.cancel()
-        created.set()
+        # Let the cleanup start, then cancel it as well
+        await asyncio.sleep(0)
+        start.cancel()
+        resume.set()
         with pytest.raises(asyncio.CancelledError):
             await start
+        await hass.async_add_executor_job(written.wait)
 
-    mock_remove_config_file.assert_called_once_with("test.yaml")
+    await server.stop()
+    assert not os.path.exists(config_file)
 
 
-@pytest.mark.usefixtures("mock_tempfile")
+@pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_start_cancelled_stops_server(
     mock_create_subprocess: MagicMock,
     rest_client: AsyncMock,
     server: Server,
     mock_remove_config_file: Mock,
+    config_file: str,
 ) -> None:
     """Test the server is stopped and its config removed when start is cancelled."""
     validating = asyncio.Event()
@@ -339,15 +360,42 @@ async def test_server_start_cancelled_stops_server(
         await start
 
     mock_create_subprocess.return_value.terminate.assert_called_once()
-    mock_remove_config_file.assert_called_once_with("test.yaml")
+    mock_remove_config_file.assert_called_once_with(config_file)
 
 
-@pytest.mark.usefixtures("mock_tempfile")
+@pytest.mark.usefixtures("mock_create_subprocess", "mock_write_config_file")
+async def test_server_start_cancelled_cleanup_error_keeps_cancellation(
+    rest_client: AsyncMock,
+    server: Server,
+    mock_remove_config_file: Mock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failed cleanup of a cancelled start doesn't hide the cancellation."""
+    validating = asyncio.Event()
+
+    async def validate_server_version() -> None:
+        validating.set()
+        await asyncio.Event().wait()
+
+    rest_client.validate_server_version.side_effect = validate_server_version
+    mock_remove_config_file.side_effect = PermissionError
+
+    start = asyncio.create_task(server.start())
+    await validating.wait()
+    start.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await start
+
+    assert "Could not clean up the go2rtc server" in caplog.text
+
+
+@pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_start_subprocess_error_removes_config(
     mock_create_subprocess: MagicMock,
     rest_client: AsyncMock,
     server: Server,
     mock_remove_config_file: Mock,
+    config_file: str,
 ) -> None:
     """Test the config is removed when the go2rtc process can't be started."""
     mock_create_subprocess.side_effect = OSError("go2rtc not found")
@@ -355,16 +403,17 @@ async def test_server_start_subprocess_error_removes_config(
     with pytest.raises(OSError, match="go2rtc not found"):
         await server.start()
 
-    mock_remove_config_file.assert_called_once_with("test.yaml")
+    mock_remove_config_file.assert_called_once_with(config_file)
     rest_client.validate_server_version.assert_not_called()
 
 
-@pytest.mark.usefixtures("mock_tempfile")
+@pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_start_version_error_stops_server(
     mock_create_subprocess: MagicMock,
     rest_client: AsyncMock,
     server: Server,
     mock_remove_config_file: Mock,
+    config_file: str,
 ) -> None:
     """Test the server is stopped and its config removed when validation fails."""
     rest_client.validate_server_version.side_effect = Exception("unsupported")
@@ -373,7 +422,7 @@ async def test_server_start_version_error_stops_server(
         await server.start()
 
     mock_create_subprocess.return_value.terminate.assert_called_once()
-    mock_remove_config_file.assert_called_once_with("test.yaml")
+    mock_remove_config_file.assert_called_once_with(config_file)
 
 
 @pytest.mark.parametrize(
@@ -386,12 +435,13 @@ async def test_server_start_version_error_stops_server(
         ]
     ],
 )
-@pytest.mark.usefixtures("mock_tempfile")
+@pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_failed_to_start(
     mock_create_subprocess: MagicMock,
     server_stdout: list[str],
     server: Server,
     caplog: pytest.LogCaptureFixture,
+    config_file: str,
 ) -> None:
     """Test server raises exception when expected log not received."""
     with (
@@ -414,7 +464,7 @@ async def test_server_failed_to_start(
     mock_create_subprocess.assert_called_once_with(
         TEST_BINARY,
         "-c",
-        "test.yaml",
+        config_file,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         close_fds=False,
@@ -646,7 +696,7 @@ async def test_server_restart_error(
         )
     ],
 )
-@pytest.mark.usefixtures("mock_tempfile", "rest_client")
+@pytest.mark.usefixtures("mock_write_config_file", "rest_client")
 async def test_credentials_redacted_from_server_output(
     hass: HomeAssistant,
     mock_create_subprocess: MagicMock,

@@ -3,16 +3,17 @@
 import asyncio
 from collections import deque
 from contextlib import suppress
+from functools import partial
 import logging
 import os
 import re
-from tempfile import NamedTemporaryFile
 
 from aiohttp import ClientSession
 from go2rtc_client import Go2RtcRestClient
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util.file import write_utf8_file
 
 from .const import HA_MANAGED_API_PORT, HA_MANAGED_URL
 from .util import get_go2rtc_unix_socket_path
@@ -23,6 +24,7 @@ _SETUP_TIMEOUT = 30
 _SUCCESSFUL_BOOT_MESSAGE = "INF [api] listen addr="
 _LOG_BUFFER_SIZE = 512
 _RESPAWN_COOLDOWN = 1
+_CONFIG_FILE_NAME = "go2rtc.yaml"
 
 # Default configuration for HA
 # - Unix socket for secure local communication
@@ -140,10 +142,10 @@ def _format_list_for_yaml(items: tuple[str, ...]) -> str:
     return f"[{formatted_items}]"
 
 
-def _create_temp_file(
+def _create_config(
     enable_ui: bool, username: str, password: str, working_dir: str
 ) -> str:
-    """Create temporary config file."""
+    """Create the config."""
     app_modules: tuple[str, ...] = _APP_MODULES
     api_paths: tuple[str, ...] = _API_ALLOW_PATHS
 
@@ -157,22 +159,14 @@ def _create_temp_file(
         # as HA does not use it.
         listen_config = ""
 
-    # Set delete=False to keep the file for go2rtc after it is closed.
-    # The server removes it when it stops.
-    with NamedTemporaryFile(
-        prefix="go2rtc_", suffix=".yaml", dir=working_dir, delete=False
-    ) as file:
-        file.write(
-            _GO2RTC_CONFIG_FORMAT.format(
-                listen_config=listen_config,
-                unix_socket=get_go2rtc_unix_socket_path(working_dir),
-                app_modules=_format_list_for_yaml(app_modules),
-                api_allow_paths=_format_list_for_yaml(api_paths),
-                username=username,
-                password=password,
-            ).encode()
-        )
-        return file.name
+    return _GO2RTC_CONFIG_FORMAT.format(
+        listen_config=listen_config,
+        unix_socket=get_go2rtc_unix_socket_path(working_dir),
+        app_modules=_format_list_for_yaml(app_modules),
+        api_allow_paths=_format_list_for_yaml(api_paths),
+        username=username,
+        password=password,
+    )
 
 
 def _remove_config_file(config_file: str) -> None:
@@ -208,7 +202,8 @@ class Server:
         self._startup_complete = asyncio.Event()
         self._watchdog_task: asyncio.Task | None = None
         self._watchdog_tasks: list[asyncio.Task] = []
-        self._config_file: str | None = None
+        # Known before it is written, so stopping always removes it
+        self._config_file = os.path.join(working_dir, _CONFIG_FILE_NAME)
 
     async def start(self) -> None:
         """Start the server."""
@@ -220,28 +215,21 @@ class Server:
     async def _start(self) -> None:
         """Start the server."""
         _LOGGER.debug("Starting go2rtc server")
-        create_config_file = self._hass.async_add_executor_job(
-            _create_temp_file,
-            self._enable_ui,
-            self._username,
-            self._password,
-            self._working_dir,
+        config = _create_config(
+            self._enable_ui, self._username, self._password, self._working_dir
         )
 
         try:
-            try:
-                await asyncio.shield(create_config_file)
-            finally:
-                # The file is written even if this is cancelled, so keep it
-                # for removal
-                config_file = self._config_file = await create_config_file
+            await self._hass.async_add_executor_job(
+                partial(write_utf8_file, self._config_file, config, private=True)
+            )
 
             self._startup_complete.clear()
 
             self._process = await asyncio.create_subprocess_exec(
                 self._binary,
                 "-c",
-                config_file,
+                self._config_file,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 close_fds=False,  # required for posix_spawn on CPython < 3.13
@@ -263,10 +251,13 @@ class Server:
             # Check the server version
             client = Go2RtcRestClient(self._session, HA_MANAGED_URL)
             await client.validate_server_version()
-        except BaseException:
+        except Exception, asyncio.CancelledError:
             # Don't leave the server running, or its config with the API
             # credentials on disk, also when cancelled
-            await self._stop()
+            try:
+                await self._stop()
+            except Exception:
+                _LOGGER.exception("Could not clean up the go2rtc server")
             raise
 
     async def _log_output(self, process: asyncio.subprocess.Process) -> None:
@@ -369,8 +360,8 @@ class Server:
 
     async def _stop(self) -> None:
         """Stop the server."""
-        # The process and the config file are only forgotten once they are
-        # gone, so a stop that is cancelled halfway is completed by the next
+        # The process is only forgotten once it is gone, so a stop that is
+        # cancelled halfway is completed by the next
         if process := self._process:
             _LOGGER.debug("Stopping go2rtc server")
             with suppress(ProcessLookupError):
@@ -385,6 +376,4 @@ class Server:
             else:
                 _LOGGER.debug("Go2rtc server has been stopped")
             self._process = None
-        if config_file := self._config_file:
-            await self._hass.async_add_executor_job(_remove_config_file, config_file)
-            self._config_file = None
+        await self._hass.async_add_executor_job(_remove_config_file, self._config_file)
