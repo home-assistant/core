@@ -380,6 +380,9 @@ ROUTER_DISCOVERY_HASS_STATE_BITMAP_UNASSIGNED_BITS = {
 # Where the Thread integration keeps its propagation windows
 PROPAGATION_WINDOWS_STORAGE_KEY = "thread.propagation_windows"
 PROPAGATION_WINDOWS_STORAGE_VERSION = 1
+# Where the Thread integration keeps the changes awaiting confirmation
+UNCONFIRMED_CHANGES_STORAGE_KEY = "thread.unconfirmed_changes"
+UNCONFIRMED_CHANGES_STORAGE_VERSION = 1
 # How long after an unanswered write its window stays open past the delay.
 LATE_TAKE_S = 20
 
