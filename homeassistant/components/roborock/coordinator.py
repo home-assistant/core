@@ -178,6 +178,8 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         self._has_connected_locally: bool = False
         # Only try to reload a missing map once per 'no map' episode.
         self._map_reload_attempted: bool = False
+        # Map reload ho gaya par image refresh baaki hai.
+        self._map_refresh_pending: bool = False
         self._unsubs: list[Callable[[], None]] = []
         self._setup_completed = False
 
@@ -257,6 +259,16 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         else:
             self.last_home_update = dt_util.utcnow()
 
+    async def _async_refresh_map_after_reload(self) -> None:
+        """Refresh the map image after the device had time to load it."""
+        await asyncio_sleep(MAP_SLEEP)
+        try:
+            await self.update_map()
+        except (RoborockException, HomeAssistantError) as err:
+            _LOGGER.debug("Failed to refresh map after reload, will retry: %s", err)
+        else:
+            self._map_refresh_pending = False
+
     async def _async_reload_map_if_missing(self) -> None:
         """Reload the selected map if the vacuum reports no map loaded.
 
@@ -264,12 +276,15 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         selected. Re-selecting that map (LOAD_MULTI_MAP) restores it.
         """
         status = self.properties_api.status
+        # Reset the latch first so a map seen mid-clean re-arms the reload.
         if status.map_present != 0:
             self._map_reload_attempted = False
+        if status.in_cleaning or status.in_returning:
             return
-        if status.in_cleaning:
+        if self._map_refresh_pending:
+            await self._async_refresh_map_after_reload()
             return
-        if self._map_reload_attempted:
+        if status.map_present != 0 or self._map_reload_attempted:
             return
         if (current_map := self.properties_api.maps.current_map) is None:
             return
@@ -280,11 +295,8 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         except (RoborockException, HomeAssistantError) as err:
             _LOGGER.debug("Failed to reload map: %s", err)
             return
-        await asyncio_sleep(MAP_SLEEP)
-        try:
-            await self.update_map()
-        except (RoborockException, HomeAssistantError) as err:
-            _LOGGER.debug("Failed to reload map: %s", err)
+        self._map_refresh_pending = True
+        await self._async_refresh_map_after_reload()
 
     async def _verify_api(self) -> None:
         """Verify that the api is reachable."""
