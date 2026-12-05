@@ -283,7 +283,7 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         if it overrides this method, for example to fetch still images through
         the provider from a source that the stream component can't play. Its
         WebRTC sessions, candidates included, never go to the provider, and
-        the provider isn't asked to preload a stream for it. Like
+        the provider isn't asked to register or unregister it. Like
         stream_source, it is only used when the camera supports
         CameraEntityFeature.STREAM.
         """
@@ -439,13 +439,14 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     @override
     async def async_internal_will_remove_from_hass(self) -> None:
         """Run when entity will be removed from hass."""
-        if self._webrtc_provider:
+        # A native WebRTC camera is never registered with its provider
+        if self._webrtc_provider and not self._supports_native_async_webrtc:
             await async_call_webrtc_provider(
                 self._webrtc_provider.async_unregister_camera(self),
                 "unregistering WebRTC provider for",
                 self.entity_id,
             )
-            self._webrtc_provider = None
+        self._webrtc_provider = None
         await super().async_internal_will_remove_from_hass()
 
     async def async_refresh_providers(self, *, write_state: bool = True) -> None:
@@ -470,15 +471,16 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         if old_provider == new_provider:
             return
 
-        if old_provider:
+        # A native WebRTC camera only uses the provider for its provider stream
+        # source, so the provider doesn't register it or set up streams for it,
+        # like preload
+        if old_provider and not self._supports_native_async_webrtc:
             await async_call_webrtc_provider(
                 old_provider.async_unregister_camera(self),
                 "unregistering WebRTC provider for",
                 self.entity_id,
             )
 
-        # A native WebRTC camera only uses the provider for its provider stream
-        # source, so the provider doesn't set up streams for it, like preload
         if new_provider and not self._supports_native_async_webrtc:
             await async_call_webrtc_provider(
                 new_provider.async_register_camera(self),

@@ -1309,14 +1309,19 @@ async def test_native_webrtc_base_offer_not_sent_to_provider(
 
 
 @pytest.mark.usefixtures("mock_provider_source_webrtc_camera")
-async def test_native_webrtc_camera_provider_not_asked_to_preload(
+async def test_native_webrtc_camera_not_registered_with_provider(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
-    """Test a provider used for a native camera's source doesn't set up streams."""
+    """Test a provider used for a native camera's source doesn't set it up.
+
+    The provider is asked neither to register nor to unregister the camera, on
+    setup, on a provider change or on removal, nor to apply its preferences.
+    """
     provider = SomeTestProvider()
     with (
         patch.object(provider, "async_register_camera") as register_camera,
+        patch.object(provider, "async_unregister_camera") as unregister_camera,
         patch.object(provider, "async_on_camera_prefs_update") as prefs_update,
     ):
         unsub = camera.async_register_webrtc_provider(hass, provider)
@@ -1335,7 +1340,20 @@ async def test_native_webrtc_camera_provider_not_asked_to_preload(
         msg = await client.receive_json()
         assert msg["success"]
 
+        # Provider change
+        provider._is_supported = False
+        await camera_obj.async_refresh_providers()
+        assert camera_obj.webrtc_provider is None
+        provider._is_supported = True
+        await camera_obj.async_refresh_providers()
+        assert camera_obj.webrtc_provider is provider
+
+        # Removal
+        await camera_obj.async_remove()
+        assert camera_obj.webrtc_provider is None
+
     register_camera.assert_not_called()
+    unregister_camera.assert_not_called()
     prefs_update.assert_not_called()
     unsub()
 
