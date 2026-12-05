@@ -1,5 +1,6 @@
 """Tests for Alexa Smart Home actions."""
 
+import asyncio
 from http import HTTPStatus
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -12,9 +13,12 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from homeassistant.components.alexa.auth import LWA_TOKEN_URI
 from homeassistant.components.alexa.const import DOMAIN, EVENT_ALEXA_SMART_HOME
 from homeassistant.components.alexa.services import AlexaService
-from homeassistant.components.alexa.smart_home import SMART_HOME_HTTP_ENDPOINT
+from homeassistant.components.alexa.smart_home import (
+    DATA_SMART_HOME_VIEW,
+    SMART_HOME_HTTP_ENDPOINT,
+)
 from homeassistant.config import async_hass_config_yaml
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import Context, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.setup import async_setup_component
 
@@ -288,3 +292,101 @@ async def test_disabled_smart_home_http_directive(
     assert event["payload"]["type"] == "BRIDGE_UNREACHABLE"
     assert events[0].data["request"] == {"namespace": namespace, "name": name}
     assert hass.states.is_state(KITCHEN, "off")
+
+
+@pytest.mark.parametrize(
+    "new_yaml",
+    [
+        pytest.param(
+            f"smart_home:\n  filter:\n    exclude_entities: [{KITCHEN}]\n",
+            id="exclude-entity",
+        ),
+        pytest.param("{}\n", id="disable-smart-home"),
+    ],
+)
+async def test_reload_rejects_directive_waiting_on_retired_config(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    alexa_yaml: Path,
+    new_yaml: str,
+) -> None:
+    """Prevent a queued directive from controlling an entity after reload."""
+    alexa_yaml.write_text("smart_home:\n", encoding="utf-8")
+    assert await async_setup_component(hass, DOMAIN, await async_hass_config_yaml(hass))
+    hass.states.async_set(KITCHEN, "off")
+
+    @callback
+    def turn_on(_call: ServiceCall) -> None:
+        hass.states.async_set(KITCHEN, "on")
+
+    hass.services.async_register("light", "turn_on", turn_on)
+    client = await hass_client()
+    lock = hass.data[DATA_SMART_HOME_VIEW].smart_home_config._authorization_lock
+    reload_waiting = asyncio.Event()
+    directive_waiting = asyncio.Event()
+    waiters = iter((reload_waiting, directive_waiting))
+    acquire = lock.acquire
+
+    async def track_acquire() -> bool:
+        next(waiters).set()
+        return await acquire()
+
+    alexa_yaml.write_text(new_yaml, encoding="utf-8")
+    request = get_new_request("Alexa.PowerController", "TurnOn", "light#kitchen")
+    async with asyncio.timeout(10), asyncio.TaskGroup() as tasks, lock:
+        with patch.object(lock, "acquire", side_effect=track_acquire):
+            tasks.create_task(
+                hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
+            )
+            await reload_waiting.wait()
+            directive = tasks.create_task(
+                client.post(SMART_HOME_HTTP_ENDPOINT, json=request)
+            )
+            await directive_waiting.wait()
+
+    response = directive.result()
+    assert response.status == HTTPStatus.OK
+    event = (await response.json())["event"]
+    assert event["header"]["name"] == "ErrorResponse"
+    assert event["payload"]["type"] == "BRIDGE_UNREACHABLE"
+    assert hass.states.is_state(KITCHEN, "off")
+
+
+async def test_reload_drops_report_waiting_for_token(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    alexa_yaml: Path,
+) -> None:
+    """Do not send to the old endpoint after a token request resumes."""
+    alexa_yaml.write_text(
+        "smart_home:\n  client_id: test\n  client_secret: test\n"
+        f"  endpoint: {REPORT_ENDPOINT}\n",
+        encoding="utf-8",
+    )
+    assert await async_setup_component(hass, DOMAIN, await async_hass_config_yaml(hass))
+    hass.states.async_set(KITCHEN, "off")
+    config = hass.data[DATA_SMART_HOME_VIEW].smart_home_config
+    await config.set_authorized(True)
+    aioclient_mock.post(REPORT_ENDPOINT, status=HTTPStatus.ACCEPTED)
+    token_requested = asyncio.Event()
+    resume_report = asyncio.Event()
+
+    async def get_token() -> str:
+        token_requested.set()
+        await resume_report.wait()
+        return "test-token"
+
+    with patch.object(config, "async_get_access_token", side_effect=get_token):
+        hass.states.async_set(KITCHEN, "on")
+        async with asyncio.timeout(10):
+            try:
+                await token_requested.wait()
+                alexa_yaml.write_text("{}\n", encoding="utf-8")
+                await hass.services.async_call(
+                    DOMAIN, AlexaService.RELOAD, blocking=True
+                )
+            finally:
+                resume_report.set()
+            await hass.async_block_till_done()
+
+    assert not aioclient_mock.mock_calls

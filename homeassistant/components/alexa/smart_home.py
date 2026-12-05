@@ -127,10 +127,17 @@ class AlexaConfig(AbstractConfig):
 
     @override
     async def set_authorized(self, authorized: bool) -> None:
-        """Ignore authorization changes from retired configurations."""
+        """Reject directives and ignore late deauthorization after reload."""
         async with self._authorization_lock:
-            if self._active:
-                await super().set_authorized(authorized)
+            if not authorized and not self._active:
+                return
+            self._check_active()
+            await super().set_authorized(authorized)
+
+    def _check_active(self) -> None:
+        """Reject Alexa requests after this configuration has been retired."""
+        if not self._active:
+            raise AlexaBridgeUnreachableError("Alexa Smart Home configuration changed")
 
     @override
     async def async_initialize(self) -> None:
@@ -152,8 +159,8 @@ class AlexaConfig(AbstractConfig):
                 er.async_preserve_compat_name_as_alias(self.hass, entity_id)
         await self._store.async_set_entity_settings_version(ENTITY_SETTINGS_VERSION)
 
-    @property
-    def active(self) -> bool:
+    @override
+    def is_active(self) -> bool:
         """Return whether the Smart Home API is enabled."""
         return self._active
 
@@ -232,7 +239,9 @@ class AlexaConfig(AbstractConfig):
     async def async_accept_grant(self, code: str) -> str | None:
         """Accept a grant."""
         assert self._auth is not None
-        return await self._auth.async_do_auth(code)
+        async with self._authorization_lock:
+            self._check_active()
+            return await self._auth.async_do_auth(code)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> None:
@@ -293,7 +302,7 @@ class SmartHomeView(HomeAssistantView):
             self.smart_home_config,
             message,
             context=core.Context(user_id=user.id),
-            enabled=self.smart_home_config.active,
+            enabled=self.smart_home_config.is_active(),
         )
         if _LOGGER.isEnabledFor(logging.DEBUG):
             _LOGGER.debug(
