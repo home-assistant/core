@@ -6584,6 +6584,105 @@ async def test_same_host_reconfigure_does_not_adopt_inflight_poll(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_followup_chases_a_busy_skipped_reconfigure_with_polling_disabled(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a busy-skipped same-host reconfigure is chased, polling off.
+
+    The router's settings change again while a poll of the same host
+    from the first edit is still running: the follow-up's tick cannot
+    adopt the poll, as its view stands only for the older settings,
+    and cannot open a concurrent session either, as poll() is not
+    reentrant per host — so it busy-skips. The busy-skip must not
+    stand marked polled under the new settings, as with polling
+    disabled no interval tick polls the reconfigured router: the
+    missed-change chase re-tries it until the older poll settles,
+    instead of leaving the new settings unqueried until the next
+    subentry change.
+    """
+    _mock, ubus = mock_ubus_by_host
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, pref_disable_polling=True)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator: UbusDataUpdateCoordinator = mock_config_entry.runtime_data
+    subentry = next(iter(mock_config_entry.subentries.values()))
+    phone_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert phone_id is not None
+
+    with HeldPolls(ubus, hass) as held:
+        # A reconfigure starts a follow-up, whose tick polls the router.
+        hass.config_entries.async_update_subentry(
+            mock_config_entry,
+            subentry,
+            data={**subentry.data, CONF_USERNAME: "changed-once"},
+        )
+        await held.await_started(MOCK_HOST)
+        followup = coordinator._followup
+        assert followup is not None
+        # Let the clock pass the tick's deadline with the poll still
+        # running: the drain fails it as DeadlineExceeded, and the
+        # poll keeps running in the executor, still holding the
+        # client call.
+        freezer.tick(timedelta(seconds=30))
+        await followup
+        # A second edit of the same router lands while the older
+        # settings' poll still runs: the follow-up's tick busy-skips
+        # it, as it cannot adopt a poll produced under different
+        # settings, and cannot open a concurrent session either.
+        hass.config_entries.async_update_subentry(
+            mock_config_entry,
+            subentry,
+            data={**subentry.data, CONF_USERNAME: "changed-twice"},
+        )
+        followup = coordinator._followup
+        assert followup is not None
+        await followup
+        # The busy-skip polled nothing, so the host must not stand
+        # marked polled under the new settings: the follow-up's
+        # completion chases the missed change with another refresh
+        # until the older poll settles.
+        assert coordinator._followup is not None
+        # The older settings' poll settles discarded, as its view
+        # stands only for them; the chase's tick then polls the host
+        # fresh under the new settings.
+        ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+            "clients": {MAC_LAPTOP: {"authorized": True}}
+        }
+
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The chase polled the new settings without an interval tick or a
+    # manual refresh, and no follow-up is left pending. The chase's
+    # view stood only for the new settings, so the laptop it alone saw
+    # stands home from it; the phone's setup-time sighting predates
+    # the first reconfigure and still stands within the keep-home
+    # window, as the failed and the chase polls feed it nothing newer.
+    assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 3
+    assert coordinator._followup is None
+    laptop_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_LAPTOP
+    )
+    assert laptop_id is not None
+    state = hass.states.get(laptop_id)
+    assert state is not None
+    assert state.state == STATE_HOME
+    assert state.attributes["source"] == MOCK_HOST
+    state = hass.states.get(phone_id)
+    assert state is not None
+    assert state.state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_tracker_removed_during_unload_is_not_rediscovered(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],

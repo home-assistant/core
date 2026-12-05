@@ -627,7 +627,10 @@ class _PollQueue:
         whose deadline is anchored to the older tick that submitted
         it, so it settles within this tick's budget; any other outcome
         stands as it stands, retaining its result, until the poll
-        settles and the host polls fresh again.
+        settles and the host polls fresh again, and records no
+        signature for the tick, as it polled nothing: the host stands
+        visibly unpolled under a new signature for the missed-change
+        chase.
         """
         manager = hub_manager(self._hass)
         if (inflight := manager.async_inflight_poll(outcome.host.host)) is not None:
@@ -759,11 +762,14 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         )
         # The routers polled on the last tick, keyed by subentry id.
         self._outcome_by_subentry: dict[str, _UbusHostOutcome] = {}
-        # The subentry signatures the last drain polled under: a
-        # same-host reconfigure which lands mid-drain is polled under
-        # the signature the drain read, and the difference shows only
-        # here, as the drain's final reconcile re-hosts the outcome
-        # with the new signature, retaining its result.
+        # The signatures the drains last polled each subentry under,
+        # recorded as each host's poll yields: a host which busy-skips
+        # an incompatible in-flight poll never yields, and keeps its
+        # previous signature, where a same-host reconfigure's
+        # difference shows for the missed-change chase until the poll
+        # settles and the host polls fresh; a reconfigure which lands
+        # mid-drain shows the same way, as the drain polled under the
+        # signature it read.
         self._polled_signatures: dict[str, tuple] = {}
         # The per-client state last published to the trackers, as the
         # signal is their diff; the first signal always dispatches.
@@ -1033,7 +1039,10 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         running reuses the ones it polls under the same settings, as
         poll() is not reentrant per host; the poll's deadline is the
         older tick's, which is no later than the newer tick's, so it
-        settles within the newer tick's budget. The drain takes as
+        settles within the newer tick's budget. A host the tick
+        busy-skips records no signature for the drain, as it polled
+        nothing, and stands visibly unpolled under a new signature
+        for the missed-change chase. The drain takes as
         long as the fleet's slowest wave, up to the deadline, and the
         phase-anchored interval clamps the next tick to the round's
         end.
@@ -1063,9 +1072,14 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             for subentry_id, outcome in self._outcome_by_subentry.items()
         }
         outcomes = self._reconcile_outcomes(dict(self._outcome_by_subentry))
+        # A host which the drain busy-skips keeps the signature the
+        # drain before it polled it under, so a same-host reconfigure
+        # stands visibly unpolled for the missed-change chase; drop
+        # the signatures of routers the entry no longer polls.
         self._polled_signatures = {
-            outcome.host.subentry_id: outcome.host.signature
-            for outcome in outcomes.values()
+            subentry_id: signature
+            for subentry_id, signature in self._polled_signatures.items()
+            if subentry_id in outcomes
         }
         # The drain's map, visible to the entry's update listener,
         # which reconciles a mid-drain subentry change against it, one
@@ -1106,6 +1120,15 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             queue = _PollQueue(self.hass, poll_order, MAX_CONCURRENT_POLLS, deadline)
 
             async for outcome in queue:
+                # Record the signature the host polled under, as the
+                # missed-change chase compares it to the subentry's;
+                # a host which busy-skipped an incompatible in-flight
+                # poll never yields here, and keeps its previous
+                # signature, where the reconfigure's difference shows
+                # until the poll settles and the host polls fresh.
+                self._polled_signatures[outcome.host.subentry_id] = (
+                    outcome.host.signature
+                )
                 # A subentry may have been removed or rehosted while
                 # the tick polled; skip the settle of a subentry which
                 # is gone or no longer polls the host it did, so no
