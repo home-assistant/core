@@ -32,8 +32,10 @@ from homeassistant.components.ubus.const import (
 from homeassistant.components.ubus.coordinator import (
     LAST_SEEN_BY_RETENTION_MULTIPLIER,
     LEASE_REREAD_INTERVAL,
+    DeadlineExceeded,
     InvalidCredentialsError,
     UbusDataUpdateCoordinator,
+    _UbusHostFailed,
     _UbusHostSucceeded,
 )
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
@@ -3536,8 +3538,11 @@ async def test_expired_older_sighting_does_not_keep_client_home(
     while C was still polling: the client's newest sighting stands on
     the removed router, so B's stamp is dropped from the published
     presence, and A's older sighting keeps the client home only while
-    it is within the keep-home window; once it leaves the window the
-    client is not home, grounded on the last complete view.
+    it is within the keep-home window. The removal's refresh holds the
+    remaining polls past the tick's deadline, so the drain fails them
+    and the client stands on no evidence; once the polls settle and
+    the next tick re-polls the empty views, the client's absence
+    stands on the complete view.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -3609,19 +3614,29 @@ async def test_expired_older_sighting_does_not_keep_client_home(
         # after the window expires.
         await held.await_started(MOCK_HOST)
         await held.await_started(MOCK_HOST_C)
-        # Once A's sighting leaves the keep-home window, the client is
-        # not home, but still available on the last complete view.
+        # The held polls outrun the tick's deadline, so the drain
+        # reports both routers as failed, which feeds no view: the
+        # client stands on no evidence until the polls settle.
         freezer.tick(timedelta(seconds=32))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
         state = hass.states.get(entity_id)
         assert state is not None
-        assert state.state == STATE_NOT_HOME
-        # The interval tick the fire started coalesces with the
-        # follow-up refresh, which holds the refresh lock.
+        assert state.state == STATE_UNAVAILABLE
+        # The held polls settle on empty views; the next interval tick
+        # polls the routers again, and the complete empty view grounds
+        # the client's absence.
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST_C)
+        await hass.async_block_till_done()
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_C)
         await held.settle(MOCK_HOST)
         await held.settle(MOCK_HOST_C)
         await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(entity_id).state == STATE_NOT_HOME
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -6317,6 +6332,95 @@ async def test_reload_reuses_orphaned_polls(
         await held.settle(MOCK_HOST)
         await held.settle(MOCK_HOST_B)
         assert await reload_task
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
+    assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 3
+    assert hass.states.get(phone_id).state == STATE_HOME
+    assert hass.states.get(laptop_id).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_drain_times_out_on_deadline_overrun(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    two_router_hub: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a poll which outruns the deadline fails without stalling the drain.
+
+    A router which dribbles its response keeps its poll's read timeout
+    alive, so the clamped per-call timeout never bounds it: the drain
+    must give up at the tick's deadline, fail the poll as
+    DeadlineExceeded, and the next tick must reuse the still-running
+    poll instead of re-polling the host.
+    """
+    _mock, ubus = mock_ubus_by_host
+    two_router_hub.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_LAPTOP: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
+    await hass.async_block_till_done()
+    coordinator: UbusDataUpdateCoordinator = two_router_hub.runtime_data
+    phone_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    laptop_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_LAPTOP
+    )
+    assert phone_id is not None
+    assert laptop_id is not None
+    subentry_a = next(
+        subentry_id
+        for subentry_id, subentry in two_router_hub.subentries.items()
+        if subentry.unique_id == MOCK_HOST
+    )
+
+    # The coordinator's listeners fire at every publication, the
+    # settled polls' included.
+    published = asyncio.Event()
+    coordinator.async_add_listener(published.set)
+
+    with HeldPolls(ubus) as held:
+        # Start the tick; hold A, the slow router, and let B settle.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        await held.settle(MOCK_HOST_B)
+        async with asyncio.timeout(10):
+            await published.wait()
+        published.clear()
+
+        # Let the clock pass the tick's deadline with A still running:
+        # the drain gives up at the deadline instead of waiting on A.
+        freezer.tick(timedelta(seconds=30))
+        async with asyncio.timeout(10):
+            await published.wait()
+
+        # The drain failed A as DeadlineExceeded and the tick finished
+        # within its budget; the failed host feeds no view, so the
+        # phone, seen only by A, loses its stamp and stands on no
+        # evidence, while B's fresh view keeps the laptop home.
+        outcome = coordinator._outcome_by_subentry[subentry_a]
+        assert isinstance(outcome, _UbusHostFailed)
+        assert isinstance(outcome.exception, DeadlineExceeded)
+        assert hass.states.get(phone_id).state == STATE_UNAVAILABLE
+        assert hass.states.get(laptop_id).state == STATE_HOME
+
+        # The next tick reuses A's still-running poll instead of
+        # re-polling it; B's held call proves the drain has started.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST_B)
+        assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST_B)
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
