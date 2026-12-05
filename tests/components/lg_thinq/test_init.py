@@ -1,17 +1,19 @@
 """Tests for the LG ThinQ integration."""
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import ClientError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
 from thinqconnect import DeviceType, ThinQAPIErrorCodes, ThinQAPIException
 
+from homeassistant.components.lg_thinq import ThinqData, async_cleanup_device_registry
 from homeassistant.components.lg_thinq.const import DEVICE_STATUS_MESSAGE, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import device_registry as dr
 
 from . import setup_integration
 
@@ -246,3 +248,35 @@ async def test_device_fetch_error(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
+
+
+async def test_cleanup_device_registry_keeps_device_with_foreign_identifier(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test cleanup keeps a device that also carries another integration's identifier."""
+    device_registry = dr.async_get(hass)
+    kept_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "test_device"), ("device_linker", "dryer")},
+    )
+    removed_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "removed_device")},
+    )
+    foreign_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={("other_integration", "other_device")},
+    )
+
+    coordinator = MagicMock()
+    coordinator.unique_id = "test_device"
+    mock_config_entry.runtime_data = ThinqData(
+        coordinators={"test_device": coordinator}
+    )
+
+    async_cleanup_device_registry(hass, mock_config_entry)
+
+    assert device_registry.async_get(kept_device.id) is not None
+    assert device_registry.async_get(removed_device.id) is None
+    assert device_registry.async_get(foreign_device.id) is not None
