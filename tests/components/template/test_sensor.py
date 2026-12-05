@@ -1663,24 +1663,42 @@ async def test_restore_state(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
 @pytest.mark.parametrize(
-    "config",
+    ("config", "saved_state"),
     [
-        {
-            "state": "{{ ['item'] | to_json if is_state('sensor.test_state', '2') else None }}",
-        },
+        pytest.param(
+            {
+                "state": "{{ ['item'] | to_json if is_state('sensor.test_state', '2') else None }}",
+            },
+            '["item"]',
+            id="json_list",
+        ),
+        pytest.param(
+            {
+                "state": "{{ ['item'] if is_state('sensor.test_state', '2') else None }}",
+            },
+            "['item']",
+            id="python_list",
+        ),
     ],
 )
 async def test_restore_state_list_value(
-    hass: HomeAssistant, style: ConfigurationStyle, config: ConfigType
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    config: ConfigType,
+    saved_state: str,
 ) -> None:
-    """Test restoring a template sensor whose state is a JSON list."""
+    """Test restoring a template sensor whose state is a list.
+
+    The saved state is the last live render text, so a to_json template
+    saves '["item"]' while a plain list template saves "['item']".
+    """
     # Ensure the initial state is None so that restore data is honored
     await async_trigger(hass, TEST_STATE_SENSOR, None)
 
     setup_mock_template_entity_restore_state(
         hass,
         TEST_SENSOR,
-        "['item']",
+        saved_state,
         saved_extra_data={
             "native_value": ["item"],
             "native_unit_of_measurement": None,
@@ -1694,11 +1712,11 @@ async def test_restore_state_list_value(
         "is_state('sensor.test_attribute', '2')",
     )
 
-    # The restored state must be the rendered JSON, not the Python repr
+    # The restored state must be the last rendered text, not the Python repr
     assert_state_and_attributes(
         hass,
         TEST_SENSOR,
-        '["item"]',
+        saved_state,
         RESTORE_STATE_SAVED_ATTRIBUTES,
     )
 
@@ -1708,7 +1726,7 @@ async def test_restore_state_list_value(
     assert_state_and_attributes(
         hass,
         TEST_SENSOR,
-        '["item"]',
+        saved_state,
         RESTORE_STATE_UPDATED_ATTRIBUTES,
     )
 
