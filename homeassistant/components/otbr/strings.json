@@ -35,6 +35,9 @@
     "cannot_connect": {
       "message": "Unable to connect to the OTBR"
     },
+    "dataset_changed": {
+      "message": "The Thread dataset was changed while the border router was being prepared. Try again."
+    },
     "pending_dataset_in_place": {
       "message": "Another change to the Thread network is still in progress. Wait for it to complete, then try again."
     },
@@ -50,8 +53,14 @@
     "router_dataset_invalid": {
       "message": "The OTBR returned a dataset that could not be parsed"
     },
+    "router_dataset_outdated": {
+      "message": "The border router runs an older dataset for this network than the one Home Assistant has stored, or another one with the same timestamp; it likely missed a change, and a channel change through it would not reach the rest of the network. Wait for it to catch up, or check the Thread panel."
+    },
     "router_has_no_dataset": {
       "message": "The OTBR is not part of a Thread network"
+    },
+    "router_reloaded": {
+      "message": "The border router was unloaded or set up again while the change was being prepared, so it was not sent. Try again."
     }
   },
   "issues": {
