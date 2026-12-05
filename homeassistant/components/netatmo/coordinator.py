@@ -421,6 +421,11 @@ class NetatmoDataHandler:
             self.publisher.pop(signal_name)
             _LOGGER.debug("Publisher %s removed", signal_name)
 
+    @callback
+    def mark_webhook_delivering(self) -> None:
+        """Record that a push reached this entry, which proves the webhook works."""
+        self._webhook_delivering = True
+
     @property
     def webhook_delivering(self) -> bool:
         """Return whether a delivery has proven the webhook works."""
