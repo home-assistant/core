@@ -172,6 +172,12 @@ async def create_server(
             ]
         )
 
+    async def handle_list_resource_templates(
+        ctx: ServerRequestContext[Any],
+        params: types.PaginatedRequestParams | None = None,
+    ) -> types.ListResourceTemplatesResult:
+        return types.ListResourceTemplatesResult(resource_templates=[])
+
     async def handle_read_resource(
         ctx: ServerRequestContext[Any],
         params: types.ReadResourceRequestParams,
@@ -257,6 +263,7 @@ async def create_server(
         on_list_prompts=handle_list_prompts,
         on_get_prompt=handle_get_prompt,
         on_list_resources=handle_list_resources,
+        on_list_resource_templates=handle_list_resource_templates,
         on_read_resource=handle_read_resource,
         on_list_tools=list_tools,
         on_call_tool=call_tool,
