@@ -6,6 +6,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import flush_store
+from python_otbr_api.tlv_parser import parse_tlv
 from zeroconf.asyncio import AsyncServiceInfo
 
 from homeassistant.components.thread import dataset_store, discovery
@@ -400,6 +401,38 @@ async def test_update_dataset_changed_security_policy(
         "Got dataset with same extended PAN ID and same or older active timestamp"
         in caplog.text
     )
+
+
+@pytest.mark.parametrize(
+    ("stored", "dataset", "discarded"),
+    [
+        pytest.param(DATASET_1, DATASET_1, False, id="same"),
+        pytest.param(DATASET_1, DATASET_1_WITH_WAKEUP_CHANNEL, False, id="equivalent"),
+        pytest.param(DATASET_1, DATASET_1_OTHER_SECURITY_POLICY, True, id="different"),
+        pytest.param(DATASET_1, DATASET_1_LARGER_TIMESTAMP, False, id="newer"),
+        pytest.param(DATASET_1_LARGER_TIMESTAMP, DATASET_1, True, id="older"),
+        pytest.param(DATASET_1, DATASET_2, False, id="other_network"),
+    ],
+)
+async def test_would_discard(
+    hass: HomeAssistant, stored: str, dataset: str, discarded: bool
+) -> None:
+    """Test async_would_discard tells what async_add does."""
+    await dataset_store.async_add_dataset(hass, "test", stored)
+    store = await dataset_store.async_get_store(hass)
+
+    assert store.async_would_discard(parse_tlv(dataset)) is discarded
+    result = await dataset_store.async_add_dataset(hass, "test", dataset)
+    assert (result is dataset_store.DatasetAddResult.DISCARDED) is discarded
+
+
+async def test_would_discard_incomplete(hass: HomeAssistant) -> None:
+    """Test async_would_discard without an extended PAN ID or active timestamp."""
+    await dataset_store.async_add_dataset(hass, "test", DATASET_1)
+    store = await dataset_store.async_get_store(hass)
+
+    assert not store.async_would_discard(parse_tlv(DATASET_1_NO_EXTPANID))
+    assert store.async_would_discard(parse_tlv(DATASET_1_NO_ACTIVETIMESTAMP))
 
 
 async def test_load_datasets(hass: HomeAssistant) -> None:
