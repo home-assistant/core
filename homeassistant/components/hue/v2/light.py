@@ -33,6 +33,9 @@ from .helpers import (
     normalize_hue_transition,
 )
 
+# Hue v2 platform code lives in hue/v2/<platform>.py
+# pylint: disable=home-assistant-enforce-entity-description-module
+
 FALLBACK_MIN_MIREDS = 153  # hue default for most lights
 FALLBACK_MAX_MIREDS = 500  # hue default for most lights
 FALLBACK_KELVIN = 5800  # halfway

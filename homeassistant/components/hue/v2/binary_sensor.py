@@ -43,6 +43,9 @@ from ..const import DOMAIN
 from .entity import HueBaseEntity
 from .helpers import get_motion_area_device_info
 
+# Hue v2 platform code lives in hue/v2/<platform>.py
+# pylint: disable=home-assistant-enforce-entity-description-module
+
 type SensorType = (
     CameraMotion
     | Contact
