@@ -3,7 +3,9 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from http import HTTPStatus
 import logging
+from typing import Any
 from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -20,6 +22,7 @@ from homeassistant.components.volvo.const import DOMAIN
 from homeassistant.components.volvo.coordinator import (
     FAST_INTERVAL,
     MEDIUM_INTERVAL,
+    TOKEN_REFRESH_FORBIDDEN_GRACE,
     VERY_SLOW_INTERVAL,
     VolvoConfigEntry,
     schedule_location_update,
@@ -394,26 +397,30 @@ async def test_schedule_location_update_is_coalesced(
     assert mock_api.async_get_location.call_count == 2
 
 
-def _mock_api_failure(mock_api: VolvoCarsApi) -> AsyncMock:
+def _mock_api_failure(
+    mock_api: VolvoCarsApi, exception: Exception | None = None
+) -> AsyncMock:
     """Mock the Volvo API so that it raises an exception for all calls."""
 
-    mock_api.async_get_brakes_status.side_effect = VolvoApiException()
-    mock_api.async_get_command_accessibility.side_effect = VolvoApiException()
-    mock_api.async_get_commands.side_effect = VolvoApiException()
-    mock_api.async_get_diagnostics.side_effect = VolvoApiException()
-    mock_api.async_get_doors_status.side_effect = VolvoApiException()
-    mock_api.async_get_energy_capabilities.side_effect = VolvoApiException()
-    mock_api.async_get_energy_state.side_effect = VolvoApiException()
-    mock_api.async_get_engine_status.side_effect = VolvoApiException()
-    mock_api.async_get_engine_warnings.side_effect = VolvoApiException()
-    mock_api.async_get_fuel_status.side_effect = VolvoApiException()
-    mock_api.async_get_location.side_effect = VolvoApiException()
-    mock_api.async_get_odometer.side_effect = VolvoApiException()
-    mock_api.async_get_recharge_status.side_effect = VolvoApiException()
-    mock_api.async_get_statistics.side_effect = VolvoApiException()
-    mock_api.async_get_tyre_states.side_effect = VolvoApiException()
-    mock_api.async_get_warnings.side_effect = VolvoApiException()
-    mock_api.async_get_window_states.side_effect = VolvoApiException()
+    exception = exception or VolvoApiException()
+
+    mock_api.async_get_brakes_status.side_effect = exception
+    mock_api.async_get_command_accessibility.side_effect = exception
+    mock_api.async_get_commands.side_effect = exception
+    mock_api.async_get_diagnostics.side_effect = exception
+    mock_api.async_get_doors_status.side_effect = exception
+    mock_api.async_get_energy_capabilities.side_effect = exception
+    mock_api.async_get_energy_state.side_effect = exception
+    mock_api.async_get_engine_status.side_effect = exception
+    mock_api.async_get_engine_warnings.side_effect = exception
+    mock_api.async_get_fuel_status.side_effect = exception
+    mock_api.async_get_location.side_effect = exception
+    mock_api.async_get_odometer.side_effect = exception
+    mock_api.async_get_recharge_status.side_effect = exception
+    mock_api.async_get_statistics.side_effect = exception
+    mock_api.async_get_tyre_states.side_effect = exception
+    mock_api.async_get_warnings.side_effect = exception
+    mock_api.async_get_window_states.side_effect = exception
 
     return mock_api
 
@@ -427,3 +434,151 @@ def _get_doors_data(
     result = dict(original)
     result["centralLock"] = VolvoCarsValueField(value=lock_value)
     return result
+
+
+def _token_refresh_error(status: HTTPStatus) -> VolvoAuthException:
+    return VolvoAuthException(status.phrase, "token refresh", status=status)
+
+
+def _mock_fast_calls(mock_api: VolvoCarsApi, **kwargs: Any) -> list[AsyncMock]:
+    mocks: list[AsyncMock] = [
+        mock_api.async_get_doors_status,
+        mock_api.async_get_window_states,
+    ]
+    for mock in mocks:
+        configure_mock(mock, **kwargs)
+    return mocks
+
+
+async def _tick(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, minutes: int
+) -> None:
+    freezer.tick(timedelta(minutes=minutes))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def _reauth_flows(hass: HomeAssistant) -> list:
+    return [
+        flow
+        for flow in hass.config_entries.flow.async_progress()
+        if flow["handler"] == DOMAIN and flow["step_id"] == "reauth_confirm"
+    ]
+
+
+@pytest.mark.freeze_time("2025-05-31T10:00:00+00:00")
+async def test_token_refresh_forbidden_is_retried(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_integration: Callable[[], Awaitable[bool]],
+    mock_api: VolvoCarsApi,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a token refresh rejected with 403 is retried instead of reauthenticating."""
+    assert await setup_integration()
+
+    entity_id = "lock.volvo_xc40_lock"
+    assert hass.states.get(entity_id).state == "locked"
+    doors_status = mock_api.async_get_doors_status.return_value
+    window_states = mock_api.async_get_window_states.return_value
+
+    _mock_fast_calls(mock_api, side_effect=_token_refresh_error(HTTPStatus.FORBIDDEN))
+    await _tick(hass, freezer, FAST_INTERVAL)
+
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert not _reauth_flows(hass)
+
+    # The next refresh succeeds, and the coordinator carries on polling
+    configure_mock(mock_api.async_get_doors_status, return_value=doors_status)
+    configure_mock(mock_api.async_get_window_states, return_value=window_states)
+    await _tick(hass, freezer, FAST_INTERVAL)
+
+    assert hass.states.get(entity_id).state == "locked"
+    assert not _reauth_flows(hass)
+
+
+@pytest.mark.freeze_time("2025-05-31T10:00:00+00:00")
+async def test_token_refresh_forbidden_reauth_after_grace(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_integration: Callable[[], Awaitable[bool]],
+    mock_api: VolvoCarsApi,
+) -> None:
+    """Test a token refresh still rejected with 403 after the grace period reauthenticates."""
+    assert await setup_integration()
+
+    # A rejected token refresh fails every call, in every coordinator
+    _mock_api_failure(mock_api, _token_refresh_error(HTTPStatus.FORBIDDEN))
+    mocks: list[AsyncMock] = [
+        mock_api.async_get_doors_status,
+        mock_api.async_get_window_states,
+    ]
+    grace_minutes = int(TOKEN_REFRESH_FORBIDDEN_GRACE.total_seconds() // 60)
+
+    for _ in range(grace_minutes):
+        await _tick(hass, freezer, FAST_INTERVAL)
+        assert not _reauth_flows(hass)
+
+    await _tick(hass, freezer, FAST_INTERVAL)
+    assert _reauth_flows(hass)
+
+    # The coordinator stops polling once reauthentication is requested
+    for mock in mocks:
+        mock.reset_mock()
+    await _tick(hass, freezer, FAST_INTERVAL)
+    for mock in mocks:
+        mock.assert_not_called()
+
+
+@pytest.mark.freeze_time("2025-05-31T10:00:00+00:00")
+async def test_token_refresh_forbidden_grace_resets_on_success(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_integration: Callable[[], Awaitable[bool]],
+    mock_api: VolvoCarsApi,
+) -> None:
+    """Test a successful update restarts the grace period for the next 403."""
+    assert await setup_integration()
+
+    doors_status = mock_api.async_get_doors_status.return_value
+    window_states = mock_api.async_get_window_states.return_value
+    grace_minutes = int(TOKEN_REFRESH_FORBIDDEN_GRACE.total_seconds() // 60)
+
+    _mock_fast_calls(mock_api, side_effect=_token_refresh_error(HTTPStatus.FORBIDDEN))
+    for _ in range(grace_minutes - 1):
+        await _tick(hass, freezer, FAST_INTERVAL)
+
+    configure_mock(mock_api.async_get_doors_status, return_value=doors_status)
+    configure_mock(mock_api.async_get_window_states, return_value=window_states)
+    await _tick(hass, freezer, FAST_INTERVAL)
+
+    _mock_fast_calls(mock_api, side_effect=_token_refresh_error(HTTPStatus.FORBIDDEN))
+    for _ in range(grace_minutes - 1):
+        await _tick(hass, freezer, FAST_INTERVAL)
+        assert not _reauth_flows(hass)
+
+
+@pytest.mark.freeze_time("2025-05-31T10:00:00+00:00")
+@pytest.mark.parametrize(
+    "exception",
+    [
+        _token_refresh_error(HTTPStatus.BAD_REQUEST),
+        _token_refresh_error(HTTPStatus.UNAUTHORIZED),
+        VolvoAuthException("Forbidden", "doors", status=HTTPStatus.FORBIDDEN),
+    ],
+)
+async def test_other_auth_errors_reauth_immediately(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_integration: Callable[[], Awaitable[bool]],
+    mock_api: VolvoCarsApi,
+    exception: VolvoAuthException,
+) -> None:
+    """Test a stale refresh token or a rejected API call reauthenticates at once."""
+    assert await setup_integration()
+
+    _mock_fast_calls(mock_api, side_effect=exception)
+    await _tick(hass, freezer, FAST_INTERVAL)
+
+    assert _reauth_flows(hass)

@@ -4,7 +4,8 @@ from abc import abstractmethod
 import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
+from http import HTTPStatus
 import logging
 from typing import Any, cast, override
 
@@ -22,6 +23,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import DATA_BATTERY_CAPACITY, DOMAIN
 
@@ -29,6 +31,12 @@ VERY_SLOW_INTERVAL = 30
 SLOW_INTERVAL = 15
 MEDIUM_INTERVAL = 2
 FAST_INTERVAL = 1
+
+# A token refresh rejected with 403 Forbidden is retried for this long before
+# reauthentication is requested. The refresh token is often still valid: the
+# next refresh, a minute later, succeeds with the same token.
+TOKEN_REFRESH_FORBIDDEN_GRACE = timedelta(minutes=15)
+_TOKEN_REFRESH_OPERATION = "token refresh"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,6 +48,7 @@ class VolvoContext:
     api: VolvoCarsApi
     vehicle: VolvoCarsVehicle
     supported_commands: list[str]
+    token_refresh_forbidden_since: datetime | None = None
 
 
 @dataclass
@@ -141,6 +150,14 @@ class VolvoBaseCoordinator(DataUpdateCoordinator[CoordinatorData]):
         )
 
         for result in results:
+            if isinstance(result, VolvoAuthException) and self._is_transient_auth_error(
+                result
+            ):
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="update_failed",
+                ) from result
+
             if isinstance(result, VolvoAuthException):
                 # If one result is a VolvoAuthException, then probably all requests
                 # will fail. In this case we can cancel everything to
@@ -193,7 +210,38 @@ class VolvoBaseCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 translation_key="update_failed",
             ) from exception
 
+        self.context.token_refresh_forbidden_since = None
         return data
+
+    def _is_transient_auth_error(self, err: VolvoAuthException) -> bool:
+        """Return whether an authentication error may resolve on its own.
+
+        A token refresh can be rejected with 403 Forbidden while the refresh
+        token is still valid. Retry it for a grace period, shared by all
+        coordinators of the entry, before requesting reauthentication. Any
+        other authentication error requests reauthentication immediately.
+        """
+        if (
+            err.operation != _TOKEN_REFRESH_OPERATION
+            or err.status != HTTPStatus.FORBIDDEN
+        ):
+            return False
+
+        now = dt_util.utcnow()
+        if self.context.token_refresh_forbidden_since is None:
+            self.context.token_refresh_forbidden_since = now
+
+        if now - self.context.token_refresh_forbidden_since < (
+            TOKEN_REFRESH_FORBIDDEN_GRACE
+        ):
+            _LOGGER.debug(
+                "%s - Token refresh forbidden, retrying on the next update: %s",
+                self.config_entry.entry_id,
+                err.message,
+            )
+            return True
+
+        return False
 
     def get_api_field(self, api_field: str | None) -> VolvoCarsApiBaseModel | None:
         """Get the API field based on the entity description."""
