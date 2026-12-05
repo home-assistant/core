@@ -644,6 +644,10 @@ async def test_escape_decode() -> None:
             {"type": "STRING", "enum": ["1", "2", "3"]},
         ),
         (
+            {"type": "string", "enum": ["user", None], "nullable": True},
+            {"type": "STRING", "enum": ["user"], "nullable": True},
+        ),
+        (
             {"anyOf": [{"type": "integer"}, {"type": "number"}]},
             {},
         ),
