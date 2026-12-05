@@ -40,6 +40,13 @@ PLATFORMS = [
 ]
 
 
+class MediaPlayerGroupMode(StrEnum):
+    """Modes of a media player group."""
+
+    ALL = "all"
+    FIRST_AVAILABLE = "first_available"
+
+
 class GroupService(StrEnum):
     """Store keys for group services."""
 

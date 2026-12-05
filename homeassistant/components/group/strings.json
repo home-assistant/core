@@ -77,7 +77,11 @@
         "data": {
           "entities": "[%key:component::group::config::step::binary_sensor::data::entities%]",
           "hide_members": "[%key:component::group::config::step::binary_sensor::data::hide_members%]",
+          "mode": "Mode",
           "name": "[%key:common::config_flow::data::name%]"
+        },
+        "data_description": {
+          "mode": "With \"All members\", commands are sent to all members. With \"First available\", the group mirrors the first member in the listed order that is available, and all commands, including media and announcements, are sent to that member only."
         },
         "title": "[%key:component::group::config::step::user::title%]"
       },
@@ -246,7 +250,11 @@
       "media_player": {
         "data": {
           "entities": "[%key:component::group::config::step::binary_sensor::data::entities%]",
-          "hide_members": "[%key:component::group::config::step::binary_sensor::data::hide_members%]"
+          "hide_members": "[%key:component::group::config::step::binary_sensor::data::hide_members%]",
+          "mode": "[%key:component::group::config::step::media_player::data::mode%]"
+        },
+        "data_description": {
+          "mode": "[%key:component::group::config::step::media_player::data_description::mode%]"
         }
       },
       "notify": {
@@ -293,6 +301,12 @@
     }
   },
   "selector": {
+    "mode": {
+      "options": {
+        "all": "All members",
+        "first_available": "[%key:component::group::selector::type::options::first_available%]"
+      }
+    },
     "type": {
       "options": {
         "first_available": "First available",
