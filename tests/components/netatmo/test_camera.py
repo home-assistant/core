@@ -241,13 +241,13 @@ async def test_monitoring_component(
     await advance_time(hass, freezer, **POLLING_INTERVAL)
     assert hass.states.get(camera_entity).attributes.get("monitoring") is True
 
-    # Test turn_on services while camera was on (call to pyatmo)
+    # Test turn_on services while camera was on (early return, no call to pyatmo)
     with patch("pyatmo.home.Home.async_set_state") as mock_set_state:
         await hass.services.async_call(
             "camera", "turn_on", service_data={"entity_id": camera_entity}
         )
         await hass.async_block_till_done()
-        mock_set_state.assert_called()
+        mock_set_state.assert_not_called()
     assert hass.states.get(camera_entity).state == "idle"
     assert hass.states.get(camera_entity).attributes.get("monitoring") is True
 
