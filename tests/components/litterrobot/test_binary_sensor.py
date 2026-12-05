@@ -8,7 +8,7 @@ from homeassistant.components.binary_sensor import (
     DOMAIN as BINARY_SENSOR_DOMAIN,
     BinarySensorDeviceClass,
 )
-from homeassistant.const import ATTR_DEVICE_CLASS
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 from .conftest import create_mock_account, setup_integration
@@ -28,7 +28,10 @@ async def test_binary_sensors(
     state = hass.states.get("binary_sensor.test_sleep_mode")
     assert state.state == "on"
     state = hass.states.get("binary_sensor.test_power_status")
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.PLUG
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.PLUG
+    )
     assert state.state == "on"
 
 
@@ -43,7 +46,8 @@ async def test_litterhopper_binary_sensors(
     state = hass.states.get("binary_sensor.test_hopper_connected")
     assert state.state == "on"
     assert (
-        state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.CONNECTIVITY
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.CONNECTIVITY
     )
 
 
@@ -63,7 +67,10 @@ async def test_litter_robot_4_laser_dirty(
     state = hass.states.get("binary_sensor.test_laser_dirty")
     assert state
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.PROBLEM
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.PROBLEM
+    )
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -77,37 +84,59 @@ async def test_litter_robot_5_binary_sensors(
     state = hass.states.get("binary_sensor.test_drawer_removed")
     assert state
     assert state.state == "off"
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.PROBLEM
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.PROBLEM
+    )
 
     state = hass.states.get("binary_sensor.test_bonnet_removed")
     assert state
     assert state.state == "off"
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.PROBLEM
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.PROBLEM
+    )
 
     state = hass.states.get("binary_sensor.test_laser_dirty")
     assert state
     assert state.state == "off"
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.PROBLEM
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.PROBLEM
+    )
 
     state = hass.states.get("binary_sensor.test_hopper_connected")
     assert state
     assert state.state == "on"
     assert (
-        state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.CONNECTIVITY
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.CONNECTIVITY
     )
 
 
+@pytest.mark.parametrize(
+    "account_fixture",
+    [
+        pytest.param("mock_account", id="litter_robot_3"),
+        pytest.param("mock_account_with_litterrobot_4", id="litter_robot_4"),
+        pytest.param("mock_account_with_litterrobot_5", id="litter_robot_5"),
+        pytest.param("mock_account_with_feederrobot", id="feeder_robot"),
+    ],
+)
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_litter_robot_5_online_sensor(
+async def test_online_sensor(
     hass: HomeAssistant,
-    mock_account_with_litterrobot_5: MagicMock,
+    request: pytest.FixtureRequest,
+    account_fixture: str,
 ) -> None:
-    """Tests Litter-Robot 5 online binary sensor (diagnostic, disabled by default)."""
-    await setup_integration(hass, mock_account_with_litterrobot_5, BINARY_SENSOR_DOMAIN)
+    """Tests the online binary sensor for each robot type."""
+    account: MagicMock = request.getfixturevalue(account_fixture)
+    await setup_integration(hass, account, BINARY_SENSOR_DOMAIN)
 
     state = hass.states.get("binary_sensor.test_online")
     assert state
     assert state.state == "on"
     assert (
-        state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.CONNECTIVITY
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.CONNECTIVITY
     )

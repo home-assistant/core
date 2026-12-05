@@ -10,13 +10,14 @@ from deebot_client.exceptions import (
 )
 from deebot_client.models import AccountCredentials
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
+from sucks import EcoVacsAPI
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.ecovacs.const import CONF_ACCOUNT_CREDENTIALS, DOMAIN
 from homeassistant.components.ecovacs.controller import EcovacsController
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import CONF_DEVICE_ID
+from homeassistant.const import CONF_COUNTRY, CONF_DEVICE_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -300,4 +301,54 @@ async def test_all_entities_loaded(
     """Test that all entities are loaded together."""
     assert hass.states.async_entity_ids_count() == entities, (
         f"loaded entities for {device_fixture}: {hass.states.async_entity_ids()}"
+    )
+
+
+@pytest.mark.usefixtures("mock_vacbot_class", "init_integration")
+@pytest.mark.parametrize("device_fixture", ["123"])
+@pytest.mark.parametrize(
+    ("mock_config_entry_data", "expected_continent", "expected_server_address"),
+    [
+        pytest.param(
+            STORED_ENTRY_DATA_CLOUD,
+            "eu",
+            ("msg-eu.ecouser.net", "5223"),
+            id="eu",
+        ),
+        pytest.param(
+            STORED_ENTRY_DATA_CLOUD | {CONF_COUNTRY: "US"},
+            "na",
+            ("msg-na.ecouser.net", "5223"),
+            id="na",
+        ),
+        pytest.param(
+            STORED_ENTRY_DATA_CLOUD | {CONF_COUNTRY: "CN"},
+            "ww",
+            ("msg.ecouser.net", "5223"),
+            id="cn_uppercase",
+        ),
+        pytest.param(
+            STORED_ENTRY_DATA_CLOUD | {CONF_COUNTRY: "cn"},
+            "ww",
+            ("msg.ecouser.net", "5223"),
+            id="cn_lowercase",
+        ),
+    ],
+)
+async def test_xmpp_vacbot_server_address(
+    hass: HomeAssistant,
+    mock_vacbot_class: Mock,
+    expected_continent: str,
+    expected_server_address: tuple[str, str],
+) -> None:
+    """Test legacy XMPP VacBot receives the region-specific server address."""
+    mock_vacbot_class.assert_called_once_with(
+        "user_id",
+        EcoVacsAPI.REALM,
+        CLOUD_DEVICE_ID[:8],
+        "token",
+        await async_load_json_object_fixture(hass, "devices/123/device.json", DOMAIN),
+        expected_continent,
+        monitor=True,
+        server_address=expected_server_address,
     )

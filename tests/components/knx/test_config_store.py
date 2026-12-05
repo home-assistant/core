@@ -1216,6 +1216,7 @@ TYPED_CONFIG_CASES = [
             "invert_position": False,
             "ga_angle": {"write": "1/2/4", "state": "1/2/5", "passive": []},
             "invert_angle": False,
+            "open_tilt_position": 100,
             "travelling_time_up": 25.0,
             "travelling_time_down": 10.0,
             "sync_state": True,

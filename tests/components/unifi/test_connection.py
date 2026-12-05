@@ -299,7 +299,7 @@ async def test_empty_websocket_handler_resumes_fallback_after_recovery(
         assert _available(hass)
         update.assert_called_once()
 
-        await _advance(hass, WEBSOCKET_FALLBACK_INTERVAL.total_seconds() + 1)
+        await _advance(hass, IDLE_POLL_INTERVAL.total_seconds() + 1)
         assert update.call_count == 2
 
 
@@ -311,7 +311,7 @@ async def test_empty_websocket_resync_recovers_failed_coordinator(
     """An empty successful resync restores a failed coordinator and its entities."""
     coordinator = hub.entity_loader.get_data_update_coordinator(hub.api.clients)
     with patch.object(
-        hub.api.clients, "update", side_effect=[aiounifi.RequestError(), None]
+        hub.api.clients, "update", side_effect=[aiounifi.Forbidden(), None]
     ) as update:
         await _advance(hass, WEBSOCKET_FALLBACK_INTERVAL.total_seconds() + 1)
         assert not coordinator.last_update_success
@@ -386,7 +386,7 @@ async def test_failed_websocket_resync_keeps_coordinator_unavailable(
     with patch.object(
         hub.api.clients,
         "update",
-        side_effect=[aiounifi.RequestError(), aiounifi.Forbidden()],
+        side_effect=[aiounifi.Forbidden(), aiounifi.Forbidden()],
     ) as update:
         await _advance(hass, WEBSOCKET_FALLBACK_INTERVAL.total_seconds() + 1)
         assert not coordinator.last_update_success
@@ -797,6 +797,45 @@ async def test_polling_transport_failure_checks_session(
 
 
 @pytest.mark.parametrize(
+    ("probe_errors", "available"),
+    [
+        pytest.param([aiounifi.ServiceUnavailable(), None], True, id="recovers"),
+        pytest.param(
+            [aiounifi.ServiceUnavailable(), aiounifi.ServiceUnavailable()],
+            False,
+            id="still_unavailable",
+        ),
+    ],
+)
+async def test_polling_service_unavailable_retries_session_check(
+    hass: HomeAssistant,
+    hub: UnifiHub,
+    polled_coordinator: UnifiDataUpdateCoordinator,
+    probe_errors: list[Exception | None],
+    available: bool,
+) -> None:
+    """Retry a busy system-information endpoint before marking the session down."""
+    with (
+        patch(
+            "homeassistant.components.unifi.hub.connection.SESSION_CHECK_RETRY_DELAY",
+            0,
+        ),
+        patch.object(
+            polled_coordinator.handler, "update", side_effect=aiounifi.RequestError
+        ),
+        patch.object(
+            hub.api.system_information,
+            "update",
+            AsyncMock(side_effect=probe_errors),
+        ) as probe,
+    ):
+        await _advance(hass, IDLE_POLL_INTERVAL.total_seconds())
+
+    assert _available(hass) is available
+    assert probe.await_count == 2
+
+
+@pytest.mark.parametrize(
     "exception",
     [
         pytest.param(aiounifi.Unauthorized, id="unauthorized"),
@@ -828,6 +867,8 @@ async def test_polling_request_rejection_only_fails_coordinator(
     [
         pytest.param(aiounifi.Forbidden, id="forbidden"),
         pytest.param(aiounifi.ResponseError, id="response_error"),
+        pytest.param(TimeoutError, id="timeout"),
+        pytest.param(aiounifi.RequestError, id="request_error"),
     ],
 )
 async def test_websocket_fallback_rejection_does_not_restore_availability(
@@ -838,7 +879,7 @@ async def test_websocket_fallback_rejection_does_not_restore_availability(
     """A rejected fallback cannot recover from an earlier failed poll."""
     coordinator = hub.entity_loader.get_data_update_coordinator(hub.api.clients)
     with patch.object(
-        hub.api.clients, "update", side_effect=[aiounifi.RequestError(), exception()]
+        hub.api.clients, "update", side_effect=[aiounifi.Forbidden(), exception()]
     ):
         await _advance(hass, WEBSOCKET_FALLBACK_INTERVAL.total_seconds() + 1)
         assert not coordinator.last_update_success
@@ -847,6 +888,82 @@ async def test_websocket_fallback_rejection_does_not_restore_availability(
         await _advance(hass, WEBSOCKET_FALLBACK_INTERVAL.total_seconds() + 1)
         assert not coordinator.last_update_success
         assert not _available(hass)
+
+
+@pytest.mark.parametrize(
+    ("exception", "probe_error", "available"),
+    [
+        pytest.param(TimeoutError(), None, True, id="timeout"),
+        pytest.param(aiounifi.RequestError(), None, True, id="request_error"),
+        pytest.param(invalid_json(), None, True, id="invalid_json"),
+        pytest.param(TimeoutError(), TimeoutError(), False, id="probe_fails"),
+    ],
+)
+async def test_websocket_fallback_transport_failure_checks_session(
+    hass: HomeAssistant,
+    hub: UnifiHub,
+    caplog: pytest.LogCaptureFixture,
+    exception: Exception,
+    probe_error: Exception | None,
+    available: bool,
+) -> None:
+    """Keep pushed data available on a failed fallback until the session check fails."""
+    coordinator = hub.entity_loader.get_data_update_coordinator(hub.api.clients)
+    with (
+        patch.object(hub.api.clients, "update", side_effect=exception),
+        patch.object(
+            hub.api.system_information, "update", side_effect=probe_error
+        ) as probe,
+    ):
+        await _advance(hass, WEBSOCKET_FALLBACK_INTERVAL.total_seconds() + 1)
+
+    probe.assert_called_once()
+    assert coordinator.last_update_success
+    assert _available(hass) is available
+    assert "Error fetching UniFi Clients data" not in caplog.text
+
+
+async def test_initial_websocket_handler_timeout_is_not_ignored(
+    hass: HomeAssistant,
+    config_entry_factory: ConfigEntryFactoryType,
+) -> None:
+    """A failed initial fetch cannot be treated as valid pushed data."""
+    with patch("aiounifi.interfaces.clients.Clients.update", side_effect=TimeoutError):
+        entry = await config_entry_factory()
+
+    hub = entry.runtime_data
+    coordinator = hub.entity_loader.get_data_update_coordinator(hub.api.clients)
+    assert not coordinator.last_update_success
+    assert hass.states.get(CLIENT_ENTITY) is None
+
+
+async def test_fallback_failure_after_websocket_disconnect(
+    hass: HomeAssistant,
+    hub: UnifiHub,
+    config_entry_setup: MockConfigEntry,
+    mock_websocket_state: WebsocketStateManager,
+) -> None:
+    """Do not treat a failed fallback as valid after the websocket disconnects."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def failing_update() -> None:
+        started.set()
+        await release.wait()
+        raise TimeoutError
+
+    coordinator = hub.entity_loader.get_data_update_coordinator(hub.api.clients)
+    with patch.object(hub.api.clients, "update", side_effect=failing_update):
+        _fire(hass, WEBSOCKET_FALLBACK_INTERVAL.total_seconds() + 1)
+        await _wait(started)
+        went_down = _availability_reached(hass, config_entry_setup, False)
+        mock_websocket_state.set()
+        await _wait(went_down)
+        release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not coordinator.last_update_success
+    assert not _available(hass)
 
 
 @pytest.mark.parametrize(
