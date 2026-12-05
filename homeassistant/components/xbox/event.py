@@ -155,7 +155,11 @@ class XboxAchievementEventEntity(
     @override
     def available(self) -> bool:
         """Return if the achievements of this person could be retrieved."""
-        return super().available and self.xuid not in self.coordinator.failed
+        return (
+            super().available
+            and self.xuid in self.coordinator.presence.data.presence
+            and self.xuid not in self.coordinator.failed
+        )
 
     @callback
     @override

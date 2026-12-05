@@ -478,7 +478,7 @@ async def test_gone_from_presence_not_polled(
     xbox_live_client: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test someone gone from presence isn't polled one last time."""
+    """Test someone gone from presence is unavailable and not polled one last time."""
     recent_unlocks = (
         xbox_live_client.achievements.get_achievements_xboxone_recent_unlocks
     )
@@ -497,6 +497,9 @@ async def test_gone_from_presence_not_polled(
     await next_update(hass, freezer)
 
     assert {call.args[0] for call in recent_unlocks.call_args_list} == {OWN_XUID}
+    state = hass.states.get("event.erics273_achievement_unlocked")
+    assert state
+    assert state.state == STATE_UNAVAILABLE
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state != STATE_UNAVAILABLE
