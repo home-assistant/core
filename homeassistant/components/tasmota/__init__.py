@@ -19,7 +19,6 @@ from homeassistant.components.mqtt import (
     async_subscribe_topics,
     async_unsubscribe_topics,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceRegistry
@@ -112,7 +111,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: TasmotaConfigEntry) -> 
 
 async def _remove_device(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: TasmotaConfigEntry,
     mac: str,
     tasmota_mqtt: TasmotaMQTTClient,
     device_registry: DeviceRegistry,
@@ -131,7 +130,7 @@ async def _remove_device(
 
 def _update_device(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: TasmotaConfigEntry,
     config: TasmotaDeviceConfig,
     device_registry: DeviceRegistry,
 ) -> None:
@@ -152,7 +151,7 @@ async def async_setup_device(
     hass: HomeAssistant,
     mac: str,
     config: TasmotaDeviceConfig,
-    config_entry: ConfigEntry,
+    config_entry: TasmotaConfigEntry,
     tasmota_mqtt: TasmotaMQTTClient,
     device_registry: DeviceRegistry,
 ) -> None:
@@ -164,7 +163,9 @@ async def async_setup_device(
 
 
 async def async_remove_config_entry_device(
-    hass: HomeAssistant, config_entry: ConfigEntry, device_entry: dr.AnyDeviceEntry
+    hass: HomeAssistant,
+    config_entry: TasmotaConfigEntry,
+    device_entry: dr.AnyDeviceEntry,
 ) -> bool:
     """Remove Tasmota config entry from a device."""
     if not isinstance(device_entry, dr.DeviceEntry):
