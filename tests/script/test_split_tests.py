@@ -3,6 +3,7 @@
 from collections.abc import Callable
 import json
 from pathlib import Path
+import subprocess
 from unittest.mock import patch
 
 import pytest
@@ -582,6 +583,35 @@ def test_collect_tests_caches_files_with_no_collected_tests(tree: Path) -> None:
     run_batches.assert_not_called()
     # alpha_two contributes 0, only alpha_one + beta_x count.
     assert folder.total_tests == 2
+
+
+def test_collect_batch_treats_exit_code_5_as_empty_collection() -> None:
+    """pytest exit code 5 (no tests collected) is an empty success.
+
+    Helper modules named test_*.py without test functions of their own exit
+    5 when they end up alone in a collection batch; that must not abort the
+    collection run since their count simply stays 0.
+    """
+    completed = subprocess.CompletedProcess(args=[], returncode=5, stdout="", stderr="")
+    with patch.object(split_tests.subprocess, "run", return_value=completed):
+        stdout, _, returncode = split_tests._collect_batch(
+            [Path("tests/components/dummy/test_common.py")]
+        )
+    assert returncode == 0
+    assert stdout == ""
+
+
+@pytest.mark.parametrize("exit_code", [1, 2, 3, 4, 6])
+def test_collect_batch_preserves_other_exit_codes(exit_code: int) -> None:
+    """Exit codes other than 5 must still surface as collection failures."""
+    completed = subprocess.CompletedProcess(
+        args=[], returncode=exit_code, stdout="", stderr="boom"
+    )
+    with patch.object(split_tests.subprocess, "run", return_value=completed):
+        _, _, returncode = split_tests._collect_batch(
+            [Path("tests/components/dummy/test_one.py")]
+        )
+    assert returncode == exit_code
 
 
 def test_collect_tests_drops_deleted_files_from_cache(tree: Path) -> None:
