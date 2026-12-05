@@ -1,28 +1,32 @@
-#!/bin/sh
+#!/bin/bash
 # Execute lint to spot code mistakes.
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
-export files="$(git diff $(git merge-base upstream/dev HEAD) --diff-filter=d --name-only | grep -e '\.py$')"
+base=$(git merge-base upstream/dev HEAD) || exit $?
+diff_output=$(git diff "$base" --diff-filter=d --name-only) || exit $?
+mapfile -t files < <(printf '%s\n' "$diff_output" | grep -e '\.py$' || true)
 echo '================================================='
 echo '=                FILES CHANGED                  ='
 echo '================================================='
-if [ -z "$files" ] ; then
-  echo "No python file changed.\n"
-  exit
+if [ "${#files[@]}" -eq 0 ] ; then
+  printf 'No python file changed.\n\n'
+  exit 0
 fi
-printf "%s\n" $files
+printf '%s\n' "${files[@]}"
 echo "=============="
 echo "LINT with ruff"
 echo "=============="
-prek run ruff-check --files $files
+status=0
+prek run ruff-check --files "${files[@]}" || status=$?
 echo "================"
 echo "LINT with pylint"
 echo "================"
-pylint_files=$(echo "$files" | grep -v '^tests.*')
-if [ -z "$pylint_files" ] ; then
-  echo "Only test files changed. Skipping\n"
-  exit
+mapfile -t pylint_files < <(printf '%s\n' "${files[@]}" | grep -v '^tests.*' || true)
+if [ "${#pylint_files[@]}" -eq 0 ] ; then
+  printf 'Only test files changed. Skipping\n\n'
+  exit "$status"
 fi
-pylint $pylint_files
+pylint "${pylint_files[@]}" || status=$?
 echo
+exit "$status"
