@@ -11,6 +11,8 @@ CONF_DEVICE_DESCRIPTOR: Final = "device_descriptor"
 CONF_DEVICE_UNIQ: Final = "device_uniq"
 
 CONF_KEY_TYPES: Final = "key_types"
+# The codes of the keys that have an event entity
+CONF_KEYS: Final = "keys"
 # Whether to grab the device, so that no other program receives its events
 CONF_EXCLUSIVE: Final = "exclusive"
 CONF_EMULATE_KEY_HOLD: Final = "emulate_key_hold"
