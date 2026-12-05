@@ -88,7 +88,7 @@ def set_default_time_zone(time_zone: dt.tzinfo) -> None:
     global DEFAULT_TIME_ZONE  # noqa: PLW0603
 
     if not isinstance(time_zone, dt.tzinfo):
-        raise TypeError(f"Expected tzinfo, got {type(time_zone).__name__}")  # type: ignore[unreachable]
+        raise TypeError(f"Expected tzinfo, got {type(time_zone).__name__}")
 
     DEFAULT_TIME_ZONE = time_zone
     get_default_time_zone.cache_clear()
