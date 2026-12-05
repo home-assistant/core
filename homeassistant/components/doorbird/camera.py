@@ -1,5 +1,6 @@
 """Support for viewing the camera feed from a DoorBird video doorbell."""
 
+import asyncio
 import datetime as dt
 import logging
 from typing import override
@@ -118,6 +119,7 @@ class DoorBirdCamera(DoorBirdEntity, Camera):
         self._attr_unique_id = f"{self._mac_addr}_{camera_id}"
         self._refresh_event_names = refresh_event_names or []
         self._event_generation = 0
+        self._fetch_lock = asyncio.Lock()
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -146,27 +148,29 @@ class DoorBirdCamera(DoorBirdEntity, Camera):
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Pull a still image from the camera."""
-        now = dt_util.utcnow()
+        # One fetch at a time, so a slower, older fetch can't overwrite a newer image
+        async with self._fetch_lock:
+            now = dt_util.utcnow()
 
-        if self._last_image and now - self._last_update < self._interval:
-            return self._last_image
+            if self._last_image and now - self._last_update < self._interval:
+                return self._last_image
 
-        generation = self._event_generation
-        try:
-            self._last_image = await self._door_station.device.get_image(
-                self._url, timeout=_TIMEOUT
-            )
-        # pylint: disable-next=home-assistant-action-swallowed-exception
-        except TimeoutError:
-            _LOGGER.error("DoorBird %s: Camera image timed out", self.name)
-            return self._last_image
-        except aiohttp.ClientError as error:
-            _LOGGER.error(
-                "DoorBird %s: Error getting camera image: %s", self.name, error
-            )
-            return self._last_image
+            generation = self._event_generation
+            try:
+                self._last_image = await self._door_station.device.get_image(
+                    self._url, timeout=_TIMEOUT
+                )
+            # pylint: disable-next=home-assistant-action-swallowed-exception
+            except TimeoutError:
+                _LOGGER.error("DoorBird %s: Camera image timed out", self.name)
+                return self._last_image
+            except aiohttp.ClientError as error:
+                _LOGGER.error(
+                    "DoorBird %s: Error getting camera image: %s", self.name, error
+                )
+                return self._last_image
 
-        # An event during the fetch means this image predates it
-        if generation == self._event_generation:
-            self._last_update = now
-        return self._last_image
+            # An event during the fetch means this image predates it
+            if generation == self._event_generation:
+                self._last_update = now
+            return self._last_image
