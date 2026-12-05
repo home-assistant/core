@@ -7,8 +7,15 @@ from pybraendstofpriser import Flist
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.fuelprices_dk.const import DOMAIN
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.components.fuelprices_dk.const import (
+    CATEGORY_CHARGING,
+    CATEGORY_FUEL,
+    CONF_STATION_CATEGORY,
+    DOMAIN,
+    SUBENTRY_TYPE_CHARGING_STATION,
+    SUBENTRY_TYPE_STATION,
+)
+from homeassistant.config_entries import SOURCE_USER, ConfigSubentryData
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -35,11 +42,26 @@ COMPANY_FAILURES = (
 )
 
 
+@pytest.mark.parametrize(
+    ("selection", "category", "subentry_type"),
+    [
+        pytest.param({}, CATEGORY_FUEL, SUBENTRY_TYPE_STATION, id="default_fuel"),
+        pytest.param(
+            {CONF_STATION_CATEGORY: CATEGORY_CHARGING},
+            CATEGORY_CHARGING,
+            SUBENTRY_TYPE_CHARGING_STATION,
+            id="charging",
+        ),
+    ],
+)
 async def test_full_user_flow(
     hass: HomeAssistant,
     mock_braendstofpriser: AsyncMock,
     mock_braendstofpriser_class: MagicMock,
     mock_setup_entry: AsyncMock,
+    selection: dict[str, str],
+    category: str,
+    subentry_type: str,
 ) -> None:
     """Test a full successful config flow."""
     result = await hass.config_entries.flow.async_init(
@@ -47,6 +69,12 @@ async def test_full_user_flow(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
+    mock_braendstofpriser.list_companies.assert_not_awaited()
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], selection
+    )
+    assert result["step_id"] == "api_key"
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_API_KEY: TEST_API_KEY}
@@ -61,7 +89,7 @@ async def test_full_user_flow(
     assert result["step_id"] == "station_selection"
 
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"station": TEST_STATION["name"]}
+        result["flow_id"], {"station": str(TEST_STATION["id"])}
     )
     await hass.async_block_till_done()
 
@@ -70,13 +98,20 @@ async def test_full_user_flow(
     assert result["data"] == {CONF_API_KEY: TEST_API_KEY}
     assert len(result["subentries"]) == 1
     subentry = result["subentries"][0]
-    assert subentry["subentry_type"] == "station"
+    assert subentry["subentry_type"] == subentry_type
     assert subentry["title"] == f"{TEST_COMPANY} - {TEST_STATION['name']}"
     assert subentry["unique_id"] == f"{TEST_COMPANY}_{TEST_STATION['id']}"
     assert subentry["data"] == {"company": TEST_COMPANY, "station": TEST_STATION}
     assert len(mock_setup_entry.mock_calls) == 1
     mock_braendstofpriser_class.assert_called_once_with(
         TEST_API_KEY, user_agent=SERVER_SOFTWARE
+    )
+
+    mock_braendstofpriser.list_companies.assert_awaited_once_with(
+        station_category=category
+    )
+    mock_braendstofpriser.list_stations.assert_awaited_once_with(
+        company_name=TEST_COMPANY, station_category=category
     )
 
 
@@ -97,11 +132,14 @@ async def test_user_flow_recovers_from_api_errors(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
+    )
+    result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_API_KEY: TEST_API_KEY}
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "api_key"
     assert result["errors"] == {"base": error}
 
     result = await hass.config_entries.flow.async_configure(
@@ -114,7 +152,7 @@ async def test_user_flow_recovers_from_api_errors(
         result["flow_id"], {"company": TEST_COMPANY}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"station": TEST_STATION["name"]}
+        result["flow_id"], {"station": str(TEST_STATION["id"])}
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -129,6 +167,9 @@ async def test_user_flow_duplicate_api_key_aborts(
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_API_KEY: TEST_API_KEY}
@@ -154,6 +195,9 @@ async def test_user_flow_station_error_returns_to_company_selection(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
+    )
+    result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_API_KEY: TEST_API_KEY}
     )
     result = await hass.config_entries.flow.async_configure(
@@ -170,7 +214,7 @@ async def test_user_flow_station_error_returns_to_company_selection(
         result["flow_id"], {"company": TEST_COMPANY}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"station": TEST_STATION["name"]}
+        result["flow_id"], {"station": str(TEST_STATION["id"])}
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -192,6 +236,9 @@ async def test_user_flow_allows_different_api_key(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
+    )
+    result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_API_KEY: "other-api-key"}
     )
     assert result["type"] is FlowResultType.FORM
@@ -201,7 +248,7 @@ async def test_user_flow_allows_different_api_key(
         result["flow_id"], {"company": TEST_COMPANY}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"station": new_station["name"]}
+        result["flow_id"], {"station": str(new_station["id"])}
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -209,12 +256,12 @@ async def test_user_flow_allows_different_api_key(
 
 
 @pytest.mark.parametrize(
-    ("api_key", "station_name", "reason"),
+    ("api_key", "station_id", "reason"),
     [
-        pytest.param(TEST_API_KEY, "Aarhus N", "already_configured", id="same_key"),
+        pytest.param(TEST_API_KEY, "4321", "already_configured", id="same_key"),
         pytest.param(
             "other-api-key",
-            TEST_STATION["name"],
+            str(TEST_STATION["id"]),
             "station_already_configured",
             id="same_station",
         ),
@@ -224,7 +271,7 @@ async def test_overlapping_setup_flows_reject_duplicates(
     hass: HomeAssistant,
     mock_braendstofpriser: AsyncMock,
     api_key: str,
-    station_name: str,
+    station_id: str,
     reason: str,
 ) -> None:
     """Test setup rechecks for duplicates after another flow finishes."""
@@ -238,7 +285,13 @@ async def test_overlapping_setup_flows_reject_duplicates(
         DOMAIN, context={"source": SOURCE_USER}
     )
     await hass.config_entries.flow.async_configure(
+        first_flow["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
+    )
+    await hass.config_entries.flow.async_configure(
         first_flow["flow_id"], {CONF_API_KEY: TEST_API_KEY}
+    )
+    await hass.config_entries.flow.async_configure(
+        second_flow["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
     )
     await hass.config_entries.flow.async_configure(
         second_flow["flow_id"], {CONF_API_KEY: api_key}
@@ -252,24 +305,61 @@ async def test_overlapping_setup_flows_reject_duplicates(
     assert first["step_id"] == second["step_id"] == "station_selection"
 
     first = await hass.config_entries.flow.async_configure(
-        first_flow["flow_id"], {"station": TEST_STATION["name"]}
+        first_flow["flow_id"], {"station": str(TEST_STATION["id"])}
     )
     assert first["type"] is FlowResultType.CREATE_ENTRY
     second = await hass.config_entries.flow.async_configure(
-        second_flow["flow_id"], {"station": station_name}
+        second_flow["flow_id"], {"station": station_id}
     )
     assert second["type"] is FlowResultType.ABORT
     assert second["reason"] == reason
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
+@pytest.mark.parametrize(
+    ("subentry_types", "category"),
+    [
+        pytest.param((SUBENTRY_TYPE_STATION,), CATEGORY_FUEL, id="fuel_only"),
+        pytest.param(
+            (SUBENTRY_TYPE_CHARGING_STATION,), CATEGORY_CHARGING, id="charging_only"
+        ),
+        pytest.param(
+            (SUBENTRY_TYPE_STATION, SUBENTRY_TYPE_CHARGING_STATION),
+            CATEGORY_FUEL,
+            id="fuel_first",
+        ),
+        pytest.param(
+            (SUBENTRY_TYPE_CHARGING_STATION, SUBENTRY_TYPE_STATION),
+            CATEGORY_CHARGING,
+            id="charging_first",
+        ),
+        pytest.param((), CATEGORY_FUEL, id="no_stations"),
+    ],
+)
 async def test_reauth_success(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
     mock_braendstofpriser: AsyncMock,
     mock_braendstofpriser_class: MagicMock,
+    subentry_types: tuple[str, ...],
+    category: str,
 ) -> None:
-    """Test reauthentication updates the API key."""
+    """Test reauthentication updates the API key for supported station types."""
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: TEST_API_KEY},
+        subentries_data=[
+            ConfigSubentryData(
+                subentry_type=subentry_type,
+                title=f"Station {station_id}",
+                unique_id=str(station_id),
+                data={
+                    "company": TEST_COMPANY,
+                    "station": {"id": station_id, "name": f"Station {station_id}"},
+                },
+            )
+            for station_id, subentry_type in enumerate(subentry_types, start=1)
+        ],
+    )
     mock_config_entry.add_to_hass(hass)
 
     result = await mock_config_entry.start_reauth_flow(hass)
@@ -285,6 +375,9 @@ async def test_reauth_success(
     assert mock_config_entry.data[CONF_API_KEY] == "new-api-key"
     mock_braendstofpriser_class.assert_called_once_with(
         "new-api-key", user_agent=SERVER_SOFTWARE
+    )
+    mock_braendstofpriser.list_companies.assert_awaited_once_with(
+        station_category=category
     )
 
 
@@ -339,22 +432,35 @@ async def test_reauth_recovers_from_api_errors(
     assert result["reason"] == "reauth_successful"
 
 
+@pytest.mark.parametrize(
+    ("category", "subentry_type"),
+    [
+        (CATEGORY_FUEL, SUBENTRY_TYPE_STATION),
+        (CATEGORY_CHARGING, SUBENTRY_TYPE_CHARGING_STATION),
+    ],
+)
 async def test_subentry_flow_create(
     hass: HomeAssistant,
     mock_braendstofpriser: AsyncMock,
     mock_braendstofpriser_class: MagicMock,
     mock_config_entry: MockConfigEntry,
+    category: str,
+    subentry_type: str,
 ) -> None:
     """Test creating a station subentry."""
     await setup_integration(hass, mock_config_entry)
 
-    new_station = {"id": 4321, "name": "Aarhus N"}
+    new_station = {
+        "id": 4321,
+        "name": TEST_STATION["name"],
+        "station_category": category,
+    }
     mock_braendstofpriser.list_stations.return_value = Flist(
         [TEST_STATION, new_station]
     )
 
     result = await hass.config_entries.subentries.async_init(
-        (mock_config_entry.entry_id, "station"),
+        (mock_config_entry.entry_id, subentry_type),
         context={"source": SOURCE_USER},
     )
     assert result["type"] is FlowResultType.FORM
@@ -365,16 +471,31 @@ async def test_subentry_flow_create(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "station_selection"
+    assert result["data_schema"].schema["station"].config["options"] == [
+        {"value": "1234", "label": "Aarhus C — 1234"},
+        {"value": "4321", "label": "Aarhus C — 4321"},
+    ]
 
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"station": new_station["name"]}
+        result["flow_id"], {"station": str(new_station["id"])}
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == f"{TEST_COMPANY} - {new_station['name']}"
     assert result["unique_id"] == f"{TEST_COMPANY}_{new_station['id']}"
+    assert (
+        mock_config_entry.get_subentries_of_type(subentry_type)[-1].data["station"]
+        == new_station
+    )
     mock_braendstofpriser_class.assert_called_once_with(
         TEST_API_KEY, user_agent=SERVER_SOFTWARE
+    )
+
+    mock_braendstofpriser.list_companies.assert_awaited_once_with(
+        station_category=category
+    )
+    mock_braendstofpriser.list_stations.assert_awaited_once_with(
+        company_name=TEST_COMPANY, station_category=category
     )
 
 
@@ -401,7 +522,7 @@ async def test_subentry_flow_duplicate_station(
         result["flow_id"], {"company": TEST_COMPANY}
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"station": TEST_STATION["name"]}
+        result["flow_id"], {"station": str(TEST_STATION["id"])}
     )
 
     assert result["type"] is FlowResultType.ABORT
@@ -469,7 +590,7 @@ async def test_subentry_flow_recovers_from_connection_error(
         result["flow_id"], {"company": TEST_COMPANY}
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"station": new_station["name"]}
+        result["flow_id"], {"station": str(new_station["id"])}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
@@ -510,7 +631,7 @@ async def test_subentry_flow_station_error_returns_to_company_selection(
         result["flow_id"], {"company": TEST_COMPANY}
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"station": new_station["name"]}
+        result["flow_id"], {"station": str(new_station["id"])}
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
