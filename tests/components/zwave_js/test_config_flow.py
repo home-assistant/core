@@ -2996,6 +2996,53 @@ async def test_usb_discovery_external_server_adapter_in_use(
     assert result["reason"] == "already_configured"
 
 
+@pytest.mark.usefixtures("supervisor", "addon_installed")
+async def test_usb_discovery_external_server_stopped_app_with_adapter(
+    hass: HomeAssistant,
+    addon_options: dict[str, Any],
+) -> None:
+    """Test a stopped app that names the adapter does not hide the question."""
+    addon_options["device"] = "/dev/zwave"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000"},
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "usb_external_server"
+
+
+@pytest.mark.usefixtures("supervisor", "addon_running")
+async def test_usb_discovery_external_server_running_app_with_adapter(
+    hass: HomeAssistant,
+    addon_options: dict[str, Any],
+) -> None:
+    """Test discovery of the adapter a running app uses still aborts."""
+    addon_options["device"] = "/dev/zwave"
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000"},
+        title=TITLE,
+        unique_id="1234",
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
 @pytest.mark.usefixtures("supervisor", "addon_info")
 @pytest.mark.parametrize(
     ("changed_data", "expected_data"),

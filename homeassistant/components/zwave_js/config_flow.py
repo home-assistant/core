@@ -715,6 +715,12 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         addon_info = await self._addon_setup.async_get_addon_info()
         if (
             addon_info.state not in (AddonState.NOT_INSTALLED, AddonState.INSTALLING)
+            # A stopped app that no entry uses may still name the adapter that
+            # the external server now uses
+            and (
+                self._external_server_entry is None
+                or addon_info.state == AddonState.RUNNING
+            )
             and (addon_device := addon_info.options.get(CONF_ADDON_DEVICE)) is not None
             and await self.hass.async_add_executor_job(
                 usb.get_serial_by_id, addon_device
