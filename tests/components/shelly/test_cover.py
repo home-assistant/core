@@ -7,19 +7,10 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
-    SERVICE_CLOSE_COVER,
-    SERVICE_CLOSE_COVER_TILT,
-    SERVICE_OPEN_COVER,
-    SERVICE_OPEN_COVER_TILT,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_SET_COVER_TILT_POSITION,
-    SERVICE_STOP_COVER,
-    SERVICE_STOP_COVER_TILT,
+    CoverEntityStateAttribute,
+    CoverService,
+    CoverServiceArgument,
     CoverState,
 )
 from homeassistant.components.shelly.const import (
@@ -29,12 +20,11 @@ from homeassistant.components.shelly.const import (
     ShellyServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_ENTITY_ID,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
-    CommonServiceArgument,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceNotSupported
@@ -70,17 +60,17 @@ async def test_block_device_services(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: entity_id, ATTR_POSITION: 50},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: entity_id, CoverServiceArgument.POSITION: 50},
         blocking=True,
     )
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: entity_id},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     assert (state := hass.states.get(entity_id))
@@ -88,8 +78,8 @@ async def test_block_device_services(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER,
-        {ATTR_ENTITY_ID: entity_id},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     assert (state := hass.states.get(entity_id))
@@ -97,8 +87,8 @@ async def test_block_device_services(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_STOP_COVER,
-        {ATTR_ENTITY_ID: entity_id},
+        CoverService.STOP,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     assert (state := hass.states.get(entity_id))
@@ -124,7 +114,7 @@ async def test_block_device_update(
     state = hass.states.get("cover.test_name")
     assert state
     assert state.state == CoverState.OPEN
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -157,10 +147,10 @@ async def test_block_device_roller_without_positioning(
 
     assert (state := hass.states.get("cover.test_name"))
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) is None
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) is None
     # Stopping mid travel leaves the direction saying more than it knows, so
     # both buttons stay available
-    assert state.attributes[ATTR_ASSUMED_STATE] is True
+    assert state.attributes[EntityStateAttribute.ASSUMED_STATE] is True
 
 
 async def test_block_device_roller_without_positioning_stopped(
@@ -194,8 +184,8 @@ async def test_block_device_roller_without_positioning_stopped(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_STOP_COVER,
-        {ATTR_ENTITY_ID: entity_id},
+        CoverService.STOP,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -225,23 +215,23 @@ async def test_rpc_device_services(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: entity_id, ATTR_POSITION: 50},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: entity_id, CoverServiceArgument.POSITION: 50},
         blocking=True,
     )
 
     mock_rpc_device.cover_set_position.assert_called_once_with(0, pos=50)
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
 
     mutate_rpc_device_status(
         monkeypatch, mock_rpc_device, "cover:0", "state", "opening"
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: entity_id},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     mock_rpc_device.mock_update()
@@ -255,8 +245,8 @@ async def test_rpc_device_services(
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER,
-        {ATTR_ENTITY_ID: entity_id},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     mock_rpc_device.mock_update()
@@ -269,8 +259,8 @@ async def test_rpc_device_services(
     mutate_rpc_device_status(monkeypatch, mock_rpc_device, "cover:0", "current_pos", 0)
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_STOP_COVER,
-        {ATTR_ENTITY_ID: entity_id},
+        CoverService.STOP,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     mock_rpc_device.mock_update()
@@ -345,7 +335,7 @@ async def test_rpc_device_position_control_closed(
 
     assert (state := hass.states.get("cover.test_name_test_cover_0"))
     assert state.state == expected_state
-    assert state.attributes[ATTR_CURRENT_POSITION] == current_pos
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == current_pos
 
 
 @pytest.mark.parametrize(
@@ -382,10 +372,10 @@ async def test_rpc_device_no_position_control(
 
     assert (state := hass.states.get("cover.test_name_test_cover_0"))
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) is None
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) is None
     # Stopping mid travel leaves the direction saying more than it knows, so
     # both buttons stay available
-    assert state.attributes[ATTR_ASSUMED_STATE] is True
+    assert state.attributes[EntityStateAttribute.ASSUMED_STATE] is True
 
 
 async def test_rpc_cover_tilt(
@@ -408,15 +398,15 @@ async def test_rpc_cover_tilt(
     await init_integration(hass, 3)
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-cover:0"
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: entity_id, ATTR_TILT_POSITION: 50},
+        CoverService.SET_TILT_POSITION,
+        {TargetKey.ENTITY_ID: entity_id, CoverServiceArgument.TILT_POSITION: 50},
         blocking=True,
     )
     mutate_rpc_device_status(monkeypatch, mock_rpc_device, "cover:0", "slat_pos", 50)
@@ -424,13 +414,13 @@ async def test_rpc_cover_tilt(
 
     mock_rpc_device.cover_set_position.assert_called_once_with(0, slat_pos=50)
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
 
     mock_rpc_device.cover_set_position.reset_mock()
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER_TILT,
-        {ATTR_ENTITY_ID: entity_id},
+        CoverService.OPEN_TILT,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     mutate_rpc_device_status(monkeypatch, mock_rpc_device, "cover:0", "slat_pos", 100)
@@ -438,19 +428,19 @@ async def test_rpc_cover_tilt(
 
     mock_rpc_device.cover_set_position.assert_called_once_with(0, slat_pos=100)
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
 
     mock_rpc_device.cover_set_position.reset_mock()
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER_TILT,
-        {ATTR_ENTITY_ID: entity_id},
+        CoverService.CLOSE_TILT,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_STOP_COVER_TILT,
-        {ATTR_ENTITY_ID: entity_id},
+        CoverService.STOP_TILT,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     mutate_rpc_device_status(monkeypatch, mock_rpc_device, "cover:0", "slat_pos", 10)
@@ -458,7 +448,7 @@ async def test_rpc_cover_tilt(
 
     mock_rpc_device.cover_stop.assert_called_once_with(0)
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 10
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 10
 
 
 async def test_rpc_cover_position_update(
@@ -479,7 +469,7 @@ async def test_rpc_cover_position_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == CoverState.CLOSING
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
     # Simulate position updates during closing
     for position in range(40, -1, -10):
@@ -488,7 +478,7 @@ async def test_rpc_cover_position_update(
 
         mock_rpc_device.update_cover_status.assert_called_once_with(0)
         assert (state := hass.states.get(entity_id))
-        assert state.attributes[ATTR_CURRENT_POSITION] == position
+        assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == position
         assert state.state == CoverState.CLOSING
 
     # Simulate cover reaching final position
@@ -497,7 +487,7 @@ async def test_rpc_cover_position_update(
     mock_rpc_device.mock_update()
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
     assert state.state == CoverState.CLOSED
 
     # Ensure update_position does not call update_cover_status
@@ -556,7 +546,7 @@ async def test_rpc_cover_set_position_and_tilt(
         DOMAIN,
         ShellyService.SET_COVER_POSITION_AND_TILT,
         {
-            CommonServiceArgument.ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             ShellyServiceArgument.POSITION: 100,
             ShellyServiceArgument.TILT_POSITION: 100,
         },
@@ -578,7 +568,7 @@ async def test_rpc_cover_set_position_and_tilt_not_supported(
             DOMAIN,
             ShellyService.SET_COVER_POSITION_AND_TILT,
             {
-                CommonServiceArgument.ENTITY_ID: "cover.test_name_test_cover_0",
+                TargetKey.ENTITY_ID: "cover.test_name_test_cover_0",
                 ShellyServiceArgument.POSITION: 100,
                 ShellyServiceArgument.TILT_POSITION: 100,
             },

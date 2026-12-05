@@ -6,11 +6,14 @@ import probatio
 import pytest
 
 from homeassistant.components.energy.data import (
+    BATTERY_SOURCE_SCHEMA,
     ENERGY_SOURCE_SCHEMA,
+    FIXED_COSTS_SCHEMA,
     FLOW_FROM_GRID_SOURCE_SCHEMA,
     FLOW_TO_GRID_SOURCE_SCHEMA,
     GAS_SOURCE_SCHEMA,
     POWER_CONFIG_SCHEMA,
+    STORAGE_MINOR_VERSION,
     WATER_SOURCE_SCHEMA,
     EnergyManager,
 )
@@ -150,6 +153,46 @@ async def test_energy_preferences_migration_from_version_1_3(
     assert manager.data["device_consumption_gas"] == []
 
 
+async def test_energy_preferences_migration_from_version_1_4(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test that cost_adjustment_day is removed when migrating from v1.4 to v1.5."""
+    grid_source = {
+        "type": "grid",
+        "stat_energy_from": "sensor.grid_import",
+        "stat_energy_to": None,
+        "stat_cost": None,
+        "stat_compensation": None,
+        "entity_energy_price": None,
+        "number_energy_price": 0.15,
+        "entity_energy_price_export": None,
+        "number_energy_price_export": None,
+    }
+    gas_source = {"type": "gas", "stat_energy_from": "sensor.gas"}
+    hass_storage["energy"] = {
+        "version": 1,
+        "minor_version": 4,
+        "key": "energy",
+        "data": {
+            "energy_sources": [{**grid_source, "cost_adjustment_day": 0.5}, gas_source],
+            "device_consumption": [],
+            "device_consumption_water": [],
+            "device_consumption_gas": [],
+        },
+    }
+
+    manager = EnergyManager(hass)
+    await manager.async_initialize()
+
+    assert manager.data is not None
+    assert manager.data["energy_sources"] == [grid_source, gas_source]
+    assert hass_storage["energy"]["minor_version"] == STORAGE_MINOR_VERSION
+    assert hass_storage["energy"]["data"]["energy_sources"] == [
+        grid_source,
+        gas_source,
+    ]
+
+
 async def test_battery_power_config_inverted_sets_stat_rate(
     hass: HomeAssistant,
 ) -> None:
@@ -241,8 +284,16 @@ async def test_battery_stat_soc_round_trip(
     assert source["stat_soc"] == "sensor.battery_state_of_charge"
 
 
+@pytest.mark.parametrize(
+    "capacity_config",
+    [
+        pytest.param({"capacity": 13.5}, id="manual"),
+        pytest.param({"entity_capacity": "sensor.battery_capacity"}, id="sensor"),
+    ],
+)
 async def test_battery_capacity_round_trip(
     hass: HomeAssistant,
+    capacity_config: dict[str, float | str],
 ) -> None:
     """Test that battery capacity is preserved through async_update."""
     manager = EnergyManager(hass)
@@ -253,18 +304,41 @@ async def test_battery_capacity_round_trip(
         "type": "battery",
         "stat_energy_from": "sensor.battery_energy_from",
         "stat_energy_to": "sensor.battery_energy_to",
-        "capacity": 13.5,
+        **capacity_config,
     }
     sources = ENERGY_SOURCE_SCHEMA([battery_source])
 
     await manager.async_update({"energy_sources": sources})
 
     assert manager.data is not None
-    assert manager.data["energy_sources"][0]["capacity"] == 13.5
+    assert manager.data["energy_sources"][0] == battery_source
+
+
+@pytest.mark.parametrize(
+    "capacity_config",
+    [
+        pytest.param({"capacity": 0}, id="zero"),
+        pytest.param({"capacity": -1}, id="negative"),
+        pytest.param(
+            {"capacity": 13.5, "entity_capacity": "sensor.battery_capacity"},
+            id="both",
+        ),
+        pytest.param({"entity_capacity": "invalid"}, id="invalid-entity"),
+        pytest.param({"entity_capacity": ""}, id="empty-entity"),
+        pytest.param({"entity_capacity": "number.capacity"}, id="wrong-domain"),
+    ],
+)
+def test_battery_capacity_invalid(capacity_config: dict[str, float | str]) -> None:
+    """Reject invalid or ambiguous battery capacity sources."""
     with pytest.raises(probatio.Invalid):
-        ENERGY_SOURCE_SCHEMA([{**battery_source, "capacity": 0}])
-    with pytest.raises(probatio.Invalid):
-        ENERGY_SOURCE_SCHEMA([{**battery_source, "capacity": -1}])
+        BATTERY_SOURCE_SCHEMA(
+            {
+                "type": "battery",
+                "stat_energy_from": "sensor.battery_energy_from",
+                "stat_energy_to": "sensor.battery_energy_to",
+                **capacity_config,
+            }
+        )
 
 
 async def test_grid_power_config_inverted_sets_stat_rate(
@@ -291,7 +365,6 @@ async def test_grid_power_config_inverted_sets_stat_rate(
                     "power_config": {
                         "stat_rate_inverted": "sensor.grid_power",
                     },
-                    "cost_adjustment_day": 0,
                 }
             ],
         }
@@ -452,13 +525,11 @@ async def test_energy_sources_validation_multiple_grids() -> None:
                 "type": "grid",
                 "stat_energy_from": "sensor.grid1_import",
                 "stat_energy_to": "sensor.grid1_export",
-                "cost_adjustment_day": 0,
             },
             {
                 "type": "grid",
                 "stat_energy_from": "sensor.grid2_import",
                 "stat_energy_to": None,
-                "cost_adjustment_day": 0,
             },
         ]
     )
@@ -509,7 +580,6 @@ async def test_grid_power_config_standard_stat_rate(hass: HomeAssistant) -> None
                     "power_config": {
                         "stat_rate": "sensor.grid_power",
                     },
-                    "cost_adjustment_day": 0,
                 }
             ],
         }
@@ -536,7 +606,6 @@ async def test_grid_new_format_validates_correctly() -> None:
                 "number_energy_price": 0.15,
                 "entity_energy_price_export": None,
                 "number_energy_price_export": 0.08,
-                "cost_adjustment_day": 0,
             },
         ]
     )
@@ -551,7 +620,6 @@ async def test_grid_new_format_validates_correctly() -> None:
                 "type": "grid",
                 "stat_energy_from": "sensor.energy_import",
                 "stat_energy_to": None,
-                "cost_adjustment_day": 0,
             },
         ]
     )
@@ -609,7 +677,6 @@ async def test_grid_power_without_power_config(hass: HomeAssistant) -> None:
                     "number_energy_price_export": None,
                     # No power_config, just stat_rate directly
                     "stat_rate": "sensor.grid_power",
-                    "cost_adjustment_day": 0,
                 }
             ],
         }
@@ -672,7 +739,7 @@ async def test_grid_migration_single_import_export(hass: HomeAssistant) -> None:
     assert grid["stat_compensation"] is None
     assert grid["entity_energy_price"] is None
     assert grid["entity_energy_price_export"] == "sensor.sell_price"
-    assert grid["cost_adjustment_day"] == 0.5
+    assert "cost_adjustment_day" not in grid
 
     # Should not have legacy fields
     assert "flow_from" not in grid
@@ -900,7 +967,7 @@ async def test_grid_migration_power_only(hass: HomeAssistant) -> None:
     assert grid["stat_energy_to"] is None
     # Power is preserved
     assert grid["stat_rate"] == "sensor.grid_power"
-    assert grid["cost_adjustment_day"] == 0.5
+    assert "cost_adjustment_day" not in grid
 
 
 async def test_grid_new_format_no_migration_needed(hass: HomeAssistant) -> None:
@@ -917,7 +984,6 @@ async def test_grid_new_format_no_migration_needed(hass: HomeAssistant) -> None:
                 "number_energy_price": 0.15,
                 "entity_energy_price_export": None,
                 "number_energy_price_export": 0.08,
-                "cost_adjustment_day": 0,
             }
         ],
         "device_consumption": [],
@@ -951,7 +1017,6 @@ async def test_grid_validation_single_import_price() -> None:
                     "stat_energy_from": "sensor.grid_import",
                     "entity_energy_price": "sensor.price",
                     "number_energy_price": 0.15,
-                    "cost_adjustment_day": 0,
                 }
             ]
         )
@@ -971,7 +1036,6 @@ async def test_grid_validation_single_export_price() -> None:
                     "stat_energy_to": "sensor.grid_export",
                     "entity_energy_price_export": "sensor.sell_price",
                     "number_energy_price_export": 0.08,
-                    "cost_adjustment_day": 0,
                 }
             ]
         )
@@ -1056,7 +1120,6 @@ async def test_grid_rejects_entity_price_for_external_import_stat() -> None:
                     "type": "grid",
                     "stat_energy_from": "opower:utility_elec_12345_energy_consumption",
                     "entity_energy_price": "input_number.electricity_rate",
-                    "cost_adjustment_day": 0,
                 }
             ]
         )
@@ -1071,7 +1134,6 @@ async def test_grid_rejects_number_price_for_external_export_stat() -> None:
                     "type": "grid",
                     "stat_energy_to": "external:grid_export",
                     "number_energy_price_export": 0.08,
-                    "cost_adjustment_day": 0,
                 }
             ]
         )
@@ -1085,7 +1147,6 @@ async def test_grid_allows_stat_cost_for_external_stat() -> None:
                 "type": "grid",
                 "stat_energy_from": "opower:utility_elec_12345_energy_consumption",
                 "stat_cost": "opower:utility_elec_12345_energy_cost",
-                "cost_adjustment_day": 0,
             }
         ]
     )
@@ -1179,7 +1240,6 @@ async def test_grid_allows_price_with_stat_cost_for_external_stat() -> None:
                 "stat_energy_from": "opower:utility_elec_12345_energy_consumption",
                 "stat_cost": "opower:utility_elec_12345_energy_cost",
                 "entity_energy_price": "input_number.electricity_rate",
-                "cost_adjustment_day": 0,
             }
         ]
     )
@@ -1213,3 +1273,515 @@ async def test_water_allows_price_with_stat_cost_for_external_stat() -> None:
     )
     assert result["stat_cost"] == "external:water_cost"
     assert result["number_energy_price"] == 0.005
+
+
+BATTERY_DIRECTIONS_ENERGY = {
+    "stat_energy_from_grid": "sensor.battery_from_grid",
+    "stat_energy_from_solar": "sensor.battery_from_solar",
+    "stat_energy_to_home": "sensor.battery_to_home",
+    "stat_energy_to_grid": "sensor.battery_to_grid",
+}
+BATTERY_DIRECTIONS_POWER = {
+    "stat_rate_from_grid": "sensor.battery_from_grid_power",
+    "stat_rate_from_solar": "sensor.battery_from_solar_power",
+    "stat_rate_to_home": "sensor.battery_to_home_power",
+    "stat_rate_to_grid": "sensor.battery_to_grid_power",
+}
+BATTERY_TOTALS = {
+    "type": "battery",
+    "stat_energy_from": "sensor.battery_energy_from",
+    "stat_energy_to": "sensor.battery_energy_to",
+}
+GRID = {
+    "type": "grid",
+    "stat_energy_from": "sensor.grid_import",
+    "stat_energy_to": "sensor.grid_export",
+    "stat_cost": None,
+    "entity_energy_price": None,
+    "number_energy_price": None,
+    "stat_compensation": None,
+    "entity_energy_price_export": None,
+    "number_energy_price_export": None,
+}
+
+
+@pytest.mark.parametrize(
+    "sources",
+    [
+        pytest.param(
+            [{"type": "battery", **BATTERY_DIRECTIONS_ENERGY}], id="all_directions"
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    "stat_energy_from_grid": "sensor.battery_from_grid",
+                    "stat_energy_to_home": "sensor.battery_to_home",
+                }
+            ],
+            id="one_charge_one_discharge",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    **BATTERY_DIRECTIONS_ENERGY,
+                    "power_config": BATTERY_DIRECTIONS_POWER,
+                    "stat_rate": "sensor.energy_battery_net_power",
+                }
+            ],
+            id="all_power_directions_with_generated_stat_rate",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    **BATTERY_DIRECTIONS_ENERGY,
+                    "power_config": {
+                        "stat_rate_to_home": "sensor.battery_to_home_power"
+                    },
+                }
+            ],
+            id="power_direction_subset",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    "stat_energy_from": "sensor.battery_energy",
+                    "stat_energy_to": "sensor.battery_energy",
+                    "power_config": {"stat_rate": "sensor.battery_power"},
+                    "stat_rate": "sensor.battery_power",
+                }
+            ],
+            id="totals_with_one_statistic_twice",
+        ),
+        pytest.param(
+            [
+                BATTERY_TOTALS,
+                {**BATTERY_TOTALS, "stat_energy_to": "sensor.other_energy_to"},
+            ],
+            id="totals_batteries_sharing_a_statistic",
+        ),
+        pytest.param(
+            [
+                GRID,
+                {
+                    "type": "battery",
+                    **BATTERY_DIRECTIONS_ENERGY,
+                    "stat_energy_to_grid": "sensor.grid_export",
+                },
+            ],
+            id="battery_to_grid_is_grid_export",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    "stat_energy_from_grid": "external:battery_from_grid",
+                    "stat_energy_to_home": "sensor.battery_to_home",
+                }
+            ],
+            id="external_direction_energy",
+        ),
+        pytest.param(
+            [
+                BATTERY_TOTALS,
+                {"type": "battery", **BATTERY_DIRECTIONS_ENERGY},
+            ],
+            id="totals_and_directions_batteries",
+        ),
+    ],
+)
+async def test_battery_measurement_schema_valid(sources: list[dict[str, Any]]) -> None:
+    """Test valid battery measurements pass validation unchanged."""
+    assert ENERGY_SOURCE_SCHEMA(sources) == sources
+
+
+@pytest.mark.parametrize(
+    ("sources", "message"),
+    [
+        pytest.param(
+            [{**BATTERY_TOTALS, "stat_energy_to_home": "sensor.battery_to_home"}],
+            "either in total or per direction",
+            id="totals_and_directions",
+        ),
+        pytest.param(
+            [{"type": "battery", "stat_energy_from": "sensor.battery_energy_from"}],
+            "group of inclusion 'total_energy'",
+            id="one_total",
+        ),
+        pytest.param(
+            [{"type": "battery"}],
+            "or at least one charge and one discharge direction",
+            id="no_energy",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    "stat_energy_from_grid": "sensor.battery_from_grid",
+                    "stat_energy_from_solar": "sensor.battery_from_solar",
+                }
+            ],
+            "or at least one charge and one discharge direction",
+            id="no_discharge_direction",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    "stat_energy_to_home": "sensor.battery_to_home",
+                    "stat_energy_to_grid": "sensor.battery_to_grid",
+                }
+            ],
+            "or at least one charge and one discharge direction",
+            id="no_charge_direction",
+        ),
+        pytest.param(
+            [{**BATTERY_TOTALS, "power_config": BATTERY_DIRECTIONS_POWER}],
+            "direction power sensors need energy per direction",
+            id="direction_power_with_totals",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    **BATTERY_DIRECTIONS_ENERGY,
+                    "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+                }
+            ],
+            "per direction needs direction power",
+            id="signed_power_with_directions",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    **BATTERY_DIRECTIONS_ENERGY,
+                    "stat_rate": "sensor.battery_power",
+                }
+            ],
+            "needs its power sensors in power_config",
+            id="bare_stat_rate_with_directions",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    "stat_energy_from_grid": "sensor.battery_from_grid",
+                    "stat_energy_to_home": "sensor.battery_to_home",
+                    "power_config": BATTERY_DIRECTIONS_POWER,
+                }
+            ],
+            "stat_rate_from_solar needs stat_energy_from_solar",
+            id="power_direction_without_energy",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    **BATTERY_DIRECTIONS_ENERGY,
+                    "stat_energy_to_grid": "sensor.battery_to_home",
+                }
+            ],
+            "can only be used once in a battery",
+            id="energy_statistic_twice",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    **BATTERY_DIRECTIONS_ENERGY,
+                    "power_config": {"stat_rate_to_home": "sensor.battery_to_home"},
+                }
+            ],
+            "can only be used once in a battery",
+            id="energy_and_power_statistic_shared",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    **BATTERY_DIRECTIONS_ENERGY,
+                    "power_config": {
+                        **BATTERY_DIRECTIONS_POWER,
+                        "stat_rate_inverted": "sensor.battery_power",
+                    },
+                }
+            ],
+            "only one configuration method",
+            id="direction_and_inverted_power",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    **BATTERY_DIRECTIONS_ENERGY,
+                    "power_config": {"stat_rate_to_home": "external:battery_power"},
+                }
+            ],
+            "Battery direction power must be an entity",
+            id="external_direction_power",
+        ),
+        pytest.param(
+            [{**GRID, "power_config": {"stat_rate_to_home": "sensor.power"}}],
+            "not a valid option",
+            id="grid_with_direction_power",
+        ),
+        pytest.param(
+            [
+                BATTERY_TOTALS,
+                {
+                    "type": "battery",
+                    **BATTERY_DIRECTIONS_ENERGY,
+                    "stat_energy_to_home": "sensor.battery_energy_from",
+                },
+            ],
+            "sensor.battery_energy_from is used in multiple batteries",
+            id="direction_is_other_battery_total",
+        ),
+        pytest.param(
+            [
+                {"type": "battery", **BATTERY_DIRECTIONS_ENERGY},
+                {"type": "battery", **BATTERY_DIRECTIONS_ENERGY},
+            ],
+            "sensor.battery_from_grid is used in multiple batteries",
+            id="directions_shared_by_batteries",
+        ),
+        pytest.param(
+            [
+                {
+                    **BATTERY_TOTALS,
+                    "power_config": {
+                        "stat_rate_from": "sensor.battery_discharge",
+                        "stat_rate_to": "sensor.battery_charge",
+                    },
+                },
+                {
+                    "type": "battery",
+                    "stat_energy_from_grid": "sensor.other_from_grid",
+                    "stat_energy_to_home": "sensor.other_to_home",
+                    "power_config": {"stat_rate_to_home": "sensor.battery_discharge"},
+                },
+            ],
+            "sensor.battery_discharge is used in multiple batteries",
+            id="direction_power_is_other_battery_power",
+        ),
+    ],
+)
+async def test_battery_measurement_schema_invalid(
+    sources: list[dict[str, Any]], message: str
+) -> None:
+    """Test invalid battery measurements are rejected."""
+    with pytest.raises(probatio.Invalid, match=message):
+        ENERGY_SOURCE_SCHEMA(sources)
+
+
+@pytest.mark.parametrize(
+    ("power_config", "stat_rate"),
+    [
+        pytest.param(
+            BATTERY_DIRECTIONS_POWER,
+            "sensor.energy_battery_battery_from_grid_power_battery_from_solar_power"
+            "_battery_to_home_power_battery_to_grid_power_net_power",
+            id="all_directions",
+        ),
+        pytest.param(
+            {
+                "stat_rate_to_grid": "sensor.battery_to_grid_power",
+                "stat_rate_from_solar": "sensor.battery_from_solar_power",
+            },
+            "sensor.energy_battery_battery_from_solar_power_battery_to_grid_power"
+            "_net_power",
+            id="subset_in_slot_order",
+        ),
+    ],
+)
+async def test_battery_power_config_directions_sets_stat_rate(
+    hass: HomeAssistant, power_config: dict[str, str], stat_rate: str
+) -> None:
+    """Test a battery with direction power sensors gets the generated net power."""
+    manager = EnergyManager(hass)
+    await manager.async_initialize()
+    manager.data = manager.default_preferences()
+
+    await manager.async_update(
+        {
+            "energy_sources": [
+                {
+                    "type": "battery",
+                    **BATTERY_DIRECTIONS_ENERGY,
+                    "power_config": power_config,
+                }
+            ],
+        }
+    )
+
+    assert manager.data is not None
+    assert manager.data["energy_sources"][0]["stat_rate"] == stat_rate
+
+
+async def test_energy_preferences_migration_from_version_1_5(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test that fixed_costs is added when migrating from v1.5 to v1.6."""
+    hass_storage["energy"] = {
+        "version": 1,
+        "minor_version": 5,
+        "key": "energy",
+        "data": {
+            "energy_sources": [],
+            "device_consumption": [],
+            "device_consumption_water": [],
+            "device_consumption_gas": [],
+        },
+    }
+
+    manager = EnergyManager(hass)
+    await manager.async_initialize()
+
+    assert manager.data is not None
+    assert manager.data["fixed_costs"] == []
+    assert hass_storage["energy"]["minor_version"] == STORAGE_MINOR_VERSION
+
+
+async def test_energy_preferences_update_fixed_costs(hass: HomeAssistant) -> None:
+    """Test fixed costs are stored on update."""
+    manager = EnergyManager(hass)
+    await manager.async_initialize()
+    fixed_costs = [
+        {
+            "id": "standing_charge",
+            "type": "grid",
+            "name": "Standing charge",
+            "number_amount": 0.62,
+            "entity_amount": None,
+            "period": "day",
+        }
+    ]
+
+    await manager.async_update({"fixed_costs": fixed_costs})
+
+    assert manager.data is not None
+    assert manager.data["fixed_costs"] == fixed_costs
+    assert manager.data["energy_sources"] == []
+
+
+FIXED_COST = {
+    "id": "standing_charge",
+    "type": "grid",
+    "name": "Standing charge",
+    "number_amount": 0.62,
+    "entity_amount": None,
+    "period": "day",
+}
+
+
+@pytest.mark.parametrize(
+    ("fixed_costs", "expected"),
+    [
+        pytest.param([FIXED_COST], [FIXED_COST], id="number_amount"),
+        pytest.param(
+            [
+                {
+                    "id": "gas_standing_charge",
+                    "type": "gas",
+                    "name": "Gas standing charge",
+                    "entity_amount": "sensor.gas_standing_charge",
+                    "period": "month",
+                }
+            ],
+            [
+                {
+                    "id": "gas_standing_charge",
+                    "type": "gas",
+                    "name": "Gas standing charge",
+                    "number_amount": None,
+                    "entity_amount": "sensor.gas_standing_charge",
+                    "period": "month",
+                }
+            ],
+            id="entity_amount",
+        ),
+        pytest.param(
+            [
+                FIXED_COST,
+                {
+                    **FIXED_COST,
+                    "id": "tax_rebate",
+                    "name": "Energy tax rebate",
+                    "number_amount": "-0.4561",
+                    "period": "year",
+                },
+                {**FIXED_COST, "id": "water", "type": "water"},
+            ],
+            [
+                FIXED_COST,
+                {
+                    **FIXED_COST,
+                    "id": "tax_rebate",
+                    "name": "Energy tax rebate",
+                    "number_amount": -0.4561,
+                    "period": "year",
+                },
+                {**FIXED_COST, "id": "water", "type": "water"},
+            ],
+            id="several_with_negative_amount",
+        ),
+    ],
+)
+async def test_fixed_costs_schema_valid(
+    fixed_costs: list[dict[str, Any]], expected: list[dict[str, Any]]
+) -> None:
+    """Test valid fixed costs pass validation."""
+    assert FIXED_COSTS_SCHEMA(fixed_costs) == expected
+
+
+@pytest.mark.parametrize(
+    ("fixed_costs", "message"),
+    [
+        pytest.param(
+            [{**FIXED_COST, "number_amount": None}],
+            "Define either an entity or a fixed number for the amount",
+            id="no_amount",
+        ),
+        pytest.param(
+            [{**FIXED_COST, "entity_amount": "sensor.standing_charge"}],
+            "Define either an entity or a fixed number for the amount",
+            id="both_amounts",
+        ),
+        pytest.param(
+            [
+                {
+                    **FIXED_COST,
+                    "number_amount": None,
+                    "entity_amount": "external:standing_charge",
+                }
+            ],
+            "entity_amount",
+            id="external_statistic_amount",
+        ),
+        pytest.param(
+            [FIXED_COST, {**FIXED_COST, "name": "Another"}],
+            "Cannot specify standing_charge more than once",
+            id="duplicate_id",
+        ),
+        pytest.param(
+            [{**FIXED_COST, "number_amount": "nan"}], "number_amount", id="nan"
+        ),
+        pytest.param(
+            [{**FIXED_COST, "number_amount": "inf"}], "number_amount", id="infinity"
+        ),
+        pytest.param([{**FIXED_COST, "type": "solar"}], "type", id="solar_type"),
+        pytest.param([{**FIXED_COST, "period": "week"}], "period", id="week_period"),
+        pytest.param([{**FIXED_COST, "name": ""}], "name", id="empty_name"),
+        pytest.param([{**FIXED_COST, "id": ""}], "id", id="empty_id"),
+    ],
+)
+async def test_fixed_costs_schema_invalid(
+    fixed_costs: list[dict[str, Any]], message: str
+) -> None:
+    """Test invalid fixed costs are rejected."""
+    with pytest.raises(probatio.Invalid, match=message):
+        FIXED_COSTS_SCHEMA(fixed_costs)

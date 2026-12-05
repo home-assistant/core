@@ -7,13 +7,8 @@ from nice_go import ApiError, AuthFailedError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
-from homeassistant.const import ATTR_ENTITY_ID, CommonServiceArgument, Platform
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -28,7 +23,7 @@ async def test_turn_on(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.test_garage_1_vacation_mode"},
+        {TargetKey.ENTITY_ID: "switch.test_garage_1_vacation_mode"},
         blocking=True,
     )
     mock_nice_go.vacation_mode_on.assert_called_once_with("1")
@@ -42,7 +37,7 @@ async def test_turn_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.test_garage_2_vacation_mode"},
+        {TargetKey.ENTITY_ID: "switch.test_garage_2_vacation_mode"},
         blocking=True,
     )
     mock_nice_go.vacation_mode_off.assert_called_once_with("2")
@@ -52,13 +47,13 @@ async def test_turn_off(
     ("action", "error", "entity_id", "expected_error"),
     [
         (
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             ApiError,
             "switch.test_garage_1_vacation_mode",
             "Error while turning off the switch",
         ),
         (
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             ClientError,
             "switch.test_garage_2_vacation_mode",
             "Error while turning on the switch",
@@ -85,7 +80,7 @@ async def test_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             action,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -120,7 +115,7 @@ async def test_auth_failed_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_ON,
-            {CommonServiceArgument.ENTITY_ID: "switch.test_garage_1_vacation_mode"},
+            {TargetKey.ENTITY_ID: "switch.test_garage_1_vacation_mode"},
             blocking=True,
         )
 
@@ -131,7 +126,7 @@ async def test_auth_failed_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_OFF,
-            {CommonServiceArgument.ENTITY_ID: "switch.test_garage_2_vacation_mode"},
+            {TargetKey.ENTITY_ID: "switch.test_garage_2_vacation_mode"},
             blocking=True,
         )
 
@@ -143,7 +138,7 @@ async def test_auth_failed_error(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.test_garage_1_vacation_mode"},
+        {TargetKey.ENTITY_ID: "switch.test_garage_1_vacation_mode"},
         blocking=True,
     )
 
@@ -156,7 +151,7 @@ async def test_auth_failed_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_ON,
-            {CommonServiceArgument.ENTITY_ID: "switch.test_garage_1_vacation_mode"},
+            {TargetKey.ENTITY_ID: "switch.test_garage_1_vacation_mode"},
             blocking=True,
         )
 
@@ -164,7 +159,7 @@ async def test_auth_failed_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_OFF,
-            {CommonServiceArgument.ENTITY_ID: "switch.test_garage_2_vacation_mode"},
+            {TargetKey.ENTITY_ID: "switch.test_garage_2_vacation_mode"},
             blocking=True,
         )
 

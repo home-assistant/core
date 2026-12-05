@@ -10,29 +10,22 @@ from websockets import frames
 from websockets.exceptions import ConnectionClosed
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverEntityFeature,
+    CoverService,
+    CoverServiceArgument,
     CoverState,
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.homee.const import DOMAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_CLOSE_COVER,
-    SERVICE_CLOSE_COVER_TILT,
-    SERVICE_OPEN_COVER,
-    SERVICE_OPEN_COVER_TILT,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_SET_COVER_TILT_POSITION,
-    SERVICE_STOP_COVER,
-    SERVICE_STOP_COVER_TILT,
     STATE_UNAVAILABLE,
+    CommonServiceArgument,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -62,20 +55,20 @@ async def test_open_close_stop_cover(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats"},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats"},
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats"},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats"},
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_STOP_COVER,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats"},
+        CoverService.STOP,
+        {TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats"},
         blocking=True,
     )
 
@@ -100,14 +93,14 @@ async def test_open_close_reverse_cover(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats"},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats"},
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats"},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats"},
         blocking=True,
     )
 
@@ -133,20 +126,29 @@ async def test_set_cover_position(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats", ATTR_POSITION: 100},
+        CoverService.SET_POSITION,
+        {
+            TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats",
+            CoverServiceArgument.POSITION: 100,
+        },
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats", ATTR_POSITION: 0},
+        CoverService.SET_POSITION,
+        {
+            TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats",
+            CoverServiceArgument.POSITION: 0,
+        },
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats", ATTR_POSITION: 50},
+        CoverService.SET_POSITION,
+        {
+            TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats",
+            CoverServiceArgument.POSITION: 50,
+        },
         blocking=True,
     )
 
@@ -176,20 +178,20 @@ async def test_close_open_slats(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_STOP_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.slats_position"},
+        CoverService.STOP_TILT,
+        {TargetKey.ENTITY_ID: "cover.slats_position"},
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.slats_position"},
+        CoverService.CLOSE_TILT,
+        {TargetKey.ENTITY_ID: "cover.slats_position"},
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.slats_position"},
+        CoverService.OPEN_TILT,
+        {TargetKey.ENTITY_ID: "cover.slats_position"},
         blocking=True,
     )
 
@@ -221,14 +223,14 @@ async def test_close_open_reversed_slats(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.slats_position"},
+        CoverService.CLOSE_TILT,
+        {TargetKey.ENTITY_ID: "cover.slats_position"},
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.slats_position"},
+        CoverService.OPEN_TILT,
+        {TargetKey.ENTITY_ID: "cover.slats_position"},
         blocking=True,
     )
 
@@ -254,20 +256,29 @@ async def test_set_slat_position(
     # Slats have a range of -45 to 90 on this device.
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.slats_position", ATTR_TILT_POSITION: 100},
+        CoverService.SET_TILT_POSITION,
+        {
+            TargetKey.ENTITY_ID: "cover.slats_position",
+            CoverServiceArgument.TILT_POSITION: 100,
+        },
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.slats_position", ATTR_TILT_POSITION: 0},
+        CoverService.SET_TILT_POSITION,
+        {
+            TargetKey.ENTITY_ID: "cover.slats_position",
+            CoverServiceArgument.TILT_POSITION: 0,
+        },
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.slats_position", ATTR_TILT_POSITION: 50},
+        CoverService.SET_TILT_POSITION,
+        {
+            TargetKey.ENTITY_ID: "cover.slats_position",
+            CoverServiceArgument.TILT_POSITION: 50,
+        },
         blocking=True,
     )
 
@@ -407,8 +418,8 @@ async def test_send_error(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             COVER_DOMAIN,
-            SERVICE_OPEN_COVER,
-            {ATTR_ENTITY_ID: "cover.no_position"},
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: "cover.no_position"},
             blocking=True,
         )
 
@@ -455,8 +466,8 @@ async def test_node_entity_update_action(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "cover.shutter_with_position_and_slats"},
         blocking=True,
     )
 

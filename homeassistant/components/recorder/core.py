@@ -14,7 +14,15 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 from propcache.api import cached_property
 import psutil_home_assistant as ha_psutil
-from sqlalchemy import create_engine, event as sqlalchemy_event, exc, select, update
+from sqlalchemy import (
+    Table,
+    bindparam,
+    create_engine,
+    event as sqlalchemy_event,
+    exc,
+    select,
+    update,
+)
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.exc import SQLAlchemyError
@@ -104,9 +112,11 @@ from .tasks import (
 )
 from .util import (
     async_create_backup_failure_issue,
+    async_update_corrupt_database_issue,
     build_mysqldb_conv,
     dburl_to_path,
     end_incomplete_runs,
+    find_corrupt_database_files,
     get_engine_db_url,
     is_file_sqlite_url,
     is_second_sunday,
@@ -768,17 +778,9 @@ class Recorder(threading.Thread):
         self.thread_id = thread_id
         self.recorder_and_worker_thread_ids.add(thread_id)
 
-        setup_result = self._setup_recorder()
-
-        if not setup_result:
-            _LOGGER.error("Recorder setup failed, recorder shutting down")
-            # Give up if we could not connect
-            return
-
-        schema_status = migration.validate_db_schema(self.hass, self, self.get_session)
+        schema_status = self._setup_recorder_and_validate_schema()
         if schema_status is None:
-            # Give up if we could not validate the schema
-            _LOGGER.error("Failed to validate schema, recorder shutting down")
+            _LOGGER.error("Recorder setup failed, recorder shutting down")
             return
         if schema_status.current_version > SCHEMA_VERSION:
             _LOGGER.error(
@@ -972,12 +974,40 @@ class Recorder(threading.Thread):
 
     def _setup_recorder(self) -> bool:
         """Create a connection to the database."""
+        return self._setup_connection_with_retry(lambda: True) is not None
+
+    def _setup_recorder_and_validate_schema(
+        self,
+    ) -> migration.SchemaValidationStatus | None:
+        """Create a connection to the database and validate its schema."""
+        return self._setup_connection_with_retry(
+            lambda: migration.validate_db_schema(self.hass, self, self.get_session)
+        )
+
+    def _setup_connection_with_retry[_T](
+        self, after_setup: Callable[[], _T | None]
+    ) -> _T | None:
+        """Connect, initialize the database and run after_setup, with retries.
+
+        The whole sequence is retried on a fresh connection, since a database
+        restarting while we start up can fail any step of it.
+        """
         tries = 1
 
         while tries <= self.db_max_retries:
             try:
                 self._setup_connection()
-                return migration.initialize_database(self.get_session)
+                result = (
+                    after_setup()
+                    if migration.initialize_database(self.get_session)
+                    else None
+                )
+                if result is not None:
+                    return result
+                _LOGGER.error(
+                    "Error during database setup: (retrying in %s seconds)",
+                    self.db_retry_wait,
+                )
             except UnsupportedDialect:
                 break
             except Exception:
@@ -991,7 +1021,7 @@ class Recorder(threading.Thread):
                 self._close_connection()
                 time.sleep(self.db_retry_wait)
 
-        return False
+        return None
 
     def _migrate_data_offline(
         self, schema_status: migration.SchemaValidationStatus
@@ -1277,13 +1307,21 @@ class Recorder(threading.Thread):
             pending_last_reported
             := self.states_manager.get_pending_last_reported_timestamp()
         ):
+            # A plain executemany: a state that has been deleted in the meantime
+            # has nothing left to update. An ORM bulk update by primary key would
+            # raise StaleDataError for it and fail the whole commit, and every
+            # commit after it, since the pending timestamps are only cleared on
+            # success.
+            states_table = cast(Table, States.__table__)
             with session.no_autoflush:
                 session.execute(
-                    update(States),
+                    update(states_table)
+                    .where(states_table.c.state_id == bindparam("b_state_id"))
+                    .values(last_reported_ts=bindparam("b_last_reported_ts")),
                     [
                         {
-                            "state_id": state_id,
-                            "last_reported_ts": last_reported_timestamp,
+                            "b_state_id": state_id,
+                            "b_last_reported_ts": last_reported_timestamp,
                         }
                         for state_id, last_reported_timestamp in (
                             pending_last_reported.items()
@@ -1508,6 +1546,14 @@ class Recorder(threading.Thread):
 
         if using_file_sqlite:
             validate_or_move_away_sqlite_database(self.db_url)
+            try:
+                corrupt_files = find_corrupt_database_files(dburl_to_path(self.db_url))
+            except OSError:
+                _LOGGER.exception("Could not look for corrupt database files")
+            else:
+                self.hass.add_job(
+                    async_update_corrupt_database_issue, self.hass, corrupt_files
+                )
 
         assert not self.engine
         self.engine = create_engine(engine_url, **kwargs, future=True)
