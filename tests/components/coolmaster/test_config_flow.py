@@ -365,8 +365,22 @@ async def test_reconfigure_toggles_swing_support(
     assert entry.data["swing_support"] is updated
 
 
-async def test_form_read_timeout(hass: HomeAssistant) -> None:
-    """Test a custom read timeout is validated with and stored on the entry."""
+@pytest.mark.parametrize(
+    ("read_timeout", "swing_support", "expected_timeout"),
+    [
+        pytest.param(None, False, 1, id="default"),
+        pytest.param(None, True, 5, id="swing_default"),
+        pytest.param(10, False, 10, id="custom"),
+        pytest.param(15, True, 15, id="swing_custom"),
+    ],
+)
+async def test_form_read_timeout(
+    hass: HomeAssistant,
+    read_timeout: float | None,
+    swing_support: bool,
+    expected_timeout: float,
+) -> None:
+    """Test the connection check uses the read timeout the entry will use."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
@@ -383,13 +397,14 @@ async def test_form_read_timeout(hass: HomeAssistant) -> None:
     ):
         mock_coolmaster.return_value.status.return_value = {"test_id": "test_unit"}
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], _flow_data(read_timeout=10)
+            result["flow_id"],
+            _flow_data(swing_support=swing_support, read_timeout=read_timeout),
         )
         await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"]["read_timeout"] == 10
-    assert mock_coolmaster.call_args.kwargs["read_timeout"] == 10
+    assert result["data"].get("read_timeout") == read_timeout
+    assert mock_coolmaster.call_args.kwargs["read_timeout"] == expected_timeout
 
 
 @pytest.mark.parametrize(

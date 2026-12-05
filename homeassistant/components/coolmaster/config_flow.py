@@ -26,6 +26,7 @@ from .const import (
     DEFAULT_PORT,
     DEFAULT_READ_TIMEOUT,
     DOMAIN,
+    SWING_SUPPORT_READ_TIMEOUT,
 )
 
 AVAILABLE_MODES = [
@@ -120,7 +121,12 @@ class CoolmasterConfigFlow(ConfigFlow, domain=DOMAIN):
                 user_input[CONF_HOST],
                 port,
                 more_options.get(CONF_SEND_WAKEUP_PROMPT, False),
-                more_options.get(CONF_READ_TIMEOUT, DEFAULT_READ_TIMEOUT),
+                more_options.get(
+                    CONF_READ_TIMEOUT,
+                    SWING_SUPPORT_READ_TIMEOUT
+                    if user_input.get(CONF_SWING_SUPPORT)
+                    else DEFAULT_READ_TIMEOUT,
+                ),
             )
         except OSError:
             errors["base"] = "cannot_connect"
