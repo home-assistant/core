@@ -232,6 +232,11 @@ class BluetoothConfigFlow(ConfigFlow, domain=DOMAIN):
             if (
                 entry.data.get(CONF_SOURCE_CONFIG_ENTRY_ID) == source_config_entry_id
                 and entry.unique_id != source
+                and (
+                    not (entry_device_id := entry.data.get(CONF_SOURCE_DEVICE_ID))
+                    or not data[CONF_SOURCE_DEVICE_ID]
+                    or entry_device_id == data[CONF_SOURCE_DEVICE_ID]
+                )
             ):
                 self.hass.config_entries.async_update_entry(
                     entry, unique_id=source, data={**entry.data, **data}
