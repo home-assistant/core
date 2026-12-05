@@ -108,6 +108,9 @@
     "initial_update_failed": {
       "message": "Initial update failed on startup with error {error}"
     },
+    "invalid_window": {
+      "message": "Invalid search window: {error}"
+    },
     "no_cheapest_period": {
       "message": "Could not find a cheapest period: {error}"
     },
@@ -141,6 +144,14 @@
         "duration_minutes": {
           "description": "Length of the run in minutes. It must be a multiple of the price interval length, because intervals are never split.",
           "name": "Duration"
+        },
+        "window_end": {
+          "description": "End of the allowed search window. Required together with the window start. A window may cover at most two days.",
+          "name": "Window end"
+        },
+        "window_start": {
+          "description": "Start of the allowed search window. Times without a time zone use the Home Assistant time zone. If a window is given, the date is not used.",
+          "name": "Window start"
         }
       },
       "name": "Get cheapest period"

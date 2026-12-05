@@ -1,6 +1,6 @@
 """Test services in Nord Pool."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -21,6 +21,8 @@ from homeassistant.components.nordpool.services import (
     ATTR_CURRENCY,
     ATTR_DURATION_MINUTES,
     ATTR_RESOLUTION,
+    ATTR_WINDOW_END,
+    ATTR_WINDOW_START,
     SERVICE_GET_CHEAPEST_PERIOD,
     SERVICE_GET_PRICE_INDICES_FOR_DATE,
     SERVICE_GET_PRICES_FOR_DATE,
@@ -28,6 +30,7 @@ from homeassistant.components.nordpool.services import (
 from homeassistant.const import ATTR_DATE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util import dt as dt_util
 
 from tests.common import MockConfigEntry, async_load_json_object_fixture
 from tests.test_util.aiohttp import AiohttpClientMocker
@@ -75,6 +78,57 @@ TEST_SERVICE_CHEAPEST_PERIOD = {
     ATTR_CURRENCY: "SEK",
     ATTR_DURATION_MINUTES: 60,
 }
+
+UTC_17 = datetime(2025, 10, 1, 17, tzinfo=UTC)
+
+
+def _entries(
+    start: datetime, minutes: int, prices_per_mwh: list[float | None]
+) -> list[SimpleNamespace]:
+    """Build synthetic price entries for SE3 from a start time."""
+    return [
+        SimpleNamespace(
+            start=start + timedelta(minutes=index * minutes),
+            end=start + timedelta(minutes=(index + 1) * minutes),
+            entry={"SE3": price},
+        )
+        for index, price in enumerate(prices_per_mwh)
+    ]
+
+
+def _api_result(day: Any) -> Any:
+    """Return an exception unchanged, or wrap price entries as an API result."""
+    if isinstance(day, Exception) or (
+        isinstance(day, type) and issubclass(day, Exception)
+    ):
+        return day
+    return SimpleNamespace(entries=day)
+
+
+async def _call_cheapest(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    days: list[Any],
+    **overrides: Any,
+) -> tuple[Any, Any]:
+    """Call the action with one mocked API result per requested day."""
+    service_data = {
+        **TEST_SERVICE_CHEAPEST_PERIOD,
+        ATTR_CONFIG_ENTRY: entry.entry_id,
+        **overrides,
+    }
+    with patch(
+        "homeassistant.components.nordpool.coordinator.NordPoolClient.async_get_delivery_period",
+        side_effect=[_api_result(day) for day in days],
+    ) as mock_call:
+        response = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_GET_CHEAPEST_PERIOD,
+            service_data,
+            blocking=True,
+            return_response=True,
+        )
+    return response, mock_call
 
 
 @pytest.mark.parametrize(
@@ -298,31 +352,9 @@ async def test_get_cheapest_period_ac1(
     load_int: MockConfigEntry,
 ) -> None:
     """Test AC1: hourly prices 3, 1, 1, 4 SEK/kWh and a 2 hour duration."""
-    prices_per_mwh = [3000, 1000, 1000, 4000]
-    entries = [
-        SimpleNamespace(
-            start=datetime(2025, 10, 1, 17 + index, tzinfo=UTC),
-            end=datetime(2025, 10, 1, 18 + index, tzinfo=UTC),
-            entry={"SE3": price},
-        )
-        for index, price in enumerate(prices_per_mwh)
-    ]
+    entries = _entries(UTC_17, 60, [3000, 1000, 1000, 4000])
 
-    service_data = TEST_SERVICE_CHEAPEST_PERIOD.copy()
-    service_data[ATTR_CONFIG_ENTRY] = load_int.entry_id
-    service_data[ATTR_DURATION_MINUTES] = 120
-
-    with patch(
-        "homeassistant.components.nordpool.coordinator.NordPoolClient.async_get_delivery_period",
-        return_value=SimpleNamespace(entries=entries),
-    ):
-        response = await hass.services.async_call(
-            DOMAIN,
-            SERVICE_GET_CHEAPEST_PERIOD,
-            service_data,
-            blocking=True,
-            return_response=True,
-        )
+    response, _ = await _call_cheapest(hass, load_int, [entries], duration_minutes=120)
 
     assert response["area"] == "SE3"
     assert response["start"] == "2025-10-01T18:00:00+00:00"
@@ -461,3 +493,248 @@ async def test_get_cheapest_period_requires_single_area(
             return_response=True,
         )
     assert err.value.translation_key == "single_area_required"
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_window_excludes_cheapest_slot(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """AC3: entries outside the window are never used."""
+    entries = _entries(UTC_17, 60, [3000, 1000, 1000, 4000])
+
+    response, _ = await _call_cheapest(
+        hass,
+        load_int,
+        [entries],
+        duration_minutes=120,
+        **{
+            ATTR_WINDOW_START: "2025-10-01T19:00:00+00:00",
+            ATTR_WINDOW_END: "2025-10-01T21:00:00+00:00",
+        },
+    )
+
+    assert response["start"] == "2025-10-01T19:00:00+00:00"
+    assert response["end"] == "2025-10-01T21:00:00+00:00"
+    assert response["average_price"] == pytest.approx(2.5)
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_window_across_midnight(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """A window crossing Oslo midnight fetches both delivery days."""
+    day1 = _entries(datetime(2025, 10, 1, 20, tzinfo=UTC), 60, [5000, 1000])
+    day2 = _entries(datetime(2025, 10, 1, 22, tzinfo=UTC), 60, [1000, 5000, 5000, 5000])
+
+    response, mock_call = await _call_cheapest(
+        hass,
+        load_int,
+        [day1, day2],
+        duration_minutes=120,
+        **{
+            ATTR_WINDOW_START: "2025-10-01T22:00:00+02:00",
+            ATTR_WINDOW_END: "2025-10-02T02:00:00+02:00",
+        },
+    )
+
+    assert [call.args[0].date() for call in mock_call.call_args_list] == [
+        date(2025, 10, 1),
+        date(2025, 10, 2),
+    ]
+    assert response["start"] == "2025-10-01T21:00:00+00:00"
+    assert response["end"] == "2025-10-01T23:00:00+00:00"
+    assert response["average_price"] == pytest.approx(1.0)
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_daylight_saving_fall_back(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """Elapsed time is used across the repeated local hour."""
+    entries = _entries(
+        datetime(2026, 10, 24, 22, tzinfo=UTC),
+        60,
+        [5000, 5000, 1000, 1000, 5000, 5000, 5000],
+    )
+
+    response, _ = await _call_cheapest(
+        hass,
+        load_int,
+        [entries],
+        duration_minutes=120,
+        **{
+            ATTR_WINDOW_START: "2026-10-25T00:00:00+02:00",
+            ATTR_WINDOW_END: "2026-10-25T06:00:00+01:00",
+        },
+    )
+
+    assert response["start"] == "2026-10-25T00:00:00+00:00"
+    assert response["end"] == "2026-10-25T02:00:00+00:00"
+    assert response["average_price"] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        {ATTR_WINDOW_START: "2025-10-01T17:00:00+00:00"},
+        {ATTR_WINDOW_END: "2025-10-01T21:00:00+00:00"},
+        {
+            ATTR_WINDOW_START: "2025-10-01T21:00:00+00:00",
+            ATTR_WINDOW_END: "2025-10-01T21:00:00+00:00",
+        },
+        {
+            ATTR_WINDOW_START: "2025-10-01T21:00:00+00:00",
+            ATTR_WINDOW_END: "2025-10-01T17:00:00+00:00",
+        },
+        {
+            ATTR_WINDOW_START: "2025-10-01T00:00:00+00:00",
+            ATTR_WINDOW_END: "2025-10-04T00:00:00+00:00",
+        },
+    ],
+    ids=["only-start", "only-end", "empty", "reversed", "too-long"],
+)
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_invalid_window(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+    window: dict[str, str],
+) -> None:
+    """An unusable window is rejected before any API call."""
+    with pytest.raises(ServiceValidationError) as err:
+        await _call_cheapest(hass, load_int, [], **window)
+    assert err.value.translation_key == "invalid_window"
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_gap_is_never_crossed(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """AC4: a missing price leaves a gap, and no period spans it."""
+    response, _ = await _call_cheapest(
+        hass,
+        load_int,
+        [_entries(UTC_17, 60, [3000, None, 1000, 4000])],
+        duration_minutes=120,
+    )
+    assert response["start"] == "2025-10-01T19:00:00+00:00"
+    assert response["average_price"] == pytest.approx(2.5)
+
+    with pytest.raises(ServiceValidationError) as err:
+        await _call_cheapest(
+            hass,
+            load_int,
+            [_entries(UTC_17, 60, [3000, None, 4000])],
+            duration_minutes=120,
+        )
+    assert err.value.translation_key == "no_cheapest_period"
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_overlap_and_duplicates(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """Identical entries are merged. True overlaps are rejected."""
+    entries = _entries(UTC_17, 60, [3000, 1000, 1000, 4000])
+
+    response, _ = await _call_cheapest(
+        hass, load_int, [entries + entries], duration_minutes=120
+    )
+    assert response["average_price"] == pytest.approx(1.0)
+
+    overlapping = [
+        SimpleNamespace(
+            start=UTC_17, end=UTC_17 + timedelta(hours=1), entry={"SE3": 1000}
+        ),
+        SimpleNamespace(
+            start=UTC_17 + timedelta(minutes=30),
+            end=UTC_17 + timedelta(minutes=90),
+            entry={"SE3": 1000},
+        ),
+    ]
+    with pytest.raises(ServiceValidationError) as err:
+        await _call_cheapest(hass, load_int, [overlapping], duration_minutes=60)
+    assert err.value.translation_key == "no_cheapest_period"
+
+
+@pytest.mark.parametrize(
+    ("minutes", "prices", "duration", "expected_start"),
+    [
+        (60, [3000, 1000, 1000, 4000], 120, "2025-10-01T18:00:00+00:00"),
+        (15, [4000, 1000, 1000, 3000], 30, "2025-10-01T17:15:00+00:00"),
+        (30, [4000, 1000, 1000, 3000], 60, "2025-10-01T17:30:00+00:00"),
+    ],
+    ids=["hourly", "quarter-hour", "half-hour"],
+)
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_interval_resolutions(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+    minutes: int,
+    prices: list[float],
+    duration: int,
+    expected_start: str,
+) -> None:
+    """AC5 and QS1: hourly, 15 and 30 minute data work unchanged."""
+    response, _ = await _call_cheapest(
+        hass,
+        load_int,
+        [_entries(UTC_17, minutes, prices)],
+        duration_minutes=duration,
+    )
+    assert response["start"] == expected_start
+    assert response["average_price"] == pytest.approx(1.0)
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_duration_not_multiple_of_interval(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """A duration that needs a split interval is rejected, not rounded."""
+    with pytest.raises(ServiceValidationError) as err:
+        await _call_cheapest(
+            hass,
+            load_int,
+            [_entries(UTC_17, 60, [3000, 1000, 1000, 4000])],
+            duration_minutes=90,
+        )
+    assert err.value.translation_key == "no_cheapest_period"
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_naive_window_uses_ha_time_zone(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """A window without a time zone behaves like the same instant in the HA zone."""
+    zone = dt_util.get_default_time_zone()
+    start = dt_util.as_utc(datetime(2025, 10, 1, 17))
+    entries = _entries(start, 60, [3000, 1000, 1000, 4000])
+
+    naive, _ = await _call_cheapest(
+        hass,
+        load_int,
+        [entries],
+        duration_minutes=120,
+        **{
+            ATTR_WINDOW_START: "2025-10-01T17:00:00",
+            ATTR_WINDOW_END: "2025-10-01T21:00:00",
+        },
+    )
+    aware, _ = await _call_cheapest(
+        hass,
+        load_int,
+        [entries],
+        duration_minutes=120,
+        **{
+            ATTR_WINDOW_START: datetime(2025, 10, 1, 17, tzinfo=zone).isoformat(),
+            ATTR_WINDOW_END: datetime(2025, 10, 1, 21, tzinfo=zone).isoformat(),
+        },
+    )
+
+    assert naive == aware

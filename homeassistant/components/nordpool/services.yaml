@@ -110,6 +110,12 @@ get_price_indices_for_date:
           mode: dropdown
 get_cheapest_period:
   fields:
+    window_start:
+      selector:
+        datetime:
+    window_end:
+      selector:
+        datetime:
     config_entry:
       required: true
       selector:

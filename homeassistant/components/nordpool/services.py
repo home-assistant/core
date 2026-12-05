@@ -1,7 +1,7 @@
 """Services for Nord Pool integration."""
 
 from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from functools import partial
 import logging
 from typing import TYPE_CHECKING
@@ -11,6 +11,7 @@ from pynordpool import (
     AREAS,
     Currency,
     DeliveryPeriodData,
+    DeliveryPeriodEntry,
     NordPoolAuthenticationError,
     NordPoolClient,
     NordPoolEmptyResponseError,
@@ -32,6 +33,8 @@ from homeassistant.helpers.selector import ConfigEntrySelector
 from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonValueType
 
+from .coordinator import NORDPOOL_TIMEZONE
+
 if TYPE_CHECKING:
     from . import NordPoolConfigEntry
 
@@ -41,8 +44,10 @@ from .const import ATTR_RESOLUTION, DOMAIN
 SERVICE_GET_PRICES_FOR_DATE = "get_prices_for_date"
 SERVICE_GET_PRICE_INDICES_FOR_DATE = "get_price_indices_for_date"
 SERVICE_GET_CHEAPEST_PERIOD = "get_cheapest_period"
-
 ATTR_DURATION_MINUTES = "duration_minutes"
+ATTR_WINDOW_START = "window_start"
+ATTR_WINDOW_END = "window_end"
+MAX_WINDOW_DAYS = 2
 
 
 def _validate_areas(areas: list[str]) -> list[str]:
@@ -96,8 +101,47 @@ SERVICE_GET_PRICE_INDICES_SCHEMA = SERVICE_GET_PRICES_SCHEMA.extend(
 SERVICE_GET_CHEAPEST_PERIOD_SCHEMA = SERVICE_GET_PRICES_SCHEMA.extend(
     {
         probatio.Required(ATTR_DURATION_MINUTES): cv.positive_int,
+        probatio.Optional(ATTR_WINDOW_START): cv.datetime,
+        probatio.Optional(ATTR_WINDOW_END): cv.datetime,
     }
 )
+
+
+def _invalid_window(reason: str) -> ServiceValidationError:
+    """Return the error for an unusable search window."""
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="invalid_window",
+        translation_placeholders={"error": reason},
+    )
+
+
+def _resolve_search_window(
+    window_start: datetime | None,
+    window_end: datetime | None,
+    asked_date: date,
+) -> tuple[datetime | None, datetime | None, list[date]]:
+    """Return the search window and the Nord Pool delivery days it needs."""
+    if window_start is None and window_end is None:
+        return None, None, [asked_date]
+
+    if window_start is None or window_end is None:
+        raise _invalid_window("both window_start and window_end are required")
+
+    start = dt_util.as_utc(window_start)
+    end = dt_util.as_utc(window_end)
+    if end <= start:
+        raise _invalid_window("window_end must be after window_start")
+
+    first = start.astimezone(NORDPOOL_TIMEZONE).date()
+    # Subtract a microsecond so a window ending exactly at midnight does not
+    # pull in the following delivery day.
+    last = (end - timedelta(microseconds=1)).astimezone(NORDPOOL_TIMEZONE).date()
+    days = [first + timedelta(days=n) for n in range((last - first).days + 1)]
+    if len(days) > MAX_WINDOW_DAYS:
+        raise _invalid_window(f"the window may cover at most {MAX_WINDOW_DAYS} days")
+
+    return start, end, days
 
 
 @callback
@@ -172,43 +216,48 @@ def async_setup_services(hass: HomeAssistant) -> None:
             )
         area = areas[0]
 
-        try:
-            price_data = await client.async_get_delivery_period(
-                datetime.combine(
-                    asked_date,
-                    dt_util.utcnow().time(),
-                ),
-                Currency(currency),
-                [area],
-            )
+        window_start, window_end, days = _resolve_search_window(
+            call.data.get(ATTR_WINDOW_START),
+            call.data.get(ATTR_WINDOW_END),
+            asked_date,
+        )
 
-        except NordPoolAuthenticationError as error:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="authentication_error",
-            ) from error
+        # One request per Nord Pool delivery day. Identical entries are kept once.
+        entries: dict[tuple[datetime, datetime], DeliveryPeriodEntry] = {}
+        for day in days:
+            try:
+                day_data = await client.async_get_delivery_period(
+                    datetime.combine(day, time(12), tzinfo=NORDPOOL_TIMEZONE),
+                    Currency(currency),
+                    [area],
+                )
+            except NordPoolAuthenticationError as error:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="authentication_error",
+                ) from error
+            except NordPoolEmptyResponseError:
+                # No prices for that day. This leaves a gap the calculator will
+                # not cross.
+                continue
+            except (NordPoolError, TimeoutError) as error:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="connection_error",
+                ) from error
 
-        except NordPoolEmptyResponseError as error:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="no_cheapest_period",
-                translation_placeholders={
-                    "error": "no prices are available for the selected date"
-                },
-            ) from error
+            for entry in day_data.entries:
+                entries[(entry.start, entry.end)] = entry
 
-        except (NordPoolError, TimeoutError) as error:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="connection_error",
-            ) from error
+        # Convert currency/MWh to currency/kWh. Entries without a price for the
+        # area are skipped, which leaves a gap the calculator will not cross.
         intervals = [
             PriceInterval(
                 start=entry.start,
                 end=entry.end,
                 price=entry.entry[area] / 1000,
             )
-            for entry in price_data.entries
+            for entry in sorted(entries.values(), key=lambda entry: entry.start)
             if entry.entry.get(area) is not None
         ]
 
@@ -217,15 +266,19 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 translation_domain=DOMAIN,
                 translation_key="no_cheapest_period",
                 translation_placeholders={
-                    "error": "no prices are available for the selected area"
+                    "error": "no prices are available for the selected period"
                 },
             )
 
         try:
             result = find_cheapest_period(
                 intervals,
-                min(interval.start for interval in intervals),
-                max(interval.end for interval in intervals),
+                window_start
+                if window_start is not None
+                else min(interval.start for interval in intervals),
+                window_end
+                if window_end is not None
+                else max(interval.end for interval in intervals),
                 timedelta(minutes=duration_minutes),
             )
 
