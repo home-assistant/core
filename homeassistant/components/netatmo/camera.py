@@ -134,12 +134,6 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
         self.async_event_update_callback()
 
     @override
-    async def async_will_remove_from_hass(self) -> None:
-        """Entity removed."""
-        await super().async_will_remove_from_hass()
-        await self.data_handler.unsubscribe(EVENT, None)
-
-    @override
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:

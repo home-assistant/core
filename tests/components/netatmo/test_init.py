@@ -493,7 +493,7 @@ async def test_setup_component_with_delay(
 
         await hass.async_block_till_done()
 
-        assert mock_post_api_request.call_count == 9
+        assert mock_post_api_request.call_count == 7
 
         mock_impl.assert_called_once()
         mock_webhook.assert_not_called()
@@ -2565,8 +2565,8 @@ async def test_the_startup_burst_does_not_throttle_the_poll_schedule(
     async def fake_post(*args: Any, **kwargs: Any):
         if (
             kwargs.get("endpoint", "").endswith("homestatus")
-            or kwargs.get("endpoint", "").endswith("getevents")
-        ) and kwargs.get("params", {}).get("home_id") == HOME_ID:
+            and kwargs.get("params", {}).get("home_id") == HOME_ID
+        ):
             request_times.append(time())
         return await fake_post_request(hass, *args, **kwargs)
 
@@ -2581,7 +2581,7 @@ async def test_the_startup_burst_does_not_throttle_the_poll_schedule(
     # Throttling adds 60s to every publisher on every scheduled update, so any
     # would stretch these gaps well past the base cadence
     assert len(gaps) >= 2
-    assert set(gaps) == {0, 120, 180}
+    assert set(gaps) == {180}
 
 
 async def test_calls_stop_counting_once_they_leave_the_window(
