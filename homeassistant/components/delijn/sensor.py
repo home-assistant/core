@@ -1,7 +1,6 @@
 """Support for De Lijn (Flemish public transport) information."""
 
 from datetime import UTC, datetime
-import logging
 from typing import Any
 
 import probatio
@@ -12,23 +11,33 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
 )
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigSubentry
 from homeassistant.const import CONF_API_KEY
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 
-_LOGGER = logging.getLogger(__name__)
+from . import DeLijnConfigEntry
+from .const import (
+    CONF_NEXT_DEPARTURE,
+    CONF_NUMBER_OF_DEPARTURES,
+    CONF_STOP_ID,
+    CONF_STOP_NUMBER,
+    DEFAULT_NUMBER_OF_DEPARTURES,
+    DOMAIN,
+    INTEGRATION_TITLE,
+    LOGGER,
+    SUBENTRY_TYPE_STOP,
+)
 
 ATTRIBUTION = "Data provided by data.delijn.be"
-
-CONF_NEXT_DEPARTURE = "next_departure"
-CONF_STOP_ID = "stop_id"
-CONF_NUMBER_OF_DEPARTURES = "number_of_departures"
-
-DEFAULT_NAME = "De Lijn"
 
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
@@ -37,7 +46,7 @@ PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
             {
                 probatio.Required(CONF_STOP_ID): cv.string,
                 probatio.Optional(
-                    CONF_NUMBER_OF_DEPARTURES, default=5
+                    CONF_NUMBER_OF_DEPARTURES, default=DEFAULT_NUMBER_OF_DEPARTURES
                 ): cv.positive_int,
             }
         ],
@@ -60,20 +69,54 @@ async def async_setup_platform(
     async_add_entities: AddEntitiesCallback,
     discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
-    """Create the sensor."""
-    client = DeLijnClient(config[CONF_API_KEY], async_get_clientsession(hass))
-
-    async_add_entities(
-        (
-            DeLijnPublicTransportSensor(
-                client,
-                nextpassage[CONF_STOP_ID],
-                nextpassage[CONF_NUMBER_OF_DEPARTURES],
-            )
-            for nextpassage in config[CONF_NEXT_DEPARTURE]
-        ),
-        True,
+    """Import the YAML configuration into a config entry."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=config
     )
+    if (
+        result["type"] is FlowResultType.ABORT
+        and (reason := result["reason"]) != "already_configured"
+    ):
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"deprecated_yaml_import_issue_{reason}",
+            is_fixable=False,
+            issue_domain=DOMAIN,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=f"deprecated_yaml_import_issue_{reason}",
+            translation_placeholders={"integration_title": INTEGRATION_TITLE},
+        )
+        return
+
+    ir.async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        f"deprecated_yaml_{DOMAIN}",
+        breaks_in_ha_version="2027.7.0",
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": INTEGRATION_TITLE,
+        },
+    )
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: DeLijnConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up a sensor for each stop of the config entry."""
+    for subentry in entry.get_subentries_of_type(SUBENTRY_TYPE_STOP):
+        async_add_entities(
+            [DeLijnPublicTransportSensor(entry.runtime_data, subentry)],
+            True,
+            config_subentry_id=subentry.subentry_id,
+        )
 
 
 def _utc_isoformat(value: datetime | None) -> str | None:
@@ -125,17 +168,24 @@ class DeLijnPublicTransportSensor(SensorEntity):
 
     _attr_attribution = ATTRIBUTION
     _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_has_entity_name = True
     _attr_icon = "mdi:bus"
+    _attr_name = None
 
-    def __init__(
-        self, client: DeLijnClient, stop_id: str, number_of_departures: int
-    ) -> None:
+    def __init__(self, client: DeLijnClient, subentry: ConfigSubentry) -> None:
         """Initialize the sensor."""
         self._client = client
-        self._stop_id = stop_id
-        self._number_of_departures = number_of_departures
-        self._attr_name = None
-        self._attr_extra_state_attributes = {}
+        self._stop_id: str = subentry.data[CONF_STOP_NUMBER]
+        self._number_of_departures: int = subentry.data[CONF_NUMBER_OF_DEPARTURES]
+        self._attr_unique_id = f"{self._stop_id}_next_departure"
+        self._attr_extra_state_attributes = {"stopname": subentry.title}
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, self._stop_id)},
+            name=subentry.title,
+            manufacturer=INTEGRATION_TITLE,
+            model_id=self._stop_id,
+            entry_type=DeviceEntryType.SERVICE,
+        )
 
     async def async_update(self) -> None:
         """Get the latest data from the De Lijn API."""
@@ -143,15 +193,10 @@ class DeLijnPublicTransportSensor(SensorEntity):
             passages = await self._client.get_passages(
                 self._stop_id, self._number_of_departures
             )
-            if self._attr_name is None:
-                stop = await self._client.get_stop(self._stop_id)
-                self._attr_name = f"{stop.name}, {stop.municipality}"
         except DeLijnError as err:
             self._attr_available = False
-            _LOGGER.error("De Lijn error for stop %s: %s", self._stop_id, err)
+            LOGGER.error("De Lijn error for stop %s: %s", self._stop_id, err)
             return
-
-        self._attr_extra_state_attributes["stopname"] = self._attr_name
 
         if not passages:
             self._attr_available = False
