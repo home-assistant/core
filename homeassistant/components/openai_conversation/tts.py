@@ -83,10 +83,6 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
         TextToSpeechCommonOption.PREFERRED_FORMAT,
         *_SAMPLE_OPTIONS,
     ]
-    _attr_default_options = {
-        TextToSpeechCommonOption.VOICE: "marin",
-        TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3",
-    }
     # https://platform.openai.com/docs/guides/text-to-speech#supported-languages
     # The model may also generate the audio in different
     # languages but with lower quality
@@ -176,6 +172,11 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
         """Initialize the entity."""
         super().__init__(entry, subentry)
         self._attr_name = subentry.title
+        self._attr_default_options: dict[str, str] = {
+            TextToSpeechCommonOption.VOICE: "marin",
+            TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3",
+            CONF_CHAT_MODEL: subentry.data.get(CONF_CHAT_MODEL, RECOMMENDED_TTS_MODEL),
+        }
 
     @callback
     @override
@@ -303,7 +304,7 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
         client = self.entry.runtime_data
         try:
             async with client.realtime.connect(
-                model=options.get(CONF_CHAT_MODEL, RECOMMENDED_TTS_MODEL),
+                model=options[CONF_CHAT_MODEL],
                 websocket_connection_options={"ssl": get_default_context()},  # type: ignore[typeddict-unknown-key]
             ) as connection:
                 await connection.session.update(

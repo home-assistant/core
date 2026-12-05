@@ -149,6 +149,52 @@ async def test_tts(
     mock_realtime_connect.return_value.__aexit__.assert_awaited_once()
 
 
+@pytest.mark.usefixtures("realtime_connection")
+async def test_cached_speech_after_model_change(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_realtime_connect: MagicMock,
+) -> None:
+    """Test that each configured model has its own cached audio."""
+    subentry = next(
+        entry
+        for entry in mock_config_entry.subentries.values()
+        if entry.subentry_type == "tts"
+    )
+    media_source_id = tts.generate_media_source_id(
+        hass,
+        MESSAGE,
+        TTS_ENTITY_ID,
+        options={TextToSpeechCommonOption.PREFERRED_FORMAT: "wav"},
+        cache=False,
+    )
+
+    async def reconfigure(options: dict[str, str]) -> None:
+        flow = await mock_config_entry.start_subentry_reconfigure_flow(
+            hass, subentry.subentry_id
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            flow["flow_id"], options
+        )
+        assert result["reason"] == "reconfigure_successful"
+        await hass.async_block_till_done()
+
+    await tts.async_get_media_source_audio(hass, media_source_id)
+    await tts.async_get_media_source_audio(hass, media_source_id)
+    mock_realtime_connect.assert_called_once()
+
+    await reconfigure({CONF_CHAT_MODEL: "gpt-realtime-2.1"})
+    await tts.async_get_media_source_audio(hass, media_source_id)
+    assert [call.kwargs["model"] for call in mock_realtime_connect.call_args_list] == [
+        "gpt-realtime-2.1-mini",
+        "gpt-realtime-2.1",
+    ]
+
+    await reconfigure({})
+    await tts.async_get_media_source_audio(hass, media_source_id)
+    assert mock_realtime_connect.call_count == 2
+
+
 @pytest.mark.parametrize(
     "mock_tts_subentry_data",
     [
