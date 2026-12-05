@@ -15,6 +15,8 @@ from .entity import SchlageEntity
 
 PARALLEL_UPDATES = 0
 
+_MAX_SEEN_IDENTITIES = 1024
+
 _ACTIVITY_TYPES: dict[int, tuple[str, str]] = {
     1: ("locked", "keypad"),
     2: ("unlocked", "keypad"),
@@ -91,6 +93,7 @@ class SchlageActivityEvent(SchlageEntity, EventEntity):
         super().__init__(coordinator, device_id)
         self._attr_unique_id = f"{device_id}_activity"
         self._seen: Counter[_LogIdentity] = Counter()
+        self._expired_through: datetime | None = None
         self._initialized = False
 
     @override
@@ -117,6 +120,11 @@ class SchlageActivityEvent(SchlageEntity, EventEntity):
         counts: Counter[_LogIdentity] = Counter()
         for log in sorted(self._lock_data.logs, key=lambda log: log.created_at):
             if (
+                self._expired_through is not None
+                and log.created_at <= self._expired_through
+            ):
+                continue
+            if (
                 log.action not in (LOG_ACTION_ACTION, UNKNOWN_ACTION)
                 or (activity := _ACTIVITY_TYPES.get(log.event_code)) is None
             ):
@@ -135,11 +143,23 @@ class SchlageActivityEvent(SchlageEntity, EventEntity):
 
         # Keep maximum multiplicities because the API exposes no entry ID.
         self._seen |= counts
+        if (excess := len(self._seen) - _MAX_SEEN_IDENTITIES) > 0:
+            # Expire the entire boundary timestamp so entries at that time cannot replay.
+            cutoff = sorted(identity[0] for identity in self._seen)[excess - 1]
+            self._expired_through = cutoff
+            self._seen = Counter(
+                {
+                    identity: count
+                    for identity, count in self._seen.items()
+                    if identity[0] > cutoff
+                }
+            )
         self._initialized = True
 
     @callback
     @override
     def _handle_coordinator_update(self) -> None:
         """Process activity when the cached history changes."""
-        self._async_process_logs()
+        # The event trigger ignores transitions directly from unavailable.
         super()._handle_coordinator_update()
+        self._async_process_logs()

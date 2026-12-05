@@ -197,6 +197,35 @@ async def test_equal_timestamps_and_late_entries(
     assert len(activity_events) == 1
 
 
+async def test_expired_history_does_not_replay(
+    poll: Callable[[], Awaitable[None]],
+    mock_lock: Mock,
+    mock_added_config_entry: MockSchlageConfigEntry,
+    activity_events: list[Event[EventStateChangedData]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Expire the entire boundary timestamp while accepting recent late entries."""
+    monkeypatch.setattr(
+        "homeassistant.components.schlage.event._MAX_SEEN_IDENTITIES", 3
+    )
+    entries = [_log(2), _log(5), _log(2, 10), _log(5, 20)]
+    mock_lock.logs.return_value = entries
+    await poll()
+    assert len(activity_events) == 4
+    activity_events.clear()
+
+    mock_lock.logs.return_value = [*entries, _log(3, -1), _log(3), _log(3, 5)]
+    await poll()
+    assert len(activity_events) == 1
+    assert (
+        activity_events[0].data["new_state"].attributes["occurred_at"]
+        == (OCCURRED_AT + timedelta(seconds=5)).isoformat()
+    )
+
+    await poll()
+    assert len(activity_events) == 1
+
+
 @pytest.mark.parametrize(
     ("code", "event_type", "source"),
     [
@@ -284,22 +313,31 @@ async def test_coordinator_failure_and_recovery(
     mock_schlage: Mock,
     mock_added_config_entry: MockSchlageConfigEntry,
 ) -> None:
-    """A failed cloud refresh does not reset the history baseline."""
+    """New entries trigger automations on the first successful poll after failure."""
     mock_lock.logs.return_value = [_log(2)]
     await poll()
-    previous_state = hass.states.get(ENTITY_ID).state
+    calls: list[str] = []
+    await arm_trigger(
+        hass,
+        "event.received",
+        {"event_type": ["locked", "unlocked"]},
+        {"entity_id": ENTITY_ID},
+        calls,
+    )
 
     mock_schlage.locks.side_effect = SchlageError("Cloud unavailable")
     await poll()
     assert hass.states.get(ENTITY_ID).state == "unavailable"
+    assert calls == []
 
     mock_schlage.locks.side_effect = None
+    mock_lock.logs.return_value = [_log(2), _log(5, 1), _log(2, 2)]
     await poll()
-    assert hass.states.get(ENTITY_ID).state == previous_state
+    assert calls == [ENTITY_ID, ENTITY_ID]
+    assert hass.states.get(ENTITY_ID).attributes["event_type"] == "unlocked"
 
-    mock_lock.logs.return_value = [_log(2), _log(5, 1)]
     await poll()
-    assert hass.states.get(ENTITY_ID).attributes["event_type"] == "locked"
+    assert calls == [ENTITY_ID, ENTITY_ID]
 
 
 async def test_activity_without_action(
