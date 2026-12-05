@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
 from pytest_homeassistant.common import (
@@ -826,6 +826,110 @@ async def test_execute_times_out(
     assert service_events[3].context == events[0].context
 
     sh.EXECUTE_LIMIT = orig_execute_limit
+
+
+async def test_execute_waits_for_state_report(hass: HomeAssistant, light_only) -> None:
+    """EXECUTE returns the state reported after the command was executed."""
+    await async_setup_component(hass, "homeassistant", {})
+    await async_setup_component(hass, "light", {"light": {"platform": "demo"}})
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "light", "turn_off", {"entity_id": "light.ceiling_lights"}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    orig_turn_on = DemoLight.async_turn_on
+
+    async def delayed_turn_on(self, **kwargs) -> None:
+        """Report the new state after the service call has already returned."""
+
+        async def _report() -> None:
+            await asyncio.sleep(0.1)
+            await orig_turn_on(self, **kwargs)
+
+        hass.async_create_task(_report())
+
+    with patch.object(DemoLight, "async_turn_on", delayed_turn_on):
+        result = await sh.async_handle_message(
+            hass,
+            MockConfig(should_report_state=False),
+            None,
+            None,
+            {
+                "requestId": REQ_ID,
+                "inputs": [
+                    {
+                        "intent": "action.devices.EXECUTE",
+                        "payload": {
+                            "commands": [
+                                {
+                                    "devices": [{"id": "light.ceiling_lights"}],
+                                    "execution": [
+                                        {
+                                            "command": "action.devices.commands.OnOff",
+                                            "params": {"on": True},
+                                        }
+                                    ],
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+            const.SOURCE_CLOUD,
+        )
+
+    assert result["payload"]["commands"][0]["status"] == "SUCCESS"
+    assert result["payload"]["commands"][0]["states"]["on"] is True
+
+
+async def test_execute_survives_silent_device(hass: HomeAssistant, light_only) -> None:
+    """EXECUTE does not hang when the device never reports its new state."""
+    await async_setup_component(hass, "homeassistant", {})
+    await async_setup_component(hass, "light", {"light": {"platform": "demo"}})
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "light", "turn_off", {"entity_id": "light.ceiling_lights"}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    with (
+        patch.object(DemoLight, "async_turn_on", AsyncMock()),
+        patch.object(sh, "EXECUTE_STATE_TIMEOUT", 0.05),
+    ):
+        result = await sh.async_handle_message(
+            hass,
+            MockConfig(should_report_state=False),
+            None,
+            None,
+            {
+                "requestId": REQ_ID,
+                "inputs": [
+                    {
+                        "intent": "action.devices.EXECUTE",
+                        "payload": {
+                            "commands": [
+                                {
+                                    "devices": [{"id": "light.ceiling_lights"}],
+                                    "execution": [
+                                        {
+                                            "command": "action.devices.commands.OnOff",
+                                            "params": {"on": True},
+                                        }
+                                    ],
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+            const.SOURCE_CLOUD,
+        )
+
+    assert result["payload"]["commands"][0]["status"] == "SUCCESS"
+    assert result["payload"]["commands"][0]["states"]["on"] is False
 
 
 async def test_raising_error_trait(hass: HomeAssistant) -> None:
