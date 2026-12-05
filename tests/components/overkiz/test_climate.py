@@ -95,7 +95,7 @@ HEAT_RECOVERY_VENTILATION = FixtureDevice(
 THERMOSTAT_DUAL_MODE_AND_FAN = FixtureDevice(
     "setup/cloud_atlantic_fujitsu_tahoma.json",
     "zigbee://1234-5678-1698/12345678#1",
-    "climate.fujitsu_air_conditioner",
+    "climate.my_house_fujitsu_air_conditioner",
 )
 
 SNAPSHOT_FIXTURES = [
