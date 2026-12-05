@@ -255,6 +255,18 @@ async def test_failed_scan_keeps_previous_result(
             )
             await hass.async_block_till_done()
 
-    assert hass.states.get(sensor_id).state == "2026-11-16T12:00:00+00:00"
+        # Failure: nothing changes
+        assert hass.states.get(sensor_id).state == "2026-11-16T12:00:00+00:00"
+        assert hass.states.get(device_id).state == STATE_HOME
+        assert "Nmap scanning failed: 'Nmap failed to run'" in caplog.text
+
+        # Recovery: the next scan succeeds again
+        mock_cls.return_value.scan.side_effect = None
+        freezer.move_to("2026-11-16 12:01:00+00:00")
+        await hass.services.async_call(
+            "button", "press", {"entity_id": button_id}, blocking=True
+        )
+        await hass.async_block_till_done()
+
+    assert hass.states.get(sensor_id).state == "2026-11-16T12:01:00+00:00"
     assert hass.states.get(device_id).state == STATE_HOME
-    assert "Nmap scanning failed: 'Nmap failed to run'" in caplog.text
