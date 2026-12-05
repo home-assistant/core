@@ -530,13 +530,26 @@ async def test_get_mesh_info_service_uses_cached_data(
     mock_get_hosts_attributes.assert_not_called()
 
 
+SCAN_TOPOLOGY = {"source": "scan_topology"}
+LIVE_TOPOLOGY = {"source": "live_topology"}
+
+
+@pytest.mark.parametrize(
+    ("scan_topology_side_effect", "expected_topology"),
+    [
+        pytest.param(None, SCAN_TOPOLOGY, id="hosts_fetch_failed"),
+        pytest.param(FritzActionError, LIVE_TOPOLOGY, id="topology_fetch_failed"),
+    ],
+)
 @pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
-async def test_get_mesh_info_no_stale_topology_after_hosts_failure(
+async def test_get_mesh_info_no_stale_data_after_failed_scan(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     freezer: FrozenDateTimeFactory,
+    scan_topology_side_effect: type[Exception] | None,
+    expected_topology: dict[str, str],
 ) -> None:
-    """Test a failed hosts fetch during a scan does not leave the old topology cached."""
+    """Test a scan that fails part way does not leave data of an earlier scan cached."""
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
 
@@ -546,15 +559,18 @@ async def test_get_mesh_info_no_stale_topology_after_hosts_failure(
 
     avm_wrapper = entry.runtime_data
     assert avm_wrapper.mesh_topology_raw == MOCK_MESH_DATA
+    assert avm_wrapper.hosts_attributes_raw == MOCK_HOST_ATTRIBUTES_DATA
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, MOCK_SERIAL_NUMBER), entry.entry_id
     )
     assert device
 
-    new_topology = {"source": "new_topology"}
     with (
         patch.object(
-            avm_wrapper.fritz_hosts, "get_mesh_topology", return_value=new_topology
+            avm_wrapper.fritz_hosts,
+            "get_mesh_topology",
+            return_value=SCAN_TOPOLOGY,
+            side_effect=scan_topology_side_effect,
         ),
         patch.object(
             avm_wrapper.fritz_hosts,
@@ -565,19 +581,26 @@ async def test_get_mesh_info_no_stale_topology_after_hosts_failure(
         freezer.tick(SCAN_INTERVAL)
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
-    assert not avm_wrapper.last_update_success
 
-    result = await hass.services.async_call(
-        DOMAIN,
-        FritzService.GET_MESH_INFO,
-        {"device_id": device.id},
-        blocking=True,
-        return_response=True,
-    )
+    with (
+        patch.object(
+            avm_wrapper.fritz_hosts, "get_mesh_topology", return_value=LIVE_TOPOLOGY
+        ),
+        patch.object(
+            avm_wrapper.fritz_hosts, "get_hosts_attributes", return_value=LIVE_HOSTS
+        ),
+    ):
+        result = await hass.services.async_call(
+            DOMAIN,
+            FritzService.GET_MESH_INFO,
+            {"device_id": device.id},
+            blocking=True,
+            return_response=True,
+        )
 
     assert result == {
-        "mesh_topology": new_topology,
-        "hosts_attributes": MOCK_HOST_ATTRIBUTES_DATA,
+        "mesh_topology": expected_topology,
+        "hosts_attributes": LIVE_HOSTS,
     }
 
 

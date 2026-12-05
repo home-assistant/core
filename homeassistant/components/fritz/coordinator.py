@@ -564,7 +564,6 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         """Retrieve latest hosts information from the FRITZ!Box."""
         hosts_attributes: list[HostAttributes] = []
         hosts_info: list[HostInfo] = []
-        self._hosts_attributes_raw = None
         try:
             try:
                 hosts_attributes = cast(
@@ -718,6 +717,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
 
         new_device = False
         self._mesh_topology_raw = None
+        self._hosts_attributes_raw = None
 
         if not self.fritz_status.device_has_mesh_support or (
             self._options
