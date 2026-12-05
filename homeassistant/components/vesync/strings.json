@@ -327,7 +327,7 @@
   },
   "services": {
     "update_devices": {
-      "description": "Adds new VeSync devices to Home Assistant.",
+      "description": "Adds new VeSync devices to Home Assistant and removes devices that are gone from the account.",
       "name": "Update devices"
     }
   }
