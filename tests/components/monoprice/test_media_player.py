@@ -8,11 +8,10 @@ from pytest_homeassistant.common import MockConfigEntry
 from serialx import SerialException
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
@@ -194,8 +193,8 @@ async def test_service_calls_with_entity_id(hass: HomeAssistant) -> None:
     # Checking that values were not (!) restored
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 1.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "three"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 1.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "three"
 
     # Restoring media player to its previous state
     await _call_monoprice_service(
@@ -205,8 +204,8 @@ async def test_service_calls_with_entity_id(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "one"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "one"
 
 
 async def test_service_calls_with_all_entities(hass: HomeAssistant) -> None:
@@ -246,8 +245,8 @@ async def test_service_calls_with_all_entities(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "one"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "one"
 
 
 async def test_service_calls_without_relevant_entities(hass: HomeAssistant) -> None:
@@ -289,8 +288,8 @@ async def test_service_calls_without_relevant_entities(hass: HomeAssistant) -> N
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 1.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "three"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 1.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "three"
 
 
 async def test_restore_without_snapshort(hass: HomeAssistant) -> None:
@@ -331,8 +330,8 @@ async def test_update(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 1.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "three"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 1.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "three"
 
 
 async def test_failed_update(hass: HomeAssistant) -> None:
@@ -361,8 +360,8 @@ async def test_failed_update(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "one"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "one"
 
 
 async def test_empty_update(hass: HomeAssistant) -> None:
@@ -391,8 +390,8 @@ async def test_empty_update(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "one"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "one"
 
 
 async def test_supported_features(hass: HomeAssistant) -> None:
@@ -417,7 +416,10 @@ async def test_source_list(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
     # Note, the list is sorted!
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["one", "three"]
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "one",
+        "three",
+    ]
 
 
 async def test_source_list_with_options(hass: HomeAssistant) -> None:
@@ -426,7 +428,10 @@ async def test_source_list_with_options(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
     # Note, the list is sorted!
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["two", "four"]
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "two",
+        "four",
+    ]
 
 
 async def test_select_source(hass: HomeAssistant) -> None:
@@ -462,7 +467,7 @@ async def test_unknown_source(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) is None
 
 
 async def test_turn_on_off(hass: HomeAssistant) -> None:
