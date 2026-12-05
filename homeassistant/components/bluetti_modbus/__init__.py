@@ -1,9 +1,15 @@
 """Support for BLUETTI power stations over Modbus."""
 
-from bluetti_modbus_lib import Balco260
+from bluetti_modbus_lib import (
+    AGGREGATE_SLAVE_ID,
+    EXPANSION_PACK_FIRST_SLAVE_ID,
+    MAX_BATTERY_PACKS,
+    Balco260,
+)
 from modbus_connection import ModbusError, ModbusTcpParams
 
 from homeassistant.components.modbus import async_get_unit
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
@@ -25,8 +31,8 @@ from .coordinator import (
     BluettiModbusDataUpdateCoordinator,
     BluettiModbusRuntimeData,
 )
-from .device import bms_device, restricted_device
-from .entity import bluetti_modbus_device_info
+from .device import bms_device, expansion_pack, pack_summary, restricted_device
+from .entity import bluetti_modbus_device_info, built_in_battery_identifier
 
 PLATFORMS = [Platform.NUMBER, Platform.SELECT, Platform.SENSOR]
 
@@ -38,6 +44,14 @@ async def async_setup_entry(
     params = ModbusTcpParams(host=entry.data[CONF_HOST], port=entry.data[CONF_PORT])
     try:
         unit = async_get_unit(hass, entry, params, entry.data[CONF_UNIT_ID])
+        summary_unit = async_get_unit(hass, entry, params, AGGREGATE_SLAVE_ID)
+        pack_units = {
+            unit_id: async_get_unit(hass, entry, params, unit_id)
+            for unit_id in range(
+                EXPANSION_PACK_FIRST_SLAVE_ID,
+                EXPANSION_PACK_FIRST_SLAVE_ID + MAX_BATTERY_PACKS,
+            )
+        }
     except HomeAssistantError as err:
         # The device is already in use over different link settings, which
         # one shared connection cannot honour.
@@ -49,7 +63,16 @@ async def async_setup_entry(
 
     device = restricted_device(unit)
     coordinator = BluettiModbusDataUpdateCoordinator(
-        hass, entry, device, name="readings", update_interval=SCAN_INTERVAL
+        hass,
+        entry,
+        device,
+        name="readings",
+        update_interval=SCAN_INTERVAL,
+        pack_summary=pack_summary(summary_unit),
+        packs={
+            unit_id: expansion_pack(pack_unit)
+            for unit_id, pack_unit in pack_units.items()
+        },
     )
     await coordinator.async_config_entry_first_refresh()
     settings_device = Balco260(unit)
@@ -109,3 +132,28 @@ async def async_unload_entry(
 ) -> None:
     """Unload a BLUETTI Modbus config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: BluettiModbusConfigEntry, device: dr.AnyDeviceEntry
+) -> bool:
+    """Allow removing an expansion pack that is no longer attached."""
+    # Which packs are attached is only known while the entry is loaded and the
+    # last poll succeeded.
+    if entry.state is not ConfigEntryState.LOADED:
+        return False
+    runtime_data = entry.runtime_data
+    if not runtime_data.coordinator.last_update_success:
+        return False
+    attached = {
+        runtime_data.serial,
+        built_in_battery_identifier(runtime_data.serial),
+    } | {
+        str(values["b_serial"])
+        for values in runtime_data.coordinator.pack_values.values()
+    }
+    return not any(
+        identifier[1] in attached
+        for identifier in device.identifiers
+        if identifier[0] == DOMAIN
+    )

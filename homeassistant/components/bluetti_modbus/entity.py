@@ -13,6 +13,11 @@ from .const import DOMAIN, MODEL, MODEL_ID
 from .coordinator import BluettiModbusConfigEntry, BluettiModbusDataUpdateCoordinator
 
 
+def built_in_battery_identifier(serial: str) -> str:
+    """Return the identifier of the power station's built-in battery device."""
+    return f"{serial}_battery"
+
+
 def bluetti_modbus_device_info(
     serial: str, sw_version: str, *, host: str
 ) -> DeviceInfo:
