@@ -3,6 +3,7 @@
 from copy import deepcopy
 from unittest.mock import MagicMock, PropertyMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from fritzconnection.core.exceptions import (
     FritzActionError,
     FritzActionFailedError,
@@ -11,7 +12,11 @@ from fritzconnection.core.exceptions import (
 )
 from probatio import MultipleInvalid
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, MockUser
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockUser,
+    async_fire_time_changed,
+)
 
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_READ_ONLY
 from homeassistant.components.fritz.const import (
@@ -19,6 +24,7 @@ from homeassistant.components.fritz.const import (
     CONF_FEATURE_DEVICE_TRACKING,
     CONF_OLD_DISCOVERY,
     DOMAIN,
+    SCAN_INTERVAL,
     MeshRoles,
 )
 from homeassistant.components.fritz.services import FritzService
@@ -28,6 +34,7 @@ from homeassistant.exceptions import (
     HomeAssistantError,
     ServiceValidationError,
     Unauthorized,
+    UnknownUser,
 )
 from homeassistant.helpers import device_registry as dr
 
@@ -386,26 +393,23 @@ async def test_service_dial_unloaded(
         )
 
 
-CACHED_HOSTS = [{"source": "cached_hosts"}]
 LIVE_HOSTS = [{"source": "live_hosts"}]
 
 
 @pytest.mark.parametrize(
-    ("options", "cached_hosts", "hosts_fetch_calls", "expected_hosts"),
+    ("options", "hosts_fetch_calls", "expected_hosts"),
     [
         pytest.param(
             {CONF_FEATURE_DEVICE_TRACKING: False},
-            CACHED_HOSTS,
-            0,
-            CACHED_HOSTS,
-            id="no_device_tracking_hosts_cached",
+            1,
+            LIVE_HOSTS,
+            id="no_device_tracking_hosts_fetched",
         ),
         pytest.param(
             {CONF_OLD_DISCOVERY: True},
-            None,
-            1,
-            LIVE_HOSTS,
-            id="old_discovery_hosts_fetched",
+            0,
+            MOCK_HOST_ATTRIBUTES_DATA,
+            id="old_discovery_hosts_cached",
         ),
     ],
 )
@@ -414,7 +418,6 @@ async def test_get_mesh_info_service_fetches_on_demand(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     options: dict[str, bool],
-    cached_hosts: list[dict[str, str]] | None,
     hosts_fetch_calls: int,
     expected_hosts: list[dict[str, str]],
 ) -> None:
@@ -440,12 +443,6 @@ async def test_get_mesh_info_service_fetches_on_demand(
     live_topology = {"source": "live_topology"}
 
     with (
-        patch.object(
-            type(avm_wrapper),
-            "hosts_attributes_raw",
-            new_callable=PropertyMock,
-            return_value=cached_hosts,
-        ),
         patch.object(
             avm_wrapper.fritz_hosts,
             "get_mesh_topology",
@@ -534,11 +531,93 @@ async def test_get_mesh_info_service_uses_cached_data(
 
 
 @pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
-async def test_get_mesh_info_non_admin_not_allowed(
+async def test_get_mesh_info_no_stale_topology_after_hosts_failure(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test that non-admin access to get_mesh_info fails if not allowed."""
+    """Test a failed hosts fetch during a scan does not leave the old topology cached."""
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+    avm_wrapper = entry.runtime_data
+    assert avm_wrapper.mesh_topology_raw == MOCK_MESH_DATA
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, MOCK_SERIAL_NUMBER), entry.entry_id
+    )
+    assert device
+
+    new_topology = {"source": "new_topology"}
+    with (
+        patch.object(
+            avm_wrapper.fritz_hosts, "get_mesh_topology", return_value=new_topology
+        ),
+        patch.object(
+            avm_wrapper.fritz_hosts,
+            "get_hosts_attributes",
+            side_effect=FritzConnectionException,
+        ),
+    ):
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert not avm_wrapper.last_update_success
+
+    result = await hass.services.async_call(
+        DOMAIN,
+        FritzService.GET_MESH_INFO,
+        {"device_id": device.id},
+        blocking=True,
+        return_response=True,
+    )
+
+    assert result == {
+        "mesh_topology": new_topology,
+        "hosts_attributes": MOCK_HOST_ATTRIBUTES_DATA,
+    }
+
+
+UNKNOWN_USER = "unknown_user"
+
+
+@pytest.fixture
+async def caller_context(
+    hass: HomeAssistant, request: pytest.FixtureRequest
+) -> Context:
+    """Return a service call context for a user in the given group.
+
+    A group of None returns a context without user, as for internal calls.
+    UNKNOWN_USER returns a context for a user id that does not exist.
+    """
+    if request.param is None:
+        return Context()
+    if request.param == UNKNOWN_USER:
+        return Context(user_id=UNKNOWN_USER)
+    group = await hass.auth.async_get_group(request.param)
+    user = MockUser(groups=[group]).add_to_hass(hass)
+    return Context(user_id=user.id)
+
+
+@pytest.mark.parametrize(
+    ("caller_context", "expected_exception"),
+    [
+        pytest.param(GROUP_ID_READ_ONLY, Unauthorized, id="non_admin_not_allowed"),
+        pytest.param(UNKNOWN_USER, UnknownUser, id="unknown_user"),
+    ],
+    indirect=["caller_context"],
+)
+@pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
+async def test_get_mesh_info_denied(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    caller_context: Context,
+    expected_exception: type[Unauthorized],
+) -> None:
+    """Test get_mesh_info is denied for non-admin and unknown callers."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         data=MOCK_USER_DATA,
@@ -549,38 +628,22 @@ async def test_get_mesh_info_non_admin_not_allowed(
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
 
-    read_only_group = await hass.auth.async_get_group(GROUP_ID_READ_ONLY)
-    non_admin_user = MockUser(groups=[read_only_group]).add_to_hass(hass)
-
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, MOCK_SERIAL_NUMBER), entry.entry_id
     )
     assert device
 
-    with pytest.raises(Unauthorized):
+    with pytest.raises(Unauthorized) as exc_info:
         await hass.services.async_call(
             DOMAIN,
             FritzService.GET_MESH_INFO,
             {"device_id": device.id},
             blocking=True,
             return_response=True,
-            context=Context(user_id=non_admin_user.id),
+            context=caller_context,
         )
-
-
-@pytest.fixture
-async def caller_context(
-    hass: HomeAssistant, request: pytest.FixtureRequest
-) -> Context:
-    """Return a service call context for a user in the given group.
-
-    A group of None returns a context without user, as for internal calls.
-    """
-    if request.param is None:
-        return Context()
-    group = await hass.auth.async_get_group(request.param)
-    user = MockUser(groups=[group]).add_to_hass(hass)
-    return Context(user_id=user.id)
+    # UnknownUser subclasses Unauthorized, so check the exact type
+    assert type(exc_info.value) is expected_exception
 
 
 @pytest.mark.parametrize(
@@ -723,10 +786,10 @@ async def test_get_mesh_info_service_raises_on_invalid_entry(
             id="fetch_failed",
         ),
         pytest.param(
-            None,
+            {},
             MOCK_HOST_ATTRIBUTES_DATA,
             True,
-            [{}],
+            None,
             None,
             "service_mesh_info_fetch_failed",
             id="fetch_empty",
@@ -749,7 +812,7 @@ async def test_get_mesh_info_raises_on_missing_data(
     mesh_topology: dict | None,
     hosts_attributes: list | None,
     has_mesh_support: bool,
-    mesh_side_effect: Exception | list[dict] | None,
+    mesh_side_effect: Exception | None,
     hosts_side_effect: Exception | None,
     expected_key: str,
 ) -> None:

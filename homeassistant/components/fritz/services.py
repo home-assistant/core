@@ -170,7 +170,7 @@ async def _async_get_mesh_info(service_call: ServiceCall) -> ServiceResponse:
     """Return the most recent mesh info for targeted config entry."""
     hass = service_call.hass
     _, target_entry = async_get_device_and_config_entry(
-        hass, DOMAIN, service_call.data["device_id"]
+        hass, DOMAIN, service_call.data[CommonServiceArgument.DEVICE_ID]
     )
 
     is_admin = True
