@@ -6262,6 +6262,70 @@ async def test_unloaded_hub_cancels_subentry_refresh(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_reload_reuses_orphaned_polls(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    two_router_hub: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a reload reuses the polls its unload left running.
+
+    The unload cancels the drain, not the polls: they keep running in
+    the executor, and the new coordinator's first tick must reuse them
+    instead of opening a concurrent ubus session per host, as poll()
+    is not reentrant per host.
+    """
+    _mock, ubus = mock_ubus_by_host
+    two_router_hub.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_LAPTOP: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
+    await hass.async_block_till_done()
+    phone_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    laptop_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_LAPTOP
+    )
+    assert phone_id is not None
+    assert laptop_id is not None
+
+    with HeldPolls(ubus) as held:
+        # Start the tick and hold both polls in flight, then let B
+        # settle: only A's poll outlives the drain.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        await held.settle(MOCK_HOST_B)
+        # The reload unloads the entry, cancelling the drain; A's poll
+        # keeps running in the executor. The reload is not a hass task,
+        # so block_till_done would hang on it while it waits for the
+        # reused poll to settle.
+        reload_task = asyncio.create_task(
+            hass.config_entries.async_reload(two_router_hub.entry_id)
+        )
+        # The new tick's drain polls B fresh, but reuses A's orphaned
+        # poll; B's held call proves the drain has started.
+        await held.await_started(MOCK_HOST_B)
+        assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST_B)
+        assert await reload_task
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
+    assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 3
+    assert hass.states.get(phone_id).state == STATE_HOME
+    assert hass.states.get(laptop_id).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_tracker_removed_during_unload_is_not_rediscovered(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],

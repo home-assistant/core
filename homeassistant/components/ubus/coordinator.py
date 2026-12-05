@@ -39,6 +39,7 @@ from .const import (
     DOMAIN,
     SIGNAL_CLIENTS_UPDATED,
 )
+from .hub import hub_manager
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -516,6 +517,22 @@ class _UbusHostUnpolled(_UbusHostOutcome):
         super().__init__(host.host, host.result)
 
 
+class _UbusHostPolling(_UbusHostOutcome):
+    """The router's poll is already running in the executor.
+
+    A drain cancelled by an entry unload, or a deadline the poll
+    outran, left it running, where it settles within the older tick's
+    deadline; this tick reuses the poll instead of opening a
+    concurrent session, as poll() is not reentrant per host. Preserve
+    the last result if any.
+    """
+
+    __slots__ = ()
+
+    def __init__(self, host: _UbusHostOutcome) -> None:
+        super().__init__(host.host, host.result)
+
+
 class _UbusHostSucceeded(_UbusHostOutcome):
     """The router's last fresh poll settled with its client view.
 
@@ -547,15 +564,18 @@ class _UbusHostFailed(_UbusHostOutcome):
         self.exception = exception
 
 
-# The order a tick polls its routers: the failed first, so the routers
+# The order a tick polls its routers: the polls already running first,
+# as a cancelled drain left them in the executor and reusing them frees
+# a concurrency slot for a fresh poll, then the failed, so the routers
 # that were slow or left unserved last tick get the tick's freshest
 # budget, then the unpolled, and last the answered. Within a class the
 # stalest view goes first, so a capacity deficit is shared fairly
 # instead of going to the hosts that happen to sort first.
 _OUTCOME_ORDER = {
-    _UbusHostFailed: 0,
-    _UbusHostUnpolled: 1,
-    _UbusHostSucceeded: 2,
+    _UbusHostPolling: 0,
+    _UbusHostFailed: 1,
+    _UbusHostUnpolled: 2,
+    _UbusHostSucceeded: 3,
 }
 
 
@@ -567,9 +587,8 @@ class _PollQueue:
     slots from the submitted outcomes, then awaits and yields one
     outcome per settled poll, feeding one more poll per yielded one,
     until every outcome has gone through the loop. Every poll is
-    bounded by the tick's shared deadline, so the drain stays within
-    the tick's polling budget and takes as long as the fleet's
-    slowest wave.
+    bounded by the tick's shared deadline, so the drain takes as long
+    as the fleet's slowest wave, up to the deadline.
     """
 
     def __init__(
@@ -586,7 +605,21 @@ class _PollQueue:
         self._deadline = deadline
 
     def _start(self, outcome: _UbusHostOutcome) -> None:
-        """Submit one outcome's poll to the executor, bounded by the tick's deadline."""
+        """Submit one outcome's poll, bounded by the tick's deadline.
+
+        A host whose poll is still running in the executor, from a
+        cancelled drain, reuses that poll instead
+        of opening a concurrent session, as poll() is not reentrant
+        per host. The poll's deadline is anchored to the older tick
+        that submitted it, so it settles within this tick's budget.
+        """
+        manager = hub_manager(self._hass)
+        if (
+            isinstance(outcome, _UbusHostPolling)
+            and (poll := manager.async_inflight_poll(outcome.host.host)) is not None
+        ):
+            self._inflight[poll] = outcome
+            return
 
         def _settled_poll(host: _UbusHost, deadline: float) -> ClientView:
             """Fetch one router's client view, stamped per client."""
@@ -595,6 +628,11 @@ class _PollQueue:
         poll = self._hass.async_add_executor_job(
             _settled_poll, outcome.host, self._deadline
         )
+        # The drain may end before the poll settles, cancelled by an
+        # entry unload; the manager keeps the poll
+        # trackable by host so the next tick can reuse it instead of
+        # opening a concurrent session.
+        manager.async_register_inflight(outcome.host.host, poll)
 
         # A poll whose tick is cancelled while it runs is never
         # awaited again, so a cancelled tick would leave its failure
@@ -627,23 +665,19 @@ class _PollQueue:
         # Fill the concurrency slots from the queued outcomes.
         while self._queued and len(self._inflight) < self._concurrency:
             self._start(self._queued.popleft())
-        try:
-            while self._inflight:
-                done, _ = await asyncio.wait(
-                    set(self._inflight), return_when=asyncio.FIRST_COMPLETED
-                )
-                for poll in done:
-                    outcome = self._inflight.pop(poll)
-                    yield self._settled(outcome, poll)
-                    if self._queued:
-                        self._start(self._queued.popleft())
-        finally:
-            # An exception may have taken place.  We will cancel any
-            # in-flight polls; the polls that still run in the executor
-            # keep running to the tick's deadline, and their failures are
-            # retrieved by the done callbacks.
-            for poll in self._inflight:
-                poll.cancel()
+        # A cancelled drain leaves its in-flight
+        # polls running in the executor; the manager keeps them
+        # trackable by host, and the next tick on the host reuses them
+        # instead of opening a concurrent session.
+        while self._inflight:
+            done, _ = await asyncio.wait(
+                set(self._inflight), return_when=asyncio.FIRST_COMPLETED
+            )
+            for poll in done:
+                outcome = self._inflight.pop(poll)
+                yield self._settled(outcome, poll)
+                if self._queued:
+                    self._start(self._queued.popleft())
 
 
 def _reporter_stands(
@@ -900,10 +934,14 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         """Poll every router and merge the client views as they settle.
 
         Every poll of the tick is bounded by one shared deadline, the
-        tick's polling budget computed before the first poll is fed, so
-        the drain stays within the polling interval. Every submitted
-        poll is awaited to settlement, so no poll outlives its tick:
-        the drain takes as long as the fleet's slowest wave, and the
+        tick's polling budget computed before the first poll is fed.
+        A drain cancelled by an entry unload leaves its in-flight
+        polls running in the executor. The next tick on a host with a poll still
+        running reuses it instead of opening a concurrent session, as
+        poll() is not reentrant per host; the poll's deadline is the
+        older tick's, which is no later than the newer tick's, so it
+        settles within the newer tick's budget. The drain takes as
+        long as the fleet's slowest wave, and the
         phase-anchored interval clamps the next tick to the round's
         end.
 
@@ -935,6 +973,15 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             # lose every stamp, as no router monitors them anymore.
             self._outcome_by_subentry = outcomes
             return ClientPresence()
+
+        # A drain cancelled by an entry unload leaves its in-flight
+        # polls running in the executor;
+        # the tick reuses them instead of opening a concurrent session,
+        # as poll() is not reentrant per host.
+        manager = hub_manager(self.hass)
+        for subentry_id, outcome in outcomes.items():
+            if manager.async_inflight_poll(outcome.host.host) is not None:
+                outcomes[subentry_id] = _UbusHostPolling(outcome)
 
         poll_order = sorted(
             outcomes.values(),

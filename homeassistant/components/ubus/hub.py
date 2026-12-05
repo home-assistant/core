@@ -50,6 +50,9 @@ from .const import (
     SUBENTRY_TYPE_ROUTER,
 )
 
+if TYPE_CHECKING:
+    from .coordinator import ClientView
+
 _LOGGER = logging.getLogger(__name__)
 
 # Seconds to wait before re-running a consolidation pass which skipped
@@ -107,6 +110,11 @@ class HubLifecycleManager:
         self._hass = hass
         self._hub_entry_id: str | None = None
         self._merging: set[str] = set()
+        # The polls still running in the executor, keyed by host. A drain
+        # cancelled by an entry unload leaves them running, and the next
+        # coordinator on the host reuses them instead of opening a
+        # concurrent ubus session.
+        self._inflight: dict[str, asyncio.Future[ClientView]] = {}
 
     @property
     def hub(self) -> ConfigEntry | None:
@@ -132,6 +140,19 @@ class HubLifecycleManager:
             )
         ]
         return self._elect_hub(candidates)
+
+    @callback
+    def async_inflight_poll(self, host: str) -> asyncio.Future[ClientView] | None:
+        """Return the host's poll if one is still running in the executor."""
+        return self._inflight.get(host)
+
+    @callback
+    def async_register_inflight(
+        self, host: str, poll: asyncio.Future[ClientView]
+    ) -> None:
+        """Track a poll running in the executor, dropping it when it settles."""
+        self._inflight[host] = poll
+        poll.add_done_callback(lambda f: self._inflight.pop(host, None))
 
     @callback
     def async_host_is_known(self, host: str) -> bool:
