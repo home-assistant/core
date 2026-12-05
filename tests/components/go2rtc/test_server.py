@@ -488,6 +488,28 @@ async def test_server_start_cancelled_on_shutdown_while_writing_config(
     assert not os.path.exists(config_file)
 
 
+@pytest.mark.usefixtures("mock_create_subprocess")
+async def test_server_start_error_cleanup_on_shutdown_removes_config(
+    hass: HomeAssistant, rest_client: AsyncMock, server: Server, config_file: str
+) -> None:
+    """Test the config is removed when shutdown cancels the cleanup's jobs."""
+    rest_client.validate_server_version.side_effect = Exception("unsupported")
+
+    def add_executor_job(*args: Any) -> asyncio.Future:
+        # Shutdown cancels a background executor job before it runs
+        job = hass.loop.create_future()
+        job.cancel()
+        return job
+
+    with (
+        patch.object(hass, "async_add_executor_job", new=add_executor_job),
+        pytest.raises(Exception, match="unsupported"),
+    ):
+        await server.start()
+
+    assert not os.path.exists(config_file)
+
+
 @pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_start_cleanup_cancelled_while_stopping_server(
     mock_create_subprocess: MagicMock,

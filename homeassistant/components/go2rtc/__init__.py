@@ -186,7 +186,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         except Exception:
             _LOGGER.warning("Could not start go2rtc server", exc_info=True)
             await session.close()
-            await hass.async_add_executor_job(remove_temp_dir)
+            await hass.loop.run_in_executor(None, remove_temp_dir)
             return False
 
         async def on_stop(event: Event) -> None:
@@ -194,7 +194,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 await server.stop()
             finally:
                 await session.close()
-                await hass.async_add_executor_job(remove_temp_dir)
+                await hass.loop.run_in_executor(None, remove_temp_dir)
 
         hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, on_stop)
 

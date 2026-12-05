@@ -406,4 +406,8 @@ class Server:
             else:
                 _LOGGER.debug("Go2rtc server has been stopped")
             self._process = None
-        await self._hass.async_add_executor_job(_remove_config_file, self._config_file)
+        # Not added as a job, which Home Assistant cancels on shutdown when it
+        # comes from the startup cleanup task
+        await self._hass.loop.run_in_executor(
+            None, _remove_config_file, self._config_file
+        )
