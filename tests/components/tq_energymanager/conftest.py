@@ -49,6 +49,6 @@ def mock_client() -> Generator[MagicMock]:
         ),
     ):
         client = mock_class.return_value
-        client.login.return_value = True
+        client.login.return_value = None
         client.fetch_data.return_value = dict(MOCK_MEASUREMENTS)
         yield client

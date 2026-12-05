@@ -4,8 +4,11 @@ from datetime import timedelta
 import logging
 from typing import override
 
-import requests
-from tqenergymanager300.tqenergymanager300 import TqEnergyManagerJsonClient
+from tqenergymanager300 import (
+    TqEnergyManagerAuthenticationError,
+    TqEnergyManagerError,
+    TqEnergyManagerJsonClient,
+)
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD
@@ -44,29 +47,12 @@ class TqEnergyManagerCoordinator(DataUpdateCoordinator[dict[str, float]]):
             config_entry.data[CONF_PASSWORD],
         )
 
-    async def _async_login(self) -> bool:
-        """Log in to the device and return whether the credentials were accepted."""
-        try:
-            return await self.hass.async_add_executor_job(self.client.login)
-        except requests.exceptions.RequestException as err:
-            raise UpdateFailed(f"Cannot connect to the device: {err}") from err
-
-    @override
-    async def _async_setup(self) -> None:
-        """Log in once before the first refresh."""
-        if not await self._async_login():
-            raise ConfigEntryError("Invalid credentials")
-
     @override
     async def _async_update_data(self) -> dict[str, float]:
-        """Fetch data from the device, logging in again if the session expired."""
+        """Fetch data from the device; the library handles (re-)login."""
         try:
             return await self.hass.async_add_executor_job(self.client.fetch_data)
-        except requests.exceptions.RequestException, ValueError, KeyError:
-            # The session might have expired, so log in again and retry once.
-            if not await self._async_login():
-                raise UpdateFailed("Invalid credentials") from None
-        try:
-            return await self.hass.async_add_executor_job(self.client.fetch_data)
-        except (requests.exceptions.RequestException, ValueError, KeyError) as err:
+        except TqEnergyManagerAuthenticationError as err:
+            raise ConfigEntryError("Invalid credentials") from err
+        except TqEnergyManagerError as err:
             raise UpdateFailed(f"Error fetching data: {err}") from err

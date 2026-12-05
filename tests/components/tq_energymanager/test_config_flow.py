@@ -4,7 +4,11 @@ from unittest.mock import MagicMock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-import requests
+from tqenergymanager300 import (
+    TqEnergyManagerAuthenticationError,
+    TqEnergyManagerConnectionError,
+    TqEnergyManagerResponseError,
+)
 
 from homeassistant.components.tq_energymanager.const import CONF_SERIALNUMBER, DOMAIN
 from homeassistant.config_entries import SOURCE_SSDP, SOURCE_USER
@@ -42,23 +46,22 @@ async def test_user_flow(hass: HomeAssistant, mock_client: MagicMock) -> None:
 
 
 @pytest.mark.parametrize(
-    ("side_effect", "login_result", "error"),
+    ("side_effect", "error"),
     [
-        (requests.exceptions.ConnectionError, True, "cannot_connect"),
-        (None, False, "invalid_auth"),
-        (RuntimeError, True, "unknown"),
+        (TqEnergyManagerConnectionError, "cannot_connect"),
+        (TqEnergyManagerResponseError, "cannot_connect"),
+        (TqEnergyManagerAuthenticationError, "invalid_auth"),
+        (RuntimeError, "unknown"),
     ],
 )
 async def test_user_flow_errors(
     hass: HomeAssistant,
     mock_client: MagicMock,
-    side_effect: type[Exception] | None,
-    login_result: bool,
+    side_effect: type[Exception],
     error: str,
 ) -> None:
     """Test errors in the user flow and recovery afterwards."""
     mock_client.login.side_effect = side_effect
-    mock_client.login.return_value = login_result
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -70,7 +73,6 @@ async def test_user_flow_errors(
     assert result["errors"] == {"base": error}
 
     mock_client.login.side_effect = None
-    mock_client.login.return_value = True
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], MOCK_DATA
     )
@@ -123,7 +125,7 @@ async def test_ssdp_flow_error_and_recovery(
     hass: HomeAssistant, mock_client: MagicMock
 ) -> None:
     """Test an error in the discovery flow and recovery afterwards."""
-    mock_client.login.return_value = False
+    mock_client.login.side_effect = TqEnergyManagerAuthenticationError
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_SSDP}, data=SSDP_INFO
@@ -135,7 +137,7 @@ async def test_ssdp_flow_error_and_recovery(
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "invalid_auth"}
 
-    mock_client.login.return_value = True
+    mock_client.login.side_effect = None
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {CONF_PASSWORD: "secret"},

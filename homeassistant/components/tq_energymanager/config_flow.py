@@ -6,8 +6,11 @@ from typing import Any, override
 from urllib.parse import urlparse
 
 import probatio
-import requests
-from tqenergymanager300.tqenergymanager300 import TqEnergyManagerJsonClient
+from tqenergymanager300 import (
+    TqEnergyManagerAuthenticationError,
+    TqEnergyManagerError,
+    TqEnergyManagerJsonClient,
+)
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PASSWORD
@@ -41,11 +44,11 @@ async def validate_input(hass: HomeAssistant, data: Mapping[str, Any]) -> None:
 
     try:
         # The library is not async, so run it in the executor
-        logged_in = await hass.async_add_executor_job(client.login)
-    except requests.exceptions.RequestException as exc:
+        await hass.async_add_executor_job(client.login)
+    except TqEnergyManagerAuthenticationError as exc:
+        raise InvalidAuth from exc
+    except TqEnergyManagerError as exc:
         raise CannotConnect from exc
-    if not logged_in:
-        raise InvalidAuth
 
 
 class TqEnergyManagerConfigFlow(ConfigFlow, domain=DOMAIN):

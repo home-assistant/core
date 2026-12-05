@@ -8,7 +8,7 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "quality_scale": "bronze",
-  "requirements": ["tqenergymanager300==1.0.0"],
+  "requirements": ["tqenergymanager300==2.0.0"],
   "ssdp": [
     {
       "deviceType": "upnp:rootdevice",
