@@ -32,6 +32,16 @@
     }
   },
   "entity": {
+    "select": {
+      "operating_mode": {
+        "name": "Operating mode",
+        "state": {
+          "direct": "Direct",
+          "muted": "Muted",
+          "normal": "Normal"
+        }
+      }
+    },
     "sensor": {
       "boiler_current": {
         "name": "Boiler current"
@@ -60,6 +70,14 @@
       "saved_today": {
         "name": "Saved today"
       }
+    }
+  },
+  "exceptions": {
+    "authentication_failed": {
+      "message": "Authentication with the Solyx Energy Cloud failed."
+    },
+    "write_failed": {
+      "message": "Failed to write the value to the Solyx Energy Cloud."
     }
   }
 }
