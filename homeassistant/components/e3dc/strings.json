@@ -50,6 +50,9 @@
     },
     "power_meter": {
       "name": "Power meter {number}"
+    },
+    "wallbox": {
+      "name": "Wallbox {number}"
     }
   },
   "entity": {
@@ -74,6 +77,9 @@
       },
       "feed_in_limited": {
         "name": "Feed-in limited"
+      },
+      "type2_plugged": {
+        "name": "Type 2 plug"
       }
     },
     "sensor": {
