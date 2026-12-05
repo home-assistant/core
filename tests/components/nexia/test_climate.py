@@ -3,11 +3,17 @@
 from typing import Any
 from unittest.mock import call
 
-from nexia.const import HOLD_PERMANENT, OPERATION_MODE_COOL
+from nexia.const import HOLD_PERMANENT, OPERATION_MODE_COOL, OPERATION_MODE_HEAT
 from nexia.home import NexiaHome
 import pytest
 
-from homeassistant.components.climate import HVACMode
+from homeassistant.components.climate import (
+    ATTR_TARGET_TEMP_HIGH,
+    ATTR_TARGET_TEMP_LOW,
+    DOMAIN as CLIMATE_DOMAIN,
+    SERVICE_SET_TEMPERATURE,
+    HVACMode,
+)
 from homeassistant.components.nexia.const import DOMAIN
 from homeassistant.components.nexia.services import NexiaService, NexiaServiceArgument
 from homeassistant.const import TargetKey
@@ -131,3 +137,55 @@ async def test_set_hvac_run_mode(
 
     assert zone.set_permanent_hold.call_count == expected_hold_calls
     assert zone.set_mode.call_args_list == expected_set_mode_calls
+
+
+@pytest.mark.parametrize(
+    ("requested_mode", "target", "expected_heat", "expected_cool"),
+    [
+        pytest.param(OPERATION_MODE_HEAT, 15, 59, 62, id="heat"),
+        pytest.param(OPERATION_MODE_COOL, 15, 56, 59, id="cool"),
+        # 14 °C is 57.2 °F, next to the 55 °F lower limit
+        pytest.param(OPERATION_MODE_HEAT, 14, 57.2, 60.2, id="heat_near_min"),
+        pytest.param(OPERATION_MODE_COOL, 14, 55, 58, id="cool_near_min"),
+        # 37 °C is 98.6 °F, next to the 99 °F upper limit
+        pytest.param(OPERATION_MODE_HEAT, 37, 96, 99, id="heat_near_max"),
+        pytest.param(OPERATION_MODE_COOL, 37, 95.6, 98.6, id="cool_near_max"),
+    ],
+)
+async def test_set_same_low_and_high_temperature_again(
+    hass: HomeAssistant,
+    patch_nexia_home: NexiaHome,
+    requested_mode: str,
+    target: float,
+    expected_heat: float,
+    expected_cool: float,
+) -> None:
+    """Test sending the same target as low and high keeps the mode's setpoint.
+
+    The setpoint the mode uses is already at the target, as after the first
+    call, so the deadband must move the other setpoint, not this one.
+    """
+    await setup_integration(hass, patch_nexia_home)
+    zone = patch_nexia_home.get_thermostat_by_id(2000000).get_zone_by_id(100)
+    zone.is_in_permanent_hold.return_value = False
+    zone.get_requested_mode.return_value = requested_mode
+    zone.get_heating_setpoint.return_value = expected_heat
+    zone.get_cooling_setpoint.return_value = expected_cool
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ATTR_TARGET_TEMP_LOW: target,
+            ATTR_TARGET_TEMP_HIGH: target,
+        },
+        blocking=True,
+    )
+
+    zone.set_heat_cool_temp.assert_called_once()
+    assert zone.set_heat_cool_temp.call_args.kwargs == {
+        "heat_temperature": pytest.approx(expected_heat),
+        "cool_temperature": pytest.approx(expected_cool),
+        "set_temperature": None,
+    }
