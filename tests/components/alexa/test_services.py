@@ -8,20 +8,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockUser, async_capture_events
-from pytest_homeassistant.test_util.aiohttp import (
-    AiohttpClientMocker,
-    AiohttpClientMockResponse,
-)
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
-from yarl import URL
 
 from homeassistant.components.alexa.auth import LWA_TOKEN_URI, STORAGE_KEY
-from homeassistant.components.alexa.const import (
-    DOMAIN,
-    EVENT_ALEXA_SMART_HOME,
-    STORAGE_ACCESS_TOKEN,
-    STORAGE_REFRESH_TOKEN,
-)
+from homeassistant.components.alexa.const import DOMAIN, EVENT_ALEXA_SMART_HOME
 from homeassistant.components.alexa.services import AlexaService
 from homeassistant.components.alexa.smart_home import (
     DATA_SMART_HOME_VIEW,
@@ -29,7 +20,11 @@ from homeassistant.components.alexa.smart_home import (
 )
 from homeassistant.config import async_hass_config_yaml
 from homeassistant.core import Context, HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.setup import async_setup_component
 
 from .test_common import get_new_request
@@ -162,7 +157,7 @@ async def test_reload_proactive_reporting(
         assert old_config.is_reporting_states
 
         alexa_yaml.write_text(
-            "smart_home:\n  client_id: replacement\n  client_secret: test\n"
+            "smart_home:\n  client_id: test\n  client_secret: test\n"
             "  endpoint: https://api.eu.amazonalexa.com/v3/events\n",
             encoding="utf-8",
         )
@@ -170,8 +165,6 @@ async def test_reload_proactive_reporting(
             await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
         unsubscribe.assert_not_called()
         assert old_config.is_reporting_states
-        assert old_config._auth is not None
-        assert not old_config._auth._retired
 
         await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
         unsubscribe.assert_called_once_with()
@@ -404,83 +397,117 @@ async def test_reload_drops_report_waiting_for_token(
     assert not aioclient_mock.mock_calls
 
 
-async def test_reload_changed_credentials_discards_late_refresh(
+@pytest.mark.parametrize(
+    ("credentials", "option"),
+    [
+        pytest.param(
+            "  client_id: replacement\n  client_secret: test\n",
+            "client_id",
+            id="change-client-id",
+        ),
+        pytest.param(
+            "  client_id: test\n  client_secret: replacement\n",
+            "client_secret",
+            id="change-client-secret",
+        ),
+        pytest.param("  client_id: test\n", "client_secret", id="remove-client-secret"),
+    ],
+)
+async def test_reload_rejects_credential_changes(
     hass: HomeAssistant,
-    hass_client: ClientSessionGenerator,
     hass_storage: dict[str, Any],
     aioclient_mock: AiohttpClientMocker,
     alexa_yaml: Path,
+    credentials: str,
+    option: str,
 ) -> None:
-    """Keep the replacement grant's tokens when the old refresh finishes last."""
+    """Reject credential changes while leaving the original skill running."""
     alexa_yaml.write_text(
-        "smart_home:\n  client_id: old\n  client_secret: old-secret\n",
+        "smart_home:\n  client_id: test\n  client_secret: test\n"
+        f"  endpoint: {REPORT_ENDPOINT}\n",
         encoding="utf-8",
     )
     assert await async_setup_component(hass, DOMAIN, await async_hass_config_yaml(hass))
     view = hass.data[DATA_SMART_HOME_VIEW]
-    old_config = view.smart_home_config
-    old_auth = old_config._auth
-    assert old_auth is not None
-    client = await hass_client()
-    refreshing = asyncio.Event()
-    finish_refresh = asyncio.Event()
+    original = view.smart_home_config
+    aioclient_mock.post(
+        LWA_TOKEN_URI,
+        json={
+            "access_token": "original-access",
+            "refresh_token": "original-refresh",
+            "expires_in": 3600,
+        },
+    )
+    aioclient_mock.post(REPORT_ENDPOINT, status=HTTPStatus.ACCEPTED)
+    await original.async_accept_grant("test-grant")
+    await original.set_authorized(True)
+    preferences = hass_storage[STORAGE_KEY]["data"].copy()
+    hass.states.async_set(KITCHEN, "off")
+    await hass.async_block_till_done()
+    calls_before = aioclient_mock.call_count
 
-    async def token_response(
-        method: str, url: URL, data: dict[str, str]
-    ) -> AiohttpClientMockResponse:
-        if data["grant_type"] == "refresh_token":
-            assert data["client_id"] == "old"
-            assert data["refresh_token"] == "initial-refresh"
-            refreshing.set()
-            await finish_refresh.wait()
-            prefix, expires_in = "late", 3600
-        elif data["client_id"] == "old":
-            prefix, expires_in = "initial", -1
-        else:
-            assert data["client_id"] == "new"
-            prefix, expires_in = "replacement", 3600
-        return AiohttpClientMockResponse(
-            method,
-            url,
-            json={
-                "access_token": f"{prefix}-access",
-                "refresh_token": f"{prefix}-refresh",
-                "expires_in": expires_in,
-            },
-        )
-
-    aioclient_mock.post(LWA_TOKEN_URI, side_effect=token_response)
-    assert await old_config.async_accept_grant("initial-grant") == "initial-access"
-    old_preferences = hass_storage[STORAGE_KEY]["data"].copy()
-
-    async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
-        old_refresh = tasks.create_task(old_config.async_get_access_token())
-        await refreshing.wait()
-        alexa_yaml.write_text(
-            "smart_home:\n  client_id: new\n  client_secret: new-secret\n",
-            encoding="utf-8",
-        )
+    alexa_yaml.write_text(
+        f"smart_home:\n{credentials}  endpoint: {REPLACEMENT_ENDPOINT}\n"
+        f"  filter:\n    exclude_entities: [{KITCHEN}]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ServiceValidationError) as exc:
         await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
-        request = get_new_request("Alexa.Authorization", "AcceptGrant")
-        request["directive"]["payload"] = {"grant": {"code": "replacement-grant"}}
-        response = await client.post(SMART_HOME_HTTP_ENDPOINT, json=request)
-        assert response.status == HTTPStatus.OK
-        assert (await response.json())["event"]["header"]["name"] == (
-            "AcceptGrant.Response"
-        )
-        replacement_preferences = hass_storage[STORAGE_KEY]["data"].copy()
-        finish_refresh.set()
+    assert exc.value.translation_key == "restart_required"
+    assert exc.value.translation_placeholders == {"option": option}
+    assert view.smart_home_config is original
+    assert original.is_reporting_states
+    assert original.authorized
+    assert await original.async_get_access_token() == "original-access"
+    assert hass_storage[STORAGE_KEY]["data"] == preferences
+    assert aioclient_mock.call_count == calls_before
 
-    replacement = view.smart_home_config
-    assert replacement._auth is not None
-    assert replacement._auth is not old_auth
-    assert replacement_preferences[STORAGE_ACCESS_TOKEN] == "replacement-access"
-    assert replacement_preferences[STORAGE_REFRESH_TOKEN] == "replacement-refresh"
-    assert hass_storage[STORAGE_KEY]["data"] == replacement_preferences
-    assert replacement._auth._prefs == replacement_preferences
-    assert await replacement.async_get_access_token() == "replacement-access"
-    assert old_auth._prefs == old_preferences
-    assert old_refresh.result() is None
+    hass.states.async_set(KITCHEN, "on")
+    await hass.async_block_till_done()
+    assert aioclient_mock.call_count == calls_before + 1
+    _, url, message, headers = aioclient_mock.mock_calls[-1]
+    assert str(url) == REPORT_ENDPOINT
+    assert message["event"]["endpoint"]["endpointId"] == "light#kitchen"
+    assert headers["Authorization"] == "Bearer original-access"
+
+
+@pytest.mark.parametrize(
+    "original_credentials",
+    [
+        pytest.param("", id="add-credentials"),
+        pytest.param(
+            "  client_id: test\n  client_secret: test\n", id="change-credentials"
+        ),
+    ],
+)
+async def test_reload_disabling_does_not_reset_startup_credentials(
+    hass: HomeAssistant, alexa_yaml: Path, original_credentials: str
+) -> None:
+    """Require the startup credentials even after disabling the skill."""
+    alexa_yaml.write_text(f"smart_home:\n{original_credentials}", encoding="utf-8")
+    assert await async_setup_component(hass, DOMAIN, await async_hass_config_yaml(hass))
+    view = hass.data[DATA_SMART_HOME_VIEW]
+    original_auth = view.smart_home_config._auth
+
+    alexa_yaml.write_text("{}\n", encoding="utf-8")
+    await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
+    disabled = view.smart_home_config
+    assert not disabled.is_active()
+
+    alexa_yaml.write_text(
+        "smart_home:\n  client_id: replacement\n  client_secret: replacement\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ServiceValidationError) as exc:
+        await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
+    assert exc.value.translation_key == "restart_required"
+    assert view.smart_home_config is disabled
+    assert not disabled.is_active()
+
+    alexa_yaml.write_text(f"smart_home:\n{original_credentials}", encoding="utf-8")
+    await hass.services.async_call(DOMAIN, AlexaService.RELOAD, blocking=True)
+    assert view.smart_home_config.is_active()
+    assert view.smart_home_config._auth is original_auth
 
 
 async def test_reload_unchanged_credentials_preserves_tokens(

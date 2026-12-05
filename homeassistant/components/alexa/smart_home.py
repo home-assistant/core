@@ -1,7 +1,6 @@
 """Support for alexa Smart Home Skill API."""
 
 import asyncio
-from contextlib import nullcontext
 import logging
 from typing import Any, override
 
@@ -23,6 +22,7 @@ from homeassistant.const import (
     CONF_NAME,
 )
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
     entity_registry as er,
@@ -44,6 +44,7 @@ from .const import (
     CONF_FILTER,
     CONF_LOCALE,
     CONF_SUPPORTED_LOCALES,
+    DOMAIN,
     EVENT_ALEXA_SMART_HOME,
 )
 from .diagnostics import async_redact_auth_data
@@ -56,6 +57,7 @@ _LOGGER = logging.getLogger(__name__)
 SMART_HOME_HTTP_ENDPOINT = "/api/alexa/smart_home"
 DATA_SMART_HOME_VIEW: HassKey[SmartHomeView] = HassKey("alexa_smart_home_view")
 DEFAULT_LOCALE = "en-US"
+_AUTH_CONFIG_KEYS = (CONF_CLIENT_ID, CONF_CLIENT_SECRET)
 
 # https://developer.amazon.com/en-US/docs/alexa/smarthome/send-events.html#endpoints
 VALID_ENDPOINTS = [
@@ -94,13 +96,22 @@ class AlexaConfig(AbstractConfig):
     _auth: Auth | None
     _active = True
 
-    def __init__(self, hass: HomeAssistant, config: ConfigType) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config: ConfigType,
+        *,
+        auth: Auth | None = None,
+    ) -> None:
         """Initialize Alexa config."""
         super().__init__(hass)
         self._authorization_lock = asyncio.Lock()
         self._config = config
 
-        if config.get(CONF_CLIENT_ID) and config.get(CONF_CLIENT_SECRET):
+        self._startup_credentials = {key: config.get(key) for key in _AUTH_CONFIG_KEYS}
+        if auth is not None:
+            self._auth = auth
+        elif config.get(CONF_CLIENT_ID) and config.get(CONF_CLIENT_SECRET):
             self._auth = Auth(hass, config[CONF_CLIENT_ID], config[CONF_CLIENT_SECRET])
         else:
             self._auth = None
@@ -108,24 +119,22 @@ class AlexaConfig(AbstractConfig):
     async def async_replace(self, config: ConfigType | None) -> AlexaConfig:
         """Prepare a new configuration and retire this one."""
         async with self._authorization_lock:
-            replacement = AlexaConfig(self.hass, config or {})
+            if config is not None:
+                for key, value in self._startup_credentials.items():
+                    if config.get(key) != value:
+                        raise ServiceValidationError(
+                            translation_domain=DOMAIN,
+                            translation_key="restart_required",
+                            translation_placeholders={"option": key},
+                        )
+
+            replacement = AlexaConfig(self.hass, config or {}, auth=self._auth)
+            replacement._startup_credentials = self._startup_credentials
             replacement._active = config is not None
             replacement._store = self._store
-            if (
-                self._auth is not None
-                and replacement._auth is not None
-                and self._auth.client_id == replacement._auth.client_id
-                and self._auth.client_secret == replacement._auth.client_secret
-            ):
-                replacement._auth = self._auth
 
-            async with (
-                self._auth.async_replace_with(replacement._auth)
-                if self._auth is not None and self._auth is not replacement._auth
-                else nullcontext()
-            ):
-                if replacement.should_report_state:
-                    await replacement.async_enable_proactive_mode()
+            if replacement.should_report_state:
+                await replacement.async_enable_proactive_mode()
 
             self._active = False
             await self.async_disable_proactive_mode()

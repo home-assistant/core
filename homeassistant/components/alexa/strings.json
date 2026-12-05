@@ -1,4 +1,9 @@
 {
+  "exceptions": {
+    "restart_required": {
+      "message": "Changing `{option}` requires a restart of Home Assistant."
+    }
+  },
   "services": {
     "reload": {
       "description": "Reloads the Alexa Smart Home configuration from YAML.",

@@ -2,8 +2,6 @@
 
 import asyncio
 from asyncio import timeout
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from http import HTTPStatus
 import json
@@ -46,24 +44,9 @@ class Auth:
         self._store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
 
         self._get_token_lock = asyncio.Lock()
-        self._preferences_lock = asyncio.Lock()
-        self._retired = False
-
-    @asynccontextmanager
-    async def async_replace_with(self, replacement: Auth | None) -> AsyncIterator[None]:
-        """Keep the old instance from saving while preparing its replacement."""
-        async with self._preferences_lock:
-            if replacement is not None:
-                # Keep pending writes on the same Store during the handoff.
-                replacement._store = self._store  # noqa: SLF001
-            yield
-            self._retired = True
 
     async def async_do_auth(self, accept_grant_code: str) -> str | None:
         """Do authentication with an AcceptGrant code."""
-        if self._retired:
-            return None
-
         # access token not retrieved yet for the first time, so this should
         # be an access token request
 
@@ -83,38 +66,31 @@ class Auth:
     @callback
     def async_invalidate_access_token(self) -> None:
         """Invalidate access token."""
-        if self._retired:
-            return
-
         assert self._prefs is not None
         self._prefs[STORAGE_ACCESS_TOKEN] = None
 
     async def async_get_access_token(self) -> str | None:
         """Perform access token or token refresh request."""
         async with self._get_token_lock:
-            async with self._preferences_lock:
-                if self._retired:
-                    return None
+            if self._prefs is None:
+                await self.async_load_preferences()
 
-                if self._prefs is None:
-                    await self._async_load_preferences()
+            assert self._prefs is not None
+            if self.is_token_valid():
+                _LOGGER.debug("Token still valid, using it")
+                token: str = self._prefs[STORAGE_ACCESS_TOKEN]
+                return token
 
-                assert self._prefs is not None
-                if self.is_token_valid():
-                    _LOGGER.debug("Token still valid, using it")
-                    token: str = self._prefs[STORAGE_ACCESS_TOKEN]
-                    return token
+            if self._prefs[STORAGE_REFRESH_TOKEN] is None:
+                _LOGGER.debug("Token invalid and no refresh token available")
+                return None
 
-                if self._prefs[STORAGE_REFRESH_TOKEN] is None:
-                    _LOGGER.debug("Token invalid and no refresh token available")
-                    return None
-
-                lwa_params: dict[str, str] = {
-                    "grant_type": "refresh_token",
-                    "refresh_token": self._prefs[STORAGE_REFRESH_TOKEN],
-                    CONF_CLIENT_ID: self.client_id,
-                    CONF_CLIENT_SECRET: self.client_secret,
-                }
+            lwa_params: dict[str, str] = {
+                "grant_type": "refresh_token",
+                "refresh_token": self._prefs[STORAGE_REFRESH_TOKEN],
+                CONF_CLIENT_ID: self.client_id,
+                CONF_CLIENT_SECRET: self.client_secret,
+            }
 
             _LOGGER.debug("Calling LWA to refresh the access token")
             return await self._async_request_new_token(lwa_params)
@@ -166,14 +142,13 @@ class Auth:
         expires_in: int = response_json["expires_in"]
         expire_time = dt_util.utcnow() + timedelta(seconds=expires_in)
 
-        if not await self._async_update_preferences(
+        await self._async_update_preferences(
             access_token, refresh_token, expire_time.isoformat()
-        ):
-            return None
+        )
 
         return access_token
 
-    async def _async_load_preferences(self) -> None:
+    async def async_load_preferences(self) -> None:
         """Load preferences with stored tokens."""
         self._prefs = await self._store.async_load()
 
@@ -186,21 +161,16 @@ class Auth:
 
     async def _async_update_preferences(
         self, access_token: str, refresh_token: str, expire_time: str
-    ) -> bool:
-        """Update user preferences if this instance still owns them."""
-        async with self._preferences_lock:
-            if self._retired:
-                return False
+    ) -> None:
+        """Update user preferences."""
+        if self._prefs is None:
+            await self.async_load_preferences()
+            assert self._prefs is not None
 
-            if self._prefs is None:
-                await self._async_load_preferences()
-                assert self._prefs is not None
-
-            if access_token is not None:
-                self._prefs[STORAGE_ACCESS_TOKEN] = access_token
-            if refresh_token is not None:
-                self._prefs[STORAGE_REFRESH_TOKEN] = refresh_token
-            if expire_time is not None:
-                self._prefs[STORAGE_EXPIRE_TIME] = expire_time
-            await self._store.async_save(self._prefs.copy())
-            return True
+        if access_token is not None:
+            self._prefs[STORAGE_ACCESS_TOKEN] = access_token
+        if refresh_token is not None:
+            self._prefs[STORAGE_REFRESH_TOKEN] = refresh_token
+        if expire_time is not None:
+            self._prefs[STORAGE_EXPIRE_TIME] = expire_time
+        await self._store.async_save(self._prefs)
