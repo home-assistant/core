@@ -1565,5 +1565,6 @@
       "description": "Reloads template entities from the YAML-configuration.",
       "name": "Reload template entities"
     }
-  }
+  },
+  "title": "Template"
 }
