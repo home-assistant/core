@@ -252,6 +252,36 @@ async def test_target_humidity_step_offset_minimum(
     )
 
 
+@pytest.mark.parametrize("mock_device_code", ["kt_ibmmirhhq62mmf1g"])
+async def test_target_humidity_step_one(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Test humidity is unchanged for a step-one device."""
+    _add_humidity_set_datapoint(mock_device, step=1, min_value=0, max_value=100)
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    state = hass.states.get("climate.master_bedroom_ac")
+    assert state is not None
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_HUMIDITY_STEP] == 1
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_HUMIDITY,
+        {
+            TargetKey.ENTITY_ID: "climate.master_bedroom_ac",
+            ClimateServiceArgument.HUMIDITY: 33,
+        },
+        blocking=True,
+    )
+    mock_manager.send_commands.assert_called_once_with(
+        mock_device.id,
+        [{"code": "humidity_set", "value": 33}],
+    )
+
+
 @pytest.mark.parametrize(
     ("mock_device_code", "entity_id", "status_updates", "expected_state"),
     [
