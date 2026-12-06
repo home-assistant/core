@@ -6,12 +6,14 @@ import logging
 from typing import Final, override
 
 from google_air_quality_api.api import GoogleAirQualityApi
+from google_air_quality_api.auth import Auth
 from google_air_quality_api.exceptions import GoogleAirQualityApiError
 from google_air_quality_api.model import AirQualityCurrentConditionsData
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_COUNTRY, CONF_LATITUDE, CONF_LONGITUDE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
@@ -26,6 +28,15 @@ _LOGGER = logging.getLogger(__name__)
 UPDATE_INTERVAL: Final = timedelta(hours=1)
 
 type GoogleAirQualityConfigEntry = ConfigEntry[GoogleAirQualityRuntimeData]
+
+
+def create_api(
+    hass: HomeAssistant, api_key: str, referrer: str | None
+) -> GoogleAirQualityApi:
+    """Create a Google Air Quality API client."""
+    session = async_get_clientsession(hass)
+    auth = Auth(session, api_key, referrer=referrer)
+    return GoogleAirQualityApi(auth)
 
 
 class GoogleAirQualityUpdateCoordinator(
