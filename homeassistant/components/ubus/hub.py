@@ -164,6 +164,22 @@ class HubLifecycleManager:
         return self._inflight.get(host)
 
     @callback
+    def async_inflight_poll_count(self) -> int:
+        """Return how many polls are still running in the executor.
+
+        The count spans the ticks, entries and reloads that submitted
+        them, as the registry outlives the queues that poll through
+        it: a queue counting only its own polls would open a full
+        concurrency of sessions while a passed tick's still runs.
+        """
+        return len(self._inflight)
+
+    @callback
+    def async_inflight_polls(self) -> frozenset[asyncio.Future[ClientView]]:
+        """Return the polls still running in the executor, as futures."""
+        return frozenset(poll for _, poll in self._inflight.values())
+
+    @callback
     def async_register_inflight(
         self,
         host: str,

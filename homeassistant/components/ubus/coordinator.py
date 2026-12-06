@@ -598,18 +598,22 @@ class _PollQueue:
     """Run a tick's router polls, draining until every outcome has settled.
 
     The coordinator submits its outcomes in the order it wants them
-    polled and gets every one back: the queue fills its concurrency
-    slots from the submitted outcomes, then awaits and yields one
+    polled and gets every one back: the queue fills the concurrency
+    slots from the submitted outcomes, counting every poll the
+    manager's registry still runs, so the cap spans the ticks,
+    entries and reloads that share it, then awaits and yields one
     outcome per settled poll, feeding one more poll per yielded one,
-    until every outcome has gone through the loop. An outcome whose
-    host a still-running poll it does not own serializes behind that
-    poll, polling within the remaining deadline once it settles, as
-    poll() is not reentrant per host. Every poll is bounded by the
-    tick's shared deadline, so the drain takes as long as the
-    fleet's slowest wave, up to the deadline, where any
-    still-running poll fails as DeadlineExceeded and ends the drain,
-    the waiting and queued outcomes standing as they stand, as they
-    polled nothing.
+    until every outcome has gone through the loop. When no poll of
+    the tick's runs, the queue waits on the foreign polls that hold
+    the concurrency, polling the queued outcomes within the remaining
+    deadline as they settle. An outcome whose host a still-running
+    poll it does not own serializes behind that poll, polling within
+    the remaining deadline once it settles, as poll() is not
+    reentrant per host. Every poll is bounded by the tick's shared
+    deadline, so the drain takes as long as the fleet's slowest
+    wave, up to the deadline, where any still-running poll fails as
+    DeadlineExceeded and ends the drain, the waiting and queued
+    outcomes standing as they stand, as they polled nothing.
     """
 
     def __init__(
@@ -696,10 +700,38 @@ class _PollQueue:
         return self._pump()
 
     async def _pump(self) -> AsyncIterator[_UbusHostOutcome]:
-        # Fill the concurrency slots from the queued outcomes.
-        while self._queued and len(self._inflight) < self._concurrency:
-            self._start(self._queued.popleft())
-        while self._inflight or self._waiting:
+        manager = hub_manager(self._hass)
+        while self._inflight or self._waiting or self._queued:
+            # Fill the concurrency slots from the queued outcomes,
+            # counting every poll in the manager's registry, so the
+            # cap spans the ticks, entries and reloads that share it.
+            while (
+                self._queued
+                and self._hass.loop.time() < self._deadline
+                and manager.async_inflight_poll_count() < self._concurrency
+            ):
+                self._start(self._queued.popleft())
+            if not self._inflight and not self._waiting:
+                # The fill started nothing, so every poll that holds
+                # the concurrency belongs to a passed tick or a
+                # reload, or the deadline passed, standing the queued
+                # outcomes as they stand, as they polled nothing.
+                if self._hass.loop.time() >= self._deadline:
+                    return
+                # Wait for a foreign poll to settle, as the queued
+                # outcomes poll within the remaining deadline once it
+                # frees a slot.
+                done, _ = await asyncio.wait(
+                    manager.async_inflight_polls(),
+                    timeout=max(0.0, self._deadline - self._hass.loop.time()),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    # The deadline passed with the queued outcomes
+                    # holding for capacity they will not get; they
+                    # stand as they stand, as they polled nothing.
+                    return
+                continue
             # A cancelled drain, or a passed deadline, leaves its
             # in-flight polls running in the executor; the manager
             # keeps them trackable by host, and the next tick on the
@@ -722,8 +754,6 @@ class _PollQueue:
                 if outcome is None:
                     continue
                 yield self._settled(outcome, poll)
-                if self._queued:
-                    self._start(self._queued.popleft())
             if not done:
                 # The deadline passed with polls still running in the
                 # executor; they keep running, and the next tick reuses

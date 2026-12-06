@@ -2593,16 +2593,17 @@ async def test_unserved_router_is_ordered_ahead_of_slow_wave(
     monkeypatch: pytest.MonkeyPatch,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a router the slow wave left unserved takes the next tick's slot.
+    """Test a router the slow wave left unserved takes a freed slot.
 
     With two poll slots and three routers, a tick whose slots the slow
-    wave takes leaves the third router unserved; the wave's still
-    running polls are adopted on every later tick, so without a turn
-    of its own the unserved router never polls again, and its views
-    age out past the keep-home window. The unserved tick count must
-    give it the next tick's slot ahead of the re-polled wave, and the
-    slots must then rotate, so no router stands unserved while the
-    same wave is re-polled.
+    wave takes leaves the third router unserved, and the wave's still
+    running polls hold the slots against every later tick, as the
+    concurrency cap spans the ticks. Without a turn of its own the
+    unserved router never polls again, and its views age out past the
+    keep-home window. The unserved tick count must give it the slot a
+    settling wave poll frees, ahead of the re-polled wave, as the
+    wave's settles free the remaining slots, so the tick serves the
+    whole fleet and no router stands unserved.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -2643,8 +2644,12 @@ async def test_unserved_router_is_ordered_ahead_of_slow_wave(
         before = coordinator._outcome_by_subentry
         freezer.tick(timedelta(seconds=31))
         async_fire_time_changed(hass)
-        await held.await_started_count(2)
+        await held.started_host()
+        await held.started_host()
         unserved_host = (set(ubus) - set(held.held_hosts())).pop()
+        wave_hosts = set(ubus) - {unserved_host}
+        first_wave_host = min(wave_hosts)
+        last_wave_host = max(wave_hosts)
         freezer.tick(timedelta(seconds=30))
         await _yield_until(
             lambda: coordinator._outcome_by_subentry is not before,
@@ -2652,43 +2657,46 @@ async def test_unserved_router_is_ordered_ahead_of_slow_wave(
         )
         assert unserved() == {unserved_host: 1}
 
-        # The unserved router takes the next tick's slot instead of
-        # the re-polled wave being ordered ahead of it; the wave's
-        # still-running polls are adopted, so the third router is
-        # what the tick leaves unserved.
+        # The wave's still-running polls hold both slots against the
+        # next tick, as the cap spans the ticks: the tick starts no
+        # poll, its outcomes standing queued for capacity.
         before = coordinator._outcome_by_subentry
         freezer.tick(timedelta(seconds=31))
         async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert held.submission_count(unserved_host) == 0
+        assert all(held.submission_count(host) == 1 for host in wave_hosts)
+        # The first wave settle frees a slot, and the unserved
+        # router's outcome takes it ahead of the re-polled wave,
+        # instead of the wave starving it.
+        await held.settle(first_wave_host)
         await held.await_started(unserved_host)
-        freezer.tick(timedelta(seconds=30))
+        assert held.submission_count(first_wave_host) == 1
+        # The unserved poll settles, freeing its slot to the wave's
+        # next outcome, which re-polls fresh; the other wave router
+        # stands queued behind the capacity its own still-running
+        # poll holds.
+        await held.settle(unserved_host)
+        await held.await_started(first_wave_host)
+        assert held.submission_count(last_wave_host) == 1
+        # The re-poll settles, and the other wave router's outcome
+        # takes its place: its own poll still runs, so it adopts
+        # that poll instead of opening a concurrent session, and
+        # yields when the poll settles, serving the whole fleet.
+        await held.settle(first_wave_host)
+        await held.settle(last_wave_host)
         await _yield_until(
             lambda: coordinator._outcome_by_subentry is not before,
-            "the tick did not finish after the deadline overrun",
+            "the tick did not finish",
         )
-        # The unserved router was served, so it no longer stands
-        # behind the wave; exactly one router stands unserved, as two
-        # slots cannot serve three routers.
-        assert unserved_host not in unserved()
-        assert sum(unserved().values()) == 1
-
-        # The slots then rotate: every router's poll is still
-        # running, so the tick serves two of them, one fresh and one
-        # adopted, and re-polls none, leaving exactly one router
-        # unserved again.
-        before = coordinator._outcome_by_subentry
-        freezer.tick(timedelta(seconds=31))
-        async_fire_time_changed(hass)
-        freezer.tick(timedelta(seconds=30))
-        await _yield_until(
-            lambda: coordinator._outcome_by_subentry is not before,
-            "the tick did not finish after the deadline overrun",
-        )
-        assert sum(unserved().values()) == 1
-        # Every router polled fresh exactly once: the wave's routers
-        # on the first tick, the unserved router on the second, and
-        # the rest on the third; the other polls were adopted, not
-        # re-polled.
-        assert all(held.submission_count(host) == 1 for host in ubus)
+        # The unserved router was served ahead of the re-polled
+        # wave, so no router stands unserved: the unserved router
+        # and the re-polled router polled fresh, the other wave
+        # router adopted its still-running poll.
+        assert unserved() == {}
+        assert held.submission_count(unserved_host) == 1
+        assert held.submission_count(first_wave_host) == 2
+        assert held.submission_count(last_wave_host) == 1
 
     await hass.async_block_till_done(wait_background_tasks=True)
 
