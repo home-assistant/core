@@ -404,12 +404,17 @@ class _RouterState:
     healthy whether the last poll under the current settings
     succeeded, and last_failure the class of the last failure, so the
     failure log repeats only on a new or a different error.
+    last_submitted is the submit round the router last got a poll
+    started in, or None while none stands, as the order's fairness
+    token: the oldest-unserved router submits first, so the cap's
+    skips rotate instead of starving one router.
     """
 
     host: _UbusHost
     view: ClientView | None
     healthy: bool
     last_failure: type[BaseException] | None = None
+    last_submitted: int | None = None
 
 
 class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
@@ -452,6 +457,10 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # the follow-up's missed-change chase judges a change against
         # them with polling disabled.
         self._submitted_signatures: dict[str, tuple] = {}
+        # The submit round, so the oldest-unserved router submits
+        # first and the cap's skips rotate instead of starving one
+        # router behind the config order.
+        self._submit_round = 0
         # The per-client state last published to the trackers, as the
         # signal is their diff; the first signal always dispatches.
         self._last_client_states: dict[str, ClientState] = {}
@@ -670,20 +679,30 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
 
         The queue starts at most one poll per host, and at most
         MAX_CONCURRENT_POLLS across every coordinator: a host it
-        skips logs a warning, and polls on the next submit. Every
-        settled poll publishes through its callback, so a router's
-        response reaches the trackers without waiting for the
-        fleet's slowest wave, and a subentry added, removed or
-        rehosted mid-tick is reconciled and published at once by the
-        entry's update listener, whose late settle is a no-op.
+        skips logs a warning, and polls on the next submit, the
+        oldest-unserved router first, so the skips rotate instead of
+        a config-order tail standing unpolled. Every settled poll
+        publishes through its callback, so a router's response
+        reaches the trackers without waiting for the fleet's slowest
+        wave, and a subentry added, removed or rehosted mid-tick is
+        reconciled and published at once by the entry's update
+        listener, whose late settle is a no-op.
         """
         self._reconcile_routers()
         queue = poll_queue(self.hass)
-        for subentry_id, state in tuple(self._routers.items()):
+        self._submit_round += 1
+        for subentry_id, state in sorted(
+            self._routers.items(),
+            key=lambda item: (
+                item[1].last_submitted is not None,
+                item[1].last_submitted or 0,
+            ),
+        ):
             if queue.submit(
                 state.host,
                 partial(self._on_poll_result, subentry_id, state.host.signature),
             ):
+                state.last_submitted = self._submit_round
                 self._submitted_signatures[subentry_id] = state.host.signature
         return self._publish()
 

@@ -2056,10 +2056,11 @@ async def test_router_beyond_the_poll_cap_is_skipped_with_a_warning(
     The cap bounds the polls running in the shared executor, so a
     router beyond it is not polled at all on the tick, and the skip
     is logged naming the host and the cap, as a skipped submit must
-    be visible, not silent. A router which never fits the cap stands
-    unpolled: the cap is a bound on the shared workers, not a
-    fairness queue, so config-order priority favors the earlier
-    hosts.
+    be visible, not silent. The coordinator submits the
+    oldest-unserved router first, so a router the cap skipped stands
+    unserved one tick, not forever: over four ticks the skips rotate
+    between the two trailing routers, and every router is polled at
+    least twice.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -2078,33 +2079,70 @@ async def test_router_beyond_the_poll_cap_is_skipped_with_a_warning(
     ubus[MOCK_HOST_C].get_hostapd_clients.return_value = {
         "clients": {MAC_LAPTOP: {"authorized": True}}
     }
-    # Cap the polls at two, so the third router never fits: the first
-    # two submit in config order ahead of it, on every tick.
+    # Cap the polls at two, so one router stands beyond the cap on
+    # every tick; the coordinator submits the oldest-unserved router
+    # first, so the skip rotates between the routers.
     monkeypatch.setattr(
         "homeassistant.components.ubus.poll_queue.MAX_CONCURRENT_POLLS", 2
     )
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    # The setup's first tick polled A and B; C stood beyond the cap,
-    # so its poll was skipped with a warning naming the host and the
-    # cap, instead of queueing a poll for a shared worker.
+    # The setup's first tick polled A and B in config order; C stood
+    # beyond the cap, so its poll was skipped with a warning naming
+    # the host and the cap, instead of queueing a poll for a shared
+    # worker.
+    assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 1
+    assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 1
     assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 0
     assert "Skipping poll of 192.168.1.3" in caplog.text
 
     with HeldPolls(ubus, hass) as held:
+        # C is the only router the cap skipped, so it submits ahead
+        # of A and B; the cap holds two, so B is skipped.
         freezer.tick(timedelta(seconds=31))
         async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST_C)
         await held.await_started(MOCK_HOST)
-        await held.await_started(MOCK_HOST_B)
-        # The cap holds two polls in flight; C's submit is skipped
-        # again, so the tick serves only the two cap slots.
+        # The cap holds two polls in flight; B's submit is skipped
+        # with a warning, so the tick serves only the two cap slots.
+        assert held.submission_count(MOCK_HOST_B) == 0
         assert poll_queue(hass).concurrency == 2
-        assert held.submission_count(MOCK_HOST_C) == 0
+        await held.settle(MOCK_HOST_C)
         await held.settle(MOCK_HOST)
-        await held.settle(MOCK_HOST_B)
         # The settled polls free the cap.
         assert poll_queue(hass).concurrency == 0
+
+        # B now stands oldest-unserved, so it submits ahead of C and
+        # A; the cap holds two, so C is skipped.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST_B)
+        await held.await_started(MOCK_HOST)
+        assert held.submission_count(MOCK_HOST_C) == 1
+        assert poll_queue(hass).concurrency == 2
+        await held.settle(MOCK_HOST_B)
+        await held.settle(MOCK_HOST)
+
+        # C now stands oldest-unserved, so it submits ahead of A and
+        # B; the cap holds two, so B is skipped.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST_C)
+        await held.await_started(MOCK_HOST)
+        assert held.submission_count(MOCK_HOST_B) == 1
+        assert poll_queue(hass).concurrency == 2
+        await held.settle(MOCK_HOST_C)
+        await held.settle(MOCK_HOST)
+
+    # The skip rotated between the trailing routers over the ticks,
+    # each time with a warning naming the host and the cap, and no
+    # router stood unpolled: A was polled every tick, B and C every
+    # other tick.
+    assert "Skipping poll of 192.168.1.2" in caplog.text
+    assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 4
+    assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 2
+    assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 2
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
