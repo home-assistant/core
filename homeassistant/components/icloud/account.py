@@ -86,7 +86,11 @@ from .const import (
 )
 
 if TYPE_CHECKING:
-    from .coordinator import IcloudCalendarCoordinator, IcloudRemindersCoordinator
+    from .coordinator import (
+        IcloudCalendarCoordinator,
+        IcloudRemindersCoordinator,
+        IcloudStorageCoordinator,
+    )
     from .media_source import PhotoCache
 
 _LOGGER = logging.getLogger(__name__)
@@ -246,6 +250,8 @@ class IcloudAccount:
         # Built in async_setup_entry, before the platforms are forwarded.
         self.calendar_coordinator: IcloudCalendarCoordinator | None = None
         self.reminders_coordinator: IcloudRemindersCoordinator | None = None
+
+        self.storage_coordinator: IcloudStorageCoordinator | None = None
 
         self.photo_cache: PhotoCache | None = None
 
