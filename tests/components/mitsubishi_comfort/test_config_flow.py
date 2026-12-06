@@ -14,6 +14,7 @@ from homeassistant.components.mitsubishi_comfort.const import (
     CONF_CREDENTIALS,
     DOMAIN,
 )
+from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -21,6 +22,22 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .conftest import MOCK_MAC, MOCK_PASSWORD, MOCK_SERIAL, MOCK_USERNAME
+
+
+async def _submit(
+    hass: HomeAssistant, flow_id: str, username: str = MOCK_USERNAME
+) -> ConfigFlowResult:
+    """Submit the user form and return the result once discovery finishes."""
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_USERNAME: username, CONF_PASSWORD: MOCK_PASSWORD}
+    )
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "discover"
+    assert result["progress_action"] == "discover"
+    # Finishing the task advances the flow in the background; fetching it
+    # afterwards, as the frontend does, must still show the outcome.
+    await hass.async_block_till_done()
+    return await hass.config_entries.flow.async_configure(flow_id)
 
 
 @pytest.fixture(autouse=True)
@@ -53,10 +70,7 @@ async def test_user_step_success(
     assert result["step_id"] == "user"
 
     # Submit credentials creates entry
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_USERNAME: MOCK_USERNAME, CONF_PASSWORD: MOCK_PASSWORD},
-    )
+    result = await _submit(hass, result["flow_id"])
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == f"Mitsubishi Comfort ({MOCK_USERNAME})"
     # Per-device credentials from discovery are persisted so setup can skip the
@@ -73,6 +87,7 @@ async def test_user_step_success(
         },
     }
     assert result["result"].unique_id == "user-12345"
+    assert result["description"] is None
     mock_setup_entry.assert_called_once()
 
 
@@ -111,12 +126,12 @@ async def test_user_step_persists_partial_records(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_USERNAME: MOCK_USERNAME, CONF_PASSWORD: MOCK_PASSWORD},
-    )
+    result = await _submit(hass, result["flow_id"])
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    # The user is told which devices the cloud returned no credentials for.
+    assert result["description"] == "missing_credentials"
+    assert result["description_placeholders"] == {"devices": "Bedroom"}
     assert result["data"][CONF_CREDENTIALS] == {
         MOCK_SERIAL: {
             "password": "dGVzdHBhc3M=",
@@ -162,10 +177,7 @@ async def test_user_step_retry_replays_partial_credentials(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_USERNAME: MOCK_USERNAME, CONF_PASSWORD: MOCK_PASSWORD},
-    )
+    result = await _submit(hass, result["flow_id"])
     assert result["errors"] == {"base": "no_usable_devices"}
     assert (
         mock_cloud_account.discover_devices.call_args.kwargs["cached_credentials"] == {}
@@ -182,10 +194,7 @@ async def test_user_step_retry_replays_partial_credentials(
             crypto_serial="0102030405060708090a",
         )
     }
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_USERNAME: MOCK_USERNAME, CONF_PASSWORD: MOCK_PASSWORD},
-    )
+    result = await _submit(hass, result["flow_id"])
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert mock_cloud_account.discover_devices.call_args.kwargs[
@@ -215,24 +224,15 @@ async def test_user_step_empty_account_response_keeps_cached_credentials(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_USERNAME: MOCK_USERNAME, CONF_PASSWORD: MOCK_PASSWORD},
-    )
+    result = await _submit(hass, result["flow_id"])
     assert result["errors"] == {"base": "no_usable_devices"}
 
     mock_cloud_account.discover_devices.return_value = {}
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_USERNAME: MOCK_USERNAME, CONF_PASSWORD: MOCK_PASSWORD},
-    )
+    result = await _submit(hass, result["flow_id"])
     assert result["errors"] == {"base": "no_devices"}
 
     mock_cloud_account.discover_devices.return_value = {MOCK_SERIAL: mock_device_info}
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_USERNAME: MOCK_USERNAME, CONF_PASSWORD: MOCK_PASSWORD},
-    )
+    result = await _submit(hass, result["flow_id"])
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert mock_cloud_account.discover_devices.call_args.kwargs[
         "cached_credentials"
@@ -258,26 +258,17 @@ async def test_user_step_username_change_drops_cached_credentials(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_USERNAME: MOCK_USERNAME, CONF_PASSWORD: MOCK_PASSWORD},
-    )
+    result = await _submit(hass, result["flow_id"])
     assert result["errors"] == {"base": "no_usable_devices"}
 
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_USERNAME: "other@example.com", CONF_PASSWORD: MOCK_PASSWORD},
-    )
+    result = await _submit(hass, result["flow_id"], "other@example.com")
     assert result["errors"] == {"base": "no_usable_devices"}
     assert (
         mock_cloud_account.discover_devices.call_args.kwargs["cached_credentials"] == {}
     )
 
     mock_cloud_account.discover_devices.return_value = {MOCK_SERIAL: mock_device_info}
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_USERNAME: "other@example.com", CONF_PASSWORD: MOCK_PASSWORD},
-    )
+    result = await _submit(hass, result["flow_id"], "other@example.com")
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
@@ -301,7 +292,7 @@ async def test_user_step_username_change_drops_cached_credentials(
                     crypto_serial="",
                 )
             },
-            "no_usable_devices",
+            "missing_credentials",
         ),
         (
             None,
@@ -324,7 +315,7 @@ async def test_user_step_username_change_drops_cached_credentials(
         "cannot_connect",
         "unknown_error",
         "no_devices",
-        "no_usable_devices",
+        "missing_credentials",
         "no_usable_devices_mac_less",
     ],
 )
@@ -345,19 +336,15 @@ async def test_user_step_errors(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_USERNAME: MOCK_USERNAME, CONF_PASSWORD: MOCK_PASSWORD},
-    )
+    result = await _submit(hass, result["flow_id"])
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": expected_error}
+    if expected_error == "missing_credentials":
+        assert result["description_placeholders"] == {"devices": "Bedroom"}
 
     mock_cloud_account.login.side_effect = None
     mock_cloud_account.discover_devices.return_value = {MOCK_SERIAL: mock_device_info}
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_USERNAME: MOCK_USERNAME, CONF_PASSWORD: MOCK_PASSWORD},
-    )
+    result = await _submit(hass, result["flow_id"])
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
@@ -372,10 +359,7 @@ async def test_user_step_already_configured(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_USERNAME: MOCK_USERNAME, CONF_PASSWORD: MOCK_PASSWORD},
-    )
+    result = await _submit(hass, result["flow_id"])
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
 
