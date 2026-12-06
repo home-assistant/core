@@ -1287,7 +1287,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "google_tasks",
     "google_translate",
     "google_travel_time",
-    "google_wifi",
     "govee_ble",
     "govee_light_local",
     "gpsd",
