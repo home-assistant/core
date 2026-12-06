@@ -90,6 +90,8 @@ class MusicAssistantServiceArgument(StrEnum):
     USERNAME = "username"
     MESSAGE = "message"
     TTS_ENTITY_ID = "tts_entity_id"
+    LANGUAGE = "language"
+    OPTIONS = "options"
     URL = "url"
     USE_PRE_ANNOUNCE = "use_pre_announce"
     PRE_ANNOUNCE_URL = "pre_announce_url"
@@ -206,6 +208,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
                         "spoken_announcement",
                     ): probatio.All(cv.entity_id, cv.entity_domain(TTS_DOMAIN)),
                     probatio.Optional(
+                        MusicAssistantServiceArgument.LANGUAGE
+                    ): cv.string,
+                    probatio.Optional(MusicAssistantServiceArgument.OPTIONS): dict,
+                    probatio.Optional(
                         MusicAssistantServiceArgument.USE_PRE_ANNOUNCE
                     ): cv.boolean,
                     probatio.Optional(
@@ -221,6 +227,14 @@ def async_setup_services(hass: HomeAssistant) -> None:
             ),
             probatio.AtMostOne(
                 MusicAssistantServiceArgument.URL, MusicAssistantServiceArgument.MESSAGE
+            ),
+            cv.key_dependency(
+                MusicAssistantServiceArgument.LANGUAGE,
+                MusicAssistantServiceArgument.MESSAGE,
+            ),
+            cv.key_dependency(
+                MusicAssistantServiceArgument.OPTIONS,
+                MusicAssistantServiceArgument.MESSAGE,
             ),
         ),
         func="_async_handle_play_announcement",
