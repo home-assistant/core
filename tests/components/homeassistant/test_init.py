@@ -1110,7 +1110,7 @@ async def test_container_version_notifications(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert not hass.config_entries.async_entries("version")
-    state = hass.states.get("update.home_assistant_core")
+    state = hass.states.get("update.home_assistant_core_update")
     assert state is not None
     assert state.state == "on"
     assert state.attributes["latest_version"] == "2027.1.0"

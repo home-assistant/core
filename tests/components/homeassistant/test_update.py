@@ -92,7 +92,7 @@ async def test_container_core_update(
         await async_load_platform(hass, "update", "homeassistant", {}, {})
         await hass.async_block_till_done()
 
-    update = hass.states.get("update.home_assistant_core")
+    update = hass.states.get("update.home_assistant_core_update")
     assert update is not None
     assert update.state == expected_state
     assert update.attributes["installed_version"] == running
@@ -100,7 +100,10 @@ async def test_container_core_update(
     assert update.attributes["release_url"] == release_url
     assert update.attributes["supported_features"] == 0
     assert "common-tasks/container/#update" in update.attributes["release_summary"]
-    assert er.async_get(hass).async_get(update.entity_id).platform == "homeassistant"
+    registry_entry = er.async_get(hass).async_get(update.entity_id)
+    assert registry_entry.platform == "homeassistant"
+    assert registry_entry.device_id is None
+    assert registry_entry.config_entry_id is None
     assert not hass.config_entries.async_entries("version")
 
 
@@ -118,7 +121,7 @@ async def test_skip_and_new_version(
         await async_load_platform(hass, "update", "homeassistant", {}, {})
         await hass.async_block_till_done()
 
-    update = hass.states.get("update.home_assistant_core")
+    update = hass.states.get("update.home_assistant_core_update")
     assert update.state == "on"
     entity = hass.data[DATA_COMPONENT].get_entity(update.entity_id)
     await entity.async_skip()
@@ -157,6 +160,6 @@ async def test_invalid_feed(
     with patch("homeassistant.components.homeassistant.update.HA_VERSION", "2026.12.0"):
         await async_load_platform(hass, "update", "homeassistant", {}, {})
         await hass.async_block_till_done()
-    state = hass.states.get("update.home_assistant_core")
+    state = hass.states.get("update.home_assistant_core_update")
     assert state is not None
     assert state.state == "unavailable"

@@ -108,6 +108,12 @@ class ContainerCoreUpdateEntity(
 
     @property
     @override
+    def suggested_object_id(self) -> str:
+        """Match the Home Assistant OS Core update entity ID."""
+        return "home_assistant_core_update"
+
+    @property
+    @override
     def installed_version(self) -> str:
         """Return the running Home Assistant version."""
         return HA_VERSION
