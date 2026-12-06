@@ -380,6 +380,7 @@ async def websocket_browse_media(
     media_content_type = msg.get(ATTR_MEDIA_CONTENT_TYPE)
     media_content_id = msg.get(ATTR_MEDIA_CONTENT_ID)
 
+    player.async_set_context(connection.context(msg))
     try:
         payload = await player.async_browse_media(media_content_type, media_content_id)
     except NotImplementedError:

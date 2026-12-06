@@ -306,7 +306,11 @@ async def test_setup_returns_disconnected(
     mock_anylist_client: MagicMock,
 ) -> None:
     """Setup retries if load returns without a connected socket."""
-    mock_anylist_client.realtime.connected.clear()
+
+    async def load(**kwargs: object) -> None:
+        mock_anylist_client.realtime.connected.clear()
+
+    mock_anylist_client.load.side_effect = load
     mock_config_entry.add_to_hass(hass)
 
     assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
