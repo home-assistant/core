@@ -15,15 +15,34 @@ from homeassistant.config_entries import SOURCE_SSDP, SOURCE_USER
 from homeassistant.const import CONF_HOST, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers.service_info.ssdp import ATTR_UPNP_SERIAL, SsdpServiceInfo
+from homeassistant.helpers.service_info.ssdp import (
+    ATTR_UPNP_DEVICE_TYPE,
+    ATTR_UPNP_FRIENDLY_NAME,
+    ATTR_UPNP_MANUFACTURER,
+    ATTR_UPNP_MODEL_NAME,
+    ATTR_UPNP_SERIAL,
+    ATTR_UPNP_UDN,
+    SsdpServiceInfo,
+)
 
 from .conftest import MOCK_DATA
 
+# Discovery data as sent by a real Energy Manager 300 (firmware 2.04).
+# Its description XML is non-standard: <deviceType> is "upnp:rootdevice"
+# instead of a "urn:...:device:..." URN. The SSDP matcher in manifest.json
+# relies on this and matches deviceType, manufacturer and modelName.
 SSDP_INFO = SsdpServiceInfo(
-    ssdp_usn="mock_usn",
+    ssdp_usn="uuid:00000000-0000-0000-0000-000000000000::upnp:rootdevice",
     ssdp_st="upnp:rootdevice",
-    ssdp_location="http://192.168.1.20:80/description.xml",
-    upnp={ATTR_UPNP_SERIAL: "12345678"},
+    ssdp_location="http://192.168.1.20:49152/description.xml",
+    upnp={
+        ATTR_UPNP_DEVICE_TYPE: "upnp:rootdevice",
+        ATTR_UPNP_UDN: "uuid:00000000-0000-0000-0000-000000000000",
+        ATTR_UPNP_FRIENDLY_NAME: "B-control-EM 12345678",
+        ATTR_UPNP_MANUFACTURER: "B-control",
+        ATTR_UPNP_MODEL_NAME: "Energy Manager 300",
+        ATTR_UPNP_SERIAL: "12345678",
+    },
 )
 
 
