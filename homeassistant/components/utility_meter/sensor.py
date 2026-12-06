@@ -373,6 +373,7 @@ class UtilityMeterSensor(RestoreSensor):
         self._tariff_entity = tariff_entity
         self._next_reset = None
         self._current_tz = None
+        self._added = False
         self._config_scheduler()
 
     def _config_scheduler(self, start_time: datetime | None = None) -> None:
@@ -390,6 +391,8 @@ class UtilityMeterSensor(RestoreSensor):
 
     def start(self, attributes: Mapping[str, Any]) -> None:
         """Initialize unit and state upon source initial update."""
+        if not self._added or self.hass is None or not self.enabled:
+            return
         self._input_device_class = attributes.get(EntityStateAttribute.DEVICE_CLASS)
         self._attr_native_unit_of_measurement = attributes.get(
             EntityStateAttribute.UNIT_OF_MEASUREMENT
@@ -441,6 +444,35 @@ class UtilityMeterSensor(RestoreSensor):
         return None
 
     @callback
+    def async_set_available(self, available: bool) -> None:
+        """Update availability and write state if changed."""
+        if (
+            not self._added
+            or self.hass is None
+            or not self.enabled
+            or self._sensor_always_available
+            or self._attr_available == available
+        ):
+            return
+        self._attr_available = available
+        self.async_write_ha_state()
+
+    @callback
+    def _async_set_tariff_sensors_available(self, available: bool) -> None:
+        """Propagate source availability to sibling tariff sensors."""
+        if self._sensor_always_available:
+            return
+        if (
+            parent_meter_info := self.hass.data.get(DATA_UTILITY, {}).get(
+                self._parent_meter
+            )
+        ) is None:
+            return
+        for sensor in parent_meter_info[DATA_TARIFF_SENSORS]:
+            if sensor is not self:
+                sensor.async_set_available(available)
+
+    @callback
     def async_reading(self, event: Event[EventStateChangedData]) -> None:
         """Handle the sensor state changes."""
         if (
@@ -449,13 +481,18 @@ class UtilityMeterSensor(RestoreSensor):
             if not self._sensor_always_available:
                 self._attr_available = False
                 self.async_write_ha_state()
+                self._async_set_tariff_sensors_available(False)
             return
 
+        was_available = self._attr_available
         self._attr_available = True
 
         old_state = event.data["old_state"]
         new_state = event.data["new_state"]
         if new_state is None:
+            if not was_available:
+                self.async_write_ha_state()
+                self._async_set_tariff_sensors_available(True)
             return
         new_state_attributes: Mapping[str, Any] = new_state.attributes or {}
 
@@ -467,6 +504,9 @@ class UtilityMeterSensor(RestoreSensor):
                 self._sensor_source_id,
                 new_state.state,
             )
+            if not was_available:
+                self.async_write_ha_state()
+                self._async_set_tariff_sensors_available(True)
             return
 
         if self.native_value is None:
@@ -495,6 +535,7 @@ class UtilityMeterSensor(RestoreSensor):
         )
         self._last_valid_state = new_state_val
         self.async_write_ha_state()
+        self._async_set_tariff_sensors_available(True)
 
     @callback
     def async_tariff_change(self, event: Event[EventStateChangedData]) -> None:
@@ -503,6 +544,20 @@ class UtilityMeterSensor(RestoreSensor):
             return
 
         self._change_status(new_state.state)
+
+    @callback
+    def _update_availability_from_source(self) -> bool:
+        """Sync availability with the current source state."""
+        if self._sensor_always_available:
+            return False
+        source_state = self.hass.states.get(self._sensor_source_id)
+        if source_state is None:
+            return False
+        available = source_state.state != STATE_UNAVAILABLE
+        if self._attr_available == available:
+            return False
+        self._attr_available = available
+        return True
 
     def _change_status(self, tariff: str) -> None:
         if self._tariff == tariff:
@@ -513,6 +568,8 @@ class UtilityMeterSensor(RestoreSensor):
             if self._collecting:
                 self._collecting()
             self._collecting = None
+
+        self._update_availability_from_source()
 
         # Reset the last_valid_state during state change
         # because if the last state before the tariff
@@ -582,6 +639,7 @@ class UtilityMeterSensor(RestoreSensor):
     async def async_added_to_hass(self) -> None:
         """Handle entity which will be added."""
         await super().async_added_to_hass()
+        self._added = True
 
         # track current timezone in case it changes
         # and we need to reconfigure the scheduler
@@ -611,6 +669,8 @@ class UtilityMeterSensor(RestoreSensor):
                 dt_util.as_local(self._last_reset) if self._last_reset else None
             )
 
+        self._update_availability_from_source()
+
         await self._program_reset()
 
         @callback
@@ -629,6 +689,8 @@ class UtilityMeterSensor(RestoreSensor):
                 tariff_entity_state = self.hass.states.get(self._tariff_entity)
                 if not tariff_entity_state:
                     # The utility meter is not yet added
+                    if self._update_availability_from_source():
+                        self.async_write_ha_state()
                     return
 
                 self._change_status(tariff_entity_state.state)
@@ -643,6 +705,8 @@ class UtilityMeterSensor(RestoreSensor):
             self._collecting = async_track_state_change_event(
                 self.hass, [self._sensor_source_id], self.async_reading
             )
+            if self._update_availability_from_source():
+                self.async_write_ha_state()
 
         self.async_on_remove(async_at_started(self.hass, async_source_tracking))
 
@@ -662,6 +726,7 @@ class UtilityMeterSensor(RestoreSensor):
     @override
     async def async_will_remove_from_hass(self) -> None:
         """Run when entity will be removed from hass."""
+        self._added = False
         if self._collecting:
             self._collecting()
         self._collecting = None
