@@ -23,7 +23,14 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .const import DOMAIN, NANOLEAF_EVENT, TOUCH_GESTURE_TRIGGER_MAP, TOUCH_MODELS
+from .const import (
+    DOMAIN,
+    NANOLEAF_EVENT,
+    PANEL_GESTURE_EVENT_TYPES,
+    SIGNAL_PANEL_TAP,
+    TOUCH_GESTURE_TRIGGER_MAP,
+    TOUCH_MODELS,
+)
 from .coordinator import NanoleafConfigEntry, NanoleafCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -68,6 +75,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: NanoleafConfigEntry) -> 
             async_dispatcher_send(
                 hass, f"nanoleaf_gesture_{nanoleaf.serial_no}", gesture_type
             )
+            if gesture_type in PANEL_GESTURE_EVENT_TYPES and event.panel_id is not None:
+                async_dispatcher_send(
+                    hass,
+                    SIGNAL_PANEL_TAP.format(nanoleaf.serial_no),
+                    event.panel_id,
+                    gesture_type,
+                )
 
     if nanoleaf.supports_events:
 
