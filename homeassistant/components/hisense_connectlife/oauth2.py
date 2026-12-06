@@ -1,10 +1,8 @@
 """OAuth2 implementation for Hisense AC Plugin."""
 
-from __future__ import annotations
-
 import logging
 import time
-from typing import Any, cast
+from typing import Any, cast, override
 
 from connectlife_cloud import CLIENT_ID, CLIENT_SECRET, OAUTH2_AUTHORIZE, OAUTH2_TOKEN
 
@@ -40,15 +38,18 @@ class HisenseOAuth2Implementation(config_entry_oauth2_flow.LocalOAuth2Implementa
         )
 
     @property
+    @override
     def name(self) -> str:
         """Name of the implementation."""
-        return "Hisense AC"
+        return "Hisense ConnectLife"
 
     @property
+    @override
     def redirect_uri(self) -> str:
         """Return the redirect uri."""
         return config_entry_oauth2_flow.async_get_redirect_uri(self.hass)
 
+    @override
     async def async_resolve_external_data(self, external_data: Any) -> dict:
         """Resolve the authorization code to tokens."""
         _LOGGER.debug(
@@ -67,6 +68,7 @@ class HisenseOAuth2Implementation(config_entry_oauth2_flow.LocalOAuth2Implementa
         }
         return await self._token_request(data)
 
+    @override
     async def async_refresh_token(self, token: dict) -> dict:
         """Refresh tokens."""
         _LOGGER.debug("Refreshing token")
@@ -79,6 +81,7 @@ class HisenseOAuth2Implementation(config_entry_oauth2_flow.LocalOAuth2Implementa
         new_token = await self._token_request(data)
         return {**token, **new_token}
 
+    @override
     async def _token_request(self, data: dict) -> dict:
         """Make a token request."""
 

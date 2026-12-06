@@ -1,10 +1,8 @@
 """Platform for Hisense AC climate integration."""
 
-from __future__ import annotations
-
 import logging
 import time
-from typing import Any
+from typing import Any, override
 
 from connectlife_cloud import DeviceInfo as HisenseDeviceInfo
 from connectlife_cloud.mode_converter import (
@@ -19,6 +17,7 @@ from homeassistant.components.climate import (
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
+    SWING_BOTH,
     SWING_HORIZONTAL,
     SWING_OFF,
     SWING_VERTICAL,
@@ -28,10 +27,11 @@ from homeassistant.components.climate import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity, UpdateFailed
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     DOMAIN,
@@ -41,7 +41,7 @@ from .const import (
     MIN_TEMP,
     StatusKey,
 )
-from .coordinator import HisenseACPluginDataUpdateCoordinator
+from .coordinator import HisenseDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,12 +70,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Hisense AC climate platform."""
-    coordinator: HisenseACPluginDataUpdateCoordinator = config_entry.runtime_data
-    if coordinator is None:
-        coordinator = hass.data[DOMAIN][config_entry.entry_id]
-
-    # The coordinator has already been refreshed during entry setup.
-    # Use the current cached data directly for entity initialization.
+    coordinator: HisenseDataUpdateCoordinator = config_entry.runtime_data
     devices = coordinator.data
     _LOGGER.debug("Coordinator data after refresh: %s", devices)
 
@@ -95,17 +90,16 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class HisenseClimate(
-    CoordinatorEntity[HisenseACPluginDataUpdateCoordinator], ClimateEntity
-):
+class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEntity):
     """Hisense AC Climate entity."""
 
     _attr_has_entity_name = True
-    _attr_parallel_updates = PARALLEL_UPDATES
+    _attr_name = None
+    _attr_translation_key = "climate"
 
     def __init__(
         self,
-        coordinator: HisenseACPluginDataUpdateCoordinator,
+        coordinator: HisenseDataUpdateCoordinator,
         device: HisenseDeviceInfo,
     ) -> None:
         """Initialize the climate entity."""
@@ -113,11 +107,9 @@ class HisenseClimate(
         self._coordinator = coordinator
         self._device_id: str | None = device.puid
         self._attr_unique_id = device.device_id or self._device_id
-        self._attr_name = device.name
-        self._attr_translation_key = "climate"
 
         # Set device-specific attributes
-        self._attr_temperature_unit = UnitOfTemperature.CELSIUS
+        self._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
         self._attr_target_temperature_step = (
             0.5 if device.feature_code == "19901" else 1.0
         )
@@ -149,6 +141,8 @@ class HisenseClimate(
 
         # Parser availability is optional; initialize an OFF-only fallback.
         self._attr_hvac_modes = [HVACMode.OFF]
+        self._attr_fan_modes = None
+        self._attr_swing_modes = None
         device_type = device.get_device_type()
         device_id = device.device_id or self._device_id
         if device_id:
@@ -187,7 +181,7 @@ class HisenseClimate(
             if temperature_ranges:
                 # Use second range for Fahrenheit, first range for Celsius
                 if temp_type_attr == "1" and len(temperature_ranges) > 1:
-                    self._attr_temperature_unit = UnitOfTemperature.FAHRENHEIT
+                    self._attr_native_temperature_unit = UnitOfTemperature.FAHRENHEIT
                     self._attr_min_temp, self._attr_max_temp = temperature_ranges[1]
                 else:
                     self._attr_min_temp, self._attr_max_temp = temperature_ranges[0]
@@ -197,22 +191,10 @@ class HisenseClimate(
                     "Temperature config for %s-%s: unit=%s, range=%s-%s",
                     device_type.type_code,
                     device_type.feature_code,
-                    self._attr_temperature_unit,
+                    self._attr_native_temperature_unit,
                     self._attr_min_temp,
                     self._attr_max_temp,
                 )
-        if not hasattr(self, "_attr_fan_modes"):
-            self._attr_fan_modes = [
-                FAN_AUTO,
-                FAN_MEDIUM_LOW,
-                FAN_LOW,
-                FAN_MEDIUM,
-                FAN_HIGH,
-                FAN_MEDIUM_HIGH,
-            ]
-
-        if not hasattr(self, "_attr_swing_modes"):
-            self._attr_swing_modes = [SWING_OFF, SWING_VERTICAL]
 
     def _setup_hvac_modes(self):
         """Set up available HVAC modes based on device capabilities."""
@@ -312,12 +294,12 @@ class HisenseClimate(
             return
 
         # Otherwise continue checking horizontal swing
-        horizontal_swing_attr = self._parser.attributes.get("t_left_right")
+        horizontal_swing_attr = self._parser.attributes.get(StatusKey.HORIZONTAL_SWING)
         if horizontal_swing_attr and horizontal_swing_attr.value_map:
             if SWING_VERTICAL in swing_modes:
                 if left_and_right == "1":
                     swing_modes.append(SWING_HORIZONTAL)
-                    # swing_modes.append(SWING_BOTH)
+                    swing_modes.append(SWING_BOTH)
             elif left_and_right == "1":
                 swing_modes.append(SWING_HORIZONTAL)
 
@@ -337,12 +319,14 @@ class HisenseClimate(
         return device
 
     @property
+    @override
     def available(self) -> bool:
         """Return if entity is available."""
         return super().available and self._device is not None and self._device.is_online
 
     @property
-    def current_temperature(self) -> float | None:
+    @override
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         if not self._device:
             return None
@@ -350,7 +334,8 @@ class HisenseClimate(
         return float(temp) if temp else None
 
     @property
-    def target_temperature(self) -> float | None:
+    @override
+    def native_target_temperature(self) -> float | None:
         """Return the target temperature."""
         if not self._device:
             return None
@@ -358,6 +343,7 @@ class HisenseClimate(
         return float(temp) if temp else None
 
     @property
+    @override
     def hvac_mode(self) -> HVACMode:
         """Return hvac operation mode."""
         if time.time() - self._last_command_time < self.wait_time:
@@ -396,6 +382,7 @@ class HisenseClimate(
             return HVACMode.OFF
 
     @property
+    @override
     def fan_mode(self) -> str | None:
         """Return the fan setting."""
         if (
@@ -422,6 +409,7 @@ class HisenseClimate(
         return fan_mode
 
     @property
+    @override
     def fan_modes(self) -> list[str] | None:
         """Return the list of available fan modes."""
         fan_modes = self._attr_fan_modes or []
@@ -434,6 +422,7 @@ class HisenseClimate(
         return modes
 
     @property
+    @override
     def swing_mode(self) -> str | None:
         """Return the swing setting."""
         if (
@@ -452,7 +441,7 @@ class HisenseClimate(
         vertical_swing = self._device.get_status_value(StatusKey.SWING)
 
         # Get horizontal swing status
-        horizontal_swing = self._device.get_status_value("t_left_right")
+        horizontal_swing = self._device.get_status_value(StatusKey.HORIZONTAL_SWING)
         # Special handling: if it's a 199 device, force horizontal swing to None (not supported)
         if self._current_feature_code == "199":
             horizontal_swing = None
@@ -465,9 +454,12 @@ class HisenseClimate(
             return SWING_VERTICAL
         if (not vertical_swing or vertical_swing == "0") and horizontal_swing == "1":
             return SWING_HORIZONTAL
+        if vertical_swing == "1" and horizontal_swing == "1":
+            return SWING_BOTH
         return SWING_OFF
 
     @property
+    @override
     def supported_features(self) -> ClimateEntityFeature:
         """Return the list of supported features."""
         features = (
@@ -496,6 +488,7 @@ class HisenseClimate(
 
         return ClimateEntityFeature(features)
 
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         # Check if current mode allows temperature setting
@@ -519,11 +512,15 @@ class HisenseClimate(
                 puid=device_id,
                 properties={StatusKey.TARGET_TEMP: str(temperature)},
             )
+        except HomeAssistantError:
+            raise
         except Exception as err:
-            _LOGGER.error("Failed to set temperature: %s", err)
-            # 包装异常向上传递给HA框架
-            raise UpdateFailed(f"Failed to set temperature: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="control_failed",
+            ) from err
 
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
         if not self._device_id:
@@ -534,7 +531,7 @@ class HisenseClimate(
         self._cached_fan_mode = fan_mode or None
         swing_mode = self.swing_mode
         self._cached_swing_mode = swing_mode or SWING_OFF
-        target_temp = self.target_temperature
+        target_temp = self.native_target_temperature
         self._cached_target_temp = target_temp if target_temp is not None else None
         self._last_command_time = time.time()
         self.async_write_ha_state()
@@ -589,10 +586,15 @@ class HisenseClimate(
                 _LOGGER.error(
                     "Could not find Hisense mode value for HA mode: %s", hvac_mode
                 )
+        except HomeAssistantError:
+            raise
         except Exception as err:
-            _LOGGER.error("Failed to set hvac mode: %s", err)
-            raise UpdateFailed(f"Failed to set hvac mode: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="control_failed",
+            ) from err
 
+    @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new target fan mode."""
         if not self._device_id:
@@ -602,7 +604,7 @@ class HisenseClimate(
         self._cached_hvac_mode = self.hvac_mode
         swing_mode_val = self.swing_mode
         self._cached_swing_mode = swing_mode_val or SWING_OFF
-        target_temp_val = self.target_temperature
+        target_temp_val = self.native_target_temperature
         self._cached_target_temp = (
             target_temp_val if target_temp_val is not None else None
         )
@@ -635,10 +637,15 @@ class HisenseClimate(
                     puid=device_id,
                     properties={StatusKey.FAN_SPEED: hisense_fan_mode},
                 )
+        except HomeAssistantError:
+            raise
         except Exception as err:
-            _LOGGER.error("Failed to set fan mode: %s", err)
-            raise UpdateFailed(f"Failed to set fan mode: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="control_failed",
+            ) from err
 
+    @override
     async def async_set_swing_mode(self, swing_mode: str) -> None:
         """Set new target swing operation."""
         if not self._device_id:
@@ -648,7 +655,7 @@ class HisenseClimate(
         self._cached_hvac_mode = self.hvac_mode
         fan_mode_val = self.fan_mode
         self._cached_fan_mode = fan_mode_val or None
-        target_temp_val = self.target_temperature
+        target_temp_val = self.native_target_temperature
         self._cached_target_temp = (
             target_temp_val if target_temp_val is not None else None
         )
@@ -660,13 +667,16 @@ class HisenseClimate(
             # Determine vertical and horizontal swing settings based on mode
             if swing_mode == SWING_OFF:
                 properties[StatusKey.SWING] = "0"
-                properties["t_left_right"] = "0"
+                properties[StatusKey.HORIZONTAL_SWING] = "0"
             elif swing_mode == SWING_VERTICAL:
                 properties[StatusKey.SWING] = "1"
-                properties["t_left_right"] = "0"
+                properties[StatusKey.HORIZONTAL_SWING] = "0"
             elif swing_mode == SWING_HORIZONTAL:
                 properties[StatusKey.SWING] = "0"
-                properties["t_left_right"] = "1"
+                properties[StatusKey.HORIZONTAL_SWING] = "1"
+            elif swing_mode == SWING_BOTH:
+                properties[StatusKey.SWING] = "1"
+                properties[StatusKey.HORIZONTAL_SWING] = "1"
 
             # Check which properties are supported by the device
             if hasattr(self, "_parser") and self._parser:
@@ -678,10 +688,12 @@ class HisenseClimate(
                 ):
                     supported_properties[StatusKey.SWING] = properties[StatusKey.SWING]
 
-                if "t_left_right" in properties and self._parser.attributes.get(
-                    "t_left_right"
+                if StatusKey.HORIZONTAL_SWING in properties and (
+                    self._parser.attributes.get(StatusKey.HORIZONTAL_SWING)
                 ):
-                    supported_properties["t_left_right"] = properties["t_left_right"]
+                    supported_properties[StatusKey.HORIZONTAL_SWING] = properties[
+                        StatusKey.HORIZONTAL_SWING
+                    ]
 
                 # Send the command if we have supported properties
                 device_id = self._device_id
@@ -696,10 +708,15 @@ class HisenseClimate(
                         properties=supported_properties,
                     )
 
+        except HomeAssistantError:
+            raise
         except Exception as err:
-            _LOGGER.error("Failed to set swing mode: %s", err)
-            raise UpdateFailed(f"Failed to set swing mode: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="control_failed",
+            ) from err
 
+    @override
     async def async_turn_on(self) -> None:
         """Turn the entity on."""
         device_id = self._device_id
@@ -711,9 +728,15 @@ class HisenseClimate(
                 puid=device_id,
                 properties={StatusKey.POWER: "1"},
             )
+        except HomeAssistantError:
+            raise
         except Exception as err:
-            raise UpdateFailed(f"Failed to turn on: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="control_failed",
+            ) from err
 
+    @override
     async def async_turn_off(self) -> None:
         """Turn the entity off."""
         device_id = self._device_id
@@ -725,10 +748,16 @@ class HisenseClimate(
                 puid=device_id,
                 properties={StatusKey.POWER: "0"},
             )
+        except HomeAssistantError:
+            raise
         except Exception as err:
-            _LOGGER.error("Failed to turn off: %s", err)
-            raise UpdateFailed(f"Failed to turn off: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="control_failed",
+            ) from err
 
+    @callback
+    @override
     def _handle_coordinator_update(self) -> None:
         device_id = self._device_id
         if not device_id:

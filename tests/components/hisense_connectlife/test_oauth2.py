@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 async def test_implementation_initialization(hass: HomeAssistant) -> None:
     """Test OAuth2 implementation initialization."""
     impl = HisenseOAuth2Implementation(hass)
-    assert impl.name == "Hisense AC"
+    assert impl.name == "Hisense ConnectLife"
     assert impl.domain == DOMAIN
     assert impl.authorize_url == OAUTH2_AUTHORIZE
     assert impl.token_url == OAUTH2_TOKEN

@@ -1,36 +1,44 @@
 {
   "config": {
     "abort": {
-      "already_configured": "Device is already configured",
-      "authorize_url_failure": "Error generating authorization URL.",
-      "missing_configuration": "The component is not configured. Please follow the documentation.",
-      "no_url_available": "No URL available. For information about this error, [check the help section]({docs_url})",
-      "oauth_error": "Received invalid token data.",
-      "single_instance_allowed": "Already configured. Only a single instance is allowed."
+      "account_mismatch": "The used account does not match the original account",
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
+      "missing_configuration": "[%key:common::config_flow::abort::oauth2_missing_configuration%]"
+    },
+    "create_entry": {
+      "default": "[%key:common::config_flow::create_entry::authenticated%]"
     },
     "step": {
-      "user": {
-        "description": "You are about to connect your Hisense AC ({app_name}) to Home Assistant.\n\nApplication ID: {app_id}\n\nPlease make sure your Home Assistant instance is accessible via:\n{oauth_callback_url}\n\nClick SUBMIT to start the authentication process.",
-        "title": "Connect to Hisense AC"
+      "pick_implementation": {
+        "data": {
+          "implementation": "[%key:common::config_flow::data::implementation%]"
+        },
+        "data_description": {
+          "implementation": "[%key:common::config_flow::description::implementation%]"
+        },
+        "title": "[%key:common::config_flow::title::oauth2_pick_implementation%]"
+      },
+      "reauth_confirm": {
+        "description": "The Hisense ConnectLife integration needs to re-authenticate your account",
+        "title": "[%key:common::config_flow::title::reauth%]"
       }
     }
   },
-  "options": {
-    "error": {
-      "authorize_url_failure": "Error generating authorization URL.",
-      "no_coordinator": "Configuration entry not ready yet. Please try again later.",
-      "refresh_failed": "Failed to refresh device list",
-      "token_refresh_failed": "Failed to refresh token"
+  "exceptions": {
+    "config_entry_auth_failed": {
+      "message": "Authentication failed. Please log in again."
     },
-    "step": {
-      "init": {
-        "data": {
-          "refresh_devices": "Refresh device list",
-          "refresh_token": "Refresh authentication token"
-        },
-        "description": "{message}",
-        "title": "Hisense AC Options"
-      }
+    "config_entry_not_ready": {
+      "message": "Error while loading the integration."
+    },
+    "control_failed": {
+      "message": "Failed to control the device."
+    },
+    "oauth_implementation_unavailable": {
+      "message": "OAuth2 implementation is temporarily unavailable."
+    },
+    "update_failed": {
+      "message": "Error communicating with ConnectLife."
     }
   }
 }

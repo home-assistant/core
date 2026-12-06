@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from connectlife_cloud import DeviceInfo
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.climate import (
     FAN_AUTO,
@@ -14,16 +15,12 @@ from homeassistant.components.climate import (
     ClimateEntityFeature,
     HVACMode,
 )
-from homeassistant.components.hisense_connectlife.climate import (
-    HisenseClimate,
-    async_setup_entry,
-)
+from homeassistant.components.hisense_connectlife.climate import HisenseClimate
 from homeassistant.components.hisense_connectlife.const import StatusKey
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 
-DEVICE_ID = "test_device_123"
-PUID = "test_puid_123"
+from .const import DEVICE_ID, PUID
 
 
 @pytest.fixture
@@ -117,8 +114,8 @@ async def entity(hass: HomeAssistant, mock_coordinator, mock_device):
 
 async def test_climate_initialization(entity: HisenseClimate) -> None:
     """Test climate entity initialization."""
-    assert entity.unique_id == f"{DEVICE_ID}_climate"
-    assert entity.name == "Test AC"
+    assert entity.unique_id == DEVICE_ID
+    assert entity.name is None
     assert entity.available is True
     assert entity.temperature_unit == UnitOfTemperature.CELSIUS
     assert entity.min_temp == 16
@@ -214,50 +211,48 @@ async def test_async_turn_on_off(entity) -> None:
 
 
 async def test_async_setup_entry_no_devices(
-    hass: HomeAssistant, mock_coordinator
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_client: MagicMock,
 ) -> None:
     """Test setup when no devices exist."""
+    mock_api_client.async_get_devices.return_value = {}
+    mock_config_entry.add_to_hass(hass)
 
-    mock_coordinator.data = {}
-    config_entry = MagicMock()
-    config_entry.runtime_data = mock_coordinator
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
 
-    async_add_entities = MagicMock()
-
-    await async_setup_entry(hass, config_entry, async_add_entities)
-    async_add_entities.assert_not_called()
+    assert hass.states.async_entity_ids("climate") == []
 
 
 async def test_async_setup_entry_no_supported_devices(
-    hass: HomeAssistant, mock_coordinator, mock_device
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_client: MagicMock,
+    mock_device: MagicMock,
 ) -> None:
     """Test setup when devices are not supported."""
+    mock_device.is_supported.return_value = False
+    mock_config_entry.add_to_hass(hass)
 
-    mock_device.is_supported = MagicMock(return_value=False)
-    mock_coordinator.data = {"test": mock_device}
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
 
-    config_entry = MagicMock()
-    config_entry.runtime_data = mock_coordinator
-    async_add_entities = MagicMock()
-
-    await async_setup_entry(hass, config_entry, async_add_entities)
-    async_add_entities.assert_not_called()
+    assert hass.states.async_entity_ids("climate") == []
 
 
 async def test_async_setup_entry_adds_entities(
-    hass: HomeAssistant, mock_coordinator, mock_device
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_client: MagicMock,
 ) -> None:
     """Test setup adds supported climate entities."""
+    mock_config_entry.add_to_hass(hass)
 
-    mock_device.is_supported = MagicMock(return_value=True)
-    mock_coordinator.data = {"test": mock_device}
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
 
-    config_entry = MagicMock()
-    config_entry.runtime_data = mock_coordinator
-    async_add_entities = MagicMock()
-
-    await async_setup_entry(hass, config_entry, async_add_entities)
-    async_add_entities.assert_called_once()
+    assert hass.states.get("climate.test_ac") is not None
 
 
 async def test_handle_coordinator_update_no_device_id(entity) -> None:

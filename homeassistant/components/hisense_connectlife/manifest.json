@@ -1,12 +1,14 @@
 {
   "domain": "hisense_connectlife",
   "name": "Hisense ConnectLife",
+  "categories": ["climate.heat_pumps_air_conditioning"],
   "codeowners": ["@qingshi688"],
   "config_flow": true,
   "dependencies": ["application_credentials"],
   "documentation": "https://www.home-assistant.io/integrations/hisense_connectlife",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
+  "loggers": ["connectlife_cloud"],
   "quality_scale": "bronze",
-  "requirements": ["connectlife-cloud==0.3.16"]
+  "requirements": ["connectlife-cloud==0.4.0"]
 }

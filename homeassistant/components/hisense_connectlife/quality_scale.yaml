@@ -1,72 +1,59 @@
 rules:
+  # Bronze
   action-setup:
     status: exempt
-    comment: Not required for Bronze
-  appropriate-polling:
-    status: done
-    comment: Basic polling/update mechanism implemented
+    comment: No custom actions are registered.
+  appropriate-polling: done
   brands: done
   common-modules: done
   config-flow-test-coverage: done
-  config-flow:
-    status: done
-    comment: Config flow implemented for UI setup
-  dependency-transparency:
-    status: done
-    comment: Dependencies clearly declared
+  config-flow: done
+  dependency-transparency: done
   docs-actions:
     status: exempt
-    comment: Not required for Bronze
-  docs-high-level-description:
-    status: done
-    comment: Basic high-level description provided
-  docs-installation-instructions:
-    status: done
-    comment: Basic installation instructions included
-  docs-removal-instructions:
+    comment: No custom actions are registered.
+  docs-conditions:
     status: exempt
-    comment: Not required for Bronze
+    comment: Integration does not provide conditions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  docs-triggers:
+    status: exempt
+    comment: Integration does not provide triggers.
   entity-event-setup:
     status: exempt
-    comment: Not required for Bronze
-  entity-unique-id:
-    status: done
-    comment: Entities have unique ID
-  has-entity-name:
-    status: exempt
-    comment: Not required for Bronze
-  runtime-data:
-    status: exempt
-    comment: Not required for Bronze
-  test-before-configure:
-    status: done
-    comment: Basic connection test in config flow
-  test-before-setup:
-    status: exempt
-    comment: Not required for Bronze
-  unique-config-entry:
-    status: done
-    comment: Prevent duplicate config entries
+    comment: WebSocket subscription is managed by the coordinator, not entities.
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure: done
+  test-before-setup: done
+  unique-config-entry: done
+
   # Silver
   action-exceptions: todo
   config-entry-unloading: done
-  docs-configuration-parameters: todo
+  docs-configuration-parameters:
+    status: exempt
+    comment: Integration has no configuration parameters.
   docs-installation-parameters: todo
   entity-unavailable: done
   integration-owner: done
   log-when-unavailable: done
   parallel-updates: done
-  reauthentication-flow: todo
-  test-coverage: done
+  reauthentication-flow: done
+  test-coverage: todo
+
   # Gold
   devices: done
   diagnostics: todo
   discovery-update-info:
     status: exempt
-    comment: Not applicable for this integration
+    comment: Devices are cloud-only and cannot be discovered on the LAN.
   discovery:
     status: exempt
-    comment: All devices connect exclusively to the cloud server, no local LAN broadcast available, local discovery is technically impossible.
+    comment: Devices are cloud-only and cannot be discovered on the LAN.
   docs-data-update: todo
   docs-examples: todo
   docs-known-limitations: todo
@@ -79,19 +66,19 @@ rules:
   entity-device-class: todo
   entity-disabled-by-default:
     status: exempt
-    comment: Not applicable for this integration
+    comment: Only a primary climate entity is created per device.
   entity-translations: todo
-  exception-translations: todo
+  exception-translations: done
   icon-translations: todo
   reconfiguration-flow:
     status: exempt
-    comment: Not applicable for this integration
+    comment: OAuth account is the only configuration; reauth covers credential updates.
   repair-issues:
     status: exempt
-    comment: Not applicable for this integration
+    comment: No repair issues are raised.
   stale-devices: todo
 
   # Platinum
   async-dependency: done
-  inject-websession: todo
+  inject-websession: done
   strict-typing: todo
