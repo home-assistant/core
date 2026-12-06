@@ -4,17 +4,12 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.sense.const import DOMAIN, TREND_UPDATE_MINUTES
-from pytest_homeassistant.common import MockConfigEntry
-
-from homeassistant.components.sense.const import DOMAIN
+from homeassistant.components.sense.const import TREND_UPDATE_MINUTES
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 async def setup_platform(
@@ -24,7 +19,7 @@ async def setup_platform(
     config_entry.add_to_hass(hass)
 
     with patch("homeassistant.components.sense.PLATFORMS", [platform]):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
     return config_entry

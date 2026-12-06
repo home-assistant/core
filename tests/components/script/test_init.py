@@ -1,17 +1,24 @@
 """The tests for the Script component."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import timedelta
+import gc
+import logging
 from typing import Any
-from unittest.mock import ANY, Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
+import probatio
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    MockModule,
     MockUser,
     async_capture_events,
     async_fire_time_changed,
     async_mock_service,
+    mock_integration,
+    mock_platform,
     mock_restore_cache,
 )
 from pytest_homeassistant.components.repairs import get_repairs
@@ -31,6 +38,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import (
     Context,
@@ -171,7 +179,7 @@ async def test_turn_on_off_toggle(
 
     if toggle:
         await hass.services.async_call(
-            DOMAIN, ScriptService.TOGGLE, {ATTR_ENTITY_ID: ENTITY_ID}
+            DOMAIN, ScriptService.TOGGLE, {TargetKey.ENTITY_ID: ENTITY_ID}
         )
     else:
         await hass.services.async_call(DOMAIN, split_entity_id(ENTITY_ID)[1])
@@ -215,6 +223,50 @@ async def test_setup_with_invalid_configs(
     assert await async_setup_component(hass, DOMAIN, {"script": config})
 
     assert len(hass.states.async_entity_ids(DOMAIN)) == nbr_script_entities
+
+
+async def test_valid_config_does_not_collect_errors(hass: HomeAssistant) -> None:
+    """Test the errors of a config are only collected if it is not valid."""
+    with patch(
+        "homeassistant.components.script.config._async_collect_errors",
+        wraps=script.config._async_collect_errors,
+    ) as mock_collect_errors:
+        assert await async_setup_component(
+            hass,
+            script.DOMAIN,
+            {
+                script.DOMAIN: {
+                    "good_script": {
+                        "sequence": [
+                            {"condition": "template", "value_template": "1"},
+                            {"action": "test.automation"},
+                        ],
+                    },
+                }
+            },
+        )
+        assert hass.states.get("script.good_script").state == STATE_OFF
+        mock_collect_errors.assert_not_called()
+
+        with patch(
+            "homeassistant.config.load_yaml_config_file",
+            autospec=True,
+            return_value={script.DOMAIN: {"bad_script": {"sequence": [{}]}}},
+        ):
+            await hass.services.async_call(
+                script.DOMAIN, ScriptService.RELOAD, blocking=True
+            )
+        assert hass.states.get("script.bad_script").state == STATE_UNAVAILABLE
+        mock_collect_errors.assert_called_once()
+
+
+def _error_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Return the errors which were logged by the script integration."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == script.LOGGER.name and record.levelno == logging.ERROR
+    ]
 
 
 @pytest.mark.parametrize(
@@ -295,7 +347,8 @@ async def test_bad_config_validation_critical(
             },
             "failed to setup sequence",
             "Unknown entity registry entry abcdabcdabcdabcdabcdabcdabcdabcd"
-            ". Got {'alias': 'bad_script',",
+            " at 'sequence'. Got {'condition': 'state',"
+            " 'entity_id': 'abcdabcdabcdabcdabcdabcdabcdabcd', 'state': 'blah'}",
             "validation_failed_sequence",
         ),
         (
@@ -309,8 +362,60 @@ async def test_bad_config_validation_critical(
                 },
             },
             "failed to setup sequence",
-            "Invalid trigger 'not_a_platform' specified. Got {'alias': 'bad_script',",
+            "Invalid trigger 'not_a_platform' specified"
+            " at 'sequence.wait_for_trigger[1]'. Got {'platform': 'not_a_platform'}",
             "validation_failed_sequence",
+        ),
+        (
+            # Several errors in the sequence
+            "bad_script",
+            {
+                "sequence": [
+                    {
+                        "device_id": "unknown_device",
+                        "domain": "light",
+                        "type": "turn_on",
+                        "entity_id": "light.kitchen",
+                    },
+                    {"delay": 1},
+                    {
+                        "wait_for_trigger": [
+                            {"trigger": "event", "event_type": "valid"},
+                            {"trigger": "not_a_platform"},
+                        ],
+                    },
+                ],
+            },
+            "failed to setup sequence",
+            "Unknown device 'unknown_device' at 'sequence[0]'."
+            " Got {'device_id': 'unknown_device', 'domain': 'light',"
+            " 'type': 'turn_on', 'entity_id': 'light.kitchen'}\n"
+            "Invalid trigger 'not_a_platform' specified"
+            " at 'sequence[2].wait_for_trigger[1]'. Got {'trigger': 'not_a_platform'}",
+            "validation_failed_sequence",
+        ),
+        (
+            # Errors of the schema and of the sequence
+            "bad_script",
+            {
+                "fields": {"field": {"not_a_key": 1}},
+                "sequence": [
+                    {"not_an_action": 1},
+                    {
+                        "device_id": "unknown_device",
+                        "domain": "light",
+                        "type": "turn_on",
+                        "entity_id": "light.kitchen",
+                    },
+                ],
+            },
+            "could not be validated",
+            "not a valid option at 'fields.field.not_a_key'. Got 1\n"
+            "Unable to determine action at 'sequence[0]'. Got {'not_an_action': 1}\n"
+            "Unknown device 'unknown_device' at 'sequence[1]'."
+            " Got {'device_id': 'unknown_device', 'domain': 'light',"
+            " 'type': 'turn_on', 'entity_id': 'light.kitchen'}",
+            "validation_failed_schema",
         ),
     ],
 )
@@ -319,11 +424,11 @@ async def test_bad_config_validation(
     hass_ws_client: WebSocketGenerator,
     caplog: pytest.LogCaptureFixture,
     hass_admin_user: MockUser,
-    object_id,
-    broken_config,
-    problem,
-    details,
-    issue,
+    object_id: str,
+    broken_config: dict[str, Any],
+    problem: str,
+    details: str,
+    issue: str,
 ) -> None:
     """Test bad script configuration which can be detected during validation."""
     assert await async_setup_component(
@@ -343,11 +448,10 @@ async def test_bad_config_validation(
         },
     )
 
-    # Check we get the expected error message and issue
-    assert (
+    # Check we get the expected error message and issue, with all errors
+    assert _error_messages(caplog) == [
         f"Script with alias 'bad_script' {problem} and has been disabled: {details}"
-        in caplog.text
-    )
+    ]
     issues = await get_repairs(hass, hass_ws_client)
     assert len(issues) == 1
     assert issues[0]["issue_id"] == f"script.bad_script_{issue}"
@@ -355,10 +459,9 @@ async def test_bad_config_validation(
     assert issues[0]["translation_placeholders"] == {
         "edit": "/config/script/edit/bad_script",
         "entity_id": "script.bad_script",
-        "error": ANY,
+        "error": details,
         "name": "bad_script",
     }
-    assert issues[0]["translation_placeholders"]["error"].startswith(details)
 
     # Make sure both scripts are setup
     assert set(hass.states.async_entity_ids(DOMAIN)) == {
@@ -392,6 +495,192 @@ async def test_bad_config_validation(
         )
     issues = await get_repairs(hass, hass_ws_client)
     assert len(issues) == 0
+
+
+@pytest.fixture
+def broken_items(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> dict[str, dict[str, str]]:
+    """Mock an integration with validators raising an exception they must not raise.
+
+    Return a trigger, condition or action for each validator.
+    """
+    validate = AsyncMock(side_effect=KeyError("subtype"))
+    item_class = Mock(async_validate_complete_config=validate)
+    mock_integration(hass, MockModule("test"))
+    hass.config.components.add("test")
+    mock_platform(
+        hass,
+        "test.trigger",
+        Mock(
+            spec=[
+                "async_attach_trigger",
+                "async_get_triggers",
+                "async_validate_trigger_config",
+            ],
+            async_attach_trigger=AsyncMock(),
+            async_get_triggers=AsyncMock(return_value={"new_style": item_class}),
+            async_validate_trigger_config=validate,
+        ),
+    )
+    mock_platform(
+        hass,
+        "test.condition",
+        Mock(async_get_conditions=AsyncMock(return_value={"_": item_class})),
+    )
+    for platform, validator in (
+        ("device_trigger", "async_validate_trigger_config"),
+        ("device_condition", "async_validate_condition_config"),
+        ("device_action", "async_validate_action_config"),
+    ):
+        mock_platform(
+            hass, f"test.{platform}", Mock(spec=[validator], **{validator: validate})
+        )
+
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.mock_state(hass, ConfigEntryState.LOADED)
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={("test", "device")}
+    )
+    device_item = {"domain": "test", "device_id": device.id}
+    return {
+        "device_trigger": {"trigger": "device", **device_item},
+        "device_condition": {"condition": "device", **device_item},
+        "device_action": device_item,
+        "legacy_trigger": {"trigger": "test"},
+        "trigger": {"trigger": "test.new_style"},
+        "condition": {"condition": "test"},
+    }
+
+
+_GOOD_SCRIPT = {"sequence": [{"action": "test.script"}]}
+
+
+def _wait_for_trigger(trigger: dict[str, str]) -> dict[str, Any]:
+    """Return an action which waits for a trigger."""
+    return {"wait_for_trigger": [trigger]}
+
+
+async def _assert_only_bad_script_is_disabled(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    calls: list[ServiceCall],
+    error: str,
+) -> None:
+    """Assert the bad script is disabled with the error, and the good one works."""
+    assert (
+        "Script with object id 'bad_script' failed to setup sequence and has been"
+        f" disabled: {error}"
+    ) in _error_messages(caplog)
+    assert hass.states.get("script.bad_script").state == STATE_UNAVAILABLE
+    issue = ir.async_get(hass).async_get_issue(
+        DOMAIN, "script.bad_script_validation_failed_sequence"
+    )
+    assert issue.translation_placeholders["error"] == error
+
+    await hass.services.async_call(DOMAIN, "good_script", blocking=True)
+    assert len(calls) == 1
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "An unexpected exception of a trigger, condition or action validator"
+        " fails the setup of the script integration"
+    ),
+)
+@pytest.mark.parametrize(
+    ("item_name", "as_action", "path"),
+    [
+        pytest.param("device_action", dict, "sequence[0]", id="device_action"),
+        pytest.param("device_condition", dict, "sequence[0]", id="device_condition"),
+        pytest.param("condition", dict, "sequence[0]", id="condition"),
+        pytest.param(
+            "device_trigger",
+            _wait_for_trigger,
+            "sequence[0].wait_for_trigger[0]",
+            id="device_trigger",
+        ),
+        pytest.param(
+            "legacy_trigger",
+            _wait_for_trigger,
+            "sequence[0].wait_for_trigger[0]",
+            id="legacy_trigger",
+        ),
+        pytest.param(
+            "trigger",
+            _wait_for_trigger,
+            "sequence[0].wait_for_trigger[0]",
+            id="trigger",
+        ),
+    ],
+)
+async def test_script_validator_unexpected_error(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    calls: list[ServiceCall],
+    broken_items: dict[str, dict[str, str]],
+    item_name: str,
+    as_action: Callable[[dict[str, str]], dict[str, Any]],
+    path: str,
+) -> None:
+    """Test a validator raising an unexpected exception only fails its script."""
+    item = broken_items[item_name]
+
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: {
+                "bad_script": {"sequence": [as_action(item)]},
+                "good_script": _GOOD_SCRIPT,
+            }
+        },
+    )
+
+    await _assert_only_bad_script_is_disabled(
+        hass,
+        caplog,
+        calls,
+        f"Unexpected error during validation: KeyError('subtype') at '{path}'."
+        f" Got {item}",
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "An unexpected exception of a trigger, condition or action validator"
+        " fails the reload of all scripts"
+    ),
+)
+async def test_reload_script_validator_unexpected_error(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    calls: list[ServiceCall],
+    broken_items: dict[str, dict[str, str]],
+) -> None:
+    """Test a validator raising an unexpected exception does not fail the reload."""
+    item = broken_items["device_action"]
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={
+            DOMAIN: {"bad_script": {"sequence": [item]}, "good_script": _GOOD_SCRIPT}
+        },
+    ):
+        await hass.services.async_call(DOMAIN, ScriptService.RELOAD, blocking=True)
+
+    await _assert_only_bad_script_is_disabled(
+        hass,
+        caplog,
+        calls,
+        "Unexpected error during validation: KeyError('subtype') at 'sequence[0]'."
+        f" Got {item}",
+    )
 
 
 @pytest.mark.parametrize("running", ["no", "same", "different"])
@@ -689,7 +978,7 @@ async def test_shared_context(hass: HomeAssistant) -> None:
     )
 
     await hass.services.async_call(
-        DOMAIN, ScriptService.TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, context=context
+        DOMAIN, ScriptService.TURN_ON, {TargetKey.ENTITY_ID: ENTITY_ID}, context=context
     )
     await asyncio.wait_for(started_flag.wait(), 1)
 
@@ -716,7 +1005,7 @@ async def test_shared_context(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         DOMAIN,
         ScriptService.TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         context=stop_context,
     )
@@ -877,6 +1166,64 @@ async def test_logging_script_error(
     assert err.value.domain == "non"
     assert err.value.service == "existing"
     assert "Error executing script" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("script_config", "mock_service_kwargs", "error_message"),
+    [
+        pytest.param(
+            {"sequence": [{"action": "test.script"}]},
+            {"schema": probatio.Schema({probatio.Required("volume_level"): float})},
+            "test: Error executing script. Invalid data for call_service at pos 1: "
+            "required key not provided at 'volume_level'",
+            id="invalid_action_data",
+        ),
+        pytest.param(
+            {"sequence": [{"action": "test.script"}]},
+            {"raise_exception": ValueError("Boom")},
+            "test: Error executing script. Unexpected error for call_service "
+            "at pos 1: Boom",
+            id="unexpected_action_error",
+        ),
+        pytest.param(
+            {
+                "variables": {"value": "{{ 1 / 0 }}"},
+                "sequence": [{"action": "test.script"}],
+            },
+            {},
+            "test: Error rendering variables: ZeroDivisionError: division by zero",
+            id="variables_error",
+        ),
+    ],
+)
+async def test_turn_on_logs_error_of_run_once(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    script_config: dict[str, Any],
+    mock_service_kwargs: dict[str, Any],
+    error_message: str,
+) -> None:
+    """Test only the script logs the error of a run script.turn_on doesn't wait for."""
+    async_mock_service(hass, "test", "script", **mock_service_kwargs)
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {"test": script_config}})
+
+    async with asyncio.timeout(1):
+        await hass.services.async_call(
+            DOMAIN,
+            ScriptService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+    # The exception of a task is reported when the task is garbage collected
+    gc.collect()
+    await asyncio.sleep(0)
+
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.ERROR
+    ] == [error_message]
 
 
 async def test_turning_no_scripts_off(hass: HomeAssistant) -> None:
@@ -1887,7 +2234,7 @@ async def test_script_service_changed_entity_id(
     )
 
     await hass.services.async_call(
-        DOMAIN, ScriptService.TURN_ON, {ATTR_ENTITY_ID: "script.custom_entity_id"}
+        DOMAIN, ScriptService.TURN_ON, {TargetKey.ENTITY_ID: "script.custom_entity_id"}
     )
     # Can't block till done while the script is waiting
     await asyncio.wait_for(called.wait(), 1)
@@ -2109,8 +2456,11 @@ async def test_blueprint_script(hass: HomeAssistant, calls: list[ServiceCall]) -
                 "service_to_call": {"dict": "not allowed"},
                 "a_number": 5,
             },
-            "Blueprint 'Call service' generated invalid script",
-            "value should be a string at 'sequence[0].action'",
+            "Blueprint 'Call service' generated invalid script with inputs"
+            " {'trigger_event': 'blueprint_event',"
+            " 'service_to_call': {'dict': 'not allowed'}, 'a_number': 5}",
+            "value should be a string at 'sequence.action'."
+            " Got {'dict': 'not allowed'}",
         ),
     ],
 )
@@ -2118,9 +2468,9 @@ async def test_blueprint_script_bad_config(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     caplog: pytest.LogCaptureFixture,
-    blueprint_inputs,
-    problem,
-    details,
+    blueprint_inputs: dict[str, Any],
+    problem: str,
+    details: str,
 ) -> None:
     """Test blueprint script with bad inputs."""
     assert await async_setup_component(
@@ -2137,8 +2487,7 @@ async def test_blueprint_script_bad_config(
             }
         },
     )
-    assert problem in caplog.text
-    assert details in caplog.text
+    assert _error_messages(caplog) == [f"{problem}: {details}"]
 
     issues = await get_repairs(hass, hass_ws_client)
     assert len(issues) == 1
@@ -2148,10 +2497,9 @@ async def test_blueprint_script_bad_config(
     assert issues[0]["translation_placeholders"] == {
         "edit": "/config/script/edit/test_script",
         "entity_id": "script.test_script",
-        "error": ANY,
+        "error": details,
         "name": "test_script",
     }
-    assert issues[0]["translation_placeholders"]["error"].startswith(details)
 
     # The script is broken, but still listed under its blueprint
     assert script.scripts_with_blueprint(hass, "test_service.yaml") == [

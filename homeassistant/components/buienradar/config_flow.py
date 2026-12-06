@@ -5,7 +5,7 @@ from typing import Any, cast, override
 
 import probatio
 
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
     CONF_COUNTRY_CODE,
     CONF_LATITUDE,
@@ -30,6 +30,7 @@ from .const import (
     DOMAIN,
     SUPPORTED_COUNTRY_CODES,
 )
+from .coordinator import BuienRadarConfigEntry
 
 OPTIONS_SCHEMA = probatio.Schema(
     {
@@ -84,7 +85,7 @@ class BuienradarFlowHandler(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_options_flow(
-        config_entry: ConfigEntry,
+        config_entry: BuienRadarConfigEntry,
     ) -> SchemaOptionsFlowHandler:
         """Get the options flow for this handler."""
         return SchemaOptionsFlowHandler(config_entry, OPTIONS_FLOW)

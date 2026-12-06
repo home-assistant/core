@@ -5,6 +5,8 @@ from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 from sense_energy import SenseAPIException
 from syrupy.assertion import SnapshotAssertion
 
@@ -35,9 +37,6 @@ from homeassistant.util.unit_conversion import EnergyConverter
 from . import setup_platform, trigger_trend_refresh
 from .conftest import MockTrends
 from .const import HOURLY_ENERGY, MONITOR_ID, PERIOD_TO_DATE
-
-from tests.common import MockConfigEntry, async_fire_time_changed
-from tests.components.recorder.common import async_wait_recording_done
 
 # Every time sensitive test is pinned to this instant: one minute past the hour, so
 # the window is the six completed hours 04:00 through 09:00.

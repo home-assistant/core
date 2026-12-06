@@ -16,8 +16,8 @@
     "velbus-protocol",
     "velbus-handler"
   ],
-  "quality_scale": "silver",
-  "requirements": ["velbus-aio==2026.9.0"],
+  "quality_scale": "platinum",
+  "requirements": ["velbus-aio==2026.11.4"],
   "usb": [
     {
       "pid": "0B1B",

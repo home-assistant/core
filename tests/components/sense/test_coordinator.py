@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry
 from sense_energy import SenseAuthenticationException, SenseMFARequiredException
 
 from homeassistant.components.sense.const import DOMAIN
@@ -14,8 +14,6 @@ from homeassistant.core import HomeAssistant
 
 from . import setup_platform, trigger_trend_refresh
 from .const import MONITOR_ID
-
-from tests.common import MockConfigEntry
 
 
 @pytest.mark.parametrize(

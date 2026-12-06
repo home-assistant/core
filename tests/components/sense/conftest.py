@@ -2,11 +2,12 @@
 
 from collections.abc import Generator
 from dataclasses import dataclass, field
-import datetime
+import datetime as dt
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import RecorderInstanceContextManager
 from sense_energy import Scale
 
 from homeassistant.components.recorder import Recorder
@@ -28,24 +29,19 @@ from .const import (
     PERIOD_TO_DATE,
 )
 
-from tests.common import MockConfigEntry
-from tests.conftest import RecorderInstanceContextManager
-
 
 @dataclass
 class MockTrends:
     """The hourly trend data the mocked gateway serves."""
 
     # The hour the gateway last successfully fetched, as trend_start() reports it.
-    start: datetime.datetime | None = None
+    start: dt.datetime | None = None
     # Hours the monitor has no data for. Fetching one is a no-op, which leaves the
     # previously fetched hour in place, exactly as the library behaves.
-    missing: set[datetime.datetime] = field(default_factory=set)
+    missing: set[dt.datetime] = field(default_factory=set)
     energy: dict[str, float] = field(default_factory=lambda: dict(HOURLY_ENERGY))
     # The start of the period the trend sensors report on.
-    period_start: datetime.datetime = datetime.datetime(
-        2024, 1, 1, 1, 1, tzinfo=datetime.UTC
-    )
+    period_start: dt.datetime = dt.datetime(2024, 1, 1, 1, 1, tzinfo=dt.UTC)
 
 
 @pytest.fixture
@@ -97,11 +93,11 @@ def mock_sense(
         type(gateway).active_solar_power = PropertyMock(return_value=500)
         type(gateway).active_voltage = PropertyMock(return_value=[120, 240])
 
-        async def get_trend_data(scale: Scale, dt: datetime.datetime) -> None:
-            if scale is Scale.HOUR and dt not in mock_trends.missing:
-                mock_trends.start = dt
+        async def get_trend_data(scale: Scale, hour: dt.datetime) -> None:
+            if scale is Scale.HOUR and hour not in mock_trends.missing:
+                mock_trends.start = hour
 
-        def trend_start(scale: Scale) -> datetime.datetime | None:
+        def trend_start(scale: Scale) -> dt.datetime | None:
             if scale is Scale.HOUR:
                 return mock_trends.start
             return mock_trends.period_start
@@ -114,10 +110,6 @@ def mock_sense(
         gateway.get_trend_data.side_effect = get_trend_data
         gateway.trend_start.side_effect = trend_start
         gateway.get_stat.side_effect = get_stat
-        gateway.get_stat.return_value = 15
-        gateway.trend_start.return_value = dt.datetime.fromisoformat(
-            "2024-01-01 01:01:00+00:00"
-        )
 
         device_1 = SenseDevice(DEVICE_1_ID)
         device_1.name = DEVICE_1_NAME

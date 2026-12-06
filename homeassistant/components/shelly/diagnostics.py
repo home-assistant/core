@@ -4,13 +4,7 @@ from typing import Any
 
 from homeassistant.components.bluetooth import async_scanner_by_source
 from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.const import (
-    ATTR_MODEL,
-    ATTR_NAME,
-    ATTR_SW_VERSION,
-    CONF_PASSWORD,
-    CONF_USERNAME,
-)
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
 from .coordinator import ShellyConfigEntry
@@ -25,18 +19,17 @@ async def async_get_config_entry_diagnostics(
     """Return diagnostics for a config entry."""
     shelly_entry_data = entry.runtime_data
 
+    device_info: str | dict = "not initialized"
     device_settings: str | dict = "not initialized"
     device_status: str | dict = "not initialized"
     bluetooth: str | dict = "not initialized"
     last_error: str = "not initialized"
 
-    if shelly_entry_data.block:
-        block_coordinator = shelly_entry_data.block
-        assert block_coordinator
+    if block_coordinator := shelly_entry_data.block:
         device_info = {
-            ATTR_NAME: block_coordinator.name,
-            ATTR_MODEL: block_coordinator.model,
-            ATTR_SW_VERSION: block_coordinator.sw_version,
+            "name": block_coordinator.name,
+            "model": block_coordinator.model,
+            "sw_version": block_coordinator.sw_version,
         }
         if block_coordinator.device.initialized:
             device_settings = {
@@ -65,13 +58,11 @@ async def async_get_config_entry_diagnostics(
         if block_coordinator.device.last_error:
             last_error = repr(block_coordinator.device.last_error)
 
-    else:
-        rpc_coordinator = shelly_entry_data.rpc
-        assert rpc_coordinator
+    elif rpc_coordinator := shelly_entry_data.rpc:
         device_info = {
-            ATTR_NAME: rpc_coordinator.name,
-            ATTR_MODEL: rpc_coordinator.model,
-            ATTR_SW_VERSION: rpc_coordinator.sw_version,
+            "name": rpc_coordinator.name,
+            "model": rpc_coordinator.model,
+            "sw_version": rpc_coordinator.sw_version,
         }
         if rpc_coordinator.device.initialized:
             device_settings = {

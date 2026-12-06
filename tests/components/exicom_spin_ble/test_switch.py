@@ -26,18 +26,8 @@ from homeassistant.components.exicom_spin_ble.const import (
     COMMAND_SETTLE_TIME,
     IDLE_INTERVAL,
 )
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    Platform,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -103,7 +93,7 @@ async def test_the_switch_follows_the_session(
     ("service", "before", "after", "command", "expected"),
     [
         pytest.param(
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             IDLE_STATUS,
             replace(IDLE_STATUS, state=ChargerState.STARTING),
             "async_start_charging",
@@ -111,7 +101,7 @@ async def test_the_switch_follows_the_session(
             id="turn_on",
         ),
         pytest.param(
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             STATUS,
             IDLE_STATUS,
             "async_stop_charging",
@@ -138,7 +128,7 @@ async def test_commands_reach_the_charger(
     mock_charger.async_disconnect.reset_mock()
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: CHARGING_SWITCH}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: CHARGING_SWITCH}, blocking=True
     )
 
     getattr(mock_charger, command).assert_awaited_once()
@@ -167,7 +157,10 @@ async def test_a_poll_right_after_a_command_waits_for_the_charger(
     freezer.tick(IDLE_INTERVAL - timedelta(seconds=1))
     async_fire_time_changed(hass)
     await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: CHARGING_SWITCH}, blocking=True
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: CHARGING_SWITCH},
+        blocking=True,
     )
     mock_charger.async_get_status.reset_mock()
 
@@ -197,8 +190,8 @@ async def test_a_persistent_link_is_held_through_a_command(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: CHARGING_SWITCH},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: CHARGING_SWITCH},
         blocking=True,
     )
 
@@ -235,8 +228,8 @@ async def test_a_failed_command_raises(
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: CHARGING_SWITCH},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: CHARGING_SWITCH},
             blocking=True,
         )
 
@@ -264,8 +257,8 @@ async def test_teardown_waits_for_a_command_in_flight(
     command = hass.async_create_task(
         hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: CHARGING_SWITCH},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: CHARGING_SWITCH},
             blocking=True,
         )
     )
@@ -296,8 +289,8 @@ async def test_a_command_queued_behind_teardown_is_refused(
     running = hass.async_create_task(
         hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: CHARGING_SWITCH},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: CHARGING_SWITCH},
             blocking=True,
         )
     )
@@ -306,8 +299,8 @@ async def test_a_command_queued_behind_teardown_is_refused(
     queued = hass.async_create_task(
         hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: CHARGING_SWITCH},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: CHARGING_SWITCH},
             blocking=True,
         )
     )
@@ -345,8 +338,8 @@ async def test_a_poll_waits_for_a_command_holding_the_link(
     command = hass.async_create_task(
         hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: CHARGING_SWITCH},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: CHARGING_SWITCH},
             blocking=True,
         )
     )
@@ -395,8 +388,8 @@ async def test_a_command_waits_for_a_poll_holding_the_link(
     command = hass.async_create_task(
         hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: CHARGING_SWITCH},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: CHARGING_SWITCH},
             blocking=True,
         )
     )
