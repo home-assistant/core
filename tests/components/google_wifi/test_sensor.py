@@ -60,6 +60,7 @@ async def test_setup_minimum(hass: HomeAssistant) -> None:
     assert_setup_component(1, "sensor")
     state = hass.states.get("sensor.google_wifi_uptime")
     assert state is not None
+    assert state.name == "Uptime"
     assert state.state == "1.0"
 
 
@@ -72,7 +73,9 @@ async def test_setup_get(hass: HomeAssistant) -> None:
     )
 
     assert_setup_component(6, "sensor")
-    assert hass.states.get("sensor.test_wifi_current_version") is not None
+    state = hass.states.get("sensor.test_wifi_current_version")
+    assert state is not None
+    assert state.name == "Current version"
 
 
 @pytest.mark.usefixtures("mock_unreachable")
@@ -105,9 +108,13 @@ async def test_sensor_states_update_from_router_data(hass: HomeAssistant) -> Non
     assert (
         hass.states.get("sensor.test_wifi_current_version").state == "softwareVersion"
     )
+    assert hass.states.get("sensor.test_wifi_new_version").name == "New version"
     assert hass.states.get("sensor.test_wifi_new_version").state == "Latest"
     assert hass.states.get("sensor.test_wifi_uptime").state == "1.0"
+    assert hass.states.get("sensor.test_wifi_last_restart").name == "Last restart"
+    assert hass.states.get("sensor.test_wifi_local_ip").name == "Local IP"
     assert hass.states.get("sensor.test_wifi_local_ip").state == "10.0.0.10"
+    assert hass.states.get("sensor.test_wifi_status").name == "Status"
     assert hass.states.get("sensor.test_wifi_status").state == "Online"
 
 
