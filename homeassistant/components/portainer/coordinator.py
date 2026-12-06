@@ -265,7 +265,7 @@ class PortainerCoordinator(
             tuple[int, str], tuple[float, LocalImageInformation]
         ] = {}
         self._image_status_cache: dict[
-            tuple[int, str], tuple[float, PortainerImageUpdateStatus]
+            tuple[int, str], tuple[float, PortainerImageUpdateStatus | None]
         ] = {}
         self._event_listeners: dict[int, PortainerEventListener] = {}
         self._event_listeners_enabled = False
@@ -721,7 +721,8 @@ class PortainerCoordinator(
                 endpoint_id,
                 err,
             )
-            return None
+            # Cache the failure too, so it is retried with the watcher, not every poll
+            image_status = None
 
         self._image_status_cache[cache_key] = (time.time(), image_status)
         return image_status

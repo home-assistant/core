@@ -107,6 +107,9 @@
       }
     },
     "sensor": {
+      "connection_type": {
+        "name": "WAN access type"
+      },
       "connection_uptime": {
         "name": "Connection uptime"
       },

@@ -50,6 +50,7 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.condition import async_validate_conditions_config
 from homeassistant.helpers.issue_registry import IssueSeverity
@@ -417,6 +418,9 @@ async def _async_validate_triggers_and_conditions(
         except probatio.Invalid as err:
             err.prepend([CONF_TRIGGERS])
             raise
+        except HomeAssistantError as err:
+            # The error does not tell which trigger it is about
+            raise probatio.Invalid(str(err), path=[CONF_TRIGGERS]) from err
 
     if CONF_CONDITIONS in config:
         try:
@@ -426,6 +430,9 @@ async def _async_validate_triggers_and_conditions(
         except probatio.Invalid as err:
             err.prepend([CONF_CONDITIONS])
             raise
+        except HomeAssistantError as err:
+            # The error does not tell which condition it is about
+            raise probatio.Invalid(str(err), path=[CONF_CONDITIONS]) from err
 
 
 def _get_option_locations(
@@ -452,16 +459,6 @@ def _get_option_locations(
                 }
             )
     return locations
-
-
-async def async_validate_config_section(
-    hass: HomeAssistant, config: ConfigType
-) -> TemplateConfig:
-    """Validate an entire config section for the template integration."""
-
-    validated_config = await _async_resolve_template_config(hass, config)
-    await _async_validate_triggers_and_conditions(hass, validated_config)
-    return validated_config
 
 
 async def async_validate_config(hass: HomeAssistant, config: ConfigType) -> ConfigType:

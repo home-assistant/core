@@ -8,7 +8,6 @@ from iotawattpy.sensor import Sensor
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.iotawatt.const import DOMAIN
 from homeassistant.components.sensor import (
     ATTR_LAST_RESET,
     ATTR_STATE_CLASS,
@@ -25,16 +24,18 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from . import INPUT_SENSOR, OUTPUT_SENSOR, VAR_OUTPUT_SENSOR
 
 
 async def test_sensor_type_input(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, mock_iotawatt: MagicMock
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_iotawatt: MagicMock,
+    entry: MockConfigEntry,
 ) -> None:
     """Test input sensors work."""
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     assert len(hass.states.async_entity_ids()) == 0
@@ -66,13 +67,16 @@ async def test_sensor_type_input(
 
 
 async def test_sensor_type_output(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, mock_iotawatt: MagicMock
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_iotawatt: MagicMock,
+    entry: MockConfigEntry,
 ) -> None:
     """Tests the sensor type of Output."""
     mock_iotawatt.getSensors.return_value["sensors"]["my_watthour_sensor_key"] = (
         OUTPUT_SENSOR
     )
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     assert len(hass.states.async_entity_ids()) == 1
@@ -110,13 +114,13 @@ def _period_total_sensor(value: float, begin: str) -> Sensor:
 
 
 async def test_last_reset_set_on_first_state(
-    hass: HomeAssistant, mock_iotawatt: MagicMock
+    hass: HomeAssistant, mock_iotawatt: MagicMock, entry: MockConfigEntry
 ) -> None:
     """Test the first state written at startup already has last_reset."""
     mock_iotawatt.getSensors.return_value["sensors"]["my_watthour_sensor_key"] = (
         _period_total_sensor(243, "2026-11-14T00:00:00")
     )
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.my_watthour_sensor")
@@ -125,12 +129,15 @@ async def test_last_reset_set_on_first_state(
 
 
 async def test_last_reset_follows_new_period(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, mock_iotawatt: MagicMock
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_iotawatt: MagicMock,
+    entry: MockConfigEntry,
 ) -> None:
     """Test last_reset moves to the start of a new period on update."""
     sensor = _period_total_sensor(243, "2026-11-14T00:00:00")
     mock_iotawatt.getSensors.return_value["sensors"]["my_watthour_sensor_key"] = sensor
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     sensor.setValue(5)
@@ -158,7 +165,7 @@ async def test_output_sensor_not_attached_to_device(
         "my_sensor_key": INPUT_SENSOR,
         "my_watthour_sensor_key": OUTPUT_SENSOR,
     }
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     device = device_registry.async_get_device_by_connection(
@@ -178,13 +185,13 @@ async def test_output_sensor_not_attached_to_device(
 
 
 async def test_sensor_type_output_reactive_power(
-    hass: HomeAssistant, mock_iotawatt: MagicMock
+    hass: HomeAssistant, mock_iotawatt: MagicMock, entry: MockConfigEntry
 ) -> None:
     """Test reactive power output sensors work."""
     mock_iotawatt.getSensors.return_value["sensors"]["my_var_sensor_key"] = (
         VAR_OUTPUT_SENSOR
     )
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.my_var_sensor")

@@ -121,7 +121,16 @@ async def async_setup(hass: HomeAssistant, yaml_config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: GoogleConfigEntry) -> None:
     """Set up from a config entry."""
 
-    config: ConfigType = hass.data[DATA_CONFIG].copy()
+    if (yaml_config := hass.data.get(DATA_CONFIG)) is None:
+        # The entry is imported from YAML and can't work without it (service
+        # account, exposed entities), so it goes the same way as the YAML.
+        hass.async_create_task(hass.config_entries.async_remove(entry.entry_id))
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="yaml_config_removed",
+        )
+
+    config: ConfigType = yaml_config.copy()
 
     if entry.source == SOURCE_IMPORT:
         # if project was changed, remove entry a new will be setup
