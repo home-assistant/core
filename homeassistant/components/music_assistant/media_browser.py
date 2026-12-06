@@ -177,6 +177,7 @@ async def build_main_listing(hass: HomeAssistant) -> BrowseMedia:
             media_content_id=library,
             media_content_type=DOMAIN,
             title=LIBRARY_TITLE_MAP[library],
+            thumbnail="/api/brands/integration/music_assistant/logo.png",
             children_media_class=media_class,
             can_play=False,
             can_expand=True,
@@ -202,6 +203,8 @@ async def build_main_listing(hass: HomeAssistant) -> BrowseMedia:
         title=DEFAULT_NAME,
         can_play=False,
         can_expand=True,
+        # search only covers Music Assistant, not the media sources listed here
+        can_search=True,
         children=children,
     )
 

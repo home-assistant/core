@@ -13,7 +13,7 @@ async def test_entry_diagnostics(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     hass_client: ClientSessionGenerator,
-    setup_iqvia: None,  # Needs to be injected after config_entry
+    setup_iqvia: None,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test config entry diagnostics."""

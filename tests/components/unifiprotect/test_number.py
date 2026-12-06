@@ -32,10 +32,10 @@ from homeassistant.components.unifiprotect.number import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
     ATTR_ENTITY_ID,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -117,7 +117,7 @@ async def test_number_setup_light(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == "45"
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_number_setup_camera_all(
@@ -153,7 +153,7 @@ async def test_number_setup_camera_all(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == "1"
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_number_setup_camera_none(
@@ -661,7 +661,7 @@ async def test_chime_ring_volume_setup(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "75"
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     # Hybrid keeps the private chime's device info, which carries the firmware.
     platform = next(
         p for p in async_get_platforms(hass, DOMAIN) if p.domain == Platform.NUMBER
@@ -1517,3 +1517,29 @@ async def test_number_camera_read_only_user(
     assert entity_registry.async_get_entity_id(
         Platform.NUMBER, DOMAIN, f"{doorbell.mac}_mic_level"
     )
+
+
+async def test_chime_ring_volume_survives_reload(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    ufp: MockUFPFixture,
+    chime: Chime,
+    doorbell: Camera,
+) -> None:
+    """A chime update arriving while the entry unloads does not orphan the entity."""
+    setup_public_chime(ufp, _paired_ring_settings(doorbell, volume=75))
+    await init_entry(hass, ufp, [chime, doorbell], regenerate_ids=False)
+    assert hass.states.get(RING_VOLUME_ENTITY).state == "75"
+    public = ufp.api.public_bootstrap.chimes[chime.id]
+
+    async def disconnect_ws() -> None:
+        ufp.devices_ws_subscription(
+            public_device_ws_message(public, changed_data={"ringSettings": []})
+        )
+
+    ufp.api.async_disconnect_ws = disconnect_ws
+    await hass.config_entries.async_reload(ufp.entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(RING_VOLUME_ENTITY).state == "75"
+    assert "does not generate unique IDs" not in caplog.text

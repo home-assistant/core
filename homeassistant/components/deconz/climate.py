@@ -23,10 +23,11 @@ from homeassistant.components.climate import (
     PRESET_ECO,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_LOCKED, ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import ATTR_LOCKED, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -238,18 +239,18 @@ class DeconzThermostat(DeconzDevice[Thermostat], ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if ATTR_TEMPERATURE not in kwargs:
-            raise ValueError(f"Expected attribute {ATTR_TEMPERATURE}")
+        if ClimateServiceArgument.TEMPERATURE not in kwargs:
+            raise ValueError(f"Expected attribute {ClimateServiceArgument.TEMPERATURE}")
 
         if self._device.mode == ThermostatMode.COOL:
             await self.hub.api.sensors.thermostat.set_config(
                 id=self._device.resource_id,
-                cooling_setpoint=kwargs[ATTR_TEMPERATURE] * 100,
+                cooling_setpoint=kwargs[ClimateServiceArgument.TEMPERATURE] * 100,
             )
         else:
             await self.hub.api.sensors.thermostat.set_config(
                 id=self._device.resource_id,
-                heating_setpoint=kwargs[ATTR_TEMPERATURE] * 100,
+                heating_setpoint=kwargs[ClimateServiceArgument.TEMPERATURE] * 100,
             )
 
     @property
