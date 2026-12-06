@@ -147,13 +147,13 @@
       "generator_exercise_day": {
         "name": "Exercise day",
         "state": {
-          "fri": "Friday",
-          "mon": "Monday",
-          "sat": "Saturday",
-          "sun": "Sunday",
-          "thu": "Thursday",
-          "tue": "Tuesday",
-          "wed": "Wednesday"
+          "fri": "[%key:common::time::friday%]",
+          "mon": "[%key:common::time::monday%]",
+          "sat": "[%key:common::time::saturday%]",
+          "sun": "[%key:common::time::sunday%]",
+          "thu": "[%key:common::time::thursday%]",
+          "tue": "[%key:common::time::tuesday%]",
+          "wed": "[%key:common::time::wednesday%]"
         }
       },
       "relay_generator_action": {

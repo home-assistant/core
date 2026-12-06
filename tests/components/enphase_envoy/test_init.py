@@ -8,7 +8,6 @@ from typing import Any
 from unittest.mock import DEFAULT, AsyncMock, MagicMock, PropertyMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from jwt import encode
 from pyenphase import (
     Envoy,
     EnvoyAuthenticationError,
@@ -72,7 +71,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 from homeassistant.setup import async_setup_component
 
-from . import TOKEN_SIGNING_KEY, envoy_token, setup_integration
+from . import envoy_token, setup_integration
 
 GENERATOR_EXERCISE_DAY_ENTITY = "select.generator_1234_exercise_day"
 GENERATOR_EXERCISE_DURATION_ENTITY = "number.generator_1234_exercise_duration"
@@ -94,17 +93,12 @@ async def test_with_pre_v7_firmware(
     assert entity_state.state == "116"
 
 
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_token_in_config_file(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator with token provided from config."""
-    token = encode(
-        payload={"name": "envoy", "exp": 1907837780},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    token = envoy_token()
     entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id="45a36e55aaddb2007c5f6602e0c38e72",
@@ -126,18 +120,12 @@ async def test_token_in_config_file(
 
 
 @respx.mock
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_expired_token_in_config(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator with expired token provided from config."""
-    current_token = encode(
-        # some time in 2021
-        payload={"name": "envoy", "exp": 1627314600},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    current_token = envoy_token(-1)
 
     # mock envoy with expired token in config
     entry = MockConfigEntry(
@@ -230,13 +218,14 @@ async def test_almost_expired_token_with_manual_token(
     )
 
     # verify repair was issued
+    issue_id = f"{TOKEN_REPAIR_ID}_{config_entry.entry_id}"
     assert len(events) == 1
     assert events[0].data == {
         "action": "create",
         "domain": DOMAIN,
-        "issue_id": f"{TOKEN_REPAIR_ID}_1234",
+        "issue_id": issue_id,
     }
-    issue = issue_registry.async_get_issue(DOMAIN, f"{TOKEN_REPAIR_ID}_1234")
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
     assert issue is not None
     assert issue.config_entry_id == config_entry.entry_id
 
@@ -245,7 +234,55 @@ async def test_almost_expired_token_with_manual_token(
 
     await hass.config_entries.async_remove(config_entry.entry_id)
     await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.parametrize(
+    ("config_entry", "expected_issue"),
+    [
+        pytest.param(["manual", 25], True, id="token_expiring"),
+        pytest.param(["manual", 365], False, id="token_fresh"),
+        # The entry switched from manual to automatic token entry
+        pytest.param(["auto", 365], False, id="automatic_token"),
+    ],
+    indirect=["config_entry"],
+)
+async def test_legacy_token_repair_issue_removed(
+    hass: HomeAssistant,
+    mock_envoy: AsyncMock,
+    config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    expected_issue: bool,
+) -> None:
+    """Test stale token repair issues are removed, including those keyed by serial."""
+    for issue_id in (
+        f"{TOKEN_REPAIR_ID}_1234",
+        f"{TOKEN_REPAIR_ID}_{config_entry.entry_id}",
+    ):
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="token_expiry",
+            translation_placeholders={"token_lifetime": "25", "name": "Envoy 1234"},
+        )
+    mock_envoy.auth = EnvoyTokenAuth(
+        "127.0.0.1",
+        token=config_entry.data[CONF_TOKEN],
+        envoy_serial="1234",
+    )
+    await setup_integration(hass, config_entry)
+
     assert issue_registry.async_get_issue(DOMAIN, f"{TOKEN_REPAIR_ID}_1234") is None
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{TOKEN_REPAIR_ID}_{config_entry.entry_id}"
+        )
+        is not None
+    ) is expected_issue
 
 
 @pytest.mark.parametrize(
@@ -332,18 +369,12 @@ async def test_coordinator_update_authentication_error(
     assert entity_state.state == STATE_UNAVAILABLE
 
 
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_coordinator_token_refresh_error(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator with expired token and failure to refresh."""
-    token = encode(
-        # some time in 2021
-        payload={"name": "envoy", "exp": 1627314600},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    token = envoy_token(-1)
     entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id="45a36e55aaddb2007c5f6602e0c38e72",
@@ -371,19 +402,12 @@ async def test_coordinator_token_refresh_error(
 
 
 @respx.mock
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_coordinator_first_update_auth_error(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator update error handling."""
-    current_token = encode(
-        # some time in future
-        payload={"name": "envoy", "exp": 1927314600},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
-
+    current_token = envoy_token()
     # mock envoy with expired token in config
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -863,18 +887,13 @@ async def test_coordinator_interface_information_mac_also_in_other_device(
     }
 
 
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_retry_timeout_settings(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test coordinator with token provided from config."""
-    token = encode(
-        payload={"name": "envoy", "exp": 1907837780},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    token = envoy_token()
     entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id="45a36e55aaddb2007c5f6602e0c38e72",

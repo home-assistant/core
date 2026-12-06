@@ -16,21 +16,13 @@ from pytest_homeassistant.components.infrared.common import MockInfraredEmitterE
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_UP,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -70,10 +62,18 @@ async def test_entities(
 @pytest.mark.parametrize(
     ("service", "expected_code", "expected_state"),
     [
-        (SERVICE_TURN_ON, PersangSpeakerCode.POWER, MediaPlayerState.ON),
-        (SERVICE_TURN_OFF, PersangSpeakerCode.POWER, MediaPlayerState.OFF),
-        (SERVICE_MEDIA_PLAY, PersangSpeakerCode.PLAY_PAUSE, MediaPlayerState.PLAYING),
-        (SERVICE_MEDIA_PAUSE, PersangSpeakerCode.PLAY_PAUSE, MediaPlayerState.PAUSED),
+        (MediaPlayerService.TURN_ON, PersangSpeakerCode.POWER, MediaPlayerState.ON),
+        (MediaPlayerService.TURN_OFF, PersangSpeakerCode.POWER, MediaPlayerState.OFF),
+        (
+            MediaPlayerService.MEDIA_PLAY,
+            PersangSpeakerCode.PLAY_PAUSE,
+            MediaPlayerState.PLAYING,
+        ),
+        (
+            MediaPlayerService.MEDIA_PAUSE,
+            PersangSpeakerCode.PLAY_PAUSE,
+            MediaPlayerState.PAUSED,
+        ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -88,7 +88,7 @@ async def test_state_changing_commands(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
 
@@ -101,10 +101,10 @@ async def test_state_changing_commands(
 @pytest.mark.parametrize(
     ("service", "expected_code"),
     [
-        (SERVICE_VOLUME_UP, PersangSpeakerCode.VOLUME_UP),
-        (SERVICE_VOLUME_DOWN, PersangSpeakerCode.VOLUME_DOWN),
-        (SERVICE_MEDIA_NEXT_TRACK, PersangSpeakerCode.NEXT),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, PersangSpeakerCode.PREVIOUS),
+        (MediaPlayerService.VOLUME_UP, PersangSpeakerCode.VOLUME_UP),
+        (MediaPlayerService.VOLUME_DOWN, PersangSpeakerCode.VOLUME_DOWN),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, PersangSpeakerCode.NEXT),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, PersangSpeakerCode.PREVIOUS),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -118,7 +118,7 @@ async def test_stateless_commands(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
 
@@ -146,7 +146,7 @@ async def test_mute(
     assert mock_infrared_emitter_entity.send_command_calls == [PersangSpeakerCode.MUTE]
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is mute
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is mute
 
 
 @pytest.mark.usefixtures("init_integration")

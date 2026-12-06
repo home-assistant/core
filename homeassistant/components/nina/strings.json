@@ -87,6 +87,11 @@
       }
     }
   },
+  "exceptions": {
+    "update_failed": {
+      "message": "Error fetching data from the NINA API."
+    }
+  },
   "options": {
     "abort": {
       "no_fetch": "[%key:component::nina::config::abort::no_fetch%]",

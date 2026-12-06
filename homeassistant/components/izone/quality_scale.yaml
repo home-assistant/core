@@ -64,11 +64,11 @@ rules:
   entity-translations: done
   exception-translations: done
   icon-translations: done
-  reconfiguration-flow: todo
+  reconfiguration-flow: done
   repair-issues: done
   stale-devices: done
 
   # Platinum
-  async-dependency: todo
+  async-dependency: done
   inject-websession: done
-  strict-typing: todo
+  strict-typing: done

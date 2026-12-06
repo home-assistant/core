@@ -48,6 +48,11 @@
         }
       }
     },
+    "cover": {
+      "door": {
+        "name": "[%key:component::cover::entity_component::door::name%]"
+      }
+    },
     "light": {
       "light": {
         "name": "[%key:component::light::title%]"
@@ -133,6 +138,9 @@
   "exceptions": {
     "cannot_connect": {
       "message": "Could not connect to the device."
+    },
+    "door_control_not_available": {
+      "message": "Door control is not available on this appliance."
     },
     "invalid_combustion_power": {
       "message": "Combustion power {value} is invalid."

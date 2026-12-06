@@ -289,11 +289,11 @@ class RepositoryArchive:
             archive.extractall(local, extractable)
 
 
-def valid_integration_categories(value: Any) -> list[str]:
-    """Return the integration categories, or none when they are not valid.
+def valid_string_list(value: Any) -> list[str]:
+    """Return the list of strings, or an empty list when it is not valid.
 
-    The catalog only lists known categories. A broken value loses just the
-    categories, not the whole repository.
+    The catalog only lists known values. A broken value loses just that
+    field, not the whole repository.
     """
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         return []
@@ -308,6 +308,7 @@ class RepositoryData:
     authors: list[str] = field(default_factory=list)
     category: str = ""
     config_flow: bool = False
+    connectivity: list[str] = field(default_factory=list)
     default_branch: str | None = None
     description: str = ""
     domain: str | None = None

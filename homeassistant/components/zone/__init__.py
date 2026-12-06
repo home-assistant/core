@@ -651,10 +651,13 @@ class Zone(collection.CollectionEntity):
     def _state_is_in_zone(self, state: State | None) -> bool:
         """Return if given state is in zone."""
 
-        from homeassistant.components.device_tracker import ATTR_IN_ZONES  # noqa: PLC0415
+        from homeassistant.components.device_tracker import (  # noqa: PLC0415
+            DeviceTrackerEntityStateAttribute,
+        )
 
         return (
             state is not None
-            and ATTR_IN_ZONES in state.attributes
-            and self.entity_id in state.attributes[ATTR_IN_ZONES]
+            and DeviceTrackerEntityStateAttribute.IN_ZONES in state.attributes
+            and self.entity_id
+            in state.attributes[DeviceTrackerEntityStateAttribute.IN_ZONES]
         )
