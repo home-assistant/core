@@ -3,7 +3,11 @@
     "main": {
       "switchLevel": {
         "levelRange": { "value": null },
-        "level": { "value": 80, "unit": "%", "timestamp": "2026-11-20T10:00:00.000Z" }
+        "level": {
+          "value": 80,
+          "unit": "%",
+          "timestamp": "2026-11-20T10:00:00.000Z"
+        }
       },
       "refresh": {}
     },
