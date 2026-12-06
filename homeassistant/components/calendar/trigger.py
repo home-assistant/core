@@ -375,6 +375,7 @@ class CalendarEventListener:
             if self._detached:
                 return
             # The new window is read now, a pending refetch would read it again
+            refetch_pending = self._unsub_refetch is not None
             if self._unsub_refetch:
                 self._unsub_refetch()
             self._unsub_refetch = None
@@ -389,6 +390,9 @@ class CalendarEventListener:
                 self._events.extend(await self._fetcher(self._timespan))
             except HomeAssistantError as ex:
                 _LOGGER.error("Calendar trigger failed to fetch events: %s", ex)
+                # The reported change still needs the window read
+                if refetch_pending:
+                    self._async_events_updated()
             self._listen_next_calendar_event()
 
     @callback

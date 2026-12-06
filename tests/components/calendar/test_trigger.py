@@ -1548,15 +1548,45 @@ async def test_refresh_replaces_pending_refetch(
 ) -> None:
     """Test a refresh right after a report does not fetch its window again."""
     async with create_automation(hass, trigger_format, EVENT_START):
-        await fake_schedule.fire_time(_test_time("10:38:01.500000"))
+        await fake_schedule.fire_until(_test_time("10:37:00"))
 
+        fake_schedule.freezer.move_to(_test_time("10:38:01.400000"))
         test_entity.async_get_events.reset_mock()
         test_entity.async_update_event_listeners()
         # The window starting at 10:38:02 is read before the refetch is due
-        await fake_schedule.fire_time(_test_time("10:38:02"))
+        await fake_schedule.fire_time(_test_time("10:38:01.500000"))
         await fake_schedule.fire_time(_test_time("10:38:05"))
 
         test_entity.async_get_events.assert_called_once()
+
+
+async def test_failed_refresh_keeps_pending_refetch(
+    hass: HomeAssistant,
+    calls_data: Callable[[], list[dict[str, Any]]],
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    trigger_format: TriggerFormat,
+) -> None:
+    """Test a report right before a failed refresh still has its window read."""
+    async with create_automation(hass, trigger_format, EVENT_START):
+        await fake_schedule.fire_until(_test_time("10:37:00"))
+
+        fake_schedule.freezer.move_to(_test_time("10:38:01.400000"))
+        event_data = _create_departure(test_entity, _test_time("10:40:00"))
+        test_entity.async_update_event_listeners()
+        # The window starting at 10:38:02 fails to read before the refetch is due
+        test_entity.async_get_events.side_effect = HomeAssistantError
+        await fake_schedule.fire_time(_test_time("10:38:01.500000"))
+        test_entity.async_get_events.side_effect = None
+        await fake_schedule.fire_time(_test_time("10:38:05"))
+
+        await fake_schedule.fire_until(_test_time("10:50:00"))
+
+    assert calls_data() == [
+        trigger_format.get_expected_call_data(
+            CALENDAR_ENTITY_ID, EVENT_START, event_data
+        )
+    ]
 
 
 @pytest.mark.usefixtures("target_calendars")
@@ -1614,14 +1644,13 @@ async def test_calendar_read_again_after_failed_first_read(
     """Test a target update reads a calendar again after its first read failed."""
     calendar_2 = test_entities[1]
     async with create_label_automation(hass):
-        with patch.object(
-            calendar_2.async_get_events, "side_effect", HomeAssistantError
-        ):
-            entity_registry.async_update_entity(
-                "calendar.calendar_2", labels={"calendar_1_label"}
-            )
-            await hass.async_block_till_done()
+        calendar_2.async_get_events.side_effect = HomeAssistantError
+        entity_registry.async_update_entity(
+            "calendar.calendar_2", labels={"calendar_1_label"}
+        )
+        await hass.async_block_till_done()
 
+        calendar_2.async_get_events.side_effect = None
         calendar_2.async_get_events.reset_mock()
         entity_registry.async_update_entity(
             "calendar.calendar_2", labels={"calendar_1_label", "label_on_devices"}
