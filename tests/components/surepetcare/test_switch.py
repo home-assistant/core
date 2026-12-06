@@ -1,11 +1,12 @@
 """The tests for the Sure Petcare switch platform."""
 
+from collections.abc import Generator
 from copy import deepcopy
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed
 from surepy.exceptions import SurePetcareError
 
 from homeassistant.components.surepetcare.coordinator import SCAN_INTERVAL
@@ -23,9 +24,14 @@ from . import HOUSEHOLD_ID, MOCK_API_DATA, MOCK_CAT_FLAP, MOCK_PET, PET_TAG_ID
 
 ENTITY_ID = "switch.pet_indoor_mode_cat_flap"
 
+# Freeze time before setup, so the first scheduled update follows the ticks.
+pytestmark = pytest.mark.usefixtures(
+    "freezer", "surepetcare", "mock_config_entry_setup"
+)
 
-@pytest.fixture
-def api_data():
+
+@pytest.fixture(autouse=True)
+def api_data() -> Generator[dict]:
     """Serve a per-test copy of the API data, so tests can change it."""
     data = deepcopy(MOCK_API_DATA)
     with patch.dict(
@@ -45,11 +51,7 @@ def _cat_flap_tags(api_data: dict) -> list[dict]:
 
 
 async def test_switch_created_per_pet_and_flap(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-    api_data: dict,
-    surepetcare,
-    mock_config_entry_setup: MockConfigEntry,
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
     """Only the flap that knows the pet's tag gets a switch."""
     switches = hass.states.async_entity_ids(SWITCH_DOMAIN)
@@ -68,14 +70,9 @@ async def test_turn_on_and_off(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     api_data: dict,
-    surepetcare,
-    mock_config_entry_setup: MockConfigEntry,
+    surepetcare: MagicMock,
 ) -> None:
-    """Turning the switch on sets the indoor profile, off the outdoor one.
-
-    The API reports a new profile only after the flap applied it, so the
-    switch keeps the new state until the next scheduled update.
-    """
+    """Turning the switch on sets the indoor profile, off the outdoor one."""
     tag = next(t for t in _cat_flap_tags(api_data) if t["id"] == PET_TAG_ID)
 
     await hass.services.async_call(
@@ -84,6 +81,7 @@ async def test_turn_on_and_off(
     surepetcare.set_device_tag_profile.assert_awaited_once_with(
         MOCK_CAT_FLAP["id"], PET_TAG_ID, 3
     )
+    # The API still reports the old profile until the flap applied it.
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY_ID).state == STATE_ON
 
@@ -105,12 +103,7 @@ async def test_turn_on_and_off(
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
 
-async def test_turn_on_error(
-    hass: HomeAssistant,
-    api_data: dict,
-    surepetcare,
-    mock_config_entry_setup: MockConfigEntry,
-) -> None:
+async def test_turn_on_error(hass: HomeAssistant, surepetcare: MagicMock) -> None:
     """An API error is raised to the caller and the state is kept."""
     surepetcare.set_device_tag_profile.side_effect = SurePetcareError("boom")
 
@@ -122,11 +115,7 @@ async def test_turn_on_error(
 
 
 async def test_unavailable_when_tag_removed(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    api_data: dict,
-    surepetcare,
-    mock_config_entry_setup: MockConfigEntry,
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, api_data: dict
 ) -> None:
     """The switch goes unavailable when the flap no longer knows the pet."""
     _cat_flap_tags(api_data).clear()
@@ -142,8 +131,7 @@ async def test_follows_new_pet_tag(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     api_data: dict,
-    surepetcare,
-    mock_config_entry_setup: MockConfigEntry,
+    surepetcare: MagicMock,
 ) -> None:
     """The switch follows the pet to a new tag, and goes unavailable without one."""
     new_tag_id = PET_TAG_ID + 1

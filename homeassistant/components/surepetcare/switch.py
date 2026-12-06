@@ -100,12 +100,7 @@ class SurePetcareIndoorModeSwitch(SurePetcareEntity, SwitchEntity):
         self._attr_is_on = profile == PROFILE_INDOOR
 
     async def _async_set_profile(self, profile: int) -> None:
-        """Set the pet's profile on the flap.
-
-        The API reports the new profile only once the flap has applied it
-        (about 15 seconds), so an immediate refresh would show the old one.
-        Like the locks, keep the new state until the next scheduled update.
-        """
+        """Set the pet's profile; no refresh, the API lags the flap by ~15 s."""
         try:
             await self.coordinator.surepy.sac.set_device_tag_profile(
                 self._flap_id, self._tag_id, profile
