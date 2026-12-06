@@ -30,7 +30,7 @@ from homeassistant.util.json import JsonObjectType
 
 from .const import DOMAIN, SUPPORTED_PLATFORMS_UI
 from .device import async_create_ui_device, async_remove_ui_entities_of_device
-from .storage.config_store import ConfigStoreException
+from .storage.config_store import ConfigStoreException, EntityRegistryOptions
 from .storage.const import CONF_DATA
 from .storage.entity_store_validation import (
     EntityStoreValidationException,
@@ -462,15 +462,20 @@ async def _entity_schema(knx: KNXModule, args: Mapping[str, Any]) -> Any:
     return {"schema": get_serialized_schema(args[CONF_PLATFORM])}
 
 
-async def _entity_store_data(knx: KNXModule, args: Mapping[str, Any]) -> dict[str, Any]:
-    """Assemble entity store data from tool arguments.
+async def _entity_store_data(
+    knx: KNXModule, args: Mapping[str, Any]
+) -> tuple[dict[str, Any], EntityRegistryOptions]:
+    """Assemble entity store data and registry options from tool arguments.
 
     A suggestion provides the platform and the `knx` options; arguments given
-    next to it take precedence, so a suggestion can be adjusted on the way.
+    next to it take precedence, so a suggestion can be adjusted on the way. An
+    entity without a device is put in the suggested area, which is created if
+    missing - its name leaves out what the area tells apart.
     """
     platform: str | None = args.get(CONF_PLATFORM)
     entity: dict[str, Any] = dict(args.get("entity", {}))
     knx_options: dict[str, Any] = {}
+    registry: EntityRegistryOptions = {}
     if (suggestion_id := args.get("suggestion_id")) is not None:
         result = await async_get_entity_suggestions(knx.hass, knx)
         suggestion = next(
@@ -487,14 +492,17 @@ async def _entity_store_data(knx: KNXModule, args: Mapping[str, Any]) -> dict[st
                 f"use one of {', '.join(suggestion['platform_options'])}"
             )
         knx_options = dict(suggestion["suggestions"][platform]["knx"])
-        if not entity.get("name") and entity.get("device_info") is None:
-            entity["name"] = suggestion["suggested_name"]
+        if entity.get("device_info") is None:
+            if not entity.get("name"):
+                entity["name"] = suggestion["suggested_name"]
+            if suggestion["suggested_area"] is not None and suggestion["space_id"]:
+                registry["area_from_space"] = suggestion["space_id"]
     elif platform is None:
         raise ValueError("One of `platform` or `suggestion_id` is required")
     return {
         CONF_PLATFORM: platform,
         CONF_DATA: {"entity": entity, "knx": knx_options | args.get("knx", {})},
-    }
+    }, registry
 
 
 def _entity_func(*, create: bool) -> _ToolFunc:
@@ -505,15 +513,20 @@ def _entity_func(*, create: bool) -> _ToolFunc:
     """
 
     async def _call(knx: KNXModule, args: Mapping[str, Any]) -> Any:
+        data, registry = await _entity_store_data(knx, args)
         try:
-            validated = validate_entity_data(await _entity_store_data(knx, args))
+            validated = validate_entity_data(data)
+            entity_id: str | None = None
+            if create:
+                entity_id = await knx.config_store.create_entity(
+                    validated[CONF_PLATFORM], validated[CONF_DATA], registry
+                )
+            else:
+                await knx.config_store.validate_registry_options(
+                    registry, validated[CONF_DATA]
+                )
         except EntityStoreValidationException as err:
             return err.validation_error
-        entity_id: str | None = None
-        if create:
-            entity_id = await knx.config_store.create_entity(
-                validated[CONF_PLATFORM], validated[CONF_DATA]
-            )
         return {"success": True, "entity_id": entity_id}
 
     return _call
@@ -955,8 +968,9 @@ def _tool_specs() -> list[_ToolSpec]:
             "Create an entity",
             "Create a KNX entity in Home Assistant from a suggestion, from a "
             "configuration, or from a suggestion adjusted by a configuration. "
-            "Returns the entity id, or the invalid options if the configuration "
-            "is not valid.",
+            "An entity from a suggestion without a device is put in the "
+            "suggested area, which is created if missing. Returns the entity id, or the invalid options if "
+            "the configuration is not valid.",
             probatio.Schema(dict(_ENTITY_MARKERS)),
             _entity_func(create=True),
             _CONFIG_ADD,
