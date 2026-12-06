@@ -3,6 +3,7 @@
 from asyncio import sleep as asyncio_sleep
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 import logging
 from typing import override
 
@@ -62,6 +63,8 @@ _LOGGER = logging.getLogger(__name__)
 
 MAX_EXECUTIONS_TIME_WINDOW = 60 * 60  # 1 hour
 MAX_EXECUTIONS = 8
+
+RETRY_INTERVAL = timedelta(minutes=5)
 
 type HomeConnectConfigEntry = ConfigEntry[HomeConnectRuntimeData]
 
@@ -646,12 +649,18 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                     translation_placeholders=get_dict_from_home_connect_error(error),
                 ) from error
             except HomeConnectError as error:
+                # Retry transient errors (e.g. a timeout during startup):
+                # events alone won't trigger a new refresh for an appliance
+                # that stays connected, so poll until a refresh succeeds.
+                self.update_interval = RETRY_INTERVAL
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
                     translation_key="fetch_api_error",
                     translation_placeholders=get_dict_from_home_connect_error(error),
                 ) from error
             else:
+                # Back to event-only updates once a refresh succeeds.
+                self.update_interval = None
                 break
 
         for (

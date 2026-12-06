@@ -229,6 +229,72 @@ async def test_coordinator_failure_refresh_and_stream(
     assert state.state != STATE_UNAVAILABLE
 
 
+@pytest.mark.parametrize("platforms", [("binary_sensor",)])
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+async def test_coordinator_retries_after_failed_refresh(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+) -> None:
+    """Test the coordinator retries after a refresh fails.
+
+    Regression test for #196882: without a retry interval, a single
+    transient failure of the initial refresh left the appliance
+    unavailable until a manual reload.
+    """
+    appliance_data = (
+        cast(str, appliance.to_json())
+        .replace("ha_id", "haId")
+        .replace("e_number", "enumber")
+    )
+    entity_id = "binary_sensor.washer_remote_control"
+    await async_setup_component(hass, HA_DOMAIN, {})
+    await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+
+    coordinator = config_entry.runtime_data.appliance_coordinators[appliance.ha_id]
+    assert coordinator.update_interval is None
+
+    # Simulate a transient failure of the next refresh.
+    client.get_specific_appliance.side_effect = HomeConnectError()
+
+    # Force a coordinator refresh.
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+    # A retry is scheduled while the coordinator is failing.
+    assert coordinator.update_interval == timedelta(minutes=5)
+
+    # The appliance recovers: the scheduled retry refreshes successfully.
+    client.get_specific_appliance.side_effect = None
+    client.get_specific_appliance.return_value = HomeAppliance.from_json(appliance_data)
+
+    # Move time forward past the retry interval.
+    freezer.tick(timedelta(minutes=6))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+    # Back to event-only updates once the refresh succeeds.
+    assert coordinator.update_interval is None
+
+
 @pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
 async def test_coordinator_not_fetching_on_disconnected_appliance(
     client: MagicMock,
