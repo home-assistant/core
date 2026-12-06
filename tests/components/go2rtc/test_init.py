@@ -7,6 +7,7 @@ from http import HTTPStatus
 import logging
 from pathlib import Path
 import re
+import traceback
 from typing import NamedTuple
 from unittest.mock import ANY, AsyncMock, Mock, patch
 
@@ -1112,21 +1113,40 @@ async def test_stream_with_credentials_not_added_again(
     assert rest_client.streams.add.call_count == 3
 
 
+ERR_UPDATE_STREAM = "Unable to update the stream in go2rtc"
+ERR_GET_IMAGE = "Unable to get image from go2rtc"
+
+# Errors while updating the stream source are not chained, as they can
+# contain the stream source with its credentials
+SNAPSHOT_ERRORS = pytest.mark.parametrize(
+    ("snapshot_error", "expected_message", "expected_chained"),
+    [
+        pytest.param("streams.list", ERR_UPDATE_STREAM, False, id="list_streams"),
+        pytest.param("streams.add", ERR_UPDATE_STREAM, False, id="add_stream"),
+        pytest.param("get_jpeg_snapshot", ERR_GET_IMAGE, True, id="get_snapshot"),
+    ],
+    indirect=["snapshot_error"],
+)
+
+
+@SNAPSHOT_ERRORS
 @pytest.mark.usefixtures("init_integration")
 async def test_async_get_image_go2rtc_error(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     init_test_integration: MockCamera,
     snapshot_error: Go2RtcClientError,
+    expected_message: str,
+    expected_chained: bool,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test go2rtc snapshot failures are handled as Home Assistant errors."""
-    with pytest.raises(
-        HomeAssistantError, match="Unable to get image from go2rtc"
-    ) as exc_info:
+    with pytest.raises(HomeAssistantError, match=expected_message) as exc_info:
         await async_get_image(hass, init_test_integration.entity_id)
 
-    assert exc_info.value.__cause__ is snapshot_error
+    assert (exc_info.value.__cause__ is snapshot_error) is expected_chained
+    assert (exc_info.value.__cause__ is None) is not expected_chained
+    assert exc_info.value.__suppress_context__ is True
 
     client = await hass_client()
     response = await client.get(f"/api/camera_proxy/{init_test_integration.entity_id}")
@@ -1137,20 +1157,21 @@ async def test_async_get_image_go2rtc_error(
     assert init_test_integration.stream is None
 
 
+@SNAPSHOT_ERRORS
 @pytest.mark.usefixtures("init_integration")
 async def test_snapshot_service_go2rtc_error(
     hass: HomeAssistant,
     init_test_integration: MockCamera,
     snapshot_error: Go2RtcClientError,
+    expected_message: str,
+    expected_chained: bool,
     tmp_path: Path,
 ) -> None:
     """Test snapshot actions propagate go2rtc failures without writing a file."""
     hass.config.allowlist_external_dirs.add(str(tmp_path))
     snapshot_file = tmp_path / "snapshot.jpg"
 
-    with pytest.raises(
-        HomeAssistantError, match="Unable to get image from go2rtc"
-    ) as exc_info:
+    with pytest.raises(HomeAssistantError, match=expected_message) as exc_info:
         await hass.services.async_call(
             CAMERA_DOMAIN,
             CameraService.SNAPSHOT,
@@ -1161,9 +1182,37 @@ async def test_snapshot_service_go2rtc_error(
             blocking=True,
         )
 
-    assert exc_info.value.__cause__ is snapshot_error
+    assert (exc_info.value.__cause__ is snapshot_error) is expected_chained
+    assert (exc_info.value.__cause__ is None) is not expected_chained
+    assert exc_info.value.__suppress_context__ is True
     assert not snapshot_file.exists()
     assert init_test_integration.stream is None
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_snapshot_stream_error_hides_stream_source(
+    hass: HomeAssistant,
+    init_test_integration: MockCamera,
+    rest_client: AsyncMock,
+) -> None:
+    """Test a failed stream update on a snapshot doesn't chain the source."""
+    camera = init_test_integration
+    camera.set_stream_source("rtsp://user:secret@camera:554/stream1")
+    # Like the client's error for a rejected source: its URL holds the sources
+    go2rtc_error = Go2RtcClientError()
+    go2rtc_error.__cause__ = ClientResponseError(
+        Mock(real_url="http://localhost:11984/api/streams?src=rtsp://user:secret@"),
+        (),
+        status=400,
+        message="Bad Request",
+    )
+    rest_client.streams.add.side_effect = go2rtc_error
+
+    with pytest.raises(HomeAssistantError, match=ERR_UPDATE_STREAM) as exc_info:
+        await async_get_image(hass, camera.entity_id)
+
+    assert "secret" not in "".join(traceback.format_exception(exc_info.value))
+    rest_client.get_jpeg_snapshot.assert_not_called()
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -1443,6 +1492,79 @@ async def test_unix_socket_connection(hass: HomeAssistant, server_dir: Path) -> 
         mock_session.close.assert_called_once()
 
 
+@pytest.mark.usefixtures(
+    "mock_get_binary",
+    "mock_is_docker_env",
+    "mock_go2rtc_entry",
+    "rest_client",
+    "server",
+)
+async def test_working_dir_removed_on_stop(
+    hass: HomeAssistant, server_dir: Path
+) -> None:
+    """Test the working directory of a HA-managed server is removed on stop."""
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert server_dir.exists()
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    assert not server_dir.exists()
+
+
+@pytest.mark.usefixtures(
+    "mock_get_binary",
+    "mock_is_docker_env",
+    "mock_go2rtc_entry",
+    "rest_client",
+    "server",
+)
+async def test_working_dir_removed_when_stop_fails(
+    hass: HomeAssistant, server_dir: Path, server_stop: AsyncMock
+) -> None:
+    """Test the working directory and session are cleaned up if stopping fails."""
+    with patch(
+        "homeassistant.components.go2rtc.ClientSession", return_value=AsyncMock()
+    ) as mock_session_cls:
+        assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert (server_dir / "go2rtc.yaml").exists()
+
+    # Cancelled rather than another error, as an error raised by an event
+    # listener fails the test
+    server_stop.side_effect = asyncio.CancelledError
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    server_stop.assert_called_once()
+    mock_session_cls.return_value.close.assert_called_once()
+    assert not server_dir.exists()
+
+
+@pytest.mark.usefixtures(
+    "mock_get_binary",
+    "mock_is_docker_env",
+    "mock_go2rtc_entry",
+    "server",
+)
+async def test_working_dir_removed_on_failed_start(
+    hass: HomeAssistant, rest_client: AsyncMock, server_dir: Path
+) -> None:
+    """Test the working directory is removed when the server fails to start."""
+    rest_client.validate_server_version.side_effect = Go2RtcClientError()
+
+    # Also when the server fails to remove its config file
+    with patch(
+        "homeassistant.components.go2rtc.server.os.remove",
+        side_effect=PermissionError,
+    ):
+        assert not await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not server_dir.exists()
+
+
 @pytest.mark.usefixtures("rest_client", "server")
 async def test_unix_socket_not_used_for_custom_server(hass: HomeAssistant) -> None:
     """Test Unix socket is not used for custom go2rtc instances."""
@@ -1692,6 +1814,85 @@ async def test_preload_no_change_when_already_disabled(
     # Verify preload enable/disable were not called
     rest_client.preload.enable.assert_not_called()
     rest_client.preload.disable.assert_not_called()
+
+
+@pytest.mark.usefixtures("init_integration", "ws_client")
+async def test_preload_client_error_hides_stream_source(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test a client error while updating preload doesn't chain the source."""
+    camera = init_test_integration
+    await _setup_camera_prefs(
+        hass,
+        camera.entity_id,
+        DynamicStreamSettings(
+            orientation=Orientation.NO_TRANSFORM, preload_stream=True
+        ),
+    )
+    rest_client.streams.add.side_effect = Go2RtcClientError(
+        "PUT /api/streams?src=rtsp://user:secret@stream failed"
+    )
+    provider = camera.webrtc_provider
+    with pytest.raises(HomeAssistantError, match=ERR_UPDATE_STREAM) as exc_info:
+        await provider.async_register_camera(camera)
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__ is True
+    assert "secret" not in str(exc_info.value)
+    rest_client.preload.enable.assert_not_called()
+
+
+@pytest.mark.usefixtures("init_integration", "ws_client")
+async def test_preload_enable_client_error_is_not_wrapped(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test a client error from the credential-free preload request is kept."""
+    camera = init_test_integration
+    await _setup_camera_prefs(
+        hass,
+        camera.entity_id,
+        DynamicStreamSettings(
+            orientation=Orientation.NO_TRANSFORM, preload_stream=True
+        ),
+    )
+    error = Go2RtcClientError("preload failed")
+    rest_client.preload.enable.side_effect = error
+    with pytest.raises(Go2RtcClientError) as exc_info:
+        await camera.webrtc_provider.async_register_camera(camera)
+    assert exc_info.value is error
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_preload_pref_update_error_does_not_log_stream_source(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    rest_client: AsyncMock,
+    init_test_integration: MockCamera,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test enabling preload through the camera prefs doesn't log the source."""
+    camera = init_test_integration
+    rest_client.streams.add.side_effect = Go2RtcClientError(
+        "PUT /api/streams?src=rtsp://user:secret@stream failed"
+    )
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "camera/update_prefs",
+            "entity_id": camera.entity_id,
+            "preload_stream": True,
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    await hass.async_block_till_done()
+
+    assert ERR_UPDATE_STREAM in caplog.text
+    assert "secret" not in caplog.text
+    rest_client.preload.enable.assert_not_called()
 
 
 @pytest.mark.usefixtures("init_integration")
