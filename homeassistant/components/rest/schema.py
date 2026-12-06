@@ -1,5 +1,7 @@
 """The rest component schemas."""
 
+from datetime import timedelta
+
 import probatio
 
 from homeassistant.components.binary_sensor import (
@@ -51,6 +53,13 @@ from .const import (
 )
 from .data import DEFAULT_TIMEOUT
 
+# A scan interval of zero (or negative) would make the coordinator refresh in
+# a tight loop, hammering the endpoint and exhausting memory (see #196881),
+# so only strictly positive intervals are accepted.
+SCAN_INTERVAL_SCHEMA = probatio.All(
+    cv.time_period, probatio.Range(min=timedelta(0), min_included=False)
+)
+
 RESOURCE_SCHEMA = {
     probatio.Exclusive(CONF_RESOURCE, CONF_RESOURCE): cv.url,
     probatio.Exclusive(CONF_RESOURCE_TEMPLATE, CONF_RESOURCE): cv.template,
@@ -97,7 +106,7 @@ BINARY_SENSOR_SCHEMA = {
 
 COMBINED_SCHEMA = probatio.Schema(
     {
-        probatio.Optional(CONF_SCAN_INTERVAL): cv.time_period,
+        probatio.Optional(CONF_SCAN_INTERVAL): SCAN_INTERVAL_SCHEMA,
         **RESOURCE_SCHEMA,
         probatio.Optional(SENSOR_DOMAIN): probatio.All(
             probatio.EnsureList(), [probatio.Schema(SENSOR_SCHEMA)]

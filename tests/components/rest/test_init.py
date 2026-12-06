@@ -544,3 +544,27 @@ async def test_setup_minimum_payload_template(
     assert hass.states.get("sensor.sensor2").state == "2"
     assert hass.states.get("binary_sensor.binary_sensor1").state == "on"
     assert hass.states.get("binary_sensor.binary_sensor2").state == "off"
+
+
+async def test_setup_fails_with_zero_scan_interval(hass: HomeAssistant) -> None:
+    """Test setup fails when scan_interval is 0 (see #196881).
+
+    A zero scan interval would make the coordinator refresh in a tight loop.
+    """
+    assert not await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: [
+                {
+                    "resource": "http://localhost",
+                    "scan_interval": 0,
+                    "sensor": [
+                        {
+                            "name": "mockrest",
+                        },
+                    ],
+                }
+            ]
+        },
+    )

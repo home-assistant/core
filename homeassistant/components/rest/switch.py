@@ -21,6 +21,7 @@ from homeassistant.const import (
     CONF_PARAMS,
     CONF_PASSWORD,
     CONF_RESOURCE,
+    CONF_SCAN_INTERVAL,
     CONF_TIMEOUT,
     CONF_UNIQUE_ID,
     CONF_USERNAME,
@@ -29,6 +30,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, PlatformNotReady
 from homeassistant.helpers import config_validation as cv, template
+from homeassistant.helpers.entity_component import DEFAULT_SCAN_INTERVAL
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.trigger_template_entity import (
@@ -41,6 +43,7 @@ from homeassistant.helpers.trigger_template_entity import (
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from .const import DOMAIN
+from .schema import SCAN_INTERVAL_SCHEMA
 
 _LOGGER = logging.getLogger(__name__)
 CONF_BODY_OFF = "body_off"
@@ -68,6 +71,9 @@ SUPPORT_REST_METHODS = ["post", "put", "patch"]
 PLATFORM_SCHEMA = SWITCH_PLATFORM_SCHEMA.extend(
     {
         **TEMPLATE_ENTITY_BASE_SCHEMA.schema,
+        probatio.Optional(
+            CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL
+        ): SCAN_INTERVAL_SCHEMA,
         probatio.Required(CONF_RESOURCE): cv.url,
         probatio.Optional(CONF_STATE_RESOURCE): cv.url,
         probatio.Optional(CONF_HEADERS): {cv.string: cv.template},
@@ -115,7 +121,7 @@ async def async_setup_platform(
             _LOGGER.error("Got non-ok response from resource: %s", req.status_code)
         else:
             async_add_entities([switch])
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         _LOGGER.error(
             "Missing resource or schema in configuration. "
             "Add http:// or https:// to your URL"
@@ -232,7 +238,7 @@ class RestSwitch(ManualTriggerEntity, SwitchEntity):
         req = None
         try:
             req = await self.get_response(self.hass)
-        except TimeoutError, httpx2.TimeoutException:
+        except (TimeoutError, httpx2.TimeoutException):
             _LOGGER.exception(
                 "Timed out while fetching data for %s from %s",
                 self.entity_id,
