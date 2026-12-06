@@ -1,7 +1,6 @@
 """Tests for the Anthropic repairs flow."""
 
 import asyncio
-from collections.abc import Callable
 import datetime as dt
 from functools import partial
 from types import SimpleNamespace
@@ -49,14 +48,17 @@ from homeassistant.components.anthropic.coordinator import (
     AnthropicCoordinator,
     model_alias,
 )
+from homeassistant.components.repairs import repairs_flow_manager
 from homeassistant.config_entries import (
+    ConfigEntries,
     ConfigEntryState,
     ConfigSubentry,
     ConfigSubentryData,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 from . import model_list
@@ -347,12 +349,33 @@ async def test_repair_flow_iterates_subentries(
     assert issue_registry.async_get_issue(DOMAIN, issue_two) is None
 
 
+@pytest.mark.parametrize(
+    ("setup_class", "setup_method", "expected_reloads"),
+    [
+        pytest.param(
+            AnthropicCoordinator,
+            "async_config_entry_first_refresh",
+            1,
+            id="before_runtime_data_is_set",
+        ),
+        pytest.param(
+            ConfigEntries,
+            "async_forward_entry_setups",
+            2,
+            id="after_entities_are_added",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_model_list")
 async def test_repair_flow_during_reload(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     mock_config_entry: MockConfigEntry,
-    mock_model_list: AsyncMock,
     issue_registry: ir.IssueRegistry,
+    device_registry: dr.DeviceRegistry,
+    setup_class: type[AnthropicCoordinator | ConfigEntries],
+    setup_method: str,
+    expected_reloads: int,
 ) -> None:
     """Continue repairing subentries while the first replacement reloads the entry."""
     for subentry in mock_config_entry.subentries.values():
@@ -368,39 +391,57 @@ async def test_repair_flow_during_reload(
     assert result["type"] == FlowResultType.FORM
     flow_id = result["flow_id"]
 
+    stage_reached = asyncio.Event()
     finish_reload = asyncio.Event()
-    list_models: Callable[..., AsyncPage[ModelInfo]] = mock_model_list.side_effect
+    setup_step = getattr(setup_class, setup_method)
 
-    async def list_during_reload(**kwargs: object) -> AsyncPage[ModelInfo]:
+    async def pause_setup(*args: object, **kwargs: object) -> None:
+        await setup_step(*args, **kwargs)
+        stage_reached.set()
         await finish_reload.wait()
-        return list_models(**kwargs)
 
-    mock_model_list.side_effect = list_during_reload
-    try:
-        result = await process_repair_fix_flow(
-            client, flow_id, json={CONF_CHAT_MODEL: "claude-sonnet-4-6"}
-        )
-        assert result["type"] == FlowResultType.FORM
-        assert mock_config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
-
-        with patch(
-            "anthropic.resources.models.AsyncModels.retrieve",
-            return_value=_copy_model_info("claude-haiku-5-5").model_copy(
-                update={"id": "custom-model"}
-            ),
-        ) as retrieve:
+    with (
+        patch.object(setup_class, setup_method, pause_setup),
+        patch.object(
+            hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+        ) as reload_entry,
+    ):
+        try:
             result = await process_repair_fix_flow(
-                client, flow_id, json={CONF_CHAT_MODEL: "custom-model"}
+                client, flow_id, json={CONF_CHAT_MODEL: "claude-sonnet-4-6"}
             )
-        retrieve.assert_awaited_once_with("custom-model", timeout=10.0)
-    finally:
-        finish_reload.set()
-        await hass.async_block_till_done()
+            assert result["type"] == FlowResultType.FORM
+            async with asyncio.timeout(10):
+                await stage_reached.wait()
+            assert mock_config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
 
+            with patch(
+                "anthropic.resources.models.AsyncModels.retrieve",
+                return_value=_copy_model_info("claude-haiku-5-5").model_copy(
+                    update={"id": "custom-model"}
+                ),
+            ) as retrieve:
+                result = await process_repair_fix_flow(
+                    client, flow_id, json={CONF_CHAT_MODEL: "custom-model"}
+                )
+            retrieve.assert_awaited_once_with("custom-model", timeout=10.0)
+        finally:
+            finish_reload.set()
+            await hass.async_block_till_done()
+
+    assert (
+        reload_entry.await_args_list
+        == [call(mock_config_entry.entry_id)] * expected_reloads
+    )
     assert result["type"] == FlowResultType.CREATE_ENTRY
     conversation, ai_task = mock_config_entry.subentries.values()
     assert conversation.data[CONF_CHAT_MODEL] == "claude-sonnet-4-6"
     assert ai_task.data[CONF_CHAT_MODEL] == "custom-model"
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, ai_task.subentry_id), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.model_id == "custom-model"
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
@@ -450,6 +491,50 @@ async def test_repair_flow_entry_not_loaded(
     object.__setattr__(entry, "state", ConfigEntryState.LOADED)
     result = await start_repair_fix_flow(client, DOMAIN, issue_id)
     assert result["type"] == FlowResultType.FORM
+
+
+async def test_repair_flow_missing_entry(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Clear a stale issue that references a missing config entry."""
+    issue_id = await _setup_repairs(hass, mock_config_entry)
+    client = await hass_client()
+
+    with patch.object(hass.config_entries, "async_get_entry", return_value=None):
+        result = await start_repair_fix_flow(client, DOMAIN, issue_id)
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.usefixtures("mock_model_list")
+async def test_repair_flow_entry_removed_during_repair(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Reject the submitted replacement if its entry was removed after opening the form."""
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        _get_subentry(mock_config_entry, "conversation"),
+        data={CONF_CHAT_MODEL: "claude-sonnet-4-5"},
+    )
+    assert await async_setup_component(hass, "repairs", {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    manager = repairs_flow_manager(hass)
+    result = await manager.async_init(
+        DOMAIN, context={"issue_id": f"model_deprecated_{mock_config_entry.entry_id}"}
+    )
+    assert result["type"] == FlowResultType.FORM
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await manager.async_configure(
+            result["flow_id"], {CONF_CHAT_MODEL: "claude-sonnet-4-6"}
+        )
+    assert exc_info.value.translation_key == "subentry_not_found"
 
 
 async def test_repair_flow_no_deprecated_models(
@@ -1317,8 +1402,8 @@ async def test_repair_flow_model_lookup_error(
             },
         ],
     )
-    entry.runtime_data.client.models.list.return_value = AsyncPage(
-        data=[], has_more=False
+    entry.runtime_data.client.models.list.side_effect = APIConnectionError(
+        request=Request("GET", "https://api.anthropic.com")
     )
     retrieve = entry.runtime_data.client.models.retrieve = AsyncMock(
         side_effect=[
@@ -1333,6 +1418,11 @@ async def test_repair_flow_model_lookup_error(
     result = await start_repair_fix_flow(client, DOMAIN, issue_id)
     flow_id = result["flow_id"]
     placeholders = result["description_placeholders"]
+    model_field = next(
+        field for field in result["data_schema"] if field["name"] == CONF_CHAT_MODEL
+    )
+    assert model_field["selector"]["select"]["options"] == []
+    assert model_field["selector"]["select"]["custom_value"] is True
     result = await process_repair_fix_flow(
         client,
         flow_id,
