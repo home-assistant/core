@@ -102,28 +102,29 @@ async def test_migrate_mac_based_ids(
     """Test ids created from a MAC based ecu_id move back to the serial."""
     serial = mock_config_entry.unique_id
     mac = "68b6b34d3084"
-    grid, solar = "a46dd4fffee4c540", "3c2ef5fffe2fe561"
+    clamp = "a46dd4fffee4c540"
     mock_homevolt_client.unique_id = mac
-    mock_homevolt_client.device_metadata |= {
-        grid: DeviceMetadata(name="Pulse Ct Grid Sensor", model="pulse_ct"),
-        solar: DeviceMetadata(name="Pulse Ct Solar Sensor", model="pulse_ct"),
-    }
-    mock_homevolt_client.sensors |= {
-        "Power grid": Sensor(value=-3920, type="power", device_identifier=grid),
-        "Power solar": Sensor(value=0, type="power", device_identifier=solar),
-        "Energy imported solar": Sensor(
-            value=1, type="energy_imported", device_identifier=solar
-        ),
-    }
+    mock_homevolt_client.device_metadata[clamp] = DeviceMetadata(
+        name="Pulse Ct Grid Sensor", model="pulse_ct"
+    )
+    mock_homevolt_client.sensors["Power grid"] = Sensor(
+        value=-3920, type="power", device_identifier=clamp
+    )
     mock_config_entry.add_to_hass(hass)
 
+    # Only a MAC based EMS device exists, so it is renamed in place.
     ems_device = device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id,
         identifiers={(DOMAIN, f"{mac}_ems_{mac}")},
     )
-    solar_device = device_registry.async_get_or_create(
+    # The serial based clamp device was kept next to the MAC based one.
+    clamp_device = device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id,
-        identifiers={(DOMAIN, f"{mac}_{solar}")},
+        identifiers={(DOMAIN, f"{serial}_{clamp}")},
+    )
+    mac_clamp_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{mac}_{clamp}")},
     )
     switch = entity_registry.async_get_or_create(
         "switch",
@@ -132,62 +133,71 @@ async def test_migrate_mac_based_ids(
         config_entry=mock_config_entry,
         device_id=ems_device.id,
     )
-    solar_power = entity_registry.async_get_or_create(
+    clamp_power = entity_registry.async_get_or_create(
         "sensor",
         DOMAIN,
-        f"{mac}_Power pulse_ct",
+        f"{mac}_Power grid",
         config_entry=mock_config_entry,
-        device_id=solar_device.id,
+        device_id=mac_clamp_device.id,
     )
-    # Kept from before the firmware update, so it must stay as it is.
-    grid_power = entity_registry.async_get_or_create(
-        "sensor", DOMAIN, f"{serial}_Power grid", config_entry=mock_config_entry
-    )
-    # The new id already exists, so this one is left alone.
+    # The new id already exists, so the MAC based duplicate is left alone.
     existing = entity_registry.async_get_or_create(
         "sensor",
         DOMAIN,
-        f"{serial}_Energy imported solar",
+        f"{serial}_energy_imported",
         config_entry=mock_config_entry,
     )
     duplicate = entity_registry.async_get_or_create(
         "sensor",
         DOMAIN,
-        f"{mac}_Energy imported pulse_ct",
+        f"{mac}_energy_imported",
         config_entry=mock_config_entry,
-        device_id=solar_device.id,
     )
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
+
     assert device_registry.async_get(ems_device.id).identifiers == {
         (DOMAIN, f"{serial}_ems_{serial}")
     }
-    assert device_registry.async_get(solar_device.id).identifiers == {
-        (DOMAIN, f"{serial}_{solar}")
+    assert device_registry.async_get(clamp_device.id).identifiers == {
+        (DOMAIN, f"{serial}_{clamp}")
     }
-    assert (
-        entity_registry.async_get(switch.entity_id).unique_id == f"{serial}_local_mode"
-    )
-    assert (
-        entity_registry.async_get(solar_power.entity_id).unique_id
-        == f"{serial}_Power solar"
-    )
-    assert (
-        entity_registry.async_get(grid_power.entity_id).unique_id
-        == f"{serial}_Power grid"
-    )
+
+    switch_entry = entity_registry.async_get(switch.entity_id)
+    assert switch_entry.unique_id == f"{serial}_local_mode"
+    assert switch_entry.device_id == ems_device.id
+    assert hass.states.get(switch.entity_id) is not None
+
+    clamp_entry = entity_registry.async_get(clamp_power.entity_id)
+    assert clamp_entry.unique_id == f"{serial}_Power grid"
+    assert clamp_entry.device_id == clamp_device.id
+    assert hass.states.get(clamp_power.entity_id).state == "-3920"
+
     assert (
         entity_registry.async_get(existing.entity_id).unique_id
-        == f"{serial}_Energy imported solar"
+        == f"{serial}_energy_imported"
     )
     assert (
         entity_registry.async_get(duplicate.entity_id).unique_id
-        == f"{mac}_Energy imported pulse_ct"
+        == f"{mac}_energy_imported"
     )
-    assert (
-        entity_registry.async_get_entity_id("sensor", DOMAIN, f"{serial}_Power grid")
-        == grid_power.entity_id
-    )
+
+    # No replacement entities or devices were created with MAC based ids.
+    assert not [
+        entry
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+        if entry.unique_id.startswith(mac) and entry.entity_id != duplicate.entity_id
+    ]
+    assert not [
+        device
+        for device in dr.async_entries_for_config_entry(
+            device_registry, mock_config_entry.entry_id
+        )
+        if device.id != mac_clamp_device.id
+        and any(identifier.startswith(mac) for _, identifier in device.identifiers)
+    ]
