@@ -14,12 +14,11 @@ from homeassistant.components.nws.const import (
 )
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.const import (
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     CONF_API_KEY,
     CONF_LATITUDE,
     CONF_LOCATION,
     CONF_LONGITUDE,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -179,7 +178,7 @@ async def test_form_entity(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     result = await hass.config_entries.flow.async_init(
@@ -229,7 +228,7 @@ async def test_form_entity_no_coordinates(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
     result3 = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -249,7 +248,10 @@ async def test_form_entity_non_numeric_coordinates(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: "not_a_number", ATTR_LONGITUDE: "also_not"},
+        {
+            EntityStateAttribute.LATITUDE: "not_a_number",
+            EntityStateAttribute.LONGITUDE: "also_not",
+        },
     )
 
     result = await hass.config_entries.flow.async_init(
@@ -268,7 +270,7 @@ async def test_form_entity_non_numeric_coordinates(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
     result3 = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -299,7 +301,7 @@ async def test_form_entity_not_found(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
     result3 = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -337,7 +339,7 @@ async def test_form_entity_disabled(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
     result3 = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -361,7 +363,7 @@ async def test_form_entity_unknown_error(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     result = await hass.config_entries.flow.async_init(
@@ -400,7 +402,7 @@ async def test_form_entity_cannot_connect(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     result = await hass.config_entries.flow.async_init(
@@ -436,7 +438,7 @@ async def test_form_entity_already_configured(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     result = await hass.config_entries.flow.async_init(
@@ -560,7 +562,7 @@ async def test_reconfigure_entity(
     hass.states.async_set(
         new_entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
     config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -607,7 +609,7 @@ async def test_reconfigure_entity_errors(
     hass.states.async_set(
         entity_entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
     config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -650,7 +652,7 @@ async def test_reconfigure_entity_already_configured(
     hass.states.async_set(
         other_entity.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
     MockConfigEntry(
         domain=DOMAIN,

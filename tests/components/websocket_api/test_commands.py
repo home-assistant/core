@@ -3119,8 +3119,7 @@ async def test_test_condition_template_error(
             {
                 "code": "invalid_format",
                 "message": (
-                    "at least one of ['before', 'after'] is required"
-                    " at 'condition.options'"
+                    "at least one of ['before', 'after'] is required at 'condition'"
                 ),
             },
         ),
@@ -3586,8 +3585,7 @@ async def test_subscribe_condition_error(
             {
                 "code": "invalid_format",
                 "message": (
-                    "at least one of ['before', 'after'] is required"
-                    " at 'condition.options'"
+                    "at least one of ['before', 'after'] is required at 'condition'"
                 ),
             },
         ),
@@ -4145,6 +4143,10 @@ _VALID_ACTION = {"delay": 1}
             id="trigger_list_with_path",
         ),
         pytest.param(
+            {"triggers": [{"platform": "time_pattern", "hours": None}]},
+            id="time_pattern_wrong_value_type",
+        ),
+        pytest.param(
             {"triggers": {"triggers": [_VALID_TRIGGER, {"platform": "x"}]}},
             id="single_trigger_sublist",
         ),
@@ -4302,6 +4304,13 @@ _VALID_ACTION = {"delay": 1}
             },
             id="errors_in_two_keys",
         ),
+        pytest.param(
+            {
+                "triggers": [{"trigger": 5}, {"triggers": [{"trigger": 5}]}],
+                "actions": [{"wait_for_trigger": [{"trigger": 5}]}],
+            },
+            id="trigger_not_string",
+        ),
     ],
 )
 async def test_validate_config_invalid(
@@ -4316,6 +4325,94 @@ async def test_validate_config_invalid(
     assert msg["type"] == const.TYPE_RESULT
     assert msg["success"]
     assert msg["result"] == snapshot
+
+
+@pytest.mark.parametrize(
+    ("key", "base_config"),
+    [
+        pytest.param("triggers", {"platform": "device"}, id="trigger"),
+        pytest.param("conditions", {"condition": "device"}, id="condition"),
+        pytest.param("actions", {}, id="action"),
+    ],
+)
+async def test_validate_config_device_automation_non_string_entity_id(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    websocket_client: MockHAClientWebSocket,
+    snapshot: SnapshotAssertion,
+    key: str,
+    base_config: dict[str, Any],
+) -> None:
+    """Test a device automation with a non-string entity ID is a validation error."""
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    config = base_config | {
+        "device_id": device.id,
+        "domain": "light",
+        "entity_id": 5,
+        "type": "turn_on",
+    }
+
+    await websocket_client.send_json_auto_id({"type": "validate_config", key: [config]})
+
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert msg["success"]
+    assert msg["result"] == snapshot
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "An unexpected exception of a trigger, condition or action validator"
+        " is not handled by validate_config"
+    ),
+)
+async def test_validate_config_validator_unexpected_error(
+    hass: HomeAssistant, websocket_client: MockHAClientWebSocket
+) -> None:
+    """Test a validator raising an unexpected exception gives a validation error."""
+    mock_integration(hass, MockModule("test"))
+    mock_platform(
+        hass,
+        "test.trigger",
+        Mock(
+            spec=["async_validate_trigger_config"],
+            async_validate_trigger_config=AsyncMock(side_effect=KeyError("subtype")),
+        ),
+    )
+
+    await websocket_client.send_json_auto_id(
+        {"type": "validate_config", "triggers": [{"trigger": "test"}]}
+    )
+
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert msg["success"]
+    assert msg["result"] == {
+        "triggers": {
+            "valid": False,
+            "error": (
+                "Unexpected error during validation: KeyError('subtype') at '[0]'"
+            ),
+            "errors": [
+                {
+                    "message": (
+                        "Unexpected error during validation: KeyError('subtype')"
+                    ),
+                    "path": [0],
+                    "code": None,
+                    "translation_key": None,
+                    "translation_domain": None,
+                    "translation_placeholders": {},
+                }
+            ],
+        }
+    }
 
 
 async def test_message_coalescing(
@@ -5502,6 +5599,159 @@ async def test_get_triggers_conditions_for_target(
                 "switch.turned_on",
             ],
         )
+
+
+@patch("annotatedyaml.loader.load_yaml")
+@pytest.mark.parametrize("automation_component", ["trigger", "condition"])
+@pytest.mark.parametrize(
+    ("capability_attributes", "expected"),
+    [
+        pytest.param({}, ["component1.match_all"], id="no_capabilities"),
+        pytest.param(
+            {"event_types": None}, ["component1.match_all"], id="capability_is_none"
+        ),
+        pytest.param(
+            {"event_types": ["other"]}, ["component1.match_all"], id="other_value"
+        ),
+        pytest.param(
+            {"event_types": ["press_start"]},
+            ["component1.any_value", "component1.match_all"],
+            id="one_of_any",
+        ),
+        pytest.param(
+            {"event_types": ["long_press_start"]},
+            ["component1.match_all"],
+            id="one_of_all",
+        ),
+        pytest.param(
+            {"event_types": ["long_press_start", "long_press_end", "other"]},
+            ["component1.all_values", "component1.match_all"],
+            id="all_of_all",
+        ),
+        pytest.param(
+            {"mode": "auto"},
+            ["component1.match_all", "component1.scalar_value"],
+            id="scalar",
+        ),
+        pytest.param({"mode": "other"}, ["component1.match_all"], id="other_scalar"),
+        pytest.param(
+            {"mode": {"auto": "Auto"}},
+            ["component1.match_all"],
+            id="unhashable_scalar",
+        ),
+        pytest.param(
+            {"event_types": ["single_press", {"press_start": "Press start"}]},
+            ["component1.any_value", "component1.match_all"],
+            id="unhashable_in_list",
+        ),
+        pytest.param(
+            {"event_types": ["single_press"], "mode": "auto"},
+            [
+                "component1.any_value",
+                "component1.match_all",
+                "component1.multiple_capabilities",
+                "component1.scalar_value",
+            ],
+            id="multiple_capabilities",
+        ),
+    ],
+)
+async def test_get_triggers_conditions_for_target_capabilities(
+    mock_load_yaml: Mock,
+    hass: HomeAssistant,
+    websocket_client: MockHAClientWebSocket,
+    automation_component: str,
+    capability_attributes: dict[str, Any],
+    expected: list[str],
+) -> None:
+    """Test get triggers/conditions for target with a capabilities filter."""
+    mock_platform(
+        hass,
+        f"component1.{automation_component}",
+        Mock(
+            **{
+                f"async_get_{automation_component}s": AsyncMock(
+                    return_value={
+                        "match_all": Mock,
+                        "any_value": Mock,
+                        "all_values": Mock,
+                        "scalar_value": Mock,
+                        "multiple_capabilities": Mock,
+                    }
+                )
+            }
+        ),
+    )
+
+    descriptions = """
+        match_all:
+          target:
+            entity:
+              domain: event
+        any_value:
+          target:
+            entity:
+              domain: event
+              capabilities:
+                event_types:
+                  - single_press
+                  - press_start
+        all_values:
+          target:
+            entity:
+              domain: event
+              capabilities:
+                event_types: # both required values
+                  - - long_press_start
+                    - long_press_end
+        scalar_value:
+          target:
+            entity:
+              domain: event
+              capabilities:
+                mode:
+                  - auto
+                  - manual
+        multiple_capabilities:
+          target:
+            entity:
+              domain: event
+              capabilities: # both required capabilities
+                event_types:
+                  - single_press
+                mode:
+                  - auto
+    """
+
+    def _load_yaml(fname: str, secrets: Any = None) -> JSON_TYPE:
+        with io.StringIO(descriptions) as file:
+            return parse_yaml(file)
+
+    mock_load_yaml.side_effect = _load_yaml
+
+    event_platform = MockEntityPlatform(hass, domain="event", platform_name="test")
+    await event_platform.async_add_entities(
+        [
+            MockEntity(
+                entity_id="event.test", capability_attributes=capability_attributes
+            )
+        ]
+    )
+
+    with patch.object(Integration, f"has_{automation_component}s", return_value=True):
+        assert await async_setup_component(hass, "component1", {})
+        await hass.async_block_till_done()
+
+        await websocket_client.send_json_auto_id(
+            {
+                "type": f"get_{automation_component}s_for_target",
+                "target": {"entity_id": ["event.test"]},
+            }
+        )
+        msg = await websocket_client.receive_json()
+
+    assert msg["success"]
+    assert sorted(msg["result"]) == expected
 
 
 @pytest.mark.usefixtures("target_entities")

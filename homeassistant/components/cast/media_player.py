@@ -30,13 +30,13 @@ import yarl
 
 from homeassistant.components import media_source, zeroconf
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_EXTRA,
     BrowseError,
     BrowseMedia,
     MediaClass,
     MediaPlayerDeviceClass,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     async_process_play_media_url,
@@ -732,7 +732,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
             media_type = sourced_media.mime_type
             media_id = sourced_media.url
 
-        extra = kwargs.get(ATTR_MEDIA_EXTRA, {})
+        extra = kwargs.get(MediaPlayerServiceArgument.EXTRA, {})
 
         # Handle media supported by a known cast app
         if media_type == DOMAIN:

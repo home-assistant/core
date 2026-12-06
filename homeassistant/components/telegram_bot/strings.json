@@ -238,6 +238,12 @@
       "message": "Failed to set up the Telegram bot."
     }
   },
+  "issues": {
+    "deprecated_verify_ssl_default": {
+      "description": "A Telegram bot action tried to download a file from {url}, but the SSL certificate of that server could not be verified.\n\nThe action does not set the **Verify SSL** option, so Home Assistant tried the download again without verifying the certificate. This fallback will be removed in a future release, and the action will then fail.\n\nTo resolve this, fix the SSL certificate of the server. Without verification, anyone who can intercept the connection can pretend to be the server, read the credentials set in the action and replace the file. If you accept that risk, for example for a server on your own network, set `verify_ssl: false` in the actions that download from it instead (under **URL options** in the UI). Then restart Home Assistant to clear this issue.",
+      "title": "Telegram bot action downloads from a server with an unverified SSL certificate"
+    }
+  },
   "options": {
     "step": {
       "init": {
