@@ -456,6 +456,48 @@ async def test_setup_reads_back_an_unconfirmed_change(
     assert [bytes.fromhex(entry.tlv) for entry in store.datasets.values()] == [applied]
 
 
+@pytest.mark.usefixtures(
+    "multiprotocol_addon_manager_mock",
+    "fast_border_agent_discovery",
+    "get_active_dataset_tlvs",
+)
+async def test_setup_leaves_whether_a_change_landed_to_thread(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The router read on its old dataset after setup drops no change itself.
+
+    Thread reads every managed router of the network to tell whether it landed,
+    for the change recorded, after a reload of the router too.
+    """
+    hass_storage[UNCONFIRMED_CHANGES_STORAGE_KEY] = {
+        "version": UNCONFIRMED_CHANGES_STORAGE_VERSION,
+        # DATASET_CH16's network, changed from its timestamp 1
+        "data": {
+            "f642646da209b1c0": {
+                "until": [1, 1],
+                "written": dt_util.utcnow().timestamp(),
+                "generation": "a",
+            }
+        },
+    }
+    with (
+        patch("homeassistant.components.thread.async_read_back_open_windows"),
+        patch("homeassistant.components.otbr.util.async_drop_unless_landed") as drop,
+    ):
+        await _setup_during_a_change(hass)
+        for _ in range(thread.pending_dataset.READ_BACK_TRIES):
+            freezer.tick(thread.pending_dataset.READ_BACK_RETRY_S)
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    drop.assert_awaited_once_with(hass, "f642646da209b1c0", "a")
+    changes = await thread.async_get_unconfirmed_changes(hass)
+    store = await thread.dataset_store.async_get_store(hass)
+    assert changes.is_unconfirmed("f642646da209b1c0", store)
+
+
 def _with_timestamp(dataset: bytes, seconds: int) -> bytes:
     tlvs = tlv_parser.parse_tlv(dataset.hex())
     tlvs[tlv_parser.MeshcopTLVType.ACTIVETIMESTAMP] = tlv_parser.Timestamp.from_values(
