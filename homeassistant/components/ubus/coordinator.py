@@ -858,7 +858,11 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         it: the final reconcile records a new or rehosted router as
         unpolled, and a same-host reconfigure keeps its retained
         result under the new host, where it differs only from the
-        signature the refresh polled under.
+        signature the refresh polled under. A missed host the drain
+        busy-skipped behind an incompatible in-flight poll is chased
+        only once that poll settles, as re-queueing the chase would
+        busy-skip it again, re-polling the rest of the fleet on every
+        re-queue until the poll outruns its own deadline.
         """
         try:
             await self.async_refresh()
@@ -867,12 +871,26 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             if (
                 self.config_entry.state is ConfigEntryState.LOADED
                 and self.config_entry.pref_disable_polling
-                and self._async_missed_change()
             ):
-                self.async_schedule_subentry_refresh(self.hass, self.config_entry)
+                missed = self._async_missed_change()
+                if missed:
+                    # The missed host a still-running poll busy-skips
+                    # polls fresh on the chase's tick once the poll
+                    # settles, so the chase waits for it: waiting on
+                    # the futures, not the polls, as a failed poll's
+                    # exception is not the chase's to raise.
+                    manager = hub_manager(self.hass)
+                    settle = [
+                        inflight[1]
+                        for host in missed
+                        if (inflight := manager.async_inflight_poll(host)) is not None
+                    ]
+                    if settle:
+                        await asyncio.wait(settle)
+                    self.async_schedule_subentry_refresh(self.hass, self.config_entry)
 
-    def _async_missed_change(self) -> bool:
-        """Return whether the last refresh missed a subentry change.
+    def _async_missed_change(self) -> list[str]:
+        """Return the hosts the last refresh missed a subentry change on.
 
         A change landing after the refresh read the subentries either
         leaves an unpolled outcome behind, a still-polling one
@@ -882,14 +900,15 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         polled under; a subentry absent from both maps fails safe, as
         its last poll is unknown.
         """
-        return any(
-            isinstance(
+        return [
+            subentry.data[CONF_HOST]
+            for subentry_id, subentry in self.config_entry.subentries.items()
+            if isinstance(
                 self._outcome_by_subentry.get(subentry_id),
                 (_UbusHostUnpolled, _UbusHostPolling),
             )
             or subentry_signature(subentry) != self._polled_signatures.get(subentry_id)
-            for subentry_id, subentry in self.config_entry.subentries.items()
-        )
+        ]
 
     @callback
     def async_reconcile_subentry_change(self) -> None:

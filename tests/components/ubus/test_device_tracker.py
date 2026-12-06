@@ -6706,9 +6706,11 @@ async def test_followup_chases_a_busy_skipped_reconfigure_with_polling_disabled(
     reentrant per host — so it busy-skips. The busy-skip must not
     stand marked polled under the new settings, as with polling
     disabled no interval tick polls the reconfigured router: the
-    missed-change chase re-tries it until the older poll settles,
-    instead of leaving the new settings unqueried until the next
-    subentry change.
+    missed-change chase waits for the older poll to settle before
+    re-queueing, as re-queueing on the same busy-skip would re-poll
+    the rest of the fleet on every iteration, and the chase's tick
+    then polls the host fresh under the new settings instead of
+    leaving them unqueried until the next subentry change.
     """
     _mock, ubus = mock_ubus_by_host
     mock_config_entry.add_to_hass(hass)
@@ -6752,20 +6754,28 @@ async def test_followup_chases_a_busy_skipped_reconfigure_with_polling_disabled(
         )
         followup = coordinator._followup
         assert followup is not None
-        await followup
         # The busy-skip polled nothing, so the host must not stand
-        # marked polled under the new settings: the follow-up's
-        # completion chases the missed change with another refresh
-        # until the older poll settles.
-        assert coordinator._followup is not None
+        # marked polled under the new settings; the follow-up's
+        # completion chases the missed change. The chase cannot
+        # re-queue on the same busy-skip, as the older poll would
+        # skip it again: it waits for the older poll to settle, so
+        # the follow-up is still pending while the poll runs.
+        await hass.async_block_till_done()
+        assert not followup.done()
         # The older settings' poll settles discarded, as its view
         # stands only for them; the chase's tick then polls the host
         # fresh under the new settings.
         ubus[MOCK_HOST].get_hostapd_clients.return_value = {
             "clients": {MAC_LAPTOP: {"authorized": True}}
         }
-
-    await hass.async_block_till_done(wait_background_tasks=True)
+        await held.settle(MOCK_HOST)
+        await followup
+        # The chase was scheduled on the older poll's settle; its tick
+        # now polls the host fresh under the new settings.
+        assert coordinator._followup is not None
+        await held.await_started(MOCK_HOST)
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     # The chase polled the new settings without an interval tick or a
     # manual refresh, and no follow-up is left pending. The chase's
