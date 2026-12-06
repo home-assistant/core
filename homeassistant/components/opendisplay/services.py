@@ -34,7 +34,7 @@ from homeassistant.components.media_source import (
 )
 from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, service
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import get_url
@@ -56,6 +56,7 @@ class OpenDisplayServiceArgument(StrEnum):
     """Store keys for OpenDisplay service arguments."""
 
     DITHER_MODE = "dither_mode"
+    DRIVE_MODE = "drive_mode"
     FIT_MODE = "fit_mode"
     IMAGE = "image"
     REFRESH_MODE = "refresh_mode"
@@ -96,6 +97,7 @@ SCHEMA_UPLOAD_IMAGE = probatio.Schema(
         probatio.Optional(OpenDisplayServiceArgument.TONE_COMPRESSION): probatio.All(
             probatio.Coerce(float), probatio.Range(min=0.0, max=100.0)
         ),
+        probatio.Optional(OpenDisplayServiceArgument.DRIVE_MODE): cv.string,
     }
 )
 
@@ -178,6 +180,15 @@ async def _async_upload_image(call: ServiceCall) -> None:
     tone_compression = (
         tone_compression_pct / 100.0 if tone_compression_pct is not None else 0.0
     )
+    # An empty field means the default refresh, like an absent one.
+    drive_mode: str | None = (
+        call.data.get(OpenDisplayServiceArgument.DRIVE_MODE) or None
+    )
+    if drive_mode is not None and tone_compression_pct is not None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="drive_mode_tone_compression",
+        )
 
     ble_device = async_ble_device_from_address(call.hass, address, connectable=True)
     if ble_device is None:
@@ -227,14 +238,36 @@ async def _async_upload_image(call: ServiceCall) -> None:
                     translation_domain=DOMAIN,
                     translation_key="display_not_supported",
                 )
-            await device.legacy.upload_image(
-                pil_image,
-                refresh_mode=refresh_mode,
-                dither_mode=dither_mode,
-                tone=tone_compression,
-                fit=fit_mode,
-                rotate=rotation,
-            )
+            if drive_mode is None:
+                await device.legacy.upload_image(
+                    pil_image,
+                    refresh_mode=refresh_mode,
+                    dither_mode=dither_mode,
+                    tone=tone_compression,
+                    fit=fit_mode,
+                    rotate=rotation,
+                )
+            else:
+                try:
+                    device.display.drive_mode(drive_mode)
+                except ValueError as err:
+                    raise ServiceValidationError(
+                        translation_domain=DOMAIN,
+                        translation_key="unknown_drive_mode",
+                        translation_placeholders={
+                            "drive_mode": drive_mode,
+                            "available": ", ".join(device.profile.drive_mode_names)
+                            or "-",
+                        },
+                    ) from err
+                await device.display.show(
+                    pil_image,
+                    mode=drive_mode,
+                    refresh_mode=refresh_mode,
+                    dither_mode=dither_mode,
+                    fit=fit_mode,
+                    rotate=rotation,
+                )
     except asyncio.CancelledError:
         return
     except (
