@@ -230,11 +230,12 @@ class FuelpricesDkConfigFlow(ConfigFlow, domain=DOMAIN):
             if error is None:
                 self._async_abort_entries_match(user_input)
                 entry = self._get_reauth_entry()
-                self.hass.config_entries.async_update_entry(
+                updated = self.hass.config_entries.async_update_entry(
                     entry,
                     data={CONF_API_KEY: user_input[CONF_API_KEY]},
                 )
-                self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                if not updated or not entry.update_listeners:
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
                 return self.async_abort(reason="reauth_successful")
 
             errors["base"] = error
@@ -355,7 +356,11 @@ class FuelpricesDkStationSubentryFlow(ConfigSubentryFlow):
         )
 
         entry = self._get_entry()
-        self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        if not entry.update_listeners:
+            # The flow manager saves the subentry after this step returns.
+            self.hass.loop.call_soon(
+                self.hass.config_entries.async_schedule_reload, entry.entry_id
+            )
         return self.async_create_entry(
             title=title,
             data=subentry_data,
