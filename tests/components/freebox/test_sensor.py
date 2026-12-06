@@ -144,6 +144,38 @@ async def test_disk(
     assert hass.states.get("sensor.disk_3000_freebox_free_space").state == "44.9"
 
 
+async def test_disk_partition_missing(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    router: Mock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a disk sensor becomes unavailable when its partition disappears."""
+    await setup_platform(hass, SENSOR_DOMAIN)
+
+    assert hass.states.get("sensor.disk_3000_freebox_free_space").state == "88.27"
+
+    # The Freebox renumbers the partition, e.g. after a firmware update
+    data_storage_get_disks_changed = deepcopy(DATA_STORAGE_GET_DISKS)
+    data_storage_get_disks_changed[2]["partitions"][0]["id"] = 3001
+    router().storage.get_disks.return_value = data_storage_get_disks_changed
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert (
+        hass.states.get("sensor.disk_3000_freebox_free_space").state
+        == STATE_UNAVAILABLE
+    )
+    assert "Exception in async_on_demand_update" not in caplog.text
+
+    # The partition comes back
+    router().storage.get_disks.return_value = DATA_STORAGE_GET_DISKS
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.disk_3000_freebox_free_space").state == "88.27"
+
+
 async def test_battery(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, router: Mock
 ) -> None:
