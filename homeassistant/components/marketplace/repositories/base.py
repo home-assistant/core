@@ -1548,9 +1548,11 @@ class Repository:
         except GitHubRatelimitException as exception:
             if not self.marketplace.github_connected:
                 raise GitHubAnonymousRateLimitError from exception
-            raise MarketplaceError(
-                translation_domain=DOMAIN, translation_key="rate_limited"
-            ) from exception
+            # Like every other GitHub call, the Marketplace pauses until the
+            # rate limit check finds requests left
+            self.marketplace.github_rate_limit_refusals += 1
+            self.marketplace.disable(DisabledReason.RATE_LIMIT)
+            raise GitHubRateLimitError from exception
         except GitHubAuthenticationException as exception:
             # Like every other GitHub call, a token that stopped working asks
             # the user to connect again
