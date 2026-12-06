@@ -157,7 +157,7 @@ async def test_select_addressable_strip_config(hass: HomeAssistant) -> None:
         )
 
     with patch(
-        "homeassistant.components.flux_led.async_setup_entry"
+        "homeassistant.components.flux_led.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         await hass.services.async_call(
             SELECT_DOMAIN,
@@ -199,7 +199,7 @@ async def test_select_mutable_0x25_strip_config(hass: HomeAssistant) -> None:
         )
 
     with patch(
-        "homeassistant.components.flux_led.async_setup_entry"
+        "homeassistant.components.flux_led.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         await hass.services.async_call(
             SELECT_DOMAIN,
@@ -283,7 +283,7 @@ async def test_select_white_channel_type(hass: HomeAssistant) -> None:
         )
 
     with patch(
-        "homeassistant.components.flux_led.async_setup_entry"
+        "homeassistant.components.flux_led.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         await hass.services.async_call(
             SELECT_DOMAIN,

@@ -17,6 +17,6 @@
   "documentation": "https://www.home-assistant.io/integrations/palazzetti",
   "integration_type": "device",
   "iot_class": "local_polling",
-  "quality_scale": "silver",
-  "requirements": ["pypalazzetti==0.2.0"]
+  "quality_scale": "gold",
+  "requirements": ["pypalazzetti==0.2.1"]
 }

@@ -1,6 +1,7 @@
 """Define test fixtures for Ambient PWS."""
 
 from collections.abc import Generator
+from copy import deepcopy
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -71,10 +72,34 @@ def mock_aioambient_fixture(api: Mock) -> Generator[None]:
         yield
 
 
+@pytest.fixture(name="mock_websocket")
+def mock_websocket_fixture() -> Generator[Mock]:
+    """Define a mock websocket that keeps the handlers the integration registers."""
+    websocket = Mock(connect=AsyncMock(), disconnect=AsyncMock())
+    with patch(
+        "homeassistant.components.ambient_station.Websocket", return_value=websocket
+    ):
+        yield websocket
+
+
 @pytest.fixture(name="setup_config_entry")
 async def setup_config_entry_fixture(
     hass: HomeAssistant, config_entry: MockConfigEntry, mock_aioambient: None
 ) -> None:
     """Define a fixture to set up ambient_station."""
     assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.fixture(name="setup_station")
+async def setup_station_fixture(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_websocket: Mock,
+    data_station: JsonObjectType,
+) -> None:
+    """Define a fixture to set up ambient_station with the station subscribed."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    on_subscribed = mock_websocket.on_subscribed.call_args.args[0]
+    on_subscribed(deepcopy(data_station))
     await hass.async_block_till_done()

@@ -11,6 +11,9 @@ from zwave_js_server.const.command_class.energy_production import (
     CC_SPECIFIC_SCALE as ENERGY_PRODUCTION_CC_SPECIFIC_SCALE,
     EnergyProductionParameter,
     PowerScale,
+    TodaysProductionScale,
+    TotalProductionScale,
+    TotalTimeScale,
 )
 from zwave_js_server.const.command_class.meter import (
     CC_SPECIFIC_METER_TYPE,
@@ -19,7 +22,9 @@ from zwave_js_server.const.command_class.meter import (
     RESET_METER_OPTION_TYPE,
     VALUE_PROPERTY,
     ElectricScale,
+    GasScale,
     MeterType,
+    WaterScale,
 )
 from zwave_js_server.const.command_class.multilevel_sensor import (
     CC_SPECIFIC_SCALE as MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
@@ -87,6 +92,7 @@ from homeassistant.const import (
     UnitOfRatio,
     UnitOfTemperature,
     UnitOfTime,
+    UnitOfVolume,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -105,10 +111,6 @@ from .const import (
     ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
     ENTITY_DESC_KEY_CO,
     ENTITY_DESC_KEY_ENERGY_MEASUREMENT,
-    ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
-    ENTITY_DESC_KEY_ENERGY_PRODUCTION_TODAY,
-    ENTITY_DESC_KEY_ENERGY_PRODUCTION_TOTAL,
-    ENTITY_DESC_KEY_ENERGY_TOTAL_INCREASING,
     ENTITY_DESC_KEY_HUMIDITY,
     ENTITY_DESC_KEY_ILLUMINANCE,
     ENTITY_DESC_KEY_MEASUREMENT,
@@ -155,49 +157,6 @@ ENTITY_DESCRIPTION_KEY_UNIT_MAP: dict[tuple[str, str], SensorEntityDescription] 
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         entity_registry_enabled_default=False,
-    ),
-    (
-        ENTITY_DESC_KEY_ENERGY_TOTAL_INCREASING,
-        UnitOfEnergy.KILO_WATT_HOUR,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ENERGY_TOTAL_INCREASING,
-        device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
-        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-    ),
-    (
-        ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
-        UnitOfTime.SECONDS,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
-        name="Energy production time",
-        device_class=SensorDeviceClass.DURATION,
-        native_unit_of_measurement=UnitOfTime.SECONDS,
-    ),
-    (ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME, UnitOfTime.HOURS): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
-        device_class=SensorDeviceClass.DURATION,
-        native_unit_of_measurement=UnitOfTime.HOURS,
-    ),
-    (
-        ENTITY_DESC_KEY_ENERGY_PRODUCTION_TODAY,
-        UnitOfEnergy.WATT_HOUR,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ENERGY_PRODUCTION_TODAY,
-        name="Energy production today",
-        device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
-        native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
-    ),
-    (
-        ENTITY_DESC_KEY_ENERGY_PRODUCTION_TOTAL,
-        UnitOfEnergy.WATT_HOUR,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ENERGY_PRODUCTION_TOTAL,
-        name="Energy production total",
-        device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
-        native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
     ),
 }
 
@@ -535,10 +494,6 @@ async def async_setup_entry(
                     config_entry, driver, info, entity_description
                 )
             )
-        elif info.platform_hint == "meter":
-            entities.append(
-                ZWaveMeterSensor(config_entry, driver, info, entity_description)
-            )
         else:
             entities.append(ZwaveSensor(config_entry, driver, info, entity_description))
 
@@ -756,47 +711,6 @@ class NewZWaveNumericSensor(ZWaveBaseEntity, SensorEntity):
         if self.info.primary_value.value is None:
             return None
         return float(self.info.primary_value.value)
-
-
-class ZWaveMeterSensor(ZWaveNumericSensor):
-    """Representation of a Z-Wave Meter CC sensor."""
-
-    @property
-    @override
-    def extra_state_attributes(self) -> Mapping[str, int | str] | None:
-        """Return extra state attributes."""
-        meter_type = get_meter_type(self.info.primary_value)
-        return {
-            ATTR_METER_TYPE: meter_type.value,
-            ATTR_METER_TYPE_NAME: meter_type.name,
-        }
-
-    async def async_reset_meter(
-        self, meter_type: int | None = None, value: int | None = None
-    ) -> None:
-        """Reset meter(s) on device."""
-        node = self.info.node
-        endpoint = self.info.primary_value.endpoint or 0
-        options = {}
-        if meter_type is not None:
-            options[RESET_METER_OPTION_TYPE] = meter_type
-        if value is not None:
-            options[RESET_METER_OPTION_TARGET_VALUE] = value
-        args = [options] if options else []
-        try:
-            await node.endpoints[endpoint].async_invoke_cc_api(
-                CommandClass.METER, "reset", *args, wait_for_result=False
-            )
-        except BaseZwaveJSServerError as err:
-            raise HomeAssistantError(
-                f"Failed to reset meters on node {node} endpoint {endpoint}: {err}"
-            ) from err
-        LOGGER.debug(
-            "Meters on node %s endpoint %s reset with the following options: %s",
-            node,
-            endpoint,
-            options,
-        )
 
 
 class NewZWaveMeterSensor(NewZWaveNumericSensor):
@@ -1463,8 +1377,12 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             type={ValueType.NUMBER},
             property={VALUE_PROPERTY},
             all_available_cc_specific={
-                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
                 (METER_CC_SPECIFIC_SCALE, ElectricScale.KILOWATT_HOUR),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (CC_SPECIFIC_METER_TYPE, MeterType.HEATING),
+                (CC_SPECIFIC_METER_TYPE, MeterType.COOLING),
             },
         ),
         entity_class=NewZWaveMeterSensor,
@@ -1527,7 +1445,156 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=NewZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter_power_factor",
+            device_class=SensorDeviceClass.POWER_FACTOR,
             state_class=SensorStateClass.MEASUREMENT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.KILOVOLT_AMPERE_HOUR),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_kvah",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement="kVAh",
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.KILOVOLT_AMPERE_REACTIVE),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_kvar",
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement="kVar",
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.KILOVOLT_AMPERE_REACTIVE_HOUR),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_kvarh",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement="kVarh",
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                # Gas and water pulse count scales share this value.
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.PULSE_COUNT),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (CC_SPECIFIC_METER_TYPE, MeterType.GAS),
+                (CC_SPECIFIC_METER_TYPE, MeterType.WATER),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_pulse_count",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                # The water cubic meter scale shares this value.
+                (METER_CC_SPECIFIC_SCALE, GasScale.CUBIC_METER),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.GAS),
+                (CC_SPECIFIC_METER_TYPE, MeterType.WATER),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_volume_cubic_meters",
+            native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                # The water cubic feet scale shares this value.
+                (METER_CC_SPECIFIC_SCALE, GasScale.CUBIC_FEET),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.GAS),
+                (CC_SPECIFIC_METER_TYPE, MeterType.WATER),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_volume_cubic_feet",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfVolume.CUBIC_FEET,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.WATER),
+                (METER_CC_SPECIFIC_SCALE, WaterScale.US_GALLON),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_volume_gallons",
+            native_unit_of_measurement=UnitOfVolume.GALLONS,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter",
         ),
     ),
     NewZWaveDiscoverySchema(
@@ -1547,6 +1614,79 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             device_class=SensorDeviceClass.POWER,
             state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement=UnitOfPower.WATT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.ENERGY_PRODUCTION},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_PARAMETER, EnergyProductionParameter.TOTAL_PRODUCTION),
+                (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TotalProductionScale.WATT_HOURS),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="energy_production_total",
+            name="Energy production total",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.ENERGY_PRODUCTION},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_PARAMETER, EnergyProductionParameter.TODAYS_PRODUCTION),
+                (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TodaysProductionScale.WATT_HOURS),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="energy_production_today",
+            name="Energy production today",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.ENERGY_PRODUCTION},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_PARAMETER, EnergyProductionParameter.TOTAL_TIME),
+                (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TotalTimeScale.SECONDS),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="energy_production_time_seconds",
+            name="Energy production time",
+            device_class=SensorDeviceClass.DURATION,
+            native_unit_of_measurement=UnitOfTime.SECONDS,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.ENERGY_PRODUCTION},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_PARAMETER, EnergyProductionParameter.TOTAL_TIME),
+                (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TotalTimeScale.HOURS),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="energy_production_time_hours",
+            device_class=SensorDeviceClass.DURATION,
+            native_unit_of_measurement=UnitOfTime.HOURS,
         ),
     ),
 ]

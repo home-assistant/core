@@ -66,6 +66,7 @@ async def test_async_browse_media_root(
     result = response["result"]
     for idx, item in enumerate(result["children"]):
         assert item["title"].lower() == LIBRARY[idx]
+        assert item["thumbnail"] == "/api/brands/integration/squeezebox/logo.png"
 
 
 @pytest.mark.parametrize(

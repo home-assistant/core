@@ -71,11 +71,11 @@ from homeassistant.components.homekit.type_cameras import (
 )
 from homeassistant.components.homekit.type_switches import Switch
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -986,7 +986,9 @@ async def test_camera_with_linked_motion_sensor(
     motion_entity_id = "binary_sensor.motion"
 
     hass.states.async_set(
-        motion_entity_id, STATE_ON, {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION}
+        motion_entity_id,
+        STATE_ON,
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     entity_id = "camera.demo_camera"
@@ -1025,7 +1027,9 @@ async def test_camera_with_linked_motion_sensor(
     char.broker = broker
 
     hass.states.async_set(
-        motion_entity_id, STATE_OFF, {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION}
+        motion_entity_id,
+        STATE_OFF,
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert len(broker.mock_calls) == 2
@@ -1034,7 +1038,9 @@ async def test_camera_with_linked_motion_sensor(
 
     char.set_value(True)
     hass.states.async_set(
-        motion_entity_id, STATE_ON, {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION}
+        motion_entity_id,
+        STATE_ON,
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert len(broker.mock_calls) == 2
@@ -1044,7 +1050,7 @@ async def test_camera_with_linked_motion_sensor(
     hass.states.async_set(
         motion_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
         force_update=True,
     )
     await hass.async_block_till_done()
@@ -1054,7 +1060,10 @@ async def test_camera_with_linked_motion_sensor(
     hass.states.async_set(
         motion_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION, "other": "attr"},
+        {
+            EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION,
+            "other": "attr",
+        },
     )
     await hass.async_block_till_done()
     assert len(broker.mock_calls) == 0
@@ -1080,7 +1089,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     entity_id = "camera.demo_camera"
@@ -1119,7 +1128,9 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     char.broker = broker
 
     hass.states.async_set(
-        motion_entity_id, STATE_UNKNOWN, {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION}
+        motion_entity_id,
+        STATE_UNKNOWN,
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert len(broker.mock_calls) == 0
@@ -1128,7 +1139,9 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
 
     fire_time = dt_util.utcnow().isoformat()
     hass.states.async_set(
-        motion_entity_id, fire_time, {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION}
+        motion_entity_id,
+        fire_time,
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert len(broker.mock_calls) == 2
@@ -1147,7 +1160,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         fire_time,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
         force_update=True,
     )
     await hass.async_block_till_done()
@@ -1157,7 +1170,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         fire_time,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION, "other": "attr"},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION, "other": "attr"},
     )
     await hass.async_block_till_done()
     assert len(broker.mock_calls) == 0
@@ -1174,7 +1187,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION, "other": "attr"},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION, "other": "attr"},
     )
     await hass.async_block_till_done()
     assert not broker.mock_calls
@@ -1184,7 +1197,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert broker.mock_calls
@@ -1198,7 +1211,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         STATE_UNAVAILABLE,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert not broker.mock_calls
@@ -1207,7 +1220,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert not broker.mock_calls
@@ -1217,7 +1230,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION, "other": "attr"},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION, "other": "attr"},
     )
     await hass.async_block_till_done()
     assert broker.mock_calls
@@ -1232,7 +1245,7 @@ async def test_camera_linked_motion_event_resets_after_last_event(
     hass.states.async_set(
         motion_entity_id,
         "2025-01-01T00:00:00+00:00",
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     entity_id = "camera.demo_camera"
     hass.states.async_set(entity_id, None)
@@ -1253,7 +1266,7 @@ async def test_camera_linked_motion_event_resets_after_last_event(
         hass.states.async_set(
             motion_entity_id,
             dt_util.utcnow().isoformat(),
-            {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+            {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
         )
         await hass.async_block_till_done()
         freezer.tick(hold / 2)
@@ -1270,7 +1283,7 @@ async def test_camera_linked_motion_event_resets_after_last_event(
     hass.states.async_set(
         motion_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     acc.async_stop()
@@ -1327,7 +1340,7 @@ async def test_camera_with_linked_doorbell_sensor(
     hass.states.async_set(
         doorbell_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
     )
     await hass.async_block_till_done()
     entity_id = "camera.demo_camera"
@@ -1374,7 +1387,7 @@ async def test_camera_with_linked_doorbell_sensor(
     hass.states.async_set(
         doorbell_entity_id,
         STATE_OFF,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -1388,7 +1401,7 @@ async def test_camera_with_linked_doorbell_sensor(
     hass.states.async_set(
         doorbell_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -1399,7 +1412,7 @@ async def test_camera_with_linked_doorbell_sensor(
     hass.states.async_set(
         doorbell_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
         force_update=True,
     )
     await hass.async_block_till_done()
@@ -1411,7 +1424,10 @@ async def test_camera_with_linked_doorbell_sensor(
     hass.states.async_set(
         doorbell_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY, "other": "attr"},
+        {
+            EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY,
+            "other": "attr",
+        },
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -1443,7 +1459,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     entity_id = "camera.demo_camera"
@@ -1490,7 +1506,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         STATE_UNKNOWN,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -1505,7 +1521,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         original_time,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -1516,7 +1532,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         original_time,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
         force_update=True,
     )
     await hass.async_block_till_done()
@@ -1528,7 +1544,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         original_time,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL, "other": "attr"},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL, "other": "attr"},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -1549,7 +1565,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         STATE_UNAVAILABLE,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     # Ensure re-adding does not fire an event
@@ -1560,7 +1576,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     assert not broker.mock_calls
@@ -1569,7 +1585,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     assert broker.mock_calls
@@ -1752,7 +1768,9 @@ async def _secure_video_camera(
     await async_setup_component(hass, ffmpeg.DOMAIN, {ffmpeg.DOMAIN: {}})
     hass.states.async_set(CAMERA_ENTITY, "idle")
     hass.states.async_set(
-        MOTION_SENSOR, STATE_ON, {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION}
+        MOTION_SENSOR,
+        STATE_ON,
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     return Camera(
         hass, driver, "Camera", CAMERA_ENTITY, aid, {**SECURE_VIDEO_CONFIG, **config}
@@ -1834,7 +1852,9 @@ async def test_camera_secure_video(
     start.assert_awaited_once_with()
 
     hass.states.async_set(
-        MOTION_SENSOR, STATE_OFF, {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION}
+        MOTION_SENSOR,
+        STATE_OFF,
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert char.value is False
