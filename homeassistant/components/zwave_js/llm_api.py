@@ -342,6 +342,20 @@ class GetNetworkStatusTool(Tool):
             node = async_get_node_from_device_id(hass, device_id)
         except ValueError:
             return _error_result(f"Device {device_id} has no Z-Wave node")
+        if TYPE_CHECKING:
+            assert client.driver is not None
+        # A device kept after its node was replaced still resolves to the node ID,
+        # which now belongs to the device of the replacement node.
+        node_device = dr.async_get(hass).async_get_device_by_identifier(
+            get_device_id(client.driver, node), entry.entry_id
+        )
+        parent_id = (
+            device.parent_device_id
+            if isinstance(device, dr.ChildDeviceEntry)
+            else device.id
+        )
+        if node_device is None or node_device.id != parent_id:
+            return _error_result(f"Device {device_id} has no Z-Wave node")
         return ToolResult(data=_format_node(hass, entry, client, node))
 
 

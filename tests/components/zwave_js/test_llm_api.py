@@ -779,6 +779,38 @@ async def test_device_of_removed_node(
     )
 
 
+async def test_device_of_replaced_node(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    multisensor_6: Node,
+    integration: MockConfigEntry,
+    hass_admin_user: MockUser,
+    llm_context: llm.LLMContext,
+) -> None:
+    """Test a device kept after its node was replaced gives an error result."""
+    # The kept device has only its hardware based identifier, with the node ID
+    # that now belongs to the replacement node.
+    device = device_registry.async_get_or_create(
+        config_entry_id=integration.entry_id,
+        identifiers={
+            (
+                DOMAIN,
+                f"{client.driver.controller.home_id}-{multisensor_6.node_id}-1:2:3",
+            )
+        },
+    )
+    api = await _async_get_api(hass, hass_admin_user, llm_context)
+
+    result = await api.async_call_tool(
+        llm.ToolInput(TOOL_NAME, {"device_id": device.id})
+    )
+
+    assert result == llm.ToolResult(
+        data={"error": f"Device {device.id} has no Z-Wave node"}, error=True
+    )
+
+
 @pytest.mark.usefixtures("integration")
 async def test_invalid_input(
     hass: HomeAssistant,
