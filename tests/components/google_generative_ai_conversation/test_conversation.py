@@ -11,6 +11,7 @@ from google.genai.types import (
     ThinkingConfig,
     ThinkingLevel,
 )
+import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
@@ -37,6 +38,7 @@ from homeassistant.components.google_generative_ai_conversation.entity import (
     _escape_decode,
     _format_schema,
 )
+from homeassistant.components.llm import LLMTools
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import intent, llm
@@ -389,6 +391,56 @@ async def test_google_search_tool_is_sent(
     assert mock_create.mock_calls[0][2]["config"].tools[-1].google_search is not None
 
 
+@pytest.mark.usefixtures("mock_config_entry_with_assist", "mock_init_component")
+async def test_nullable_enum_tool_parameter(
+    hass: HomeAssistant,
+    mock_chat_create: AsyncMock,
+    mock_send_message_stream: AsyncMock,
+) -> None:
+    """Test a tool parameter that is null or one of some values is sent to the model."""
+    mock_tool = AsyncMock()
+    mock_tool.name = "test_tool"
+    mock_tool.description = "Test function"
+    mock_tool.parameters = probatio.Schema(
+        {probatio.Optional("hidden_by"): probatio.Any(None, "user")}
+    )
+    mock_send_message_stream.return_value = [
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {"parts": [{"text": "Done"}], "role": "model"},
+                        "finish_reason": "STOP",
+                    }
+                ]
+            )
+        ]
+    ]
+
+    with patch(
+        "homeassistant.components.llm.async_get_tools",
+        return_value=LLMTools(tools=[mock_tool]),
+    ):
+        result = await conversation.async_converse(
+            hass,
+            "Hide the lamp",
+            None,
+            Context(),
+            agent_id="conversation.google_ai_conversation",
+        )
+
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+    [declaration] = [
+        declaration
+        for tool in mock_chat_create.mock_calls[0][2]["config"].tools
+        for declaration in tool.function_declarations or []
+        if declaration.name == "test_tool"
+    ]
+    parameter = declaration.parameters.properties["hidden_by"]
+    assert parameter.enum == ["user"]
+    assert parameter.nullable
+
+
 @pytest.mark.usefixtures("mock_init_component")
 async def test_blocked_response(
     hass: HomeAssistant,
@@ -642,10 +694,6 @@ async def test_escape_decode() -> None:
         (
             {"type": "integer", "enum": [1, 2, 3]},
             {"type": "STRING", "enum": ["1", "2", "3"]},
-        ),
-        (
-            {"type": "string", "enum": ["user", None], "nullable": True},
-            {"type": "STRING", "enum": ["user"], "nullable": True},
         ),
         (
             {"anyOf": [{"type": "integer"}, {"type": "number"}]},
