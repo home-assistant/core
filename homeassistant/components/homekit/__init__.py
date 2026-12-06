@@ -258,8 +258,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
         CONF_EXCLUDE_ACCESSORY_MODE, DEFAULT_EXCLUDE_ACCESSORY_MODE
     )
     homekit_mode: str = options.get(CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE)
-    # Linked sensors and device information are added to it per entity, which
-    # must not change the stored options.
+    # Deep copy: what is added per entity at start must not end up in the
+    # stored options.
     entity_config: dict[str, Any] = deepcopy(options.get(CONF_ENTITY_CONFIG, {}))
     entity_filter: EntityFilter = FILTER_SCHEMA(options.get(CONF_FILTER, {}))
     devices: list[str] = options.get(CONF_DEVICES, [])
