@@ -22,10 +22,13 @@ from homeassistant.components.thread import (
     active_timestamp,
     after,
     async_add_dataset,
+    async_check_no_pending_dataset,
+    async_drop_unless_landed,
     async_get_dataset_lock,
     async_get_propagation_windows,
     async_get_store,
     async_get_unconfirmed_changes,
+    async_notify_network_changed,
     async_read_back_later,
 )
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
@@ -122,31 +125,31 @@ class GetBorderAgentIdNotSupported(HomeAssistantError):
 
 async def _async_store_if_newer(
     hass: HomeAssistant, data: OTBRData, changed: str
-) -> bool:
+) -> tuple[bool, bytes | None]:
     """Store the router's active dataset if it is newer than its network's stored one.
 
     Whichever network the router runs, one a change moved it onto included, as
     long as the store knows it, or it is the network changed; the router's
     repair issues are judged against it either way. Return whether there is
     nothing left to read back: it was stored, or the router runs a network
-    the store does not know.
+    the store does not know; and the dataset stored, if any.
     """
     if (tlvs := await data.get_active_dataset_tlvs()) is None:
-        return False
+        return False, None
     active = parse_dataset(tlvs)
     await update_issues(hass, data, tlvs)
     if (xpan := active.get(MeshcopTLVType.EXTPANID)) is None:
-        return False
+        return False, None
     extended_pan_id = str(xpan).lower()
     store = await async_get_store(hass)
     newest = store.async_newest_timestamp(extended_pan_id)
     if newest is None and extended_pan_id != changed:
-        return True
+        return True, None
     if newest is not None and active_timestamp(active) <= newest:
-        return False
+        return False, None
     await async_add_dataset(hass, DOMAIN, tlvs.hex())
     await store.async_save()
-    return True
+    return True, tlvs
 
 
 def compose_default_network_name(pan_id: int) -> str:
@@ -283,11 +286,12 @@ class OTBRData:
     ) -> None:
         """Change the channel with a pending dataset the router builds.
 
-        Refused while the network's window is open or a change of it awaits
-        confirmation, and through a router behind the stored dataset. The
-        store keeps the dataset the mesh runs: what the router runs is read
-        back once the window closes, also after a write that may have landed
-        unanswered. Hold the dataset lock.
+        Refused while the network's window is open, a change of it awaits
+        confirmation or a managed router of it holds a pending dataset, and
+        through a router behind the stored dataset. The store keeps the
+        dataset the mesh runs: what the router runs is read back once the
+        window closes, also after a write that may have landed unanswered.
+        Hold the dataset lock.
         """
         if not 11 <= channel <= 26:
             raise HomeAssistantError(
@@ -320,6 +324,9 @@ class OTBRData:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="dataset_unconfirmed"
             )
+        await async_check_no_pending_dataset(
+            hass, extended_pan_id, checked=(DOMAIN, self.entry_id)
+        )
         # A router behind the stored dataset, or at its timestamp with another
         # one, missed a change.
         judged = store.async_network_tlvs(extended_pan_id)
@@ -391,9 +398,10 @@ class OTBRData:
 
         Nothing is scheduled for a router unloaded or set up again meanwhile.
         A router that could not be read is tried on while the change of the
-        network awaits confirmation; one that still runs the dataset from
-        before, though read, did not take the change, which then holds the
-        network off no longer, unless a newer change replaced it (see
+        network awaits confirmation. One that still runs the dataset from
+        before, though read, leaves thread to read every managed router of the
+        network: the change holds the network off no longer unless one runs
+        it, one cannot be read, or a newer change replaced it (see
         generation).
         """
         entry: OTBRConfigEntry | None = hass.config_entries.async_get_entry(
@@ -412,9 +420,12 @@ class OTBRData:
 
         async def read_back() -> bool:
             async with async_get_dataset_lock(hass):
-                stored = await _async_store_if_newer(hass, self, extended_pan_id)
+                done, stored = await _async_store_if_newer(hass, self, extended_pan_id)
+            if stored is not None:
+                xpan = str(parse_dataset(stored)[MeshcopTLVType.EXTPANID]).lower()
+                await async_notify_network_changed(hass, stored, {xpan})
             if generation is None:
-                return stored
+                return done
             # A router ahead of the store may be read on its dataset from
             # before the change: done once the change is confirmed.
             return not changes.is_unconfirmed(extended_pan_id, store)
@@ -428,7 +439,9 @@ class OTBRData:
                 unconfirmed=partial(changes.is_unconfirmed, extended_pan_id, store),
                 not_landed=None
                 if generation is None
-                else partial(changes.async_drop, extended_pan_id, generation, store),
+                else partial(
+                    async_drop_unless_landed, hass, extended_pan_id, generation
+                ),
             )
         )
 

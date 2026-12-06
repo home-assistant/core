@@ -97,6 +97,14 @@ class PropagationWindows:
         """Return the seconds a network's window has left, zero when none is open."""
         return _seconds_left(self._windows.get(extended_pan_id.lower()))
 
+    def open_windows(self) -> dict[str, int]:
+        """Return the seconds each open window has left, by network."""
+        return {
+            key: left
+            for key, window in self._windows.items()
+            if (left := _seconds_left(window))
+        }
+
     async def async_write(
         self,
         extended_pan_ids: Collection[str],
@@ -381,9 +389,9 @@ def async_read_back_later(
     nothing left to read back. Until then, or while it raises, it is tried
     again a few times. A router that still runs nothing newer then, though it
     was read, did not take the change: not_landed is awaited. One that could
-    not be read is tried on, more slowly, while unconfirmed says its change
-    awaits confirmation. Return a function that calls it off, a read under
-    way included.
+    not be read, or whose change not_landed keeps, is tried on, more slowly,
+    while unconfirmed says its change awaits confirmation. Return a function
+    that calls it off, a read under way included.
     """
     cancel: CALLBACK_TYPE | None = None
     task: asyncio.Task[None] | None = None
@@ -406,6 +414,9 @@ def async_read_back_later(
             schedule(READ_BACK_RETRY_S)
         elif not_landed is not None:
             await not_landed()
+            # Kept, as when another router could not be read.
+            if unconfirmed is not None and unconfirmed():
+                schedule(READ_BACK_SLOW_RETRY_S)
 
     @callback
     def run(_now: datetime) -> None:
