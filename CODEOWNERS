@@ -2074,6 +2074,8 @@ AGENTS.md @home-assistant/core
 /tests/components/tplink/ @rytilahti @bdraco @sdb9696
 /homeassistant/components/tplink_omada/ @MarkGodwin
 /tests/components/tplink_omada/ @MarkGodwin
+/homeassistant/components/tq_energymanager/ @stieler-it
+/tests/components/tq_energymanager/ @stieler-it
 /homeassistant/components/traccar/ @ludeeus
 /tests/components/traccar/ @ludeeus
 /homeassistant/components/trace/ @home-assistant/core
