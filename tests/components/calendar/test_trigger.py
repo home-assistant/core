@@ -1581,6 +1581,56 @@ async def test_calendar_added_to_target(
         calendar_2.async_get_events.assert_called_once()
 
 
+@pytest.mark.usefixtures("target_calendars")
+async def test_calendar_removed_from_target_during_read(
+    hass: HomeAssistant,
+    fake_schedule: FakeSchedule,
+    test_entities: list[MockCalendarEntity],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the first read of a calendar removed from the target is cancelled."""
+    calendar_2 = test_entities[1]
+    async with create_label_automation(hass):
+        blocked = BlockedFetch(calendar_2)
+        entity_registry.async_update_entity(
+            "calendar.calendar_2", labels={"calendar_1_label"}
+        )
+        async with asyncio.timeout(5):
+            await blocked.started.wait()
+
+        entity_registry.async_update_entity("calendar.calendar_2", labels=set())
+        # The read is never released, so this only returns if it was cancelled
+        async with asyncio.timeout(5):
+            await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("target_calendars")
+async def test_calendar_read_again_after_failed_first_read(
+    hass: HomeAssistant,
+    fake_schedule: FakeSchedule,
+    test_entities: list[MockCalendarEntity],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a target update reads a calendar again after its first read failed."""
+    calendar_2 = test_entities[1]
+    async with create_label_automation(hass):
+        with patch.object(
+            calendar_2.async_get_events, "side_effect", HomeAssistantError
+        ):
+            entity_registry.async_update_entity(
+                "calendar.calendar_2", labels={"calendar_1_label"}
+            )
+            await hass.async_block_till_done()
+
+        calendar_2.async_get_events.reset_mock()
+        entity_registry.async_update_entity(
+            "calendar.calendar_2", labels={"calendar_1_label", "label_on_devices"}
+        )
+        await hass.async_block_till_done()
+
+        calendar_2.async_get_events.assert_called_once()
+
+
 async def test_failed_initial_read(
     hass: HomeAssistant,
     fake_schedule: FakeSchedule,

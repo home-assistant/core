@@ -459,6 +459,7 @@ class TargetCalendarEventListener(TargetEntityChangeTracker):
         }
 
         self._calendar_event_listeners: dict[str, CalendarEventListener] = {}
+        self._attach_tasks: dict[str, asyncio.Task[None]] = {}
 
     @callback
     @override
@@ -466,7 +467,7 @@ class TargetCalendarEventListener(TargetEntityChangeTracker):
         """Start and stop listeners when tracked target entities update."""
         _LOGGER.debug("Tracking events for calendars: %s", tracked_entities)
         for entity_id in self._calendar_event_listeners.keys() - tracked_entities:
-            self._calendar_event_listeners.pop(entity_id).async_detach()
+            self._remove_listener(entity_id)
         for entity_id in tracked_entities - self._calendar_event_listeners.keys():
             listener = CalendarEventListener(
                 self._hass,
@@ -477,22 +478,38 @@ class TargetCalendarEventListener(TargetEntityChangeTracker):
                 self._offset,
             )
             self._calendar_event_listeners[entity_id] = listener
-            self._hass.async_create_task(self._async_attach(listener))
+            task = self._hass.async_create_task(self._async_attach(entity_id, listener))
+            if not task.done():
+                self._attach_tasks[entity_id] = task
 
-    async def _async_attach(self, listener: CalendarEventListener) -> None:
+    @callback
+    def _remove_listener(self, entity_id: str) -> None:
+        """Stop the listener of a calendar, cancelling its first read."""
+        if task := self._attach_tasks.pop(entity_id, None):
+            task.cancel()
+        self._calendar_event_listeners.pop(entity_id).async_detach()
+
+    async def _async_attach(
+        self, entity_id: str, listener: CalendarEventListener
+    ) -> None:
         """Attach a calendar event listener, logging a failed first read."""
         try:
             await listener.async_attach()
         except HomeAssistantError as ex:
             _LOGGER.error("Calendar trigger failed to fetch events: %s", ex)
+            # A later target update tries the calendar again
+            if self._calendar_event_listeners.get(entity_id) is listener:
+                del self._calendar_event_listeners[entity_id]
+        finally:
+            if self._attach_tasks.get(entity_id) is asyncio.current_task():
+                del self._attach_tasks[entity_id]
 
     @override
     def _unsubscribe(self) -> None:
         """Unsubscribe from all events."""
         super()._unsubscribe()
-        for listener in self._calendar_event_listeners.values():
-            listener.async_detach()
-        self._calendar_event_listeners.clear()
+        for entity_id in list(self._calendar_event_listeners):
+            self._remove_listener(entity_id)
 
 
 class SingleEntityEventTrigger(Trigger):
