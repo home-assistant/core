@@ -1,5 +1,14 @@
 {
   "entity": {
+    "sensor": {
+      "screen_state": {
+        "default": "mdi:television",
+        "state": {
+          "screen_off": "mdi:television-off",
+          "screen_saver": "mdi:television-pause"
+        }
+      }
+    },
     "switch": {
       "screen": {
         "default": "mdi:television"
