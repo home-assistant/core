@@ -576,13 +576,16 @@ class _UbusHostFailed(_UbusHostOutcome):
         self.exception = exception
 
 
-# The order a tick polls its routers: the polls already running first,
-# as a cancelled drain left them in the executor and reusing them frees
-# a concurrency slot for a fresh poll, then the failed, so the routers
-# that were slow or left unserved last tick get the tick's freshest
-# budget, then the unpolled, and last the answered. Within a class the
-# stalest view goes first, so a capacity deficit is shared fairly
-# instead of going to the hosts that happen to sort first.
+# The order a tick polls its routers: a host the previous ticks left
+# unserved first, as a capacity deficit must not re-poll the same slow
+# wave while another host stands without a poll, then the polls
+# already running first, as a cancelled drain left them in the
+# executor and reusing them frees a concurrency slot for a fresh poll,
+# then the failed, so the routers that were slow or left unserved last
+# tick get the tick's freshest budget, then the unpolled, and last the
+# answered. Within a class the stalest view goes first, so a capacity
+# deficit is shared fairly instead of going to the hosts that happen
+# to sort first.
 _OUTCOME_ORDER = {
     _UbusHostPolling: 0,
     _UbusHostFailed: 1,
@@ -786,6 +789,10 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # change against the drain's settlements instead of the
         # committed map, one tick behind them.
         self._tick_outcomes: dict[str, _UbusHostOutcome] | None = None
+        # Ticks a host went unserved — no poll started nor adopted —
+        # so a tick whose capacity the slow wave consumed reaches the
+        # host the wave left behind instead of re-polling the wave.
+        self._unserved_ticks: dict[str, int] = {}
 
     @callback
     def subentries_changed(self) -> bool:
@@ -1091,6 +1098,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 # clients lose every stamp, as no router monitors them
                 # anymore.
                 self._outcome_by_subentry = outcomes
+                self._unserved_ticks = {}
                 return ClientPresence()
 
             # A drain cancelled by an entry unload, or a deadline a
@@ -1111,6 +1119,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             poll_order = sorted(
                 outcomes.values(),
                 key=lambda outcome: (
+                    -self._unserved_ticks.get(outcome.host.host, 0),
                     _OUTCOME_ORDER[type(outcome)],
                     outcome.newest_sighting(),
                     outcome.host.subentry_id,
@@ -1119,7 +1128,9 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
 
             queue = _PollQueue(self.hass, poll_order, MAX_CONCURRENT_POLLS, deadline)
 
+            served_hosts: set[str] = set()
             async for outcome in queue:
+                served_hosts.add(outcome.host.host)
                 # Record the signature the host polled under, as the
                 # missed-change chase compares it to the subentry's;
                 # a host which busy-skipped an incompatible in-flight
@@ -1172,6 +1183,15 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 self.async_update_listeners()
                 self.async_signal_clients_updated()
 
+            # A host the drain neither started nor adopted stands one
+            # tick farther from its turn; a served host, its poll
+            # adopted included, stands for its place again.
+            self._unserved_ticks = {
+                outcome.host.host: 0
+                if outcome.host.host in served_hosts
+                else self._unserved_ticks.get(outcome.host.host, 0) + 1
+                for outcome in outcomes.values()
+            }
             # A subentry may have been added, removed or rehosted
             # while the tick polled; reconcile against the live
             # subentries before publishing.

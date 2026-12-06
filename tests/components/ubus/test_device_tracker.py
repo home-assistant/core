@@ -2586,6 +2586,112 @@ async def test_failed_router_is_ordered_ahead_of_answered_routers(
     assert poll_order == [poll_order[0]] * 3
 
 
+async def test_unserved_router_is_ordered_ahead_of_slow_wave(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    monkeypatch: pytest.MonkeyPatch,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a router the slow wave left unserved takes the next tick's slot.
+
+    With two poll slots and three routers, a tick whose slots the slow
+    wave takes leaves the third router unserved; the wave's still
+    running polls are adopted on every later tick, so without a turn
+    of its own the unserved router never polls again, and its views
+    age out past the keep-home window. The unserved tick count must
+    give it the next tick's slot ahead of the re-polled wave, and the
+    slots must then rotate, so no router stands unserved while the
+    same wave is re-polled.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[
+            router_subentry_data(MOCK_CONFIG),
+            router_subentry_data(MOCK_HOST_CONFIG_B),
+            router_subentry_data(MOCK_HOST_CONFIG_C),
+        ],
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {"clients": {}}
+    ubus[MOCK_HOST_C].get_hostapd_clients.return_value = {"clients": {}}
+    # Two poll slots for three routers, so one tick cannot serve the
+    # fleet.
+    monkeypatch.setattr(
+        "homeassistant.components.ubus.coordinator.MAX_CONCURRENT_POLLS", 2
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator: UbusDataUpdateCoordinator = entry.runtime_data
+
+    def unserved() -> dict[str, int]:
+        return {
+            host: count for host, count in coordinator._unserved_ticks.items() if count
+        }
+
+    with HeldPolls(ubus, hass) as held:
+        # The tick's two slots go to two routers, which dribble past
+        # the deadline; the third stands unserved. The tick's
+        # bookkeeping runs to completion when it replaces the
+        # outcomes map, after the drain yields the overrun's
+        # failures.
+        before = coordinator._outcome_by_subentry
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started_count(2)
+        unserved_host = (set(ubus) - set(held.held_hosts())).pop()
+        freezer.tick(timedelta(seconds=30))
+        await _yield_until(
+            lambda: coordinator._outcome_by_subentry is not before,
+            "the tick did not finish after the deadline overrun",
+        )
+        assert unserved() == {unserved_host: 1}
+
+        # The unserved router takes the next tick's slot instead of
+        # the re-polled wave being ordered ahead of it; the wave's
+        # still-running polls are adopted, so the third router is
+        # what the tick leaves unserved.
+        before = coordinator._outcome_by_subentry
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(unserved_host)
+        freezer.tick(timedelta(seconds=30))
+        await _yield_until(
+            lambda: coordinator._outcome_by_subentry is not before,
+            "the tick did not finish after the deadline overrun",
+        )
+        # The unserved router was served, so it no longer stands
+        # behind the wave; exactly one router stands unserved, as two
+        # slots cannot serve three routers.
+        assert unserved_host not in unserved()
+        assert sum(unserved().values()) == 1
+
+        # The slots then rotate: every router's poll is still
+        # running, so the tick serves two of them, one fresh and one
+        # adopted, and re-polls none, leaving exactly one router
+        # unserved again.
+        before = coordinator._outcome_by_subentry
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        freezer.tick(timedelta(seconds=30))
+        await _yield_until(
+            lambda: coordinator._outcome_by_subentry is not before,
+            "the tick did not finish after the deadline overrun",
+        )
+        assert sum(unserved().values()) == 1
+        # Every router polled fresh exactly once: the wave's routers
+        # on the first tick, the unserved router on the second, and
+        # the rest on the third; the other polls were adopted, not
+        # re-polled.
+        assert all(held.submission_count(host) == 1 for host in ubus)
+
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_tracker_updates_at_settle_before_tick_end(
     hass: HomeAssistant,
