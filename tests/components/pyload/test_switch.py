@@ -9,14 +9,9 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.pyload.switch import PyLoadSwitch
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -24,14 +19,14 @@ from homeassistant.helpers import entity_registry as er
 # Maps entity to the mock calls to assert
 API_CALL = {
     PyLoadSwitch.PAUSE_RESUME_QUEUE: {
-        SERVICE_TURN_ON: call.unpause,
-        SERVICE_TURN_OFF: call.pause,
-        SERVICE_TOGGLE: call.toggle_pause,
+        SwitchService.TURN_ON: call.unpause,
+        SwitchService.TURN_OFF: call.pause,
+        SwitchService.TOGGLE: call.toggle_pause,
     },
     PyLoadSwitch.RECONNECT: {
-        SERVICE_TURN_ON: call.toggle_reconnect,
-        SERVICE_TURN_OFF: call.toggle_reconnect,
-        SERVICE_TOGGLE: call.toggle_reconnect,
+        SwitchService.TURN_ON: call.toggle_reconnect,
+        SwitchService.TURN_OFF: call.toggle_reconnect,
+        SwitchService.TOGGLE: call.toggle_reconnect,
     },
 }
 
@@ -67,9 +62,9 @@ async def test_state(
 @pytest.mark.parametrize(
     ("service_call"),
     [
-        SERVICE_TURN_ON,
-        SERVICE_TURN_OFF,
-        SERVICE_TOGGLE,
+        SwitchService.TURN_ON,
+        SwitchService.TURN_OFF,
+        SwitchService.TOGGLE,
     ],
 )
 async def test_turn_on_off(
@@ -95,7 +90,7 @@ async def test_turn_on_off(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service_call,
-            {ATTR_ENTITY_ID: entity_entry.entity_id},
+            {TargetKey.ENTITY_ID: entity_entry.entity_id},
             blocking=True,
         )
         assert (
@@ -108,9 +103,9 @@ async def test_turn_on_off(
 @pytest.mark.parametrize(
     ("service_call"),
     [
-        SERVICE_TURN_ON,
-        SERVICE_TURN_OFF,
-        SERVICE_TOGGLE,
+        SwitchService.TURN_ON,
+        SwitchService.TURN_OFF,
+        SwitchService.TOGGLE,
     ],
 )
 @pytest.mark.parametrize(
@@ -151,7 +146,7 @@ async def test_turn_on_off_errors(
             await hass.services.async_call(
                 SWITCH_DOMAIN,
                 service_call,
-                {ATTR_ENTITY_ID: entity_entry.entity_id},
+                {TargetKey.ENTITY_ID: entity_entry.entity_id},
                 blocking=True,
             )
         assert type(exc_info.value) is HomeAssistantError

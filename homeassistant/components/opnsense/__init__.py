@@ -55,7 +55,7 @@ async def async_setup_entry(
     firmware_privilege_missing = False
     try:
         try:
-            await client.validate()
+            await client.validate(require_device_id=False)
         except OPNsensePrivilegeMissing:
             firmware_privilege_missing = True
         if tracker_interfaces:
@@ -116,6 +116,12 @@ async def async_setup_entry(
         ) from err
 
     if tracker_interfaces:
+        if interfaces_resp is None:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="cannot_connect",
+                translation_placeholders={"url": url},
+            )
         # Verify that specified tracker interfaces are valid
         known_interfaces = [
             name for ifinfo in interfaces_resp.values() if (name := ifinfo.get("name"))

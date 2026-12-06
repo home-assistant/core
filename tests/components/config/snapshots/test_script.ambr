@@ -1,4 +1,58 @@
 # serializer version: 1
+# name: test_update_script_config_with_error[blueprint_default-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': 'required',
+        'message': 'required value is empty',
+        'path': list([
+          'use_blueprint',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: required value is empty at 'use_blueprint'",
+  })
+# ---
+# name: test_update_script_config_with_error[blueprint_default_of_hidden_input-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': None,
+        'message': "offset abc should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F'",
+        'path': list([
+          'use_blueprint',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: offset abc should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at 'use_blueprint'",
+  })
+# ---
+# name: test_update_script_config_with_error[blueprint_error_above_input-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': None,
+        'message': 'Unknown entity registry entry abcdabcdabcdabcdabcdabcdabcdabcd',
+        'path': list([
+          'use_blueprint',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: Unknown entity registry entry abcdabcdabcdabcdabcdabcdabcdabcd at 'use_blueprint'",
+  })
+# ---
 # name: test_update_script_config_with_error[blueprint_generated_config_error-script_config0]
   dict({
     'errors': list([
@@ -15,6 +69,125 @@
       }),
     ]),
     'message': "Message malformed: Service 5 does not match format <domain>.<name> at 'use_blueprint'",
+  })
+# ---
+# name: test_update_script_config_with_error[blueprint_input_below_shorthand-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': None,
+        'message': 'Unknown entity registry entry abcdabcdabcdabcdabcdabcdabcdabcd',
+        'path': list([
+          'use_blueprint',
+          'input',
+          'my_conditions',
+          'or',
+          0,
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: Unknown entity registry entry abcdabcdabcdabcdabcdabcdabcdabcd at 'use_blueprint.input.my_conditions.or[0]'",
+  })
+# ---
+# name: test_update_script_config_with_error[blueprint_input_schema_error-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': None,
+        'message': "offset abc should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F'",
+        'path': list([
+          'use_blueprint',
+          'input',
+          'my_actions',
+          1,
+          'delay',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: offset abc should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at 'use_blueprint.input.my_actions[1].delay'",
+  })
+# ---
+# name: test_update_script_config_with_error[blueprint_input_used_as_parallel_branch-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': 'required',
+        'message': 'required value is empty',
+        'path': list([
+          'use_blueprint',
+          'input',
+          'my_branch',
+          1,
+          'device_id',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: required value is empty at 'use_blueprint.input.my_branch[1].device_id'",
+  })
+# ---
+# name: test_update_script_config_with_error[blueprint_input_used_in_two_places-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': None,
+        'message': 'Entity not an entity is neither a valid entity ID nor a valid UUID',
+        'path': list([
+          'use_blueprint',
+          'input',
+          'my_entity',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: Entity not an entity is neither a valid entity ID nor a valid UUID at 'use_blueprint.input.my_entity'",
+  })
+# ---
+# name: test_update_script_config_with_error[blueprint_input_with_two_different_errors-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': None,
+        'message': 'Entity IDs must be a string or a list',
+        'path': list([
+          'use_blueprint',
+          'input',
+          'my_name',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+      dict({
+        'code': None,
+        'message': 'Service 5 does not match format <domain>.<name>',
+        'path': list([
+          'use_blueprint',
+          'input',
+          'my_name',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: Entity IDs must be a string or a list at 'use_blueprint.input.my_name'",
   })
 # ---
 # name: test_update_script_config_with_error[blueprint_instance_key_and_generated_config_errors-script_config0]
@@ -52,6 +225,43 @@
     'message': "Message malformed: Service 5 does not match format <domain>.<name> at 'use_blueprint'",
   })
 # ---
+# name: test_update_script_config_with_error[blueprint_instance_key_and_input_errors-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': None,
+        'message': 'Service 5 does not match format <domain>.<name>',
+        'path': list([
+          'use_blueprint',
+          'input',
+          'first',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+      dict({
+        'code': 'not_in_list',
+        'message': "value must be one of ['parallel', 'queued', 'restart', 'single']",
+        'path': list([
+          'mode',
+        ]),
+        'translation_domain': None,
+        'translation_key': 'value_one_of',
+        'translation_placeholders': dict({
+          'values': list([
+            'parallel',
+            'queued',
+            'restart',
+            'single',
+          ]),
+        }),
+      }),
+    ]),
+    'message': "Message malformed: Service 5 does not match format <domain>.<name> at 'use_blueprint.input.first'",
+  })
+# ---
 # name: test_update_script_config_with_error[blueprint_instance_key_error-script_config0]
   dict({
     'errors': list([
@@ -74,6 +284,27 @@
       }),
     ]),
     'message': "Message malformed: value must be one of ['parallel', 'queued', 'restart', 'single'] at 'mode'",
+  })
+# ---
+# name: test_update_script_config_with_error[blueprint_list_input-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': None,
+        'message': 'Unknown entity registry entry abcdabcdabcdabcdabcdabcdabcdabcd',
+        'path': list([
+          'use_blueprint',
+          'input',
+          'my_actions',
+          1,
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: Unknown entity registry entry abcdabcdabcdabcdabcdabcdabcdabcd at 'use_blueprint.input.my_actions[1]'",
   })
 # ---
 # name: test_update_script_config_with_error[blueprint_missing_input-script_config0]
@@ -108,6 +339,79 @@
       }),
     ]),
     'message': 'Message malformed: Failed to load blueprint: Unable to find not_found.yaml',
+  })
+# ---
+# name: test_update_script_config_with_error[blueprint_scalar_input-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': None,
+        'message': 'Service 5 does not match format <domain>.<name>',
+        'path': list([
+          'use_blueprint',
+          'input',
+          'first',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: Service 5 does not match format <domain>.<name> at 'use_blueprint.input.first'",
+  })
+# ---
+# name: test_update_script_config_with_error[blueprint_single_item_input-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': None,
+        'message': 'Unknown entity registry entry abcdabcdabcdabcdabcdabcdabcdabcd',
+        'path': list([
+          'use_blueprint',
+          'input',
+          'my_actions',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: Unknown entity registry entry abcdabcdabcdabcdabcdabcdabcdabcd at 'use_blueprint.input.my_actions'",
+  })
+# ---
+# name: test_update_script_config_with_error[blueprint_two_inputs_with_same_error-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': None,
+        'message': 'Service 5 does not match format <domain>.<name>',
+        'path': list([
+          'use_blueprint',
+          'input',
+          'first',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+      dict({
+        'code': None,
+        'message': 'Service 5 does not match format <domain>.<name>',
+        'path': list([
+          'use_blueprint',
+          'input',
+          'second',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: Service 5 does not match format <domain>.<name> at 'use_blueprint.input.first'",
   })
 # ---
 # name: test_update_script_config_with_error[missing_key-script_config0]
@@ -465,5 +769,28 @@
       }),
     ]),
     'message': "Message malformed: required key not provided at 'sequence.wait_for_trigger.entity_id'",
+  })
+# ---
+# name: test_update_script_config_with_error[trigger_not_string-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': 'type',
+        'message': 'expected str',
+        'path': list([
+          'sequence',
+          0,
+          'wait_for_trigger',
+          0,
+          'trigger',
+        ]),
+        'translation_domain': None,
+        'translation_key': 'expected_type',
+        'translation_placeholders': dict({
+          'expected': 'str',
+        }),
+      }),
+    ]),
+    'message': "Message malformed: expected str at 'sequence[0].wait_for_trigger[0].trigger'",
   })
 # ---

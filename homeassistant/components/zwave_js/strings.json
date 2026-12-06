@@ -396,8 +396,26 @@
     "access_control_not_supported": {
       "message": "Access control is not supported on this device"
     },
+    "addon_install_in_progress": {
+      "message": "The Z-Wave JS app is being installed. Home Assistant will set up the integration once the app is running."
+    },
+    "addon_invalid_server_version": {
+      "message": "Z-Wave JS Server version {server_version} in the Z-Wave JS app is not compatible with this version of Home Assistant. Home Assistant will update the app if an update is available, and set up the integration once the update has finished."
+    },
+    "addon_not_installed": {
+      "message": "The Z-Wave JS app is not installed. Home Assistant is installing and starting the app, and will set up the integration once the app is running."
+    },
+    "addon_not_running": {
+      "message": "The Z-Wave JS app is not running. Home Assistant is starting the app, and will set up the integration once the app is running."
+    },
     "addon_stop_failed": {
       "message": "Failed to stop the Z-Wave JS app"
+    },
+    "addon_task_in_progress": {
+      "message": "The Z-Wave JS app is being installed, updated or started. Home Assistant will set up the integration once this has finished."
+    },
+    "addon_update_in_progress": {
+      "message": "The Z-Wave JS app is being updated. Home Assistant will set up the integration once the update has finished."
     },
     "clear_lock_usercode_failed": {
       "message": "Unable to clear lock usercode on lock {entity_id} code_slot {code_slot}: {error}"
@@ -480,6 +498,9 @@
     "no_nodes_found": {
       "message": "No Z-Wave devices found for the given targets."
     },
+    "server_version_too_new": {
+      "message": "Z-Wave JS Server version {server_version} is too new for this version of Home Assistant. Update Home Assistant to fix this."
+    },
     "set_credential_failed": {
       "message": "Failed to set credential: {error}"
     },
@@ -549,6 +570,10 @@
         }
       },
       "title": "An unknown adapter was detected"
+    },
+    "server_version_too_new": {
+      "description": "The Z-Wave JS Server version you are currently running ({server_version}) is too new for this version of Home Assistant. Please update Home Assistant to the latest version to fix this issue. If no update is available yet, go back to the previous version of the Z-Wave JS Server, or restore a backup of the Z-Wave JS app from before its update if you use the app.",
+      "title": "Newer version of Home Assistant needed"
     }
   },
   "selector": {
