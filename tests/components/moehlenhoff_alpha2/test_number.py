@@ -147,6 +147,47 @@ async def test_active_heating_temperature_updates_climate_target(
 
 
 @pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(4.0, id="below-minimum"),
+        pytest.param(40.0, id="above-maximum"),
+    ],
+)
+async def test_reject_active_temperature_outside_target_limits(
+    hass: HomeAssistant, value: float
+) -> None:
+    """Test active preset temperatures respect the room's target limits."""
+    with patch(
+        "homeassistant.components.moehlenhoff_alpha2.PLATFORMS",
+        [Platform.NUMBER, Platform.CLIMATE],
+    ):
+        await init_integration(hass)
+
+    entity_id = "number.buro_heating_temperature_day"
+    with (
+        patch(
+            "homeassistant.components.moehlenhoff_alpha2.coordinator.Alpha2Base.update_heat_area"
+        ) as mock_update_heat_area,
+        pytest.raises(
+            HomeAssistantError,
+            match="The target temperature must be within the current limits",
+        ),
+    ):
+        await hass.services.async_call(
+            number.DOMAIN,
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: value},
+            blocking=True,
+        )
+
+    mock_update_heat_area.assert_not_awaited()
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "21.0"
+    assert (state := hass.states.get(hass.states.async_entity_ids(climate.DOMAIN)[0]))
+    assert state.attributes[ATTR_TEMPERATURE] == 21.0
+
+
+@pytest.mark.parametrize(
     ("entity_id", "value", "state"),
     [
         pytest.param(

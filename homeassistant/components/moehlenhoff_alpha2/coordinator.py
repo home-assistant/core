@@ -109,14 +109,6 @@ class Alpha2BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 target_temperature,
             )
 
-            heat_area = self.data["heat_areas"][heat_area_id]
-            minimum = heat_area.get("T_TARGET_MIN", 0)
-            maximum = heat_area.get("T_TARGET_MAX", 30)
-            if target_temperature < minimum or target_temperature > maximum:
-                raise HomeAssistantError(
-                    "The target temperature must be within the current limits"
-                )
-
             update_data: dict[str, float | int] = {"T_TARGET": target_temperature}
             if (
                 active_temperature_attribute := self._get_active_temperature_attribute(
@@ -150,7 +142,7 @@ class Alpha2BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         """Set heat-area attributes while its room lock is held."""
         heat_area = self.data["heat_areas"][heat_area_id]
         minimum = attributes.get("T_TARGET_MIN", heat_area.get("T_TARGET_MIN", 0))
-        maximum = attributes.get("T_TARGET_MAX", heat_area.get("T_TARGET_MAX", 50))
+        maximum = attributes.get("T_TARGET_MAX", heat_area.get("T_TARGET_MAX", 30))
         if minimum > maximum:
             raise HomeAssistantError(
                 "The minimum target temperature must not exceed the maximum"
@@ -168,6 +160,13 @@ class Alpha2BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
             update_attributes["T_TARGET"] = update_attributes[
                 active_temperature_attribute
             ]
+
+        if "T_TARGET" in update_attributes and not (
+            minimum <= update_attributes["T_TARGET"] <= maximum
+        ):
+            raise HomeAssistantError(
+                "The target temperature must be within the current limits"
+            )
 
         try:
             await self.base.update_heat_area(heat_area_id, update_attributes)
