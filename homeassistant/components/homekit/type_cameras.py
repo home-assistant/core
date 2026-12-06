@@ -228,7 +228,8 @@ def recording_ffmpeg_args(
                 f"-level:v {RECORDING_LEVELS[int(video.level)]} "
                 "-preset veryfast -tune zerolatency "
             )
-
+        # A second -vf would replace source filters such as a flip, so they run
+        # first, in the reverse order ha-ffmpeg also gives them in live streams.
         filters: list[str] = []
         source_args: list[str] = []
         tokens = iter(input_args)
