@@ -1,5 +1,7 @@
 """Tests for the Anthropic repairs flow."""
 
+import asyncio
+from collections.abc import Callable
 import datetime as dt
 from functools import partial
 from types import SimpleNamespace
@@ -345,12 +347,78 @@ async def test_repair_flow_iterates_subentries(
     assert issue_registry.async_get_issue(DOMAIN, issue_two) is None
 
 
+async def test_repair_flow_during_reload(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_model_list: AsyncMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Continue repairing subentries while the first replacement reloads the entry."""
+    for subentry in mock_config_entry.subentries.values():
+        hass.config_entries.async_update_subentry(
+            mock_config_entry, subentry, data={CONF_CHAT_MODEL: "claude-sonnet-4-5"}
+        )
+    issue_id = f"model_deprecated_{mock_config_entry.entry_id}"
+    assert await async_setup_component(hass, "repairs", {})
+    client = await hass_client()
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    result = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    assert result["type"] == FlowResultType.FORM
+    flow_id = result["flow_id"]
+
+    finish_reload = asyncio.Event()
+    list_models: Callable[..., AsyncPage[ModelInfo]] = mock_model_list.side_effect
+
+    async def list_during_reload(**kwargs: object) -> AsyncPage[ModelInfo]:
+        await finish_reload.wait()
+        return list_models(**kwargs)
+
+    mock_model_list.side_effect = list_during_reload
+    try:
+        result = await process_repair_fix_flow(
+            client, flow_id, json={CONF_CHAT_MODEL: "claude-sonnet-4-6"}
+        )
+        assert result["type"] == FlowResultType.FORM
+        assert mock_config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+
+        with patch(
+            "anthropic.resources.models.AsyncModels.retrieve",
+            return_value=_copy_model_info("claude-haiku-5-5").model_copy(
+                update={"id": "custom-model"}
+            ),
+        ) as retrieve:
+            result = await process_repair_fix_flow(
+                client, flow_id, json={CONF_CHAT_MODEL: "custom-model"}
+            )
+        retrieve.assert_awaited_once_with("custom-model", timeout=10.0)
+    finally:
+        finish_reload.set()
+        await hass.async_block_till_done()
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    conversation, ai_task = mock_config_entry.subentries.values()
+    assert conversation.data[CONF_CHAT_MODEL] == "claude-sonnet-4-6"
+    assert ai_task.data[CONF_CHAT_MODEL] == "custom-model"
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param(ConfigEntryState.SETUP_IN_PROGRESS, id="setup_in_progress"),
+        pytest.param(ConfigEntryState.SETUP_RETRY, id="setup_retry"),
+    ],
+)
 async def test_repair_flow_entry_not_loaded(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     issue_registry: ir.IssueRegistry,
+    state: ConfigEntryState,
 ) -> None:
-    """Test the repair flow completes when its entry is not loaded."""
+    """Keep the repair issue available until its entry is loaded."""
     entry = _make_entry(
         hass,
         title="Entry One",
@@ -364,18 +432,24 @@ async def test_repair_flow_entry_not_loaded(
             }
         ],
     )
-    object.__setattr__(entry, "state", ConfigEntryState.SETUP_RETRY)
+    object.__setattr__(entry, "state", state)
 
     issue_id = await _setup_repairs(hass, entry)
     client = await hass_client()
 
     result = await start_repair_fix_flow(client, DOMAIN, issue_id)
 
-    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "entry_not_loaded"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
     assert (
         _get_subentry(entry, "conversation").data[CONF_CHAT_MODEL]
         == "claude-3-opus-20240229"
     )
+
+    object.__setattr__(entry, "state", ConfigEntryState.LOADED)
+    result = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    assert result["type"] == FlowResultType.FORM
 
 
 async def test_repair_flow_no_deprecated_models(
