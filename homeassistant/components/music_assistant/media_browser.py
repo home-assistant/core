@@ -156,13 +156,15 @@ async def async_browse_media(
     media_content_id: str | None,
     media_content_type: str | None,
     player_id: str | None = None,
+    user: LinkedUser | None = None,
 ) -> BrowseMedia:
     """Browse media.
 
-    The player scopes the live sources to the ones it can play.
+    The player scopes the live sources to the ones it can play, and the user
+    scopes the browse tree to the music sources of that user.
     """
     if media_content_id is None:
-        return await build_main_listing(hass, mass, player_id)
+        return await build_main_listing(hass, mass, player_id, user)
 
     assert media_content_type is not None
 
@@ -172,7 +174,7 @@ async def async_browse_media(
         )
 
     if media_content_type == MEDIA_TYPE_FOLDER:
-        return await build_folder_listing(mass, media_content_id, player_id)
+        return await build_folder_listing(mass, media_content_id, player_id, user)
     if media_content_id == LIBRARY_ARTISTS:
         return await build_artists_listing(mass)
     if media_content_id == LIBRARY_ALBUMS:
@@ -197,7 +199,10 @@ async def async_browse_media(
 
 
 async def build_main_listing(
-    hass: HomeAssistant, mass: MusicAssistantClient, player_id: str | None
+    hass: HomeAssistant,
+    mass: MusicAssistantClient,
+    player_id: str | None,
+    user: LinkedUser | None,
 ) -> BrowseMedia:
     """Build main browse listing."""
     children: list[BrowseMedia] = []
@@ -215,7 +220,9 @@ async def build_main_listing(
         children.append(child_source)
 
     children.extend(
-        build_browse_children(mass, await mass.music.browse(player_id=player_id))
+        build_browse_children(
+            mass, await mass.music.browse(player_id=player_id, user=user)
+        )
     )
 
     try:
@@ -497,7 +504,10 @@ async def build_radio_listing(mass: MusicAssistantClient) -> BrowseMedia:
 
 
 async def build_folder_listing(
-    mass: MusicAssistantClient, media_content_id: str, player_id: str | None
+    mass: MusicAssistantClient,
+    media_content_id: str,
+    player_id: str | None,
+    user: LinkedUser | None,
 ) -> BrowseMedia:
     """Build the listing of a folder of the Music Assistant browse tree."""
     try:
@@ -516,7 +526,7 @@ async def build_folder_listing(
             mass,
             # we only grab the first page here because the
             # HA media browser does not support paging
-            await mass.music.browse(path, player_id=player_id),
+            await mass.music.browse(path, player_id=player_id, user=user),
         ),
     )
 

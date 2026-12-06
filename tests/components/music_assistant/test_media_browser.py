@@ -2,6 +2,8 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from music_assistant_client.helpers import LinkedUser
+from music_assistant_models.auth import AuthProviderType
 from music_assistant_models.enums import MediaType as MASSMediaType
 from music_assistant_models.media_items import (
     AudioSource,
@@ -11,9 +13,14 @@ from music_assistant_models.media_items import (
     Track,
 )
 import pytest
+from pytest_homeassistant.common import MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.media_player import (
+    ATTR_MEDIA_CONTENT_ID,
+    ATTR_MEDIA_CONTENT_TYPE,
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
+    SERVICE_BROWSE_MEDIA,
     BrowseError,
     BrowseMedia,
     MediaClass,
@@ -37,7 +44,8 @@ from homeassistant.components.music_assistant.media_browser import (
     async_browse_media,
     async_search_media,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.core import Context, HomeAssistant
 
 from .common import setup_integration_from_fixtures
 
@@ -889,8 +897,10 @@ async def test_browse_root_lists_the_browse_tree(
         "thumbnail": None,
     }
     # the live sources are the ones this player can play
-    music_assistant_client.music.browse.assert_awaited_once_with(
-        player_id="00:00:00:00:00:01"
+    music_assistant_client.music.browse.assert_awaited_once()
+    assert (
+        music_assistant_client.music.browse.call_args.kwargs["player_id"]
+        == "00:00:00:00:00:01"
     )
 
 
@@ -939,7 +949,7 @@ async def test_browse_folder(
     )
 
     music_assistant_client.music.browse.assert_awaited_once_with(
-        "spotify://", player_id="00:00:00:00:00:01"
+        "spotify://", player_id="00:00:00:00:00:01", user=None
     )
     assert result.title == "Spotify"
     assert result.media_content_id == '["spotify://","Spotify"]'
@@ -993,3 +1003,43 @@ async def test_browse_folder_with_an_invalid_id(
         await async_browse_media(
             hass, music_assistant_client, media_content_id, MEDIA_TYPE_FOLDER
         )
+
+
+@pytest.mark.parametrize(
+    ("user_id", "expected_user"),
+    [
+        pytest.param(
+            "c7a700ca85784a458e210da573fab731",
+            LinkedUser(
+                provider=AuthProviderType.HOME_ASSISTANT,
+                user_id="c7a700ca85784a458e210da573fab731",
+                required=False,
+            ),
+            id="calling user",
+        ),
+        pytest.param(None, None, id="no calling user"),
+    ],
+)
+async def test_browse_folder_acts_as_calling_user(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    user_id: str | None,
+    expected_user: LinkedUser | None,
+) -> None:
+    """A folder lists the music sources of the user that browses it."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    MockUser(id="c7a700ca85784a458e210da573fab731", is_owner=True).add_to_hass(hass)
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        SERVICE_BROWSE_MEDIA,
+        {
+            ATTR_ENTITY_ID: "media_player.test_player_1",
+            ATTR_MEDIA_CONTENT_ID: '["spotify://","Spotify"]',
+            ATTR_MEDIA_CONTENT_TYPE: MEDIA_TYPE_FOLDER,
+        },
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=user_id),
+    )
+
+    assert music_assistant_client.music.browse.call_args.kwargs["user"] == expected_user

@@ -802,6 +802,7 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             media_content_id,
             media_content_type,
             self.player_id,
+            user_from_context(self._context),
         )
 
     @override
