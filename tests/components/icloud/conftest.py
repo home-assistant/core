@@ -252,6 +252,8 @@ def mock_icloud_service(
         service_instance = MagicMock()
         service_instance.requires_2fa = False
         service_instance.devices = MockDevicesContainer(USER_INFO, icloud_devices)
+        # pyicloud keeps the manager it has built here.
+        service_instance._devices = service_instance.devices
 
         service_mock.return_value = service_instance
         yield service_mock

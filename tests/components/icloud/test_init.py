@@ -239,6 +239,7 @@ async def test_failed_setup_stops_find_my_keep_alive(
         side_effect=PyiCloudAPIResponseException("Service unavailable", 503)
     )
     mock_icloud_service.return_value.devices = devices
+    mock_icloud_service.return_value._devices = devices
 
     config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(config_entry.entry_id)
@@ -273,6 +274,31 @@ async def test_discarding_the_session_stops_find_my_keep_alive(
 
     assert account.api is None
     assert stop_event.is_set()
+
+
+@pytest.mark.usefixtures("mock_icloud_service")
+async def test_stopping_the_keep_alive_does_not_build_the_find_my_manager(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_icloud_service: MagicMock,
+) -> None:
+    """Test that cleanup never creates the Find My manager it means to stop.
+
+    The devices property builds the manager on first use, which sends requests
+    over a session that may be the one iCloud just rejected.
+    """
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(config_entry, pref_disable_polling=True)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    api = config_entry.runtime_data.api
+    api._devices = None
+    devices = PropertyMock(side_effect=AssertionError("built the manager"))
+    type(api).devices = devices
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    devices.assert_not_called()
 
 
 @pytest.mark.usefixtures("service_auth_required")

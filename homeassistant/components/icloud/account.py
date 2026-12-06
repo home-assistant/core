@@ -1,7 +1,6 @@
 """iCloud account."""
 
 from collections.abc import Mapping
-from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 import logging
 import operator
@@ -208,9 +207,12 @@ def _cannot_connect(err: PyiCloudConnectionException) -> ConfigEntryNotReady:
 
 def _stop_find_my_keep_alive(api: PyiCloudService) -> None:
     """Stop the Find My keep-alive thread pyicloud started for a service."""
-    # If the Find My service was never built, no thread was started.
-    with suppress(PyiCloudException):
-        api.devices.stop_event.set()
+    # The devices property builds the Find My manager on first use, which sends
+    # requests, so only an existing one is stopped. pyicloud has no public way
+    # to ask for it without creating it, and a service whose manager was never
+    # built has no thread to stop.
+    if (devices := getattr(api, "_devices", None)) is not None:
+        devices.stop_event.set()
 
 
 class IcloudAccount:
