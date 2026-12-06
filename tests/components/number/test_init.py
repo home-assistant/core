@@ -43,6 +43,8 @@ from homeassistant.const import (
     EntityStateAttribute,
     Platform,
     TargetKey,
+    UnitOfElectricPotential,
+    UnitOfRatio,
     UnitOfTemperature,
     UnitOfVolumeFlowRate,
 )
@@ -52,7 +54,11 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.setup import async_setup_component
-from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
+from homeassistant.util.unit_system import (
+    METRIC_SYSTEM,
+    US_CUSTOMARY_SYSTEM,
+    UnitSystem,
+)
 
 from . import common
 
@@ -867,6 +873,7 @@ async def test_custom_unit_change(
 
 async def test_translated_unit(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test translated unit."""
 
@@ -896,6 +903,91 @@ async def test_translated_unit(
         entity_id = entity0.entity_id
         state = hass.states.get(entity_id)
         assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "Tests"
+        entry = entity_registry.async_get(entity_id)
+        assert entry.original_unit_of_measurement == "Tests"
+
+
+@pytest.mark.parametrize(
+    (
+        "unit_system",
+        "device_class",
+        "native_unit",
+        "number_options",
+        "state_unit",
+        "original_unit",
+    ),
+    [
+        pytest.param(
+            US_CUSTOMARY_SYSTEM,
+            NumberDeviceClass.TEMPERATURE,
+            UnitOfTemperature.CELSIUS,
+            None,
+            UnitOfTemperature.FAHRENHEIT,
+            UnitOfTemperature.CELSIUS,
+            id="temperature_conversion",
+        ),
+        pytest.param(
+            METRIC_SYSTEM,
+            NumberDeviceClass.TEMPERATURE,
+            UnitOfTemperature.CELSIUS,
+            {"unit_of_measurement": UnitOfTemperature.FAHRENHEIT},
+            UnitOfTemperature.FAHRENHEIT,
+            UnitOfTemperature.CELSIUS,
+            id="user_unit",
+        ),
+        pytest.param(
+            METRIC_SYSTEM,
+            NumberDeviceClass.POWER_FACTOR,
+            None,
+            {"unit_of_measurement": UnitOfRatio.PERCENTAGE},
+            UnitOfRatio.PERCENTAGE,
+            None,
+            id="no_native_unit",
+        ),
+        pytest.param(
+            METRIC_SYSTEM,
+            NumberDeviceClass.VOLTAGE,
+            "\u00b5V",
+            None,
+            UnitOfElectricPotential.MICROVOLT,
+            UnitOfElectricPotential.MICROVOLT,
+            id="ambiguous_unit",
+        ),
+    ],
+)
+async def test_original_unit_of_measurement(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    unit_system: UnitSystem,
+    device_class: NumberDeviceClass,
+    native_unit: str | None,
+    number_options: dict[str, str] | None,
+    state_unit: str,
+    original_unit: str | None,
+) -> None:
+    """Test the unit before conversion is stored in the entity registry."""
+    hass.config.units = unit_system
+    entry = entity_registry.async_get_or_create("number", "test", "very_unique")
+    entity_registry.async_update_entity_options(
+        entry.entity_id, "number", number_options
+    )
+
+    entity0 = common.MockNumberEntity(
+        name="Test",
+        native_value=1,
+        native_unit_of_measurement=native_unit,
+        device_class=device_class,
+        unique_id="very_unique",
+    )
+    setup_test_component_platform(hass, DOMAIN, [entity0])
+
+    assert await async_setup_component(hass, DOMAIN, {"number": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity0.entity_id)
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == state_unit
+    entry = entity_registry.async_get(entity0.entity_id)
+    assert entry.original_unit_of_measurement == original_unit
 
 
 async def test_translated_unit_with_native_unit_raises(
