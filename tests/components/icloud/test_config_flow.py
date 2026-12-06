@@ -1,6 +1,7 @@
 """Tests for the iCloud config flow."""
 
 from contextlib import contextmanager
+import threading
 from unittest.mock import MagicMock, Mock, PropertyMock, patch
 
 from pyicloud.const import AppleAuthError
@@ -34,7 +35,7 @@ from homeassistant.components.icloud.const import (
     DEFAULT_WITH_FAMILY,
     DOMAIN,
 )
-from homeassistant.config_entries import SOURCE_USER, ConfigFlowResult
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -1212,6 +1213,37 @@ async def test_password_update(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert config_entry.data[CONF_PASSWORD] == PASSWORD_2
+
+
+@pytest.mark.parametrize(
+    ("state", "stopped"),
+    [(ConfigEntryState.NOT_LOADED, True), (ConfigEntryState.LOADED, False)],
+)
+async def test_reauth_stops_the_keep_alive_of_a_failed_entry(
+    hass: HomeAssistant, state: ConfigEntryState, stopped: bool
+) -> None:
+    """Test that a reauth flow stops the thread it started on a reused service.
+
+    The flow reads the devices of the entry's service, which starts pyicloud's
+    keep-alive. An entry whose setup failed already ran its unload callbacks, so
+    the flow has to stop the thread; a loaded entry stops it when it unloads.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+    api = MagicMock(requires_2fa=True, requires_2sa=False)
+    api._devices.stop_event = threading.Event()
+    config_entry.runtime_data = MagicMock(api=api, requires_verification_code=True)
+    config_entry.mock_state(hass, state)
+
+    result = await config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert not api._devices.stop_event.is_set()
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+
+    assert api._devices.stop_event.is_set() is stopped
 
 
 async def test_password_update_wrong_password(

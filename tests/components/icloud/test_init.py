@@ -242,11 +242,17 @@ async def test_failed_setup_stops_find_my_keep_alive(
     mock_icloud_service.return_value._devices = devices
 
     config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
+    with patch(
+        "homeassistant.components.icloud.account.IcloudAccount.cancel_fetch",
+        autospec=True,
+    ) as cancel_fetch:
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
     assert devices.stop_event.is_set()
+    # A fetch scheduled before the failure would otherwise outlive the entry.
+    cancel_fetch.assert_called_once()
 
 
 @pytest.mark.usefixtures("mock_icloud_service")
@@ -278,9 +284,7 @@ async def test_discarding_the_session_stops_find_my_keep_alive(
 
 @pytest.mark.usefixtures("mock_icloud_service")
 async def test_stopping_the_keep_alive_does_not_build_the_find_my_manager(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    mock_icloud_service: MagicMock,
+    hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
     """Test that cleanup never creates the Find My manager it means to stop.
 

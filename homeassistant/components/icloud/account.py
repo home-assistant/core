@@ -205,7 +205,7 @@ def _cannot_connect(err: PyiCloudConnectionException) -> ConfigEntryNotReady:
     )
 
 
-def _stop_find_my_keep_alive(api: PyiCloudService) -> None:
+def stop_find_my_monitor(api: PyiCloudService) -> None:
     """Stop the Find My keep-alive thread pyicloud started for a service."""
     # The devices property builds the Find My manager on first use, which sends
     # requests, so only an existing one is stopped. pyicloud has no public way
@@ -387,7 +387,7 @@ class IcloudAccount:
             if rejected is not None:
                 # Its keep-alive thread would otherwise keep polling with the
                 # session iCloud just rejected, next to the replacement's.
-                _stop_find_my_keep_alive(rejected)
+                stop_find_my_monitor(rejected)
 
             try:
                 replacement = self._create_setup_recovery_service()
@@ -881,12 +881,12 @@ class IcloudAccount:
     def stop_find_my_keep_alive(self) -> None:
         """Stop pyicloud's Find My keep-alive thread, in the executor."""
         if self.api is not None:
-            _stop_find_my_keep_alive(self.api)
+            stop_find_my_monitor(self.api)
 
     def _discard_api(self) -> None:
         """Drop the current service and stop its Find My keep-alive thread."""
         if self.api is not None:
-            _stop_find_my_keep_alive(self.api)
+            stop_find_my_monitor(self.api)
             self.api = None
 
     def cancel_fetch(self) -> None:

@@ -23,7 +23,9 @@ from pyicloud.exceptions import (
 )
 
 from homeassistant.config_entries import (
+    SOURCE_REAUTH,
     SOURCE_USER,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
@@ -37,6 +39,7 @@ from .account import (
     code_can_be_delivered,
     is_2fa_status,
     is_auth_error,
+    stop_find_my_monitor,
 )
 from .const import (
     CONF_GPS_ACCURACY_THRESHOLD,
@@ -64,6 +67,22 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
     """Handle an iCloud config flow."""
 
     VERSION = 1
+
+    @callback
+    def async_remove(self) -> None:
+        """Stop the keep-alive of a service the reauth flow reused.
+
+        The flow reads the devices of the entry's service, which starts its
+        Find My keep-alive thread. A loaded entry stops that thread when it is
+        unloaded; one whose setup failed already ran its cleanup, so nothing
+        else would.
+        """
+        if (
+            self.source == SOURCE_REAUTH
+            and self.api is not None
+            and self._get_reauth_entry().state is not ConfigEntryState.LOADED
+        ):
+            stop_find_my_monitor(self.api)
 
     def __init__(self) -> None:
         """Initialize iCloud config flow."""

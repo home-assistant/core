@@ -1805,7 +1805,7 @@ async def test_setup_recovers_a_rejection_at_device_read(
             wraps=track_point_in_utc_time,
         ) as schedule,
         patch(
-            "homeassistant.components.icloud.account._stop_find_my_keep_alive"
+            "homeassistant.components.icloud.account.stop_find_my_monitor"
         ) as stop_keep_alive,
     ):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
