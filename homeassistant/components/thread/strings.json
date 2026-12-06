@@ -19,6 +19,12 @@
     "channel_conflict": {
       "message": "The preferred network uses channel {channel}, but a radio on this network shares its channel with another protocol and must stay on {pinned}."
     },
+    "channel_pinned": {
+      "message": "A radio on this network shares its channel with another protocol and must stay on {pinned}."
+    },
+    "channel_unchanged": {
+      "message": "The network is on channel {channel} already."
+    },
     "dataset_change_unconfirmed": {
       "message": "A change to the Thread network of this dataset is not confirmed yet: Home Assistant is still reading back its border routers, so the stored dataset may be out of date. Try again once it is confirmed."
     },
@@ -33,6 +39,9 @@
     },
     "dataset_propagating": {
       "message": "A change to one of these Thread networks is still spreading to its devices. Try again in {remaining} seconds."
+    },
+    "invalid_channel": {
+      "message": "The channel must be between 11 and 26, not {channel}."
     },
     "invalid_dataset": {
       "message": "Invalid dataset"
@@ -74,7 +83,7 @@
       "message": "Must set preferred extended address with preferred border agent ID"
     },
     "router_dataset_incomplete": {
-      "message": "The border router's Thread dataset is incomplete, so its network key cannot be rotated."
+      "message": "The border router's Thread dataset is incomplete, so its network cannot be changed."
     },
     "router_dataset_invalid": {
       "message": "The border router reported a malformed Thread dataset."

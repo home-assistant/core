@@ -21,6 +21,7 @@ from .dataset_store import (
 from .network_change import (
     BorderRouterManager,
     ManagedBorderRouter,
+    async_change_channel,
     async_check_no_pending_dataset,
     async_drop_unless_landed,
     async_list_managed_networks,
@@ -54,6 +55,7 @@ __all__ = [
     "active_timestamp",
     "after",
     "async_add_dataset",
+    "async_change_channel",
     "async_check_no_pending_dataset",
     "async_drop_unless_landed",
     "async_get_dataset",

@@ -16,6 +16,7 @@ from homeassistant.components.matter.thread_border_router import (
 )
 from homeassistant.components.thread import (
     async_add_dataset,
+    async_change_channel,
     async_get_propagation_windows,
     async_list_managed_networks,
     async_merge_network,
@@ -218,6 +219,23 @@ async def test_merge_checked_right_before_the_write(
     assert exc_info.value.translation_key == "preferred_dataset_changed"
     assert reads == 2
     assert _pending_requests(matter_client) == []
+
+
+async def test_change_channel(hass: HomeAssistant, matter_client: MagicMock) -> None:
+    """The router gets its own dataset on the new channel."""
+    await setup_integration_with_node_fixture(
+        hass, "thread_border_router", matter_client
+    )
+
+    assert await async_change_channel(hass, ROUTER_XPAN, 20) == 300
+
+    (request,) = _pending_requests(matter_client)
+    pending = tlv_parser.parse_tlv(request.pendingDataset.hex())
+    channel = pending[tlv_parser.MeshcopTLVType.CHANNEL]
+    assert isinstance(channel, tlv_parser.Channel)
+    assert channel.channel == 20
+    assert str(pending[tlv_parser.MeshcopTLVType.EXTPANID]).lower() == ROUTER_XPAN
+    assert network_change_pending(hass)
 
 
 async def test_rotate_network_key(
