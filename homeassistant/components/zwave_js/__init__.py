@@ -1307,9 +1307,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> 
         await _async_remove_entry(hass, entry)
     finally:
         removals.discard(entry.entry_id)
-
-    # The removed entry may have consumed the discovery of a connected adapter
-    usb.async_rediscover(hass, DOMAIN)
+        # The removed entry may have consumed the discovery of a connected adapter
+        usb.async_rediscover(hass, DOMAIN)
 
 
 async def _async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:

@@ -7604,6 +7604,7 @@ async def test_usb_rediscovery_after_removing_entry_without_app(
         pytest.param(False, 0, None, None, None, id="app_not_created"),
         pytest.param(True, 1, None, None, None, id="app_removed"),
         pytest.param(True, 1, SupervisorError(), None, None, id="stop_app_failure"),
+        pytest.param(True, 1, RuntimeError(), None, None, id="stop_app_crash"),
         pytest.param(True, 1, None, SupervisorError(), None, id="backup_failure"),
         pytest.param(
             True, 1, None, None, SupervisorError(), id="uninstall_app_failure"
