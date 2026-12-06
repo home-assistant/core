@@ -1,5 +1,6 @@
 """Tests for setting up the KEBA charging station integration."""
 
+import logging
 from typing import Any
 from unittest.mock import MagicMock, call
 
@@ -9,6 +10,7 @@ import pytest
 from homeassistant.components.keba.const import DOMAIN, KebaService
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from .conftest import HOST, async_advance, async_seconds_until_poll, async_settle
@@ -156,3 +158,24 @@ async def test_command_switches_to_fast_polling(
     assert [
         await async_seconds_until_poll(hass, freezer, setup_keba) for _ in range(5)
     ] == [2, 2, 2, 2, 5]
+
+
+async def test_removed_entity_stops_listening(
+    hass: HomeAssistant,
+    setup_keba: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an entity that is removed no longer listens for the station's data."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.keba")
+    await async_seconds_until_poll(hass, freezer, setup_keba)
+    assert "Notifying 10 listeners" in caplog.text
+
+    entity_registry.async_remove("sensor.keba_p30_charging_power")
+    await hass.async_block_till_done()
+    caplog.clear()
+    await async_seconds_until_poll(hass, freezer, setup_keba)
+
+    assert "Notifying 9 listeners" in caplog.text
+    assert hass.states.get("sensor.keba_p30_charging_power") is None
