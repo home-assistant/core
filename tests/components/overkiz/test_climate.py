@@ -19,22 +19,16 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     PRESET_BOOST,
     PRESET_NONE,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, ATTR_TEMPERATURE, Platform
+from homeassistant.const import EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er, restore_state as rs
@@ -159,7 +153,7 @@ async def test_valve_hvac_action_none_state(
 
     state = hass.states.get(VALVE.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
 
     # Deliver an event that clears the valve state
     await async_deliver_events(
@@ -183,7 +177,7 @@ async def test_valve_hvac_action_none_state(
     # hvac_action should be None (unknown) rather than raising KeyError
     state = hass.states.get(VALVE.entity_id)
     assert state is not None
-    assert state.attributes.get(ATTR_HVAC_ACTION) is None
+    assert state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) is None
 
 
 UNKNOWN_DEVICE_URL = "zigbee://1234-5678-1698/65535"
@@ -233,7 +227,7 @@ async def test_electrical_heater_adjustable_target_temperature(
     # Fixture starts in auto (external) mode with the eco preset active.
     state = hass.states.get(ELECTRICAL_HEATER_ADJUSTABLE.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == 16.5
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 16.5
 
     # The preset changes to comfort while still scheduled (auto).
     await async_deliver_events(
@@ -260,7 +254,7 @@ async def test_electrical_heater_adjustable_target_temperature(
     )
     state = hass.states.get(ELECTRICAL_HEATER_ADJUSTABLE.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20.0
 
     # While scheduled (auto), setting a temperature derogates the active
     # preset instead of overwriting the comfort setpoint.
@@ -300,7 +294,7 @@ async def test_electrical_heater_adjustable_target_temperature(
     )
     state = hass.states.get(ELECTRICAL_HEATER_ADJUSTABLE.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == 19.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 19.0
 
     mock_client.execute_action_group.reset_mock()
 
@@ -326,7 +320,7 @@ async def test_electrical_heater_adjustable_target_temperature(
     )
     state = hass.states.get(ELECTRICAL_HEATER_ADJUSTABLE.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20.0
 
     await hass.services.async_call(
         "climate",
@@ -363,7 +357,7 @@ async def test_electrical_heater_adjustable_target_temperature(
     )
     state = hass.states.get(ELECTRICAL_HEATER_ADJUSTABLE.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == 21.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0
 
 
 @pytest.mark.parametrize(
@@ -455,7 +449,10 @@ async def test_electrical_heater_adjustable_hvac_action(
 
     state = hass.states.get(ELECTRICAL_HEATER_ADJUSTABLE.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_HVAC_ACTION] == expected_hvac_action
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
+        == expected_hvac_action
+    )
 
 
 async def test_hitachi_air_to_water_heating_zone_2(
@@ -467,13 +464,13 @@ async def test_hitachi_air_to_water_heating_zone_2(
 
     zone_1 = hass.states.get(YUTAKI_ZONE_1.entity_id)
     assert zone_1 is not None
-    assert zone_1.attributes[ATTR_CURRENT_TEMPERATURE] == 18.5
+    assert zone_1.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 18.5
 
     zone_2 = hass.states.get(YUTAKI_ZONE_2.entity_id)
     assert zone_2 is not None
     assert zone_2.state == HVACMode.AUTO
-    assert zone_2.attributes[ATTR_CURRENT_TEMPERATURE] == 20.5
-    assert zone_2.attributes[ATTR_TEMPERATURE] == 21.0
+    assert zone_2.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20.5
+    assert zone_2.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0
 
 
 async def test_thermostat_heating_set_temperature(
@@ -683,7 +680,7 @@ async def test_towel_dryer_heating_level_boost(
     )
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "boost"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "boost"
     # The boost and the level to return to are kept across a restart
     stored = {
         stored.state.entity_id: stored.extra_data
@@ -716,7 +713,7 @@ async def test_towel_dryer_heating_level_boost(
     ]
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "eco"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "eco"
 
 
 async def test_towel_dryer_heating_level_boost_ends(
@@ -761,7 +758,7 @@ async def test_towel_dryer_heating_level_boost_ends(
     )
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "boost"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "boost"
 
     freezer.tick(timedelta(minutes=61))
     async_fire_time_changed(hass)
@@ -770,7 +767,7 @@ async def test_towel_dryer_heating_level_boost_ends(
     # The gateway still reports comfort, but the device is back on eco
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "eco"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "eco"
 
     # A cancel resets the timer, the level stays stale until a new one is set
     for timer, expected_preset in ((0, "eco"), (65535, "comfort")):
@@ -793,7 +790,9 @@ async def test_towel_dryer_heating_level_boost_ends(
         )
         state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
         assert state is not None
-        assert state.attributes[ATTR_PRESET_MODE] == expected_preset
+        assert (
+            state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == expected_preset
+        )
 
 
 @pytest.mark.parametrize(
@@ -912,7 +911,10 @@ async def test_towel_dryer_heating_level_hvac_action(
 
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_HVAC_ACTION] == expected_hvac_action
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
+        == expected_hvac_action
+    )
 
 
 async def test_towel_dryer_heating_level_boost_not_from_home_assistant(
@@ -943,7 +945,7 @@ async def test_towel_dryer_heating_level_boost_not_from_home_assistant(
 
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "comfort"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "comfort"
 
 
 async def test_towel_dryer_heating_level_restore_boost(
@@ -993,7 +995,7 @@ async def test_towel_dryer_heating_level_restore_boost(
     )
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "boost"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "boost"
 
     freezer.tick(timedelta(minutes=31))
     async_fire_time_changed(hass)
@@ -1001,7 +1003,7 @@ async def test_towel_dryer_heating_level_restore_boost(
 
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "eco"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "eco"
 
 
 async def test_towel_dryer_heating_level_restore_invalid_data(
@@ -1017,7 +1019,7 @@ async def test_towel_dryer_heating_level_restore_invalid_data(
 
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "eco"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "eco"
 
 
 def towel_dryer_states_event(level: str, timer: int) -> Event:
@@ -1057,7 +1059,7 @@ async def test_towel_dryer_heating_level_boost_cancelled_elsewhere(
     )
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "boost"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "boost"
 
     await async_deliver_events(
         hass, freezer, mock_client, [towel_dryer_states_event("off", 65535)]
@@ -1140,7 +1142,7 @@ async def test_towel_dryer_heating_level_set_level_fails(
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_PRESET_MODE] == "boost"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "boost"
 
 
 async def test_towel_dryer_heating_level_boost_after_pending_level(
@@ -1166,7 +1168,7 @@ async def test_towel_dryer_heating_level_boost_after_pending_level(
     )
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "comfort"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "comfort"
 
     await hass.services.async_call(
         "climate",
@@ -1186,7 +1188,7 @@ async def test_towel_dryer_heating_level_boost_after_pending_level(
 
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "comfort"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "comfort"
 
 
 async def test_towel_dryer_heating_level_confirmed_level(
@@ -1216,7 +1218,9 @@ async def test_towel_dryer_heating_level_confirmed_level(
 
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "frost_protection"
+    assert (
+        state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "frost_protection"
+    )
 
 
 async def test_towel_dryer_heating_level_set_temperature_and_hvac_mode(
@@ -1279,7 +1283,7 @@ async def test_towel_dryer_heating_level_boost_cancelled_timer(
     )
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "boost"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "boost"
 
     await async_deliver_events(
         hass, freezer, mock_client, [towel_dryer_states_event("eco", 60)]
@@ -1291,7 +1295,7 @@ async def test_towel_dryer_heating_level_boost_cancelled_timer(
 
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "comfort"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "comfort"
 
 
 async def test_towel_dryer_heating_level_pending_level_expires(
@@ -1320,7 +1324,7 @@ async def test_towel_dryer_heating_level_pending_level_expires(
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_PRESET_MODE] == "eco"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "eco"
 
 
 async def test_towel_dryer_heating_level_boost_before_level_reported(
@@ -1389,7 +1393,7 @@ async def test_towel_dryer_heating_level_boost_after_expired_level(
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_PRESET_MODE] == "eco"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "eco"
 
 
 @pytest.mark.usefixtures("no_cancel_settle_delay")
@@ -1428,7 +1432,7 @@ async def test_towel_dryer_heating_level_set_level_fails_after_cancel(
     state = hass.states.get(TOWEL_DRYER_HEATING_LEVEL.entity_id)
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_PRESET_MODE] == "eco"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "eco"
 
 
 @pytest.mark.parametrize(
@@ -1479,9 +1483,9 @@ async def test_dynamic_hvac_zone_follows_available_modes_and_bounds(
 
     state = hass.states.get(DAIKIN_ALTHERMA.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_HVAC_MODES] == hvac_modes
-    assert state.attributes[ATTR_MIN_TEMP] == 19.0
-    assert state.attributes[ATTR_MAX_TEMP] == 22.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == hvac_modes
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 19.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 22.0
 
 
 def _without_commands(device_url: str, *command_names: str) -> Callable[[Setup], None]:
@@ -1514,9 +1518,13 @@ async def test_dynamic_hvac_zone_without_off_command(
 
     state = hass.states.get(DAIKIN_ALTHERMA.entity_id)
     assert state is not None
-    assert HVACMode.OFF not in state.attributes[ATTR_HVAC_MODES]
+    assert (
+        HVACMode.OFF
+        not in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
     assert not (
-        state.attributes[ATTR_SUPPORTED_FEATURES] & ClimateEntityFeature.TURN_OFF
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & ClimateEntityFeature.TURN_OFF
     )
 
 
@@ -1532,7 +1540,9 @@ async def test_dynamic_hvac_zone_without_set_mode_command(
 
     state = hass.states.get(DAIKIN_ALTHERMA.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.OFF]
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.OFF
+    ]
 
 
 async def test_dynamic_hvac_zone_without_on_command(
@@ -1549,13 +1559,17 @@ async def test_dynamic_hvac_zone_without_on_command(
     state = hass.states.get(DAIKIN_AIR_CONDITIONER.entity_id)
     assert state is not None
     assert not (
-        state.attributes[ATTR_SUPPORTED_FEATURES] & ClimateEntityFeature.TURN_ON
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & ClimateEntityFeature.TURN_ON
     )
 
     await hass.services.async_call(
         "climate",
         "set_hvac_mode",
-        {"entity_id": DAIKIN_AIR_CONDITIONER.entity_id, ATTR_HVAC_MODE: HVACMode.DRY},
+        {
+            "entity_id": DAIKIN_AIR_CONDITIONER.entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.DRY,
+        },
         blocking=True,
     )
 
@@ -1583,9 +1597,10 @@ async def test_dynamic_hvac_zone_boost_needs_both_option_commands(
 
     state = hass.states.get(DAIKIN_AIR_CONDITIONER.entity_id)
     assert state is not None
-    assert ATTR_PRESET_MODES not in state.attributes
+    assert ClimateEntityCapabilityAttribute.PRESET_MODES not in state.attributes
     assert not (
-        state.attributes[ATTR_SUPPORTED_FEATURES] & ClimateEntityFeature.PRESET_MODE
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & ClimateEntityFeature.PRESET_MODE
     )
 
 
@@ -1621,7 +1636,7 @@ async def test_dynamic_hvac_zone_follows_state_changes(
     state = hass.states.get(DAIKIN_AIR_CONDITIONER.entity_id)
     assert state is not None
     assert state.state == HVACMode.COOL
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_BOOST
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_BOOST
 
 
 @pytest.mark.parametrize(
@@ -1658,7 +1673,7 @@ async def test_dynamic_hvac_zone_set_hvac_mode(
     await hass.services.async_call(
         "climate",
         "set_hvac_mode",
-        {"entity_id": device.entity_id, ATTR_HVAC_MODE: hvac_mode},
+        {"entity_id": device.entity_id, ClimateServiceArgument.HVAC_MODE: hvac_mode},
         blocking=True,
     )
 
@@ -1775,7 +1790,10 @@ async def test_dynamic_hvac_zone_set_preset_mode(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {"entity_id": DAIKIN_AIR_CONDITIONER.entity_id, ATTR_PRESET_MODE: preset_mode},
+        {
+            "entity_id": DAIKIN_AIR_CONDITIONER.entity_id,
+            ClimateServiceArgument.PRESET_MODE: preset_mode,
+        },
         blocking=True,
     )
 
