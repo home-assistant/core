@@ -1699,6 +1699,13 @@ class ConfigEntriesFlowManager(
                 translation_domain=HOMEASSISTANT_DOMAIN,
             )
 
+        # Discovery and import flows can still update existing entries, they are
+        # refused when they create an entry
+        if source == SOURCE_USER and (
+            moved := await _async_moved_integration(self.hass, handler)
+        ):
+            return _moved_integration_abort(flow_id, handler, moved)
+
         loop = self.hass.loop
 
         if source == SOURCE_IMPORT:
@@ -1899,6 +1906,11 @@ class ConfigEntriesFlowManager(
         # new entry, which needs the integration to be set up, which is waiting for
         # init to be done.
         self._set_pending_import_done(flow)
+
+        if flow.context["source"] != SOURCE_IGNORE and (
+            moved := await _async_moved_integration(self.hass, flow.handler)
+        ):
+            return _moved_integration_abort(flow.flow_id, flow.handler, moved)
 
         # Avoid adding a config entry for an integration
         # that only supports a single config entry, but already has an entry
@@ -4619,6 +4631,33 @@ async def support_remove_from_device(hass: HomeAssistant, domain: str) -> bool:
     integration = await loader.async_get_integration(hass, domain)
     component = await integration.async_get_component()
     return hasattr(component, "async_remove_config_entry_device")
+
+
+def _moved_integration_abort(
+    flow_id: str, handler: str, moved: loader.MovedIntegration
+) -> ConfigFlowResult:
+    """Return the abort of a new config entry for a moved integration."""
+    return ConfigFlowResult(
+        type=data_entry_flow.FlowResultType.ABORT,
+        flow_id=flow_id,
+        handler=handler,
+        reason="moved_to_marketplace",
+        translation_domain=HOMEASSISTANT_DOMAIN,
+        description_placeholders={"repository": moved.repository},
+    )
+
+
+async def _async_moved_integration(
+    hass: HomeAssistant, domain: str
+) -> loader.MovedIntegration | None:
+    """Return where a built-in integration moved to, while it is still loaded."""
+    if (moved := loader.MOVED_INTEGRATIONS.get(domain)) is None:
+        return None
+    try:
+        integration = await loader.async_get_integration(hass, domain)
+    except loader.IntegrationNotFound:
+        return None
+    return moved if integration.is_built_in else None
 
 
 async def _support_single_config_entry_only(hass: HomeAssistant, domain: str) -> bool:

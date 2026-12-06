@@ -6,11 +6,19 @@ import probatio
 
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.loader import MOVED_INTEGRATIONS
 
-from .const import CONF_PROFILE, DOMAIN
+from .base import async_get_marketplace
+from .const import CONF_PROFILE, DOMAIN, RESTART_ISSUE_PREFIX
 from .critical import CRITICAL_ISSUE_PREFIX, async_acknowledge_critical_repository
+from .enums import RepositoryCategory
+from .exceptions import GitHubAnonymousRateLimitError, MarketplaceError
+from .moved import MOVED_ISSUE_PREFIX
 from .profiles import PROFILE_ISSUE_PREFIX, async_create_profile_suggestion, get_profile
+from .repositories.base import Repository
+from .utils.logger import LOGGER
 
 
 class RestartRequiredFixFlow(RepairsFlow):
@@ -125,6 +133,98 @@ class DownloadProfileFixFlow(RepairsFlow):
         return self.async_abort(reason="issue_ignored")
 
 
+class MovedIntegrationFixFlow(RepairsFlow):
+    """Replace a built-in integration with its custom integration."""
+
+    def __init__(self, domain: str) -> None:
+        """Initialize the fix flow."""
+        self.domain = domain
+        self.moved = MOVED_INTEGRATIONS[domain]
+
+    async def async_step_init(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Handle the first step of a fix flow."""
+        return await self.async_step_confirm()
+
+    async def async_step_confirm(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Install the custom integration once the user confirms.
+
+        The restart is left to the restart issue the install creates.
+        """
+        try:
+            marketplace = async_get_marketplace(self.hass)
+        except HomeAssistantError:
+            return self.async_abort(reason="not_loaded")
+        if marketplace.system.disabled:
+            return self.async_abort(reason="not_loaded")
+
+        if not marketplace.warning_acceptances:
+            return self.async_abort(reason="warning_not_accepted")
+
+        placeholders = {
+            "domain": self.domain,
+            "repository": self.moved.repository,
+            "version": self.moved.version,
+        }
+        # Only a repository the catalog lists, not any repository on GitHub
+        repository = marketplace.repositories.get_by_full_name(self.moved.repository)
+        if (
+            repository is None
+            or repository.data.category != RepositoryCategory.INTEGRATION
+            or not marketplace.repositories.is_default(repository.data.id)
+        ):
+            return self.async_abort(
+                reason="repository_not_found", description_placeholders=placeholders
+            )
+        if repository.data.domain != self.domain:
+            return self.async_abort(
+                reason="domain_mismatch", description_placeholders=placeholders
+            )
+
+        if user_input is None:
+            return self.async_show_form(
+                step_id="confirm",
+                data_schema=probatio.Schema({}),
+                description_placeholders=placeholders,
+            )
+
+        was_installed = repository.data.installed
+        try:
+            await repository.async_install_repository(
+                ref=self.moved.version,
+                confirm_replace_built_in=True,
+            )
+        except GitHubAnonymousRateLimitError:
+            return self.async_abort(reason="rate_limited")
+        except MarketplaceError:
+            LOGGER.exception("%s Moving %s failed", repository.string, self.domain)
+            if not was_installed and repository.data.installed:
+                await self._async_remove_partial_install(repository)
+            return self.async_abort(
+                reason="install_failed", description_placeholders=placeholders
+            )
+
+        return self.async_create_entry(title="", data={})
+
+    async def _async_remove_partial_install(self, repository: Repository) -> None:
+        """Remove the files of a failed install, they would load after a restart.
+
+        The built-in integration keeps running, so no restart is needed.
+        """
+        try:
+            await repository.uninstall()
+        except MarketplaceError:
+            LOGGER.exception("%s Removing the failed install failed", repository.string)
+            return
+        restart_prefix = f"{RESTART_ISSUE_PREFIX}{repository.data.id}_"
+        for domain, issue_id in list(ir.async_get(self.hass).issues):
+            if domain == DOMAIN and issue_id.startswith(restart_prefix):
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+
+
 async def async_create_fix_flow(
     hass: HomeAssistant,
     issue_id: str,
@@ -137,6 +237,11 @@ async def async_create_fix_flow(
         return RestartRequiredFixFlow()
     if issue_id.startswith(CRITICAL_ISSUE_PREFIX) and data:
         return CriticalRepositoryFixFlow(str(data["repository"]), str(data["reason"]))
+    if (
+        issue_id.startswith(MOVED_ISSUE_PREFIX)
+        and (domain := issue_id.removeprefix(MOVED_ISSUE_PREFIX)) in MOVED_INTEGRATIONS
+    ):
+        return MovedIntegrationFixFlow(domain)
     if issue_id.startswith(PROFILE_ISSUE_PREFIX) and data:
         return DownloadProfileFixFlow(str(data["entry_id"]), str(data["profile"]))
     return None
