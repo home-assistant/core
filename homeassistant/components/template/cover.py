@@ -82,7 +82,6 @@ SCRIPT_FIELDS = (
 TILT_FEATURES = (
     CoverEntityFeature.OPEN_TILT
     | CoverEntityFeature.CLOSE_TILT
-    | CoverEntityFeature.STOP_TILT
     | CoverEntityFeature.SET_TILT_POSITION
 )
 
@@ -364,6 +363,8 @@ class AbstractTemplateCover(AbstractTemplateEntity, CoverEntity, RestoreEntity):
             if (action_config := config.get(action_id)) is not None:
                 self.add_script(action_id, action_config, name, DOMAIN)
                 self._attr_supported_features |= supported_feature
+        if STOP_ACTION in self._action_scripts and TILT_ACTION in self._action_scripts:
+            self._attr_supported_features |= CoverEntityFeature.STOP_TILT
         if self._attr_supported_speeds:
             self._attr_supported_features |= CoverEntityFeature.SPEED
 
@@ -485,6 +486,11 @@ class AbstractTemplateCover(AbstractTemplateEntity, CoverEntity, RestoreEntity):
         """Fire the stop action."""
         if stop_script := self._action_scripts.get(STOP_ACTION):
             await self.async_run_script(stop_script, context=self._context)
+
+    @override
+    async def async_stop_cover_tilt(self, **kwargs: Any) -> None:
+        """Fire the stop action."""
+        await self.async_stop_cover(**kwargs)
 
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:

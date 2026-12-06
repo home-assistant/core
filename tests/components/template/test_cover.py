@@ -622,6 +622,31 @@ async def test_close_stop_action(hass: HomeAssistant, calls: list[ServiceCall]) 
     assert_action(TEST_COVER, calls, 2, "stop_cover")
 
 
+@pytest.mark.parametrize(
+    ("count", "config"),
+    [(1, {**COVER_ACTIONS, **SET_COVER_TILT_POSITION, **STOP_COVER})],
+)
+@pytest.mark.parametrize(
+    "style",
+    [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER],
+)
+@pytest.mark.usefixtures("setup_cover")
+async def test_stop_tilt_action(hass: HomeAssistant, calls: list[ServiceCall]) -> None:
+    """Test stop_cover_tilt runs the stop_cover action."""
+    state = hass.states.get(TEST_COVER.entity_id)
+    assert state.attributes["supported_features"] & CoverEntityFeature.STOP_TILT
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.STOP_TILT,
+        {TargetKey.ENTITY_ID: TEST_COVER.entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert_action(TEST_COVER, calls, 1, "stop_cover")
+
+
 @pytest.mark.parametrize(("count", "config"), [(1, SET_COVER_POSITION)])
 @pytest.mark.parametrize(
     "style",
@@ -1732,7 +1757,6 @@ async def test_self_referencing_icon_with_no_template_is_not_a_loop(
             "set_cover_tilt_position",
             CoverEntityFeature.OPEN_TILT
             | CoverEntityFeature.CLOSE_TILT
-            | CoverEntityFeature.STOP_TILT
             | CoverEntityFeature.SET_TILT_POSITION,
         ),
     ],
