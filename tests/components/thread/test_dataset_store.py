@@ -6,7 +6,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import flush_store
-from python_otbr_api.tlv_parser import TLVError
+from python_otbr_api.tlv_parser import TLVError, parse_tlv
 from zeroconf.asyncio import AsyncServiceInfo
 
 from homeassistant.components.thread import dataset_store, discovery
@@ -342,6 +342,38 @@ async def test_update_dataset_changed_security_policy(
         "Got dataset with same extended PAN ID and same or older active timestamp"
         in caplog.text
     )
+
+
+@pytest.mark.parametrize(
+    ("stored", "dataset", "discarded"),
+    [
+        pytest.param(DATASET_1, DATASET_1, False, id="same"),
+        pytest.param(DATASET_1, DATASET_1_WITH_WAKEUP_CHANNEL, False, id="equivalent"),
+        pytest.param(DATASET_1, DATASET_1_OTHER_SECURITY_POLICY, True, id="different"),
+        pytest.param(DATASET_1, DATASET_1_LARGER_TIMESTAMP, False, id="newer"),
+        pytest.param(DATASET_1_LARGER_TIMESTAMP, DATASET_1, True, id="older"),
+        pytest.param(DATASET_1, DATASET_2, False, id="other_network"),
+    ],
+)
+async def test_would_discard(
+    hass: HomeAssistant, stored: str, dataset: str, discarded: bool
+) -> None:
+    """Test async_would_discard tells what async_add does."""
+    await dataset_store.async_add_dataset(hass, "test", stored)
+    store = await dataset_store.async_get_store(hass)
+
+    assert store.async_would_discard(parse_tlv(dataset)) is discarded
+    result = await dataset_store.async_add_dataset(hass, "test", dataset)
+    assert (result is dataset_store.DatasetAddResult.DISCARDED) is discarded
+
+
+async def test_would_discard_incomplete(hass: HomeAssistant) -> None:
+    """Test async_would_discard without an extended PAN ID or active timestamp."""
+    await dataset_store.async_add_dataset(hass, "test", DATASET_1)
+    store = await dataset_store.async_get_store(hass)
+
+    assert not store.async_would_discard(parse_tlv(DATASET_1_NO_EXTPANID))
+    assert store.async_would_discard(parse_tlv(DATASET_1_NO_ACTIVETIMESTAMP))
 
 
 async def test_load_datasets(hass: HomeAssistant) -> None:
@@ -1315,3 +1347,56 @@ async def test_add_dataset_discarded_keeps_border_agent(hass: HomeAssistant) -> 
     assert entry.tlv == DATASET_1_LARGER_TIMESTAMP
     assert entry.preferred_border_agent_id == "230C6A1AC57F6F4BE262ACF32E5EF52C"
     assert entry.preferred_extended_address == "AEEB2F594B570BBF"
+
+
+async def test_network_tlvs(hass: HomeAssistant) -> None:
+    """The TLVs stored for a network are found by its extended PAN ID, in any case."""
+    await dataset_store.async_add_dataset(hass, "test", DATASET_1)
+    await dataset_store.async_add_dataset(hass, "test", DATASET_2)
+    store = await dataset_store.async_get_store(hass)
+    xpan = next(iter(store.datasets.values())).extended_pan_id
+
+    assert store.async_network_tlvs(xpan.upper()) == frozenset({DATASET_1})
+    assert store.async_network_tlvs("0102030405060708") == frozenset()
+
+
+async def test_a_save_cut_off_goes_on(hass: HomeAssistant) -> None:
+    """Calling off what saves the store leaves the save running to its end."""
+    store = await dataset_store.async_get_store(hass)
+    saving = asyncio.Event()
+    release = asyncio.Event()
+    saved = asyncio.Event()
+
+    async def slow_save(*_args: Any) -> None:
+        saving.set()
+        await release.wait()
+        saved.set()
+
+    with patch(
+        "homeassistant.components.thread.dataset_store.Store.async_save",
+        side_effect=slow_save,
+    ):
+        task = asyncio.create_task(store.async_save())
+        await saving.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        release.set()
+        async with asyncio.timeout(1):
+            await saved.wait()
+
+
+async def test_a_save_takes_the_store_as_it_is_when_it_runs(
+    hass: HomeAssistant,
+) -> None:
+    """A dataset added while a save waits to run is saved with it."""
+    store = await dataset_store.async_get_store(hass)
+    with patch(
+        "homeassistant.components.thread.dataset_store.Store.async_save"
+    ) as save:
+        task = asyncio.create_task(store.async_save())
+        await asyncio.sleep(0)
+        store.async_add("test", DATASET_1, None, None)
+        await task
+
+    assert len(save.call_args.args[0]["datasets"]) == 1
