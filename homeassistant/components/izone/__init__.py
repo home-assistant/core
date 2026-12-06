@@ -15,10 +15,11 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.network import is_ip_address
 
-from .const import DOMAIN, VERIFY_FAILURE_KEYS
+from .const import DOMAIN, SIGNAL_AUTOMATIC_HOST_UPDATE, VERIFY_FAILURE_KEYS
 from .coordinator import IZoneConfigEntry, IZoneCoordinator
 from .discovery import (
     async_discover_endpoint,
@@ -97,6 +98,25 @@ def _verify_failure_not_ready(err: pizone.EndpointVerifyError) -> ConfigEntryNot
     )
 
 
+@callback
+def _async_save_automatic_host(
+    hass: HomeAssistant, entry: IZoneConfigEntry, host: str
+) -> None:
+    """Record an automatic setup/discovery address write that survives Core listeners."""
+    before_data = entry.data
+    updated_data = {**before_data, CONF_HOST: host}
+    hass.config_entries.async_update_entry(entry, data=updated_data)
+    # A synchronous Core listener may have replaced this automatic write.
+    if entry.data == updated_data:
+        async_dispatcher_send(
+            hass,
+            SIGNAL_AUTOMATIC_HOST_UPDATE,
+            entry.entry_id,
+            before_data,
+            entry.data,
+        )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> None:
     """Set up from a config entry."""
     try:
@@ -130,10 +150,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> Non
                 translation_key="controller_not_found",
                 translation_placeholders={"uid": uid},
             )
-        host = endpoint.host
-        hass.config_entries.async_update_entry(
-            entry, data={**entry.data, CONF_HOST: host}
-        )
+        host = entry.data.get(CONF_HOST)
+        if host is None:
+            host = endpoint.host
+            _async_save_automatic_host(hass, entry, host)
 
     @callback
     def _async_on_address_changed(endpoint: pizone.ControllerEndpoint) -> None:
@@ -141,10 +161,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> Non
         # A hostname is the user's way to follow the bridge where discovery can't.
         if endpoint.host == host or not is_ip_address(host):
             return
-        hass.config_entries.async_update_entry(
-            entry,
-            data={**entry.data, CONF_HOST: endpoint.host},
-        )
+        _async_save_automatic_host(hass, entry, endpoint.host)
 
     try:
         controller = await discovery.create_controller(
@@ -212,13 +229,9 @@ async def async_migrate_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> N
     hass.config_entries.async_update_entry(entry, version=2, minor_version=2)
 
 
-async def _async_resolve_legacy_entry(
-    hass: HomeAssistant, entry: IZoneConfigEntry
-) -> None:
-    """Bind a pre-2026.8 entry to the controller its devices were registered under.
-
-    Entries with no such controller, or several, can't be bound and are removed.
-    """
+@callback
+def _async_legacy_entry_uids(hass: HomeAssistant, entry: IZoneConfigEntry) -> set[str]:
+    """Return a fresh set of registry controller identities not owned by other entries."""
     uids = {
         identifier[1]
         for device in dr.async_entries_for_config_entry(
@@ -238,6 +251,50 @@ async def _async_resolve_legacy_entry(
         for other in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
         if other.entry_id != entry.entry_id
     }
+    return uids
+
+
+@callback
+def async_bind_legacy_entry(hass: HomeAssistant, uid: str) -> IZoneConfigEntry | None:
+    """Bind only a legacy entry whose registry unambiguously matches ``uid``.
+
+    Return matching legacy history even if it cannot be bound so flows can block
+    that controller without deleting or replacing the unresolved entry.
+    """
+    matches: list[tuple[IZoneConfigEntry, set[str]]] = []
+    for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False):
+        if entry.unique_id != DOMAIN:
+            continue
+        uids = _async_legacy_entry_uids(hass, entry)
+        if uid in uids:
+            matches.append((entry, uids))
+    if not matches:
+        return None
+    entry, uids = matches[0]
+    if (
+        len(matches) == 1
+        and uids == {uid}
+        and not hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, uid)
+    ):
+        hass.config_entries.async_update_entry(
+            entry,
+            unique_id=uid,
+            title=f"iZone {uid}" if entry.title == "iZone Aircon" else entry.title,
+            data={key: value for key, value in entry.data.items() if key != CONF_HOST},
+            version=2,
+            minor_version=2,
+        )
+    return entry
+
+
+async def _async_resolve_legacy_entry(
+    hass: HomeAssistant, entry: IZoneConfigEntry
+) -> None:
+    """Bind a pre-2026.8 entry to the controller its devices were registered under.
+
+    Entries with no such controller, or several, can't be bound and are removed.
+    """
+    uids = _async_legacy_entry_uids(hass, entry)
 
     if len(uids) == 1:
         uid = uids.pop()
