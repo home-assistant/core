@@ -529,6 +529,9 @@ aiowaqi==3.1.0
 # homeassistant.components.watttime
 aiowatttime==2024.6.0
 
+# homeassistant.components.waviot_home
+aiowaviot-home==1.0.0
+
 # homeassistant.components.webdav
 aiowebdav2==1.0.3
 
