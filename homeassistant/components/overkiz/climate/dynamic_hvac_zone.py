@@ -52,7 +52,7 @@ class DynamicHvacZone(OverkizEntity, ClimateEntity):
         self._attr_supported_features = ClimateEntityFeature(0)
         if self.device.supports_command(OverkizCommand.SET_TARGET_TEMPERATURE):
             self._attr_supported_features |= ClimateEntityFeature.TARGET_TEMPERATURE
-        if self.device.supports_command(OverkizCommand.ON):
+        if self._supports_on:
             self._attr_supported_features |= ClimateEntityFeature.TURN_ON
         if self._supports_off:
             self._attr_supported_features |= ClimateEntityFeature.TURN_OFF
@@ -68,9 +68,19 @@ class DynamicHvacZone(OverkizEntity, ClimateEntity):
             list[str],
             self.device.attributes.get_value(OverkizAttribute.CORE_SUPPORTED_OPTIONS)
             or [],
-        ) and self.device.supports_command(OverkizCommand.ACTIVATE_OPTION):
+        ) and all(
+            self.device.supports_command(command)
+            for command in (
+                OverkizCommand.ACTIVATE_OPTION,
+                OverkizCommand.DEACTIVATE_OPTION,
+            )
+        ):
             self._attr_supported_features |= ClimateEntityFeature.PRESET_MODE
             self._attr_preset_modes = [PRESET_NONE, PRESET_BOOST]
+
+    @property
+    def _supports_on(self) -> bool:
+        return self.device.supports_command(OverkizCommand.ON)
 
     @property
     def _supports_off(self) -> bool:
@@ -95,6 +105,8 @@ class DynamicHvacZone(OverkizEntity, ClimateEntity):
                 OverkizAttribute.CORE_SUPPORTED_MODES
             )
         hvac_modes = [HVACMode.OFF] if self._supports_off else []
+        if not self.device.supports_command(OverkizCommand.SET_MODE):
+            return hvac_modes
         hvac_modes.extend(
             OVERKIZ_TO_HVAC_MODE[mode]
             for mode in cast(list[str], modes or [])
@@ -123,7 +135,7 @@ class DynamicHvacZone(OverkizEntity, ClimateEntity):
                 parameters=[HVAC_MODE_TO_OVERKIZ[hvac_mode]],
             )
         ]
-        if not self._is_on:
+        if not self._is_on and self._supports_on:
             commands.append(Command(name=OverkizCommand.ON))
         return commands
 
