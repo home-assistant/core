@@ -28,7 +28,7 @@ from homeassistant.util.unit_system import (
     UnitSystem,
 )
 
-from . import initialize_entry
+from . import TuyaNotificationHelper, initialize_entry
 
 
 @pytest.fixture(autouse=True)
