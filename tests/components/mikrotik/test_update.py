@@ -12,9 +12,11 @@ from pytest_homeassistant.common import async_fire_time_changed, snapshot_platfo
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.update import DOMAIN as UPDATE_DOMAIN, UpdateService
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from . import create_mock_config_entry, setup_mikrotik_entry
 from .const import ROUTERBOARD_DATA, TEST_FIRMWARE, TEST_INSTALLED_VERSION, UPDATE_DATA
@@ -198,3 +200,24 @@ async def test_routeros_update_check_polling_disabled(
     assert call("/system/package/update/check-for-updates", once="") not in (
         mock_api.call_args_list
     )
+
+
+async def test_routeros_update_check_connection_error(
+    hass: HomeAssistant, mock_api: MagicMock, freezer: FrozenDateTimeFactory
+) -> None:
+    """Preserve normal coordinator failure handling if the router disconnects."""
+    entry = await setup_mikrotik_entry(hass)
+
+    def respond(cmd: str, **params: Any) -> list[dict[str, Any]]:
+        if cmd == "/system/package/update/check-for-updates":
+            raise OSError("connection lost")
+        return []
+
+    mock_api.side_effect = respond
+    freezer.tick(timedelta(hours=6))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert not entry.runtime_data.last_update_success
+    assert isinstance(entry.runtime_data.last_exception, UpdateFailed)

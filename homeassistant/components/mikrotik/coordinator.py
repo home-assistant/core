@@ -250,7 +250,7 @@ class MikrotikData:
         except HomeAssistantError as err:
             if err.translation_key != "mikrotik_api_error":
                 raise
-            LOGGER.debug("RouterOS update check failed: %s", err)
+            LOGGER.debug("RouterOS update check failed: %r", err.__cause__)
 
     def update_devices(self) -> None:
         """Get list of devices with latest status."""
