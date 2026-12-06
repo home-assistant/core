@@ -1,12 +1,16 @@
 """Types and validation for decision tasks."""
 
 from dataclasses import asdict, dataclass, field
+from math import isclose
 from typing import Any, Literal, TypedDict
 
 import probatio
 
 from homeassistant.components.conversation import Attachment
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.json import JsonValueType
+
+from .const import DOMAIN
 
 
 class NoulQuestion(TypedDict):
@@ -115,3 +119,93 @@ class EvaluationTaskResult:
     def as_dict(self) -> dict[str, Any]:
         """Return the action response."""
         return asdict(self)
+
+
+def _is_probability(value: Any) -> bool:
+    """Return whether a value is a finite probability."""
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and 0 <= value <= 1
+    )
+
+
+def _is_distribution(probabilities: list[Any], size: int) -> bool:
+    """Return whether probabilities cover all criteria and sum to one."""
+    return (
+        len(probabilities) == size
+        and all(_is_probability(value) for value in probabilities)
+        and isclose(sum(probabilities), 1, abs_tol=1e-6)
+    )
+
+
+def _is_valid_noul(answer: Any) -> bool:
+    """Return whether a noul answer is a probability."""
+    return isinstance(answer, NoulAnswer) and _is_probability(answer.noul)
+
+
+def _is_valid_choice(criteria: dict[str, str], answer: Any) -> bool:
+    """Return whether a choice answer picks its most likely criterion."""
+    if not (
+        isinstance(answer, ChoiceAnswer)
+        and isinstance(answer.probabilities, dict)
+        and answer.probabilities.keys() == criteria.keys()
+        and isinstance(answer.choice, str)
+        and answer.choice in criteria
+    ):
+        return False
+    probabilities = list(answer.probabilities.values())
+    return _is_distribution(probabilities, len(criteria)) and (
+        answer.probabilities[answer.choice] == max(probabilities)
+    )
+
+
+def _is_valid_score(criteria: list[str], answer: Any) -> bool:
+    """Return whether a score answer is the expected level index."""
+    if not (
+        isinstance(answer, ScoreAnswer)
+        and isinstance(answer.probabilities, list)
+        and not isinstance(answer.score, bool)
+        and isinstance(answer.score, (int, float))
+        and 0 <= answer.score <= len(criteria) - 1
+    ):
+        return False
+    return _is_distribution(answer.probabilities, len(criteria)) and isclose(
+        answer.score,
+        sum(index * value for index, value in enumerate(answer.probabilities)),
+        abs_tol=1e-6,
+    )
+
+
+def _is_valid_answer(question: EvaluationQuestion, answer: Any) -> bool:
+    """Return whether an answer matches its question."""
+    match question["type"]:
+        case "noul":
+            return _is_valid_noul(answer)
+        case "choice":
+            return _is_valid_choice(question["criteria"], answer)
+        case "score":
+            return _is_valid_score(question["criteria"], answer)
+
+
+def validate_result(
+    questions: dict[str, EvaluationQuestion], result: EvaluationTaskResult
+) -> None:
+    """Enforce the evaluation result contract at the integration boundary."""
+    if (
+        not isinstance(result, EvaluationTaskResult)
+        or not isinstance(result.answers, dict)
+        or result.answers.keys() != questions.keys()
+    ):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="mismatched_evaluation_answers",
+        )
+
+    for question_id, question in questions.items():
+        if not _is_valid_answer(question, result.answers[question_id]):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_evaluation_answer",
+                translation_placeholders={"question_id": question_id},
+            )
