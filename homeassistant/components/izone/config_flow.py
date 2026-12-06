@@ -437,32 +437,48 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                 unsubscribe_explicit()
                 unsubscribe_binding()
                 unsubscribe()
-            if (
-                endpoint is not None
-                and entry.entry_id in explicit_saves
-                and (
-                    endpoint.uid == entry.unique_id
-                    or (
-                        entry.unique_id == DOMAIN
-                        and endpoint.uid in _async_legacy_entry_uids(self.hass, entry)
-                        and self._async_unresolved_legacy_entry(endpoint.uid) is None
-                    )
-                )
-            ):
-                # Protect the newer target address before either update or binding.
-                return self.async_abort(reason="already_configured")
             if endpoint is not None and endpoint.uid == entry.unique_id:
+                if entry.entry_id in explicit_saves:
+                    return self.async_abort(reason="already_configured")
                 return await self._async_update_entry_host(
                     entry, host, reason="reconfigure_successful"
                 )
             if endpoint is not None:
-                found = await self._async_route_found(endpoint, host)
+                uid = endpoint.uid
+                protected_legacy = next(
+                    (
+                        saved
+                        for saved in self.hass.config_entries.async_entries(
+                            DOMAIN, include_ignore=False
+                        )
+                        if saved.entry_id in explicit_saves
+                        and saved.unique_id == DOMAIN
+                        and uid in _async_legacy_entry_uids(self.hass, saved)
+                        and self._async_unresolved_legacy_entry(uid) is None
+                    ),
+                    None,
+                )
+                if (
+                    protected_legacy is not None
+                    and protected_legacy.entry_id == entry.entry_id
+                ):
+                    return self.async_abort(reason="already_configured")
+                found = (
+                    _FoundController.CONFIGURED
+                    if protected_legacy is not None
+                    else await self._async_route_found(endpoint, host)
+                )
                 if found is _FoundController.CONFIGURED:
-                    other = self.hass.config_entries.async_entry_for_domain_unique_id(
-                        DOMAIN, endpoint.uid
+                    other = (
+                        protected_legacy
+                        or self.hass.config_entries.async_entry_for_domain_unique_id(
+                            DOMAIN, uid
+                        )
                     )
                     assert other is not None
                     if other.entry_id == entry.entry_id:
+                        if other.data.get(CONF_HOST) is not None:
+                            return self.async_abort(reason="already_configured")
                         return await self._async_update_entry_host(
                             other, host, reason="reconfigure_successful"
                         )
