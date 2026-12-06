@@ -1,5 +1,6 @@
 """Tests for the Yoto time platform."""
 
+from dataclasses import replace
 from datetime import time
 from unittest.mock import MagicMock, patch
 
@@ -121,3 +122,28 @@ async def test_set_value_failure(
             },
             blocking=True,
         )
+
+
+async def test_set_alarm_time(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Setting an alarm time rewrites the full list with only that alarm changed."""
+    await _setup(hass, mock_config_entry)
+    alarms = mock_yoto_client.players[PLAYER_ID].info.config.alarms
+
+    await hass.services.async_call(
+        TIME_DOMAIN,
+        TimeService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "time.nursery_yoto_alarm_1_time",
+            TimeServiceArgument.TIME: time(6, 0),
+        },
+        blocking=True,
+    )
+
+    mock_yoto_client.update_player_info.assert_awaited_once_with(PLAYER_ID)
+    mock_yoto_client.set_alarms.assert_awaited_once_with(
+        PLAYER_ID, [replace(alarms[0], time=time(6, 0)), alarms[1]]
+    )
