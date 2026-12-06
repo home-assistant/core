@@ -811,9 +811,11 @@ async def test_user_flow_sends_a_dataset_imported_while_the_windows_load(
     aioclient_mock.get(f"{url}/node/dataset/active", status=HTTPStatus.NO_CONTENT)
     aioclient_mock.put(f"{url}/node/dataset/active", status=HTTPStatus.CREATED)
     aioclient_mock.put(f"{url}/node/state", status=HTTPStatus.OK)
-    result = await hass.config_entries.flow.async_init(
-        otbr.DOMAIN, context={"source": "user"}
-    )
+    # Thread's setup would load the windows before the flow does.
+    with patch("homeassistant.components.thread.async_read_back_open_windows"):
+        result = await hass.config_entries.flow.async_init(
+            otbr.DOMAIN, context={"source": "user"}
+        )
     with (
         patch.object(PropagationWindows, "async_load", import_while_loading),
         patch("homeassistant.components.otbr.async_setup_entry", return_value=None),
