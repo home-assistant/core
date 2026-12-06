@@ -49,7 +49,7 @@ async def fire_polling_update(hass: HomeAssistant, seconds: int) -> None:
     await hass.async_block_till_done()
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_setup_minimum(hass: HomeAssistant) -> None:
     """Test setup with the minimum configuration."""
     await setup_sensor_platform(
@@ -63,7 +63,7 @@ async def test_setup_minimum(hass: HomeAssistant) -> None:
     assert state.state == "1.0"
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_setup_get(hass: HomeAssistant) -> None:
     """Test setup with full configuration."""
     await setup_sensor_platform(
@@ -75,7 +75,7 @@ async def test_setup_get(hass: HomeAssistant) -> None:
     assert hass.states.get("sensor.test_wifi_current_version") is not None
 
 
-@pytest.mark.usefixtures("mock_unreachable")
+@pytest.mark.usefixtures("mock_connection_refused")
 async def test_setup_when_router_unreachable(hass: HomeAssistant) -> None:
     """Test platform setup completes when the router does not respond."""
     assert await async_setup_component(
@@ -94,7 +94,7 @@ async def test_setup_when_router_unreachable(hass: HomeAssistant) -> None:
     assert state.state == STATE_UNAVAILABLE
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_sensor_states_update_from_router_data(hass: HomeAssistant) -> None:
     """Test the entities expose the current router data through Home Assistant."""
     await setup_sensor_platform(
@@ -111,7 +111,7 @@ async def test_sensor_states_update_from_router_data(hass: HomeAssistant) -> Non
     assert hass.states.get("sensor.test_wifi_status").state == "Online"
 
 
-@pytest.mark.usefixtures("mock_unreachable")
+@pytest.mark.usefixtures("mock_connection_refused")
 async def test_sensor_updates_after_failure_and_recovery(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
