@@ -129,13 +129,7 @@ async def test_setup_entry_tracker_interface_privilege_missing(
     """Test tracker setup still fails when interface privileges are missing."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={
-            CONF_URL: "http://router.lan/api",
-            CONF_API_KEY: "key",
-            CONF_API_SECRET: "secret",
-            CONF_VERIFY_SSL: False,
-            CONF_TRACKER_INTERFACES: ["LAN"],
-        },
+        data={**CONFIG_DATA, CONF_TRACKER_INTERFACES: ["LAN"]},
     )
     entry.add_to_hass(hass)
     mock_opnsense_client.get_interfaces.side_effect = error

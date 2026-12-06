@@ -140,7 +140,7 @@ async def test_firmware_release_notes(
         }
     )
     result = await ws_client.receive_json()
-    assert result["result"] == (
+    assert result["result"]["release_notes"] == (
         "There are 15 updates available, total download size is 36.0MiB.\n\n"
         "### Upgrades\n"
         "- opnsense: 25.7.8 -> 25.7.9\n"
@@ -173,7 +173,7 @@ async def test_firmware_release_notes_without_packages(
             "entity_id": "update.mock_title_firmware",
         }
     )
-    assert (await ws_client.receive_json())["result"] is None
+    assert (await ws_client.receive_json())["result"]["release_notes"] is None
 
 
 @pytest.mark.parametrize(
@@ -228,7 +228,9 @@ async def test_firmware_update_details(
             "entity_id": "update.mock_title_firmware",
         }
     )
-    assert (await ws_client.receive_json())["result"] == expected_summary
+    assert (await ws_client.receive_json())["result"][
+        "release_notes"
+    ] == expected_summary
 
 
 @pytest.mark.parametrize("status", ["update", "upgrade"])
@@ -752,7 +754,7 @@ async def test_firmware_privilege_missing_keeps_tracker_and_recovers(
             entity_registry, mock_config_entry.entry_id
         )
     )
-    mock_opnsense_client.get_arp_table.assert_awaited_once()
+    mock_opnsense_client.get_arp_entries.assert_awaited_once()
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
 
     mock_opnsense_client.validate.side_effect = None
@@ -890,7 +892,7 @@ async def test_disabled_update_refreshes_once_without_privilege_issue(
 
     mock_opnsense_client.get_firmware_update_info.assert_awaited_once()
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
-    assert mock_opnsense_client.get_arp_table.await_count == 2
+    assert mock_opnsense_client.get_arp_entries.await_count == 2
 
 
 @pytest.mark.parametrize(
