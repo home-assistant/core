@@ -7,10 +7,10 @@ from homeassistant.components.climate import (
     PRESET_BOOST,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.enum import try_parse_enum
@@ -50,7 +50,7 @@ class AtagThermostat(AtagEntity, ClimateEntity):
     def __init__(self, coordinator: AtagDataUpdateCoordinator, atag_id: str) -> None:
         """Initialize an Atag climate device."""
         super().__init__(coordinator, atag_id)
-        self._attr_temperature_unit = coordinator.atag.climate.temp_unit
+        self._attr_native_temperature_unit = coordinator.atag.climate.temp_unit
 
     @property
     @override
@@ -67,13 +67,13 @@ class AtagThermostat(AtagEntity, ClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self.coordinator.atag.climate.temperature
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         return self.coordinator.atag.climate.target_temperature
 
@@ -87,7 +87,9 @@ class AtagThermostat(AtagEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        await self.coordinator.atag.climate.set_temp(kwargs.get(ATTR_TEMPERATURE))
+        await self.coordinator.atag.climate.set_temp(
+            kwargs.get(ClimateServiceArgument.TEMPERATURE)
+        )
         self.async_write_ha_state()
 
     @override

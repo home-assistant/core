@@ -1,6 +1,7 @@
 """The tests for the MQTT client."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import timedelta
 import json
 import socket
@@ -12,32 +13,48 @@ from unittest.mock import ANY, MagicMock, Mock, call, patch
 import certifi
 import paho.mqtt.client as paho_mqtt
 import pytest
-
-from homeassistant.components import mqtt
-from homeassistant.components.mqtt.client import RECONNECT_INTERVAL_SECONDS
-from homeassistant.components.mqtt.const import DOMAIN, SUPPORTED_COMPONENTS
-from homeassistant.components.mqtt.models import MessageCallbackType, ReceiveMessage
-from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
-from homeassistant.const import (
-    CONF_PROTOCOL,
-    EVENT_HOMEASSISTANT_STARTED,
-    EVENT_HOMEASSISTANT_STOP,
-    UnitOfTemperature,
-)
-from homeassistant.core import CALLBACK_TYPE, CoreState, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.util.dt import utcnow
-
-from .common import help_all_subscribe_calls
-from .conftest import ENTRY_DEFAULT_BIRTH_MESSAGE
-
-from tests.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     MockMqttReasonCode,
     async_fire_mqtt_message,
     async_fire_time_changed,
 )
-from tests.typing import MqttMockHAClient, MqttMockHAClientGenerator, MqttMockPahoClient
+from pytest_homeassistant.components.mqtt.common import help_all_subscribe_calls
+from pytest_homeassistant.typing import (
+    MqttMockHAClient,
+    MqttMockHAClientGenerator,
+    MqttMockPahoClient,
+)
+
+from homeassistant.components import mqtt
+from homeassistant.components.mqtt.client import (
+    RECONNECT_INTERVAL_SECONDS,
+    SubscribePayloadType,
+)
+from homeassistant.components.mqtt.const import (
+    CONF_CERTIFICATE_FILE,
+    CONF_CLIENT_CERT_FILE,
+    CONF_CLIENT_KEY_FILE,
+    DOMAIN,
+    SUPPORTED_COMPONENTS,
+)
+from homeassistant.components.mqtt.models import (
+    DATA_MQTT,
+    MessageCallbackType,
+    ReceiveMessage,
+)
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STARTED,
+    EVENT_HOMEASSISTANT_STOP,
+    UnitOfTemperature,
+)
+from homeassistant.core import CALLBACK_TYPE, CoreState, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.util.dt import utcnow
+
+from .conftest import ENTRY_DEFAULT_BIRTH_MESSAGE
 
 
 def help_assert_message(
@@ -143,7 +160,6 @@ async def test_mqtt_await_ack_at_disconnect(hass: HomeAssistant) -> None:
             ENTRY_DEFAULT_BIRTH_MESSAGE,
             {
                 mqtt.CONF_BROKER: "mock-broker",
-                CONF_PROTOCOL: "5",
             },
         ),
     ],
@@ -230,62 +246,6 @@ async def test_publish(
     assert publish_mock.call_args[0][4].json() == {"MessageExpiryInterval": 60}
 
 
-@pytest.mark.parametrize("mock_v5_protocol_check", [False])
-@pytest.mark.parametrize(
-    ("mqtt_config_entry_options", "mqtt_config_entry_data", "protocol"),
-    [
-        (
-            ENTRY_DEFAULT_BIRTH_MESSAGE,
-            {
-                mqtt.CONF_BROKER: "mock-broker",
-                CONF_PROTOCOL: "3.1.1",
-            },
-            "3.1.1",
-        ),
-        (
-            ENTRY_DEFAULT_BIRTH_MESSAGE,
-            {
-                mqtt.CONF_BROKER: "mock-broker",
-                CONF_PROTOCOL: "3.1",
-            },
-            "3.1",
-        ),
-    ],
-)
-async def test_message_expiry_interval_fails_for_legacy_protocols(
-    hass: HomeAssistant,
-    setup_with_birth_msg_client_mock: MqttMockPahoClient,
-    protocol: str,
-) -> None:
-    """Test publishing with Message Expiry Interval fails if protocol != 5."""
-    publish_mock: MagicMock = setup_with_birth_msg_client_mock.publish
-    await mqtt.async_publish(hass, "test-topic", "test-payload")
-    await hass.async_block_till_done()
-    assert publish_mock.called
-    assert publish_mock.call_args[0] == (
-        "test-topic",
-        "test-payload",
-        0,
-        False,
-        ANY,
-    )
-    publish_mock.reset_mock()
-
-    # test with message expiry interval
-    with pytest.raises(ServiceValidationError) as exc:
-        await mqtt.async_publish(
-            hass, "test-topic", "test-payload", 2, True, message_expiry_interval=60
-        )
-    assert exc.value.translation_domain == DOMAIN
-    assert exc.value.translation_key == "mqtt_message_expiry_interval_not_supported"
-    assert exc.value.translation_placeholders == {
-        "topic": "test-topic",
-        "protocol": protocol,
-    }
-
-    publish_mock.assert_not_called()
-
-
 async def test_convert_outgoing_payload(hass: HomeAssistant) -> None:
     """Test the converting of outgoing MQTT payloads without template."""
     command_template = mqtt.MqttCommandTemplate(None)
@@ -314,6 +274,37 @@ async def test_all_subscriptions_run_when_decode_fails(
 
     await hass.async_block_till_done()
     assert len(recorded_calls) == 1
+
+
+@pytest.mark.parametrize(
+    "encodings",
+    [
+        pytest.param(("utf-8", None), id="text_first"),
+        pytest.param((None, "utf-8"), id="raw_first"),
+    ],
+)
+async def test_subscriptions_with_different_encodings(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    encodings: tuple[str | None, str | None],
+) -> None:
+    """Test each subscription gets the payload decoded with its own encoding."""
+    await mqtt_mock_entry()
+    payloads: dict[str | None, list[SubscribePayloadType]] = {
+        encoding: [] for encoding in encodings
+    }
+    for encoding in encodings:
+        await mqtt.async_subscribe(
+            hass,
+            "test-topic",
+            lambda msg, encoding=encoding: payloads[encoding].append(msg.payload),
+            encoding=encoding,
+        )
+
+    async_fire_mqtt_message(hass, "test-topic", b"up_double")
+    await hass.async_block_till_done()
+
+    assert payloads == {"utf-8": ["up_double"], None: [b"up_double"]}
 
 
 async def test_subscribe_topic(
@@ -454,6 +445,9 @@ async def test_subscribe_and_resubscribe(
         mqtt_client_mock.unsubscribe.assert_called_once_with(["test-topic"])
 
 
+@patch("homeassistant.components.mqtt.client.INITIAL_SUBSCRIBE_COOLDOWN", 0.0)
+@patch("homeassistant.components.mqtt.client.SUBSCRIBE_COOLDOWN", 0.0)
+@patch("homeassistant.components.mqtt.client.UNSUBSCRIBE_COOLDOWN", 0.0)
 async def test_subscribe_topic_non_async(
     hass: HomeAssistant,
     mock_debouncer: asyncio.Event,
@@ -1073,24 +1067,6 @@ async def test_not_calling_subscribe_when_unsubscribed_within_cooldown(
     assert not mqtt_client_mock.subscribe.called
 
 
-@pytest.mark.parametrize(
-    "mqtt_config_entry_data",
-    [
-        {
-            mqtt.CONF_BROKER: "mock-broker",
-            CONF_PROTOCOL: "3.1",
-        },
-        {
-            mqtt.CONF_BROKER: "mock-broker",
-            CONF_PROTOCOL: "3.1.1",
-        },
-        {
-            mqtt.CONF_BROKER: "mock-broker",
-            CONF_PROTOCOL: "5",
-        },
-    ],
-    ids=["v3.1", "v3.1.1", "v5"],
-)
 async def test_unsubscribe_race(
     hass: HomeAssistant,
     mock_debouncer: asyncio.Event,
@@ -1146,24 +1122,6 @@ async def test_unsubscribe_race(
     )
 
 
-@pytest.mark.parametrize(
-    "mqtt_config_entry_data",
-    [
-        {
-            mqtt.CONF_BROKER: "mock-broker",
-            CONF_PROTOCOL: "3.1",
-        },
-        {
-            mqtt.CONF_BROKER: "mock-broker",
-            CONF_PROTOCOL: "3.1.1",
-        },
-        {
-            mqtt.CONF_BROKER: "mock-broker",
-            CONF_PROTOCOL: "5",
-        },
-    ],
-    ids=["v3.1", "v3.1.1", "v5"],
-)
 @pytest.mark.parametrize("mqtt_config_entry_options", [ENTRY_DEFAULT_BIRTH_MESSAGE])
 async def test_wildcard_unsubscribe_race(
     hass: HomeAssistant,
@@ -1221,6 +1179,97 @@ async def test_wildcard_unsubscribe_race(
 
 @pytest.mark.parametrize(
     ("mqtt_config_entry_data", "mqtt_config_entry_options"),
+    [
+        (
+            {mqtt.CONF_BROKER: "mock-broker"},
+            ENTRY_DEFAULT_BIRTH_MESSAGE,
+        )
+    ],
+    ids=["v5"],
+)
+@pytest.mark.parametrize(
+    "deliver_unsuback",
+    [
+        pytest.param(
+            lambda hass, ack, *args: hass.loop.call_soon(ack, *args),
+            id="unsuback_after_subscribe_pass",
+        ),
+        pytest.param(
+            lambda hass, ack, *args: ack(*args),
+            id="unsuback_before_subscribe_pass",
+        ),
+    ],
+)
+async def test_wildcard_resubscribe_while_unsubscribe_in_flight(
+    hass: HomeAssistant,
+    mock_debouncer: asyncio.Event,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+    deliver_unsuback: Callable[..., Any],
+) -> None:
+    """Test resubscribing to a wildcard topic while its UNSUBACK is pending."""
+    mqtt_client_mock = setup_with_birth_msg_client_mock
+    generator = hass.data[DATA_MQTT].subscription_id_generator
+    calls: list[ReceiveMessage] = []
+
+    @callback
+    def _callback(msg: ReceiveMessage) -> None:
+        calls.append(msg)
+
+    mock_debouncer.clear()
+    unsub = await mqtt.async_subscribe(hass, "test/#", _callback)
+    await mock_debouncer.wait()
+    subscription_id = generator.get_subscription_id("test/#")
+
+    resubscribe_callbacks: list[CALLBACK_TYPE] = []
+
+    def _unsubscribe(topic: list[str]) -> tuple[int, int]:
+        # Subscribe again before the UNSUBACK is processed
+        resubscribe_callbacks.append(
+            hass.data[DATA_MQTT].client.async_subscribe("test/#", _callback, 0)
+        )
+        mid = 1000
+        deliver_unsuback(
+            hass,
+            mqtt_client_mock.on_unsubscribe,
+            Mock(),
+            0,
+            mid,
+            [MockMqttReasonCode()],
+            None,
+        )
+        return (0, mid)
+
+    mqtt_client_mock.unsubscribe.side_effect = _unsubscribe
+    mqtt_client_mock.reset_mock()
+
+    mock_debouncer.clear()
+    unsub()
+    await mock_debouncer.wait()
+    mqtt_client_mock.unsubscribe.assert_called_once_with(["test/#"])
+
+    mock_debouncer.clear()
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=3))  # cooldown
+    await mock_debouncer.wait()
+
+    assert len(resubscribe_callbacks) == 1
+    mqtt_client_mock.subscribe.assert_called_once()
+    assert mqtt_client_mock.subscribe.call_args.kwargs[
+        "properties"
+    ].SubscriptionIdentifier == [subscription_id]
+    assert generator.get_subscription_id("test/#") == subscription_id
+
+    properties = paho_mqtt.Properties(paho_mqtt.PacketTypes.PUBLISH)
+    properties.SubscriptionIdentifier = subscription_id
+    async_fire_mqtt_message(hass, "test/state", "online", properties=properties)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+    # The kept ID must not be handed out to another topic
+    assert generator.get_or_generate("other/#") != subscription_id
+
+
+@pytest.mark.parametrize(
+    ("mqtt_config_entry_data", "mqtt_config_entry_options"),
     [({mqtt.CONF_BROKER: "mock-broker"}, {mqtt.CONF_DISCOVERY: False})],
 )
 async def test_restore_subscriptions_on_reconnect(
@@ -1260,7 +1309,7 @@ async def test_restore_subscriptions_on_reconnect(
     ("mqtt_config_entry_data", "mqtt_config_entry_options"),
     [
         (
-            {mqtt.CONF_BROKER: "mock-broker", mqtt.CONF_PROTOCOL: "5"},
+            {mqtt.CONF_BROKER: "mock-broker"},
             {mqtt.CONF_DISCOVERY: False},
         )
     ],
@@ -1373,9 +1422,7 @@ async def test_logs_error_if_no_connect_broker(
     assert "Unable to connect to the MQTT broker: Server unavailable" in caplog.text
 
 
-@pytest.mark.parametrize(
-    "mqtt_config_entry_data", [{mqtt.CONF_BROKER: "mock-broker", CONF_PROTOCOL: "5"}]
-)
+@pytest.mark.parametrize("mqtt_config_entry_data", [{mqtt.CONF_BROKER: "mock-broker"}])
 async def test_logs_error_if_broker_does_not_support_subscription_identifiers(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
@@ -1420,6 +1467,53 @@ async def test_triggers_reauth_flow_if_auth_fails(
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == "reauth"
+
+
+async def test_repair_issue_if_broker_does_not_support_mqtt_v5(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+) -> None:
+    """Test a repair issue is raised if the broker does not support MQTT v5."""
+    mqtt_client_mock = setup_with_birth_msg_client_mock
+    mqtt_client_mock.reconnect.reset_mock()
+    mqtt_client_mock.on_disconnect(Mock(), None, 0, MockMqttReasonCode(), None)
+    mqtt_client_mock.on_connect(
+        Mock(),
+        None,
+        None,
+        MockMqttReasonCode(
+            value=132, is_failure=True, name="Unsupported protocol version"
+        ),
+    )
+    await hass.async_block_till_done()
+    # The reconnect loop is stopped
+    async_fire_time_changed(
+        hass, utcnow() + timedelta(seconds=RECONNECT_INTERVAL_SECONDS)
+    )
+    await hass.async_block_till_done()
+    mqtt_client_mock.reconnect.assert_not_called()
+    assert (
+        "Unable to connect to the MQTT broker: Unsupported protocol version"
+        in caplog.text
+    )
+    issue = issue_registry.async_get_issue(mqtt.DOMAIN, "unsupported_protocol_version")
+    assert issue is not None
+    assert issue.severity is ir.IssueSeverity.ERROR
+    assert issue.translation_placeholders == {"broker": "test-broker"}
+    entry = hass.config_entries.async_entries(mqtt.DOMAIN)[0]
+    assert issue.config_entry_id == entry.entry_id
+    # No reauth is started
+    assert not hass.config_entries.flow.async_progress()
+
+    # The issue is removed after a successful connection
+    mqtt_client_mock.on_connect(Mock(), None, None, MockMqttReasonCode())
+    await hass.async_block_till_done()
+    assert (
+        issue_registry.async_get_issue(mqtt.DOMAIN, "unsupported_protocol_version")
+        is None
+    )
 
 
 @patch("homeassistant.components.mqtt.client.TIMEOUT_ACK", 0.3)
@@ -1555,94 +1649,29 @@ async def test_handle_message_callback(
     assert callbacks[0].payload == "test-payload"
 
 
-@pytest.mark.parametrize("mock_v5_protocol_check", [False])
-@pytest.mark.parametrize(
-    ("mqtt_config_entry_data", "protocol", "clean_session"),
-    [
-        (
-            {
-                mqtt.CONF_BROKER: "mock-broker",
-                CONF_PROTOCOL: "3.1",
-            },
-            3,
-            True,
-        ),
-        (
-            {
-                mqtt.CONF_BROKER: "mock-broker",
-                CONF_PROTOCOL: "3.1.1",
-            },
-            4,
-            True,
-        ),
-        (
-            {
-                mqtt.CONF_BROKER: "mock-broker",
-                CONF_PROTOCOL: "5",
-            },
-            5,
-            None,
-        ),
-    ],
-    ids=["v3.1", "v3.1.1", "v5"],
-)
-async def test_setup_mqtt_client_clean_session_and_protocol(
+async def test_setup_mqtt_client_protocol(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,
-    protocol: int,
-    clean_session: bool | None,
 ) -> None:
-    """Test MQTT client clean_session and protocol setup."""
+    """Test MQTT client is set up with protocol version 5."""
     with patch("homeassistant.components.mqtt.client.AsyncMQTTClient") as mock_client:
         await mqtt_mock_entry()
 
-    # check if clean_session was correctly
-    assert mock_client.call_args[1]["clean_session"] == clean_session
-
-    # check if protocol setup was correctly
-    assert mock_client.call_args[1]["protocol"] == protocol
+    assert mock_client.call_args[1]["protocol"] == 5
+    assert "clean_session" not in mock_client.call_args[1]
 
 
-@pytest.mark.parametrize("mock_v5_protocol_check", [False])
-@pytest.mark.parametrize(
-    ("mqtt_config_entry_data", "connect_args"),
-    [
-        (
-            {
-                mqtt.CONF_BROKER: "mock-broker",
-                CONF_PROTOCOL: "3.1",
-            },
-            call(host="mock-broker", port=1883, keepalive=60, clean_start=3),
-        ),
-        (
-            {
-                mqtt.CONF_BROKER: "mock-broker",
-                CONF_PROTOCOL: "3.1.1",
-            },
-            call(host="mock-broker", port=1883, keepalive=60, clean_start=3),
-        ),
-        (
-            {
-                mqtt.CONF_BROKER: "mock-broker",
-                CONF_PROTOCOL: "5",
-            },
-            call(host="mock-broker", port=1883, keepalive=60, clean_start=True),
-        ),
-    ],
-    ids=["v3.1", "v3.1.1", "v5"],
-)
 async def test_setup_mqtt_client_clean_start(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,
     mqtt_client_mock: MqttMockPahoClient,
-    connect_args: tuple[Any],
 ) -> None:
-    """Test MQTT client protocol connects with `clean_start` set correctly."""
+    """Test MQTT client connects with `clean_start` set."""
     await mqtt_mock_entry()
 
-    # check if clean_start was set correctly
-    assert len(mqtt_client_mock.connect.mock_calls) == 1
-    assert mqtt_client_mock.connect.mock_calls[0] == connect_args
+    assert mqtt_client_mock.connect.mock_calls == [
+        call(host="mock-broker", port=1883, keepalive=60, clean_start=True)
+    ]
 
 
 @patch("homeassistant.components.mqtt.client.TIMEOUT_ACK", 0.2)
@@ -1832,6 +1861,119 @@ async def test_tls_version(
         mqtt_client_mock.tls_set.mock_calls[0][2]["tls_version"]
         == ssl.PROTOCOL_TLS_CLIENT
     )
+
+
+@pytest.mark.parametrize(
+    "mqtt_config_entry_data",
+    [
+        {
+            mqtt.CONF_BROKER: "mock-broker",
+            CONF_CERTIFICATE_FILE: "/ssl/mqtt/ca.crt",
+            CONF_CLIENT_CERT_FILE: "/ssl/mqtt/client.crt",
+            CONF_CLIENT_KEY_FILE: "/ssl/mqtt/client.key",
+        }
+    ],
+)
+async def test_setup_uses_certificate_files(
+    hass: HomeAssistant,
+    mqtt_client_mock: MqttMockPahoClient,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+) -> None:
+    """Test setup loads the certificates from the configured file paths."""
+    await mqtt_mock_entry()
+    await hass.async_block_till_done()
+    assert mqtt_client_mock.tls_set.mock_calls[0] == call(
+        "/ssl/mqtt/ca.crt",
+        certfile="/ssl/mqtt/client.crt",
+        keyfile="/ssl/mqtt/client.key",
+        tls_version=ssl.PROTOCOL_TLS_CLIENT,
+    )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(FileNotFoundError(2, "No such file"), id="missing_file"),
+        pytest.param(PermissionError(13, "Permission denied"), id="unreadable_file"),
+        pytest.param(ssl.SSLError("KEY_VALUES_MISMATCH"), id="mismatching_key"),
+    ],
+)
+async def test_setup_certificates_cannot_be_loaded(
+    hass: HomeAssistant,
+    mqtt_client_mock: MqttMockPahoClient,
+    error: OSError,
+) -> None:
+    """Test setup is retried when the certificate files cannot be loaded."""
+    mqtt_client_mock.tls_set.side_effect = error
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            mqtt.CONF_BROKER: "mock-broker",
+            CONF_CERTIFICATE_FILE: "/ssl/mqtt/ca.crt",
+            CONF_CLIENT_CERT_FILE: "/ssl/mqtt/client.crt",
+            CONF_CLIENT_KEY_FILE: "/ssl/mqtt/client.key",
+        },
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    entry.add_to_hass(hass)
+    waiter = hass.async_create_task(mqtt.async_wait_for_mqtt_client(hass))
+    await asyncio.sleep(0)
+
+    with patch.object(
+        mqtt.MQTT, "cleanup", autospec=True, side_effect=mqtt.MQTT.cleanup
+    ) as mock_cleanup:
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.reason == (
+        "Unable to load the certificates to connect to MQTT broker mock-broker. "
+        "Check that the certificate files exist and are readable, "
+        "and that the private key matches the client certificate"
+    )
+    # The listeners of the client that failed to set up are removed
+    assert mock_cleanup.call_count == 1
+
+    # Publishing is refused cleanly while the setup is retried
+    with pytest.raises(
+        HomeAssistantError, match='Cannot publish to topic "test-topic"'
+    ):
+        await mqtt.async_publish(hass, "test-topic", "test-payload")
+
+    # Waiters keep waiting while the setup is retried
+    assert not waiter.done()
+
+    # Integrations can subscribe while the setup is retried
+    messages: list[ReceiveMessage] = []
+    removed_messages: list[ReceiveMessage] = []
+    unsubscribe = await mqtt.async_subscribe(hass, "test-topic", messages.append)
+    unsubscribe_removed = await mqtt.async_subscribe(
+        hass, "test-topic", removed_messages.append
+    )
+
+    # Unsubscribing between two failed attempts removes the subscription
+    assert not await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    unsubscribe_removed()
+
+    mqtt_client_mock.tls_set.side_effect = None
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert await waiter is True
+
+    # The subscription is restored on the client that was set up
+    async_fire_mqtt_message(hass, "test-topic", "test-payload")
+    await hass.async_block_till_done()
+    assert len(messages) == 1
+    assert messages[0].payload == "test-payload"
+    assert not removed_messages
+
+    # Unsubscribing after the setup succeeded removes the restored subscription
+    unsubscribe()
+    async_fire_mqtt_message(hass, "test-topic", "test-payload")
+    await hass.async_block_till_done()
+    assert len(messages) == 1
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 @pytest.mark.parametrize(
@@ -2523,7 +2665,6 @@ async def test_loop_write_failure(
         (
             {
                 mqtt.CONF_BROKER: "mock-broker",
-                CONF_PROTOCOL: "5",
             },
             ENTRY_DEFAULT_BIRTH_MESSAGE,
         ),

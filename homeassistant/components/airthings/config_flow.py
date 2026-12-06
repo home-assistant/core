@@ -17,13 +17,11 @@ _LOGGER = logging.getLogger(__name__)
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_ID): str,
-        probatio.Required(CONF_SECRET): str,
+        probatio.Required(probatio.Secret(CONF_SECRET)): str,
     }
 )
 
-URL_API_INTEGRATION = {
-    "url": "https://dashboard.airthings.com/integrations/api-integration"
-}
+URL_API_INTEGRATION = {"url": "https://consumer-api-doc.airthings.com/dashboard"}
 
 
 class AirthingsConfigFlow(ConfigFlow, domain=DOMAIN):

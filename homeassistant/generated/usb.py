@@ -3,12 +3,43 @@
 To update, run python3 -m script.hassfest
 """
 
+SERIAL_PORT_SELECTOR_INTEGRATIONS = [
+    "aerosmart",
+    "denon_rs232",
+    "dsmr",
+    "edl21",
+    "flexit",
+    "intesis_modbus",
+    "kaco_rs485",
+    "landisgyr_heat_meter",
+    "lg_tv_rs232",
+    "marantz_rs232",
+    "monoprice",
+    "neopool",
+    "russound_rio",
+    "samsung_exlink",
+    "sofar",
+    "solaredge_modbus",
+    "sony_tv_rs232",
+    "tonewinner",
+    "upb",
+    "velbus",
+    "zha",
+]
+
 USB = [
     {
         "description": "*usb 300*",
         "domain": "enocean",
         "manufacturer": "*enocean*",
         "pid": "6001",
+        "vid": "0403",
+    },
+    {
+        "description": "*enocean programmer*",
+        "domain": "enocean",
+        "manufacturer": "*enocean*",
+        "pid": "6010",
         "vid": "0403",
     },
     {
@@ -167,6 +198,18 @@ USB = [
         "domain": "zha",
         "pid": "EA60",
         "vid": "10C4",
+    },
+    {
+        "description": "*sonoff*max*cc2674p10*",
+        "domain": "zha",
+        "pid": "4001",
+        "vid": "303A",
+    },
+    {
+        "description": "*sonoff*max*cc2674p10*",
+        "domain": "zha",
+        "pid": "83F3",
+        "vid": "303A",
     },
     {
         "domain": "zwave_js",

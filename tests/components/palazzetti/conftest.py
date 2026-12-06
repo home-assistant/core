@@ -5,12 +5,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from pypalazzetti.temperature import TemperatureDefinition, TemperatureDescriptionKey
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.palazzetti.const import DOMAIN
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture
@@ -18,7 +17,7 @@ def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
         "homeassistant.components.palazzetti.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -55,20 +54,27 @@ def mock_palazzetti_client() -> Generator[AsyncMock]:
         mock_client.to_dict.return_value = {
             "host": "XXXXXXXXXX",
             "connected": True,
-            "properties": {},
-            "attributes": {},
+            "state": {
+                "device_info": {},
+                "telemetry": {},
+            },
         }
         mock_client.fan_speed_min = 1
         mock_client.fan_speed_max = 5
         mock_client.has_fan_silent = True
         mock_client.has_fan_high = True
         mock_client.has_fan_auto = True
+        mock_client.has_door_control = True
         mock_client.has_on_off_switch = True
-        mock_client.has_pellet_level = False
+        mock_client.has_light_control = True
+        mock_client.is_light_on = False
+        mock_client.light_status = 0
+        mock_client.has_pellet_level = True
         mock_client.host = "XXXXXXXXXX"
         mock_client.connected = True
         mock_client.status = 6
         mock_client.is_heating = True
+        mock_client.is_door_open = False
         mock_client.room_temperature = 18
         mock_client.T1 = 21.5
         mock_client.T2 = 25.1
@@ -88,7 +94,9 @@ def mock_palazzetti_client() -> Generator[AsyncMock]:
         mock_client.max_fan_speed.return_value = 5
         mock_client.connect.return_value = True
         mock_client.update_state.return_value = True
+        mock_client.set_door.return_value = True
         mock_client.set_on.return_value = True
+        mock_client.set_light.return_value = True
         mock_client.set_target_temperature.return_value = True
         mock_client.set_fan_speed.return_value = True
         mock_client.set_fan_silent.return_value = True

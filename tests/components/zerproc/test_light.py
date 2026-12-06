@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 import pyzerproc
 
 from homeassistant.components.light import (
@@ -14,6 +15,7 @@ from homeassistant.components.light import (
     ATTR_XY_COLOR,
     SCAN_INTERVAL,
     ColorMode,
+    LightServiceArgument,
 )
 from homeassistant.components.zerproc.const import (
     DATA_ADDRESSES,
@@ -21,17 +23,15 @@ from homeassistant.components.zerproc.const import (
     DOMAIN,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_FRIENDLY_NAME,
     ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 @pytest.fixture
@@ -179,7 +179,7 @@ async def test_light_turn_on(hass: HomeAssistant, mock_light) -> None:
         await hass.services.async_call(
             "light",
             "turn_on",
-            {ATTR_ENTITY_ID: "light.ledblue_ccddeeff"},
+            {TargetKey.ENTITY_ID: "light.ledblue_ccddeeff"},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -189,7 +189,10 @@ async def test_light_turn_on(hass: HomeAssistant, mock_light) -> None:
         await hass.services.async_call(
             "light",
             "turn_on",
-            {ATTR_ENTITY_ID: "light.ledblue_ccddeeff", ATTR_BRIGHTNESS: 25},
+            {
+                TargetKey.ENTITY_ID: "light.ledblue_ccddeeff",
+                LightServiceArgument.BRIGHTNESS: 25,
+            },
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -210,7 +213,10 @@ async def test_light_turn_on(hass: HomeAssistant, mock_light) -> None:
             await hass.services.async_call(
                 "light",
                 "turn_on",
-                {ATTR_ENTITY_ID: "light.ledblue_ccddeeff", ATTR_BRIGHTNESS: 25},
+                {
+                    TargetKey.ENTITY_ID: "light.ledblue_ccddeeff",
+                    LightServiceArgument.BRIGHTNESS: 25,
+                },
                 blocking=True,
             )
             await hass.async_block_till_done()
@@ -221,7 +227,10 @@ async def test_light_turn_on(hass: HomeAssistant, mock_light) -> None:
             await hass.services.async_call(
                 "light",
                 "turn_on",
-                {ATTR_ENTITY_ID: "light.ledblue_ccddeeff", ATTR_HS_COLOR: (50, 50)},
+                {
+                    TargetKey.ENTITY_ID: "light.ledblue_ccddeeff",
+                    LightServiceArgument.HS_COLOR: (50, 50),
+                },
                 blocking=True,
             )
             await hass.async_block_till_done()
@@ -241,7 +250,10 @@ async def test_light_turn_on(hass: HomeAssistant, mock_light) -> None:
             await hass.services.async_call(
                 "light",
                 "turn_on",
-                {ATTR_ENTITY_ID: "light.ledblue_ccddeeff", ATTR_HS_COLOR: (50, 50)},
+                {
+                    TargetKey.ENTITY_ID: "light.ledblue_ccddeeff",
+                    LightServiceArgument.HS_COLOR: (50, 50),
+                },
                 blocking=True,
             )
             await hass.async_block_till_done()
@@ -253,9 +265,9 @@ async def test_light_turn_on(hass: HomeAssistant, mock_light) -> None:
                 "light",
                 "turn_on",
                 {
-                    ATTR_ENTITY_ID: "light.ledblue_ccddeeff",
-                    ATTR_BRIGHTNESS: 200,
-                    ATTR_HS_COLOR: (75, 75),
+                    TargetKey.ENTITY_ID: "light.ledblue_ccddeeff",
+                    LightServiceArgument.BRIGHTNESS: 200,
+                    LightServiceArgument.HS_COLOR: (75, 75),
                 },
                 blocking=True,
             )
@@ -270,7 +282,7 @@ async def test_light_turn_off(hass: HomeAssistant, mock_light) -> None:
         await hass.services.async_call(
             "light",
             "turn_off",
-            {ATTR_ENTITY_ID: "light.ledblue_ccddeeff"},
+            {TargetKey.ENTITY_ID: "light.ledblue_ccddeeff"},
             blocking=True,
         )
         await hass.async_block_till_done()

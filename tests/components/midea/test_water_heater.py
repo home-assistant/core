@@ -10,26 +10,21 @@ from midealocal.devices.e2 import DeviceAttributes as E2Attributes
 from midealocal.devices.e3 import DeviceAttributes as E3Attributes
 from midealocal.devices.e6 import DeviceAttributes as E6Attributes
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.water_heater import (
-    ATTR_AWAY_MODE,
-    ATTR_TEMPERATURE,
     DOMAIN as WATER_HEATER_DOMAIN,
-    SERVICE_SET_AWAY_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    WaterHeaterService,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
 from .conftest import DummyDevice, entity_entries
 from .const import TEST_DEVICE_ID
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 def _c3_device() -> DummyDevice:
@@ -262,7 +257,7 @@ async def _assert_service_calls(
     await hass.services.async_call(
         WATER_HEATER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id, **service_data},
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
         blocking=True,
     )
     assert device.calls == expected_calls
@@ -314,14 +309,14 @@ async def test_midea_water_heater_default_state(
         pytest.param(
             _c3_device(),
             [
-                SERVICE_TURN_OFF,
-                SERVICE_TURN_ON,
-                SERVICE_SET_TEMPERATURE,
+                WaterHeaterService.TURN_OFF,
+                WaterHeaterService.TURN_ON,
+                WaterHeaterService.SET_TEMPERATURE,
             ],
             [
                 {},
                 {},
-                {ATTR_TEMPERATURE: 50.0},
+                {WaterHeaterServiceArgument.TEMPERATURE: 50.0},
             ],
             [
                 [("set_attribute", C3Attributes.dhw_power, False)],
@@ -334,14 +329,14 @@ async def test_midea_water_heater_default_state(
         pytest.param(
             _cd_device(),
             [
-                SERVICE_TURN_OFF,
-                SERVICE_TURN_ON,
-                SERVICE_SET_TEMPERATURE,
+                WaterHeaterService.TURN_OFF,
+                WaterHeaterService.TURN_ON,
+                WaterHeaterService.SET_TEMPERATURE,
             ],
             [
                 {},
                 {},
-                {ATTR_TEMPERATURE: 50.0},
+                {WaterHeaterServiceArgument.TEMPERATURE: 50.0},
             ],
             [
                 [("set_attribute", CDAttributes.power, False)],
@@ -354,14 +349,14 @@ async def test_midea_water_heater_default_state(
         pytest.param(
             _e2_device(),
             [
-                SERVICE_TURN_OFF,
-                SERVICE_TURN_ON,
-                SERVICE_SET_TEMPERATURE,
+                WaterHeaterService.TURN_OFF,
+                WaterHeaterService.TURN_ON,
+                WaterHeaterService.SET_TEMPERATURE,
             ],
             [
                 {},
                 {},
-                {ATTR_TEMPERATURE: 50.0},
+                {WaterHeaterServiceArgument.TEMPERATURE: 50.0},
             ],
             [
                 [("set_attribute", E2Attributes.power, False)],
@@ -374,14 +369,14 @@ async def test_midea_water_heater_default_state(
         pytest.param(
             _e3_device(),
             [
-                SERVICE_TURN_OFF,
-                SERVICE_TURN_ON,
-                SERVICE_SET_TEMPERATURE,
+                WaterHeaterService.TURN_OFF,
+                WaterHeaterService.TURN_ON,
+                WaterHeaterService.SET_TEMPERATURE,
             ],
             [
                 {},
                 {},
-                {ATTR_TEMPERATURE: 50.0},
+                {WaterHeaterServiceArgument.TEMPERATURE: 50.0},
             ],
             [
                 [("set_attribute", E3Attributes.power, False)],
@@ -394,18 +389,18 @@ async def test_midea_water_heater_default_state(
         pytest.param(
             _e6_device(),
             [
-                SERVICE_TURN_OFF,
-                SERVICE_TURN_ON,
-                SERVICE_SET_TEMPERATURE,
-                SERVICE_SET_AWAY_MODE,
-                SERVICE_SET_AWAY_MODE,
+                WaterHeaterService.TURN_OFF,
+                WaterHeaterService.TURN_ON,
+                WaterHeaterService.SET_TEMPERATURE,
+                WaterHeaterService.SET_AWAY_MODE,
+                WaterHeaterService.SET_AWAY_MODE,
             ],
             [
                 {},
                 {},
-                {ATTR_TEMPERATURE: 50.0},
-                {ATTR_AWAY_MODE: True},
-                {ATTR_AWAY_MODE: False},
+                {WaterHeaterServiceArgument.TEMPERATURE: 50.0},
+                {WaterHeaterServiceArgument.AWAY_MODE: True},
+                {WaterHeaterServiceArgument.AWAY_MODE: False},
             ],
             [
                 [
@@ -430,14 +425,14 @@ async def test_midea_water_heater_default_state(
         pytest.param(
             _e6_device(),
             [
-                SERVICE_TURN_OFF,
-                SERVICE_TURN_ON,
-                SERVICE_SET_TEMPERATURE,
+                WaterHeaterService.TURN_OFF,
+                WaterHeaterService.TURN_ON,
+                WaterHeaterService.SET_TEMPERATURE,
             ],
             [
                 {},
                 {},
-                {ATTR_TEMPERATURE: 50.0},
+                {WaterHeaterServiceArgument.TEMPERATURE: 50.0},
             ],
             [
                 [
