@@ -8107,6 +8107,46 @@ async def test_usb_rediscovery_after_migration_restoring_when_entry_removed(
     assert "UnknownEntry" not in caplog.text
 
 
+@pytest.mark.usefixtures(
+    "supervisor",
+    "addon_running",
+    "backup_nvm",
+    "set_addon_options",
+    "force_usb_polling_watcher",
+    "zwa2_connected",
+)
+async def test_remove_entry_during_failing_restore_keeps_restore_failed_form(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    addon_options: dict[str, Any],
+    restore_nvm: AsyncMock,
+) -> None:
+    """Test a restore failing after its entry is removed keeps the form linking the backup."""
+    addon_options["device"] = "/dev/ttyUSB0"
+    flow_id = await _async_migrate_until_unplug(hass, integration)
+    await hass.config_entries.flow.async_configure(flow_id, {})
+    await hass.async_block_till_done()
+
+    async def remove_entry_and_fail(
+        data: bytes, options: dict[str, bool] | None = None
+    ) -> None:
+        await hass.config_entries.async_remove(integration.entry_id)
+        raise FailedCommand("test_error", "unknown_error")
+
+    restore_nvm.side_effect = remove_entry_and_fail
+    result = await hass.config_entries.flow.async_configure(flow_id)
+
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "restore_nvm"
+
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(flow_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "restore_failed"
+    assert result["description_placeholders"]["file_url"].startswith("data:")
+
+
 async def _async_migrate_until_restore_failed(
     hass: HomeAssistant, entry: MockConfigEntry, restore_nvm: AsyncMock
 ) -> str:
