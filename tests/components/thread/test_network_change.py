@@ -30,6 +30,7 @@ from homeassistant.components.thread.network_change import (
     async_drop_unless_landed,
     async_list_managed_networks,
     async_merge_network,
+    async_move_network,
 )
 from homeassistant.components.thread.pending_dataset import (
     READ_BACK_RETRY_S,
@@ -233,6 +234,12 @@ def _record(
 
 async def _unreadable() -> None:
     raise HomeAssistantError("unreachable")
+
+
+def _timestamp_of(tlvs: bytes) -> int:
+    stamp = _parsed(tlvs)[MeshcopTLVType.ACTIVETIMESTAMP]
+    assert isinstance(stamp, tlv_parser.Timestamp)
+    return stamp.seconds
 
 
 def _stored_stamp(store: DatasetStore, dataset_id: str) -> int:
@@ -1503,3 +1510,102 @@ async def test_a_change_of_a_network_the_store_does_not_know_is_read_back_after_
     assert changed in [entry.tlv for entry in store.datasets.values()]
     changes = await async_get_unconfirmed_changes(hass)
     assert not changes.is_unconfirmed(XPAN_3, store)
+
+
+async def _stored_id(hass: HomeAssistant, extended_pan_id: str) -> str:
+    store = await async_get_store(hass)
+    return next(
+        entry.id
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() == extended_pan_id
+    )
+
+
+async def test_move_through_the_router_named(
+    hass: HomeAssistant, preferred: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """A move goes through the router it names."""
+    manager = _register(hass, {"b": DATASET_2, "c": DATASET_2})
+
+    await async_move_network(hass, XPAN_2, preferred, ("fake", "c"))
+
+    assert [name for name, _ in manager.written] == ["c"]
+    manager.apply_pending()
+    await _wait(hass, freezer, 300)
+    assert manager.changed_networks == [{XPAN_1, XPAN_2}]
+
+
+async def test_move_onto_the_networks_own_dataset(
+    hass: HomeAssistant, preferred: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """A network can be moved onto a dataset of its own, unlike a merge."""
+    manager = _register(hass, {"b": DATASET_2})
+    own = await _stored_id(hass, XPAN_2)
+
+    assert await async_move_network(hass, XPAN_2, own, ("fake", "b")) == 300
+
+    pending = _parsed(manager.written[0][1])
+    assert str(pending[MeshcopTLVType.EXTPANID]).lower() == XPAN_2
+    manager.apply_pending()
+    await _wait(hass, freezer, 300)
+    assert manager.changed_networks == [{XPAN_2}]
+    store = await async_get_store(hass)
+    assert _stored_stamp(store, own) == _timestamp_of(manager.written[0][1])
+
+
+async def test_move_refused_when_the_other_network_changed_elsewhere(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A newer dataset on a router of the network moved onto refuses the move.
+
+    Within its own network, a router ahead of the store is no reason to.
+    """
+    await async_add_dataset(hass, "test", DATASET_3)
+    target = await _stored_id(hass, XPAN_3)
+    newer = _with_timestamp(DATASET_3, 90)
+    manager = _register(hass, {"b": _with_timestamp(DATASET_2, 90), "d": newer})
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_move_network(hass, XPAN_2, target, ("fake", "b"))
+
+    assert exc_info.value.translation_key == "dataset_changed"
+    assert manager.written == []
+
+    own = await _stored_id(hass, XPAN_2)
+    assert await async_move_network(hass, XPAN_2, own, ("fake", "b")) == 300
+
+
+async def test_no_move_onto_a_dataset_whose_network_awaits_confirmation(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """The stored dataset may be one its network has left."""
+    manager = _register(hass, {"b": DATASET_2})
+    await async_add_dataset(hass, "test", DATASET_3)
+    target = await _stored_id(hass, XPAN_3)
+    changes = await async_get_unconfirmed_changes(hass)
+    await changes.async_record(XPAN_3, (1000, 0), await async_get_store(hass))
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_move_network(hass, XPAN_2, target, ("fake", "b"))
+
+    assert exc_info.value.translation_key == "dataset_change_unconfirmed"
+    assert manager.written == []
+
+
+async def test_move_refused(hass: HomeAssistant, preferred: str) -> None:
+    """A move needs a stored, complete dataset and the router it names."""
+    manager = _register(hass, {"b": DATASET_2})
+    tlvs = tlv_parser.parse_tlv(DATASET_3)
+    del tlvs[MeshcopTLVType.PSKC]
+    await async_add_dataset(hass, "test", tlv_parser.encode_tlv(tlvs))
+    incomplete = await _stored_id(hass, XPAN_3)
+
+    for args, key in (
+        (("unknown", ("fake", "b")), "dataset_gone"),
+        ((incomplete, ("fake", "b")), "dataset_incomplete"),
+        ((preferred, ("fake", "other")), "no_border_router"),
+    ):
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await async_move_network(hass, XPAN_2, *args)
+        assert exc_info.value.translation_key == key
+    assert manager.written == []
