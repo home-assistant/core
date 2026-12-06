@@ -510,6 +510,8 @@ def test_repeated_function_names() -> None:
                                     | {"type": "Segment"},
                                     "P-12": _space("P-12", "West", {})
                                     | {"type": "Segment"},
+                                    "P-13": _space("P-13", "Board", {})
+                                    | {"type": "DistributionBoard"},
                                 },
                             )
                             | {"type": "Room"},
@@ -533,6 +535,10 @@ def test_repeated_function_names() -> None:
             "F-9": _function("Light", "FT-10", "P-12", socket),
             # without an area, a name used in an area is repeated too
             "F-10": _function("Mirror", "FT-10", "P-4", socket),
+            # the room itself: its name is the area name already
+            "F-11": _function("Light", "FT-10", "P-10", socket),
+            # a distribution board in the room has no area
+            "F-12": _function("Light", "FT-10", "P-13", socket),
         },
     }
     suggestions = {
@@ -552,6 +558,8 @@ def test_repeated_function_names() -> None:
         "F-8": ("East", "East Light"),
         "F-9": ("West", "West Light"),
         "F-10": ("First floor", "First floor Mirror"),
+        "F-11": ("Hall", "Light"),
+        "F-12": ("Board", "Board Light"),
     }
 
 

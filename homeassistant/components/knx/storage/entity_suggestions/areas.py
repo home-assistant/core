@@ -28,6 +28,8 @@ class _SpaceArea(NamedTuple):
 
     name: str
     floor: str | None
+    # identifier of the room, corridor, stairway or area space
+    space_id: str
 
 
 def _iter_spaces(
@@ -139,7 +141,7 @@ def _space_areas(
         if space["type"] == SpaceType.FLOOR.value:
             space_floor = names[identifier]
         elif space["type"] in AREA_SPACE_TYPES:
-            space_area = _SpaceArea(names[identifier], space_floor)
+            space_area = _SpaceArea(names[identifier], space_floor, identifier)
         elif space["type"] == SpaceType.DISTRIBUTION_BOARD.value:
             # actuators in a board don't belong to the room the board is in
             space_area = None
@@ -149,10 +151,10 @@ def _space_areas(
     return found
 
 
-def space_area_names(locations: dict[str, Space]) -> dict[str, str]:
-    """The name of the suggested area of each space within a room, by its identifier."""
+def space_area_ids(locations: dict[str, Space]) -> dict[str, str]:
+    """The space of the suggested area of each space within a room, by its identifier."""
     return {
-        identifier: space_area.name
+        identifier: space_area.space_id
         for identifier, space_area in _space_areas(
             locations, _area_and_floor_names(locations)
         ).items()

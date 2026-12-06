@@ -41,7 +41,7 @@ from .. import dpa
 from ..const import CONF_DPT, CONF_GA_PASSIVE
 from ..entity_store_schema import KNX_SCHEMA_FOR_PLATFORM
 from ..knx_selector import GASelector
-from .areas import space_area_names, space_names
+from .areas import space_area_ids, space_names
 from .base import SuggestionProvider
 from .const import (
     PlatformSuggestion,
@@ -495,33 +495,30 @@ def _build_platform_suggestion(
 
 
 def _disambiguate_names(
-    suggestions: list[ProviderSuggestion], area_names: dict[str, str]
+    suggestions: list[ProviderSuggestion], area_ids: dict[str, str]
 ) -> None:
     """Prefix names used multiple times with their space name.
 
     Names of functions with a suggested area are only compared within that
     area - the area tells the others apart, and the entity id gets the area
-    name anyway. Names of functions without one are compared with all names.
+    name anyway. Of these, only functions of a space within the room, eg. a
+    segment, get the prefix - the room's name is the area name already. Names
+    of functions without an area are compared with all names.
     """
-
-    def area(suggestion: ProviderSuggestion) -> str | None:
-        return area_names.get(suggestion["space_id"] or "")
-
+    areas = [area_ids.get(suggestion["space_id"] or "") for suggestion in suggestions]
     name_counts = Counter(suggestion["suggested_name"] for suggestion in suggestions)
     area_counts = Counter(
-        (area(suggestion), suggestion["suggested_name"]) for suggestion in suggestions
+        (area, suggestion["suggested_name"])
+        for area, suggestion in zip(areas, suggestions, strict=True)
     )
-    for suggestion in suggestions:
+    for area, suggestion in zip(areas, suggestions, strict=True):
         name = suggestion["suggested_name"]
-        count = (
-            area_counts[area(suggestion), name]
-            if area(suggestion) is not None
-            else name_counts[name]
-        )
-        if count > 1 and suggestion["group_name"]:
-            suggestion["suggested_name"] = (
-                f"{suggestion['group_name']} {suggestion['suggested_name']}"
-            )
+        if area is None:
+            repeated = name_counts[name] > 1
+        else:
+            repeated = area_counts[area, name] > 1 and suggestion["space_id"] != area
+        if repeated and suggestion["group_name"]:
+            suggestion["suggested_name"] = f"{suggestion['group_name']} {name}"
 
 
 def _build_suggestions(project: KNXProject) -> list[ProviderSuggestion]:
@@ -551,7 +548,7 @@ def _build_suggestions(project: KNXProject) -> list[ProviderSuggestion]:
                 },
             )
         )
-    _disambiguate_names(suggestions, space_area_names(locations))
+    _disambiguate_names(suggestions, space_area_ids(locations))
     return suggestions
 
 
