@@ -3,8 +3,7 @@
 import logging
 from typing import Any, override
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.const import CONF_MAXIMUM, CONF_MINIMUM, CONF_NAME, CONF_PIN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -58,7 +57,7 @@ class FirmataLight(FirmataPinEntity, LightEntity):
     def __init__(
         self,
         api: FirmataBoardPin,
-        config_entry: ConfigEntry,
+        config_entry: FirmataConfigEntry,
         name: str,
         pin: FirmataPinType,
     ) -> None:
@@ -88,7 +87,7 @@ class FirmataLight(FirmataPinEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on light."""
-        level = kwargs.get(ATTR_BRIGHTNESS, self._last_on_level)
+        level = kwargs.get(LightServiceArgument.BRIGHTNESS, self._last_on_level)
         await self._api.set_level(level)
         self.async_write_ha_state()
         self._last_on_level = level

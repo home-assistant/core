@@ -16,16 +16,9 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
-    ATTR_SOUND_MODE,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_SELECT_SOUND_MODE,
-    SERVICE_SELECT_SOURCE,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.components.onkyo.media_player import (
     QUERY_AV_INFO_DELAY,
@@ -35,17 +28,7 @@ from homeassistant.components.onkyo.services import (
     ATTR_HDMI_OUTPUT,
     SERVICE_SELECT_HDMI_OUTPUT,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
-    STATE_UNAVAILABLE,
-    Platform,
-)
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -113,23 +96,39 @@ async def test_availability(hass: HomeAssistant, read_queue: asyncio.Queue) -> N
 @pytest.mark.parametrize(
     ("action", "action_data", "message"),
     [
-        (SERVICE_TURN_ON, {}, command.Power(Zone.MAIN, command.Power.Param.ON)),
-        (SERVICE_TURN_OFF, {}, command.Power(Zone.MAIN, command.Power.Param.STANDBY)),
         (
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+            MediaPlayerService.TURN_ON,
+            {},
+            command.Power(Zone.MAIN, command.Power.Param.ON),
+        ),
+        (
+            MediaPlayerService.TURN_OFF,
+            {},
+            command.Power(Zone.MAIN, command.Power.Param.STANDBY),
+        ),
+        (
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
             command.Volume(Zone.MAIN, 40),
         ),
-        (SERVICE_VOLUME_UP, {}, command.Volume(Zone.MAIN, command.Volume.Param.UP)),
-        (SERVICE_VOLUME_DOWN, {}, command.Volume(Zone.MAIN, command.Volume.Param.DOWN)),
         (
-            SERVICE_VOLUME_MUTE,
-            {ATTR_MEDIA_VOLUME_MUTED: True},
+            MediaPlayerService.VOLUME_UP,
+            {},
+            command.Volume(Zone.MAIN, command.Volume.Param.UP),
+        ),
+        (
+            MediaPlayerService.VOLUME_DOWN,
+            {},
+            command.Volume(Zone.MAIN, command.Volume.Param.DOWN),
+        ),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
             command.Muting(Zone.MAIN, command.Muting.Param.ON),
         ),
         (
-            SERVICE_VOLUME_MUTE,
-            {ATTR_MEDIA_VOLUME_MUTED: False},
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: False},
             command.Muting(Zone.MAIN, command.Muting.Param.OFF),
         ),
     ],
@@ -145,7 +144,7 @@ async def test_actions(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: ENTITY_ID, **action_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **action_data},
         blocking=True,
     )
     assert writes[0] == message
@@ -155,8 +154,8 @@ async def test_select_source(hass: HomeAssistant, writes: list[Instruction]) -> 
     """Test select source."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "TV"},
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "TV"},
         blocking=True,
     )
     assert writes[0] == command.InputSource(Zone.MAIN, command.InputSource.Param("12"))
@@ -165,8 +164,11 @@ async def test_select_source(hass: HomeAssistant, writes: list[Instruction]) -> 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_SELECT_SOURCE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "InvalidSource"},
+            MediaPlayerService.SELECT_SOURCE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.SOURCE: "InvalidSource",
+            },
             blocking=True,
         )
     assert not writes
@@ -178,8 +180,8 @@ async def test_select_sound_mode(
     """Test select sound mode."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOUND_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_SOUND_MODE: "THX"},
+        MediaPlayerService.SELECT_SOUND_MODE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOUND_MODE: "THX"},
         blocking=True,
     )
     assert writes[0] == command.ListeningMode(
@@ -190,8 +192,11 @@ async def test_select_sound_mode(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_SELECT_SOUND_MODE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_SOUND_MODE: "InvalidMode"},
+            MediaPlayerService.SELECT_SOUND_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.SOUND_MODE: "InvalidMode",
+            },
             blocking=True,
         )
     assert not writes
@@ -201,11 +206,11 @@ async def test_play_media(hass: HomeAssistant, writes: list[Instruction]) -> Non
     """Test play media (radio preset)."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: "radio",
-            ATTR_MEDIA_CONTENT_ID: "5",
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "radio",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "5",
         },
         blocking=True,
     )
@@ -214,11 +219,11 @@ async def test_play_media(hass: HomeAssistant, writes: list[Instruction]) -> Non
     writes.clear()
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: "music",
-            ATTR_MEDIA_CONTENT_ID: "5",
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "music",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "5",
         },
         blocking=True,
     )
@@ -227,11 +232,11 @@ async def test_play_media(hass: HomeAssistant, writes: list[Instruction]) -> Non
     writes.clear()
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: ENTITY_ID_ZONE_2,
-            ATTR_MEDIA_CONTENT_TYPE: "radio",
-            ATTR_MEDIA_CONTENT_ID: "5",
+            TargetKey.ENTITY_ID: ENTITY_ID_ZONE_2,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "radio",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "5",
         },
         blocking=True,
     )
@@ -240,11 +245,11 @@ async def test_play_media(hass: HomeAssistant, writes: list[Instruction]) -> Non
     writes.clear()
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: ENTITY_ID_ZONE_3,
-            ATTR_MEDIA_CONTENT_TYPE: "radio",
-            ATTR_MEDIA_CONTENT_ID: "5",
+            TargetKey.ENTITY_ID: ENTITY_ID_ZONE_3,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "radio",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "5",
         },
         blocking=True,
     )

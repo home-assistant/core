@@ -9,7 +9,6 @@ See https://modelcontextprotocol.io/docs/concepts/architecture#implementation-ex
 
 from collections.abc import Callable
 from dataclasses import replace
-import json
 import logging
 from typing import Any, cast
 
@@ -20,9 +19,10 @@ import probatio
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
-from homeassistant.helpers.network import get_url
+from homeassistant.helpers.json import json_dumps
 
 from .const import DOMAIN, STATELESS_LLM_API
+from .types import MCPRequestContext
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,36 +67,52 @@ def _format_tool(
     )
 
 
+async def async_get_api_instance(
+    hass: HomeAssistant,
+    llm_api_id: str | list[str],
+    llm_context: llm.LLMContext,
+    read_only: bool,
+) -> llm.APIInstance:
+    """Get the instance of the LLM API served to MCP clients."""
+    # Backwards compatibility with old MCP Server config
+    if llm_api_id == STATELESS_LLM_API:
+        llm_api_id = llm.LLM_API_ASSIST
+
+    llm_api = await llm.async_get_api(hass, llm_api_id, llm_context)
+    if read_only:
+        # Removing the tools also blocks calls to them.
+        llm_api.tools = [tool for tool in llm_api.tools if tool.annotations.read_only]
+    return llm_api
+
+
 async def create_server(
     hass: HomeAssistant,
     llm_api_id: str | list[str],
     llm_context: llm.LLMContext,
     read_only: bool,
+    base_url: str,
 ) -> Server:
     """Create a new Model Context Protocol Server.
 
     A Model Context Protocol Server object is associated with a single session.
-    The MCP SDK handles the details of the protocol.
+    The MCP SDK handles the details of the protocol. The base URL is the origin
+    the client used to reach this instance and is used for absolute URLs.
     """
-    if llm_api_id == STATELESS_LLM_API:
-        llm_api_id = llm.LLM_API_ASSIST
 
-    async def get_api_instance(ctx: ServerRequestContext[Any]) -> llm.APIInstance:
+    async def get_api_instance(
+        ctx: ServerRequestContext[Any, MCPRequestContext],
+    ) -> llm.APIInstance:
         """Get the LLM API selected."""
-        device_id = ctx.meta.get(META_DEVICE_ID) if ctx.meta else None
+        device_id: object = ctx.request.device_id if ctx.request is not None else None
+        # Request metadata is authoritative, including an explicit null device ID.
+        if ctx.meta is not None:
+            device_id = ctx.meta.get(META_DEVICE_ID, device_id)
         if device_id is not None and not isinstance(device_id, str):
             raise ValueError(f"{META_DEVICE_ID} must be a string")
 
-        # Backwards compatibility with old MCP Server config
-        llm_api = await llm.async_get_api(
-            hass, llm_api_id, replace(llm_context, device_id=device_id)
+        return await async_get_api_instance(
+            hass, llm_api_id, replace(llm_context, device_id=device_id), read_only
         )
-        if read_only:
-            # Removing the tools also blocks calls to them.
-            llm_api.tools = [
-                tool for tool in llm_api.tools if tool.annotations.read_only
-            ]
-        return llm_api
 
     async def handle_list_prompts(
         ctx: ServerRequestContext[Any],
@@ -223,7 +239,7 @@ async def create_server(
             content=[
                 types.TextContent(
                     type="text",
-                    text=json.dumps(tool_response.data, ensure_ascii=False),
+                    text=json_dumps(tool_response.data),
                 )
             ],
             is_error=tool_response.error,
@@ -233,7 +249,7 @@ async def create_server(
         name="home-assistant",
         icons=[
             types.Icon(
-                src=f"{get_url(hass, require_current_request=True)}/static/icons/favicon-192x192.png",
+                src=f"{base_url}/static/icons/favicon-192x192.png",
                 mime_type="image/png",
                 sizes=["192x192"],
             )

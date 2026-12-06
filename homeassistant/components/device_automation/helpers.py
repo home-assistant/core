@@ -81,6 +81,10 @@ async def async_validate_device_automation_config(
     """Validate config."""
     validated_config: ConfigType = automation_schema(config)
 
+    for key in (CONF_DEVICE_ID, CONF_DOMAIN):
+        if not validated_config[key]:
+            raise probatio.RequiredFieldInvalid("required value is empty", path=[key])
+
     # A device automation may reference a pre-migration composite device id; resolve it
     # to the split device for its domain so the device and its entities exist and the
     # integration platform (validation and attach/call) receives a live device id
@@ -103,6 +107,9 @@ async def async_validate_device_automation_config(
             f"Unknown device '{validated_config[CONF_DEVICE_ID]}'"
         )
     if entity_id := validated_config.get(CONF_ENTITY_ID):
+        # The base schemas don't validate the entity ID
+        if not isinstance(entity_id, str):
+            raise probatio.TypeInvalid("expected str", path=[CONF_ENTITY_ID])
         try:
             er.async_validate_entity_id(er.async_get(hass), entity_id)
         except probatio.Invalid as err:

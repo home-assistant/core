@@ -1,12 +1,10 @@
 """Test the Keenetic NDMS2 device tracker."""
 
-from collections.abc import Generator
 from datetime import timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
 from ndms2_client import Device
-from ndms2_client.client import RouterInfo
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
@@ -15,55 +13,13 @@ from homeassistant.components.keenetic_ndms2.const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
-from homeassistant.const import ATTR_FRIENDLY_NAME, STATE_HOME, STATE_NOT_HOME
+from homeassistant.const import STATE_HOME, STATE_NOT_HOME, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from . import MOCK_DATA, MOCK_NAME
+from . import CLIENT_MAC
 
-CLIENT_MAC = "aa:bb:cc:dd:ee:ff"
 ENTITY_ID = "device_tracker.phone"
-
-MOCK_ROUTER_INFO = RouterInfo(
-    name=MOCK_NAME,
-    fw_version="3.0.4",
-    fw_channel="stable",
-    model="mock",
-    hw_version="0000",
-    manufacturer="pytest",
-    vendor="foxel",
-    region="RU",
-)
-
-
-@pytest.fixture
-def mock_client() -> Generator[MagicMock]:
-    """Mock the Keenetic client."""
-    with (
-        patch("homeassistant.components.keenetic_ndms2.router.TelnetConnection"),
-        patch(
-            "homeassistant.components.keenetic_ndms2.router.Client", autospec=True
-        ) as mock_client_class,
-    ):
-        client = mock_client_class.return_value
-        client.get_router_info.return_value = MOCK_ROUTER_INFO
-        client.get_devices.return_value = [
-            Device(
-                mac=CLIENT_MAC,
-                name="Phone",
-                ip="192.168.1.2",
-                interface=DEFAULT_INTERFACE,
-            )
-        ]
-        yield client
-
-
-@pytest.fixture
-def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
-    """Return the default mocked config entry."""
-    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_DATA)
-    entry.add_to_hass(hass)
-    return entry
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -85,7 +41,11 @@ async def test_client_name_change_renames_device(
     device = device_registry.async_get(entity_entry.device_id)
     assert device is not None
     assert device.name == "Phone"
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_FRIENDLY_NAME] == "Phone"
+    assert device.connections == {(dr.CONNECTION_NETWORK_MAC, CLIENT_MAC)}
+    assert (
+        hass.states.get(ENTITY_ID).attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Phone"
+    )
 
     mock_client.get_devices.return_value = [
         Device(
@@ -101,7 +61,7 @@ async def test_client_name_change_renames_device(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_HOME
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "New name"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "New name"
     device = device_registry.async_get(device.id)
     assert device is not None
     assert device.name == "New name"
@@ -129,6 +89,7 @@ async def test_client_without_name(
     device = device_registry.async_get(entity_entry.device_id)
     assert device is not None
     assert device.name == CLIENT_MAC
+    assert device.connections == {(dr.CONNECTION_NETWORK_MAC, CLIENT_MAC)}
 
     mock_client.get_devices.return_value = [
         Device(
@@ -139,7 +100,10 @@ async def test_client_without_name(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).attributes[ATTR_FRIENDLY_NAME] == "Phone"
+    assert (
+        hass.states.get(entity_id).attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Phone"
+    )
     device = device_registry.async_get(device.id)
     assert device is not None
     assert device.name == "Phone"
@@ -186,18 +150,27 @@ async def test_restoring_client_name_with_device(
 
     state = hass.states.get("device_tracker.restored")
     assert state.state == STATE_NOT_HOME
-    assert state.attributes[ATTR_FRIENDLY_NAME] == expected_name
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == expected_name
     device = device_registry.async_get(device.id)
     assert device is not None
     assert device.name == expected_name
 
 
+@pytest.mark.parametrize(
+    ("original_name", "expected_name"),
+    [
+        pytest.param("Old name", "Old name", id="original_name"),
+        pytest.param(None, "11:22:33:44:55:66", id="no_name"),
+    ],
+)
 @pytest.mark.usefixtures("mock_client")
 async def test_restoring_client_name_without_device(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    original_name: str | None,
+    expected_name: str,
 ) -> None:
     """Test a restored client without a device names it by its original name."""
     mac = "11:22:33:44:55:66"
@@ -207,7 +180,7 @@ async def test_restoring_client_name_without_device(
         f"{mac}_{mock_config_entry.entry_id}",
         suggested_object_id="restored",
         config_entry=mock_config_entry,
-        original_name="Old name",
+        original_name=original_name,
     )
 
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -215,9 +188,10 @@ async def test_restoring_client_name_without_device(
 
     state = hass.states.get("device_tracker.restored")
     assert state.state == STATE_NOT_HOME
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Old name"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == expected_name
     entity_entry = entity_registry.async_get("device_tracker.restored")
     assert entity_entry is not None
     device = device_registry.async_get(entity_entry.device_id)
     assert device is not None
-    assert device.name == "Old name"
+    assert device.name == expected_name
+    assert device.connections == {(dr.CONNECTION_NETWORK_MAC, mac)}

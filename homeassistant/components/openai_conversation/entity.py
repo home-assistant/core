@@ -60,7 +60,6 @@ from openai.types.responses.tool_param import (
     ImageGeneration,
 )
 from openai.types.responses.web_search_tool_param import UserLocation
-from openai.types.shared import ReasoningEffort
 import probatio
 
 from homeassistant.components import conversation
@@ -370,7 +369,7 @@ async def _transform_stream(  # noqa: C901 - This is complex, but better to have
                             tool_name="web_search_call",
                             tool_args={
                                 "action": event.item.action.to_dict()
-                                if event.item.action
+                                if event.item.action is not None
                                 else None,
                             },
                             external=True,
@@ -552,14 +551,13 @@ class OpenAIBaseLLMEntity(Entity):
             stream=True,
         )
 
-        reasoning_effort: ReasoningEffort = (
-            options.get(CONF_REASONING_EFFORT, RECOMMENDED_REASONING_EFFORT)
-            if not model_args["model"].startswith("gpt-5-pro")
-            else "high"  # GPT-5 pro only supports reasoning.effort: high
-        )
-
+        reasoning: Reasoning = {}
         if model_args["model"].startswith(("o", "gpt-5", "gpt-6")):
-            reasoning: Reasoning = {"effort": reasoning_effort}
+            reasoning["effort"] = (
+                options.get(CONF_REASONING_EFFORT, RECOMMENDED_REASONING_EFFORT)
+                if not model_args["model"].startswith("gpt-5-pro")
+                else "high"  # GPT-5 pro only supports reasoning.effort: high
+            )
 
             reasoning_summary = options.get(
                 CONF_REASONING_SUMMARY, RECOMMENDED_REASONING_SUMMARY
@@ -574,7 +572,7 @@ class OpenAIBaseLLMEntity(Entity):
 
         if not model_args["model"].startswith(("gpt-5", "gpt-6")) or (
             not model_args["model"].startswith(("gpt-6-astra", "gpt-6.1-sol"))
-            and reasoning_effort == "none"
+            and reasoning.get("effort") == "none"
         ):
             model_args["top_p"] = options.get(CONF_TOP_P, RECOMMENDED_TOP_P)
             model_args["temperature"] = options.get(
@@ -658,6 +656,12 @@ class OpenAIBaseLLMEntity(Entity):
                 model=image_model,
                 output_format="png",
             )
+            if image_model.startswith("gpt-image-2.6"):
+                match reasoning.get("effort"):
+                    case "none" | "minimal":
+                        image_tool["complexity"] = "low"
+                    case "xhigh" | "max":
+                        image_tool["complexity"] = "high"
             if image_model in ("gpt-image-1", "gpt-image-1.5"):
                 image_tool["input_fidelity"] = "high"
             tools.append(image_tool)
@@ -723,6 +727,15 @@ class OpenAIBaseLLMEntity(Entity):
                     )
                     model_args["service_tier"] = "default"
                     continue
+                if (
+                    model_args["service_tier"] == "ultrafast"
+                    and err.code == "rate_limit_exceeded"
+                ):
+                    LOGGER.info(
+                        "Ultrafast tier rate limited, retrying with priority tier"
+                    )
+                    model_args["service_tier"] = "priority"
+                    continue
                 # pylint: disable-next=home-assistant-log-and-raise
                 LOGGER.error("Rate limited by OpenAI: %s", err)
                 raise HomeAssistantError("Rate limited or insufficient funds") from err
@@ -738,7 +751,8 @@ class OpenAIBaseLLMEntity(Entity):
                     ir.async_create_issue(
                         self.hass,
                         DOMAIN,
-                        "organization_verification_required",
+                        f"organization_verification_required_{self.entry.entry_id}",
+                        config_entry_id=self.entry.entry_id,
                         is_fixable=False,
                         is_persistent=False,
                         learn_more_url="https://help.openai.com/en/articles/10910291-api-organization-verification",

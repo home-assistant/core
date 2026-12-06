@@ -9,8 +9,9 @@ from homeassistant.components.water_heater import (
     WaterHeaterEntity,
     WaterHeaterEntityDescription,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF
+from homeassistant.const import STATE_OFF
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -31,7 +32,7 @@ async def async_setup_entry(
     coordinator = config_entry.runtime_data
 
     if (
-        coordinator.device.supports_main_mode(MyPVDeviceMainMode.HOT_WATER)
+        coordinator.device.primary_mode == MyPVDeviceMainMode.HOT_WATER
         and coordinator.device.current_temperature is not None
         and (configuration := coordinator.device.get_setup_configuration("ww1target"))
     ):
@@ -93,7 +94,7 @@ class MyPVWaterHeater(MyPVBaseEntity, WaterHeaterEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         if not await self.coordinator.set_target_temperature(
-            float(kwargs[ATTR_TEMPERATURE])
+            float(kwargs[WaterHeaterServiceArgument.TEMPERATURE])
         ):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="unknown_error"
