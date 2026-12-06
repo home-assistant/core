@@ -23,7 +23,7 @@ none yet and maps its roles to config keys itself).
   an object sends its responses on that one.
 """
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -505,8 +505,9 @@ def _disambiguate_names(
     area - the area tells the others apart, and the entity id gets the area
     name anyway. Of these, only functions of a space within the room, eg. a
     segment, get a prefix - the room's name is the area name already - and it
-    is the space's own name, without the names of the spaces containing it.
-    Names of functions without an area are compared with all names.
+    is the space's own name, unless other spaces of that name in the area use
+    the name too. Names of functions without an area are compared with all
+    names.
     """
     areas = [area_ids.get(suggestion["space_id"] or "") for suggestion in suggestions]
     name_counts = Counter(suggestion["suggested_name"] for suggestion in suggestions)
@@ -514,6 +515,12 @@ def _disambiguate_names(
         (area, suggestion["suggested_name"])
         for area, suggestion in zip(areas, suggestions, strict=True)
     )
+    # spaces of an area named alike, eg. "East / Window" and "West / Window"
+    spaces_by_own_name: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for area, suggestion in zip(areas, suggestions, strict=True):
+        if area is not None and (space_id := suggestion["space_id"]):
+            key = (area, suggestion["suggested_name"], own_names.get(space_id, ""))
+            spaces_by_own_name[key].add(space_id)
     for area, suggestion in zip(areas, suggestions, strict=True):
         name = suggestion["suggested_name"]
         prefix = suggestion["group_name"]
@@ -521,7 +528,9 @@ def _disambiguate_names(
             repeated = name_counts[name] > 1
         else:
             repeated = area_counts[area, name] > 1 and suggestion["space_id"] != area
-            prefix = own_names.get(suggestion["space_id"] or "", "")
+            own_name = own_names.get(suggestion["space_id"] or "", "")
+            if len(spaces_by_own_name[area, name, own_name]) == 1:
+                prefix = own_name
         if repeated and prefix:
             suggestion["suggested_name"] = f"{prefix} {name}"
 

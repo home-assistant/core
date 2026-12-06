@@ -512,6 +512,25 @@ def test_repeated_function_names() -> None:
                                     | {"type": "Segment"},
                                     "P-13": _space("P-13", "Board", {})
                                     | {"type": "DistributionBoard"},
+                                    # named alike within the room
+                                    "P-16": _space(
+                                        "P-16",
+                                        "North",
+                                        {
+                                            "P-17": _space("P-17", "Window", {})
+                                            | {"type": "Segment"}
+                                        },
+                                    )
+                                    | {"type": "Segment"},
+                                    "P-18": _space(
+                                        "P-18",
+                                        "South",
+                                        {
+                                            "P-19": _space("P-19", "Window", {})
+                                            | {"type": "Segment"}
+                                        },
+                                    )
+                                    | {"type": "Segment"},
                                 },
                             )
                             | {"type": "Room"},
@@ -549,6 +568,8 @@ def test_repeated_function_names() -> None:
             "F-11": _function("Light", "FT-10", "P-10", socket),
             # a distribution board in the room has no area
             "F-12": _function("Light", "FT-10", "P-13", socket),
+            "F-13": _function("Blind", "FT-10", "P-17", socket),
+            "F-14": _function("Blind", "FT-10", "P-19", socket),
         },
     }
     suggestions = {
@@ -571,6 +592,9 @@ def test_repeated_function_names() -> None:
         "F-10": ("First floor", "First floor Mirror"),
         "F-11": ("Hall", "Light"),
         "F-12": ("Board", "Board Light"),
+        # their own names don't tell them apart: their unique names do
+        "F-13": ("North / Window", "North / Window Blind"),
+        "F-14": ("South / Window", "South / Window Blind"),
     }
 
 
