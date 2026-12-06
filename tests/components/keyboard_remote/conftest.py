@@ -24,6 +24,7 @@ from homeassistant.components.keyboard_remote.const import (
     CONF_EMULATE_KEY_HOLD_REPEAT,
     CONF_EXCLUSIVE,
     CONF_KEY_TYPES,
+    CONF_KEYS,
     DEFAULT_EMULATE_KEY_HOLD,
     DEFAULT_EMULATE_KEY_HOLD_DELAY,
     DEFAULT_EMULATE_KEY_HOLD_REPEAT,
@@ -43,9 +44,25 @@ EV_SW = 5
 BUS_USB = 0x03
 BUS_HOST = 0x19
 
+KEY_A = 30
+KEY_MUTE = 113
+KEY_PLAYPAUSE = 164
+BTN_A = 304
+# A code evdev has no name for
+UNNAMED_KEY = 600
+
 # The integration only imports evdev inside functions, so the fixture below
 # covers every import without touching sys.modules for the whole session.
-_mock_ecodes = SimpleNamespace(EV_KEY=EV_KEY, BUS_HOST=BUS_HOST)
+_mock_ecodes = SimpleNamespace(
+    EV_KEY=EV_KEY,
+    BUS_HOST=BUS_HOST,
+    keys={
+        KEY_A: "KEY_A",
+        KEY_MUTE: ("KEY_MIN_INTERESTING", "KEY_MUTE"),
+        KEY_PLAYPAUSE: "KEY_PLAYPAUSE",
+        BTN_A: ("BTN_A", "BTN_GAMEPAD", "BTN_SOUTH"),
+    },
+)
 _mock_evdev = MagicMock()
 _mock_evdev.ecodes = _mock_ecodes
 
@@ -72,6 +89,7 @@ def mock_config_entry() -> MockConfigEntry:
     """Create a mock config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
+        entry_id="01JKEYBOARDREMOTE000000000",
         unique_id=FAKE_BY_ID_BASENAME,
         title=FAKE_DEVICE_NAME,
         data={
@@ -80,6 +98,7 @@ def mock_config_entry() -> MockConfigEntry:
         },
         options={
             CONF_KEY_TYPES: DEFAULT_KEY_TYPES,
+            CONF_KEYS: [],
             CONF_EXCLUSIVE: DEFAULT_EXCLUSIVE,
             CONF_EMULATE_KEY_HOLD: DEFAULT_EMULATE_KEY_HOLD,
             CONF_EMULATE_KEY_HOLD_DELAY: DEFAULT_EMULATE_KEY_HOLD_DELAY,
