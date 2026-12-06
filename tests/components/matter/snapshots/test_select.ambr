@@ -690,6 +690,311 @@
     'state': 'previous',
   })
 # ---
+# name: test_selects[aqara_presence_fp400][select.aqara_spatial_multi_sensor_fp400_approach_distance-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'far',
+        'medium',
+        'near',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B3-MatterNodeDevice'), ('matter', 'serial_serial_1203')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.aqara_spatial_multi_sensor_fp400_approach_distance',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Approach distance',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Approach distance',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'approach_distance',
+    'unique_id': '00000000000004D2-00000000000004B3-MatterNodeDevice-1-AqaraAmbientSensingProximityDistanceLevel-291503114-47',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[aqara_presence_fp400][select.aqara_spatial_multi_sensor_fp400_approach_distance-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Spatial Multi-Sensor FP400 Approach distance',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'far',
+        'medium',
+        'near',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.aqara_spatial_multi_sensor_fp400_approach_distance',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'far',
+  })
+# ---
+# name: test_selects[aqara_presence_fp400][select.aqara_spatial_multi_sensor_fp400_direction_detection-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'omnidirectional',
+        'left_right',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B3-MatterNodeDevice'), ('matter', 'serial_serial_1203')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.aqara_spatial_multi_sensor_fp400_direction_detection',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Direction detection',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Direction detection',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'direction_detection',
+    'unique_id': '00000000000004D2-00000000000004B3-MatterNodeDevice-1-AqaraAmbientSensingDetectionDirection-291503114-46',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[aqara_presence_fp400][select.aqara_spatial_multi_sensor_fp400_direction_detection-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Spatial Multi-Sensor FP400 Direction detection',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'omnidirectional',
+        'left_right',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.aqara_spatial_multi_sensor_fp400_direction_detection',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'omnidirectional',
+  })
+# ---
+# name: test_selects[aqara_presence_fp400][select.aqara_spatial_multi_sensor_fp400_invert_coordinates-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'disabled',
+        'enabled',
+        'auto',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B3-MatterNodeDevice'), ('matter', 'serial_serial_1203')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.aqara_spatial_multi_sensor_fp400_invert_coordinates',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Invert coordinates',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Invert coordinates',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'invert_coordinates',
+    'unique_id': '00000000000004D2-00000000000004B3-MatterNodeDevice-1-AqaraAmbientSensingCoordinateReverse-291503114-45',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[aqara_presence_fp400][select.aqara_spatial_multi_sensor_fp400_invert_coordinates-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Spatial Multi-Sensor FP400 Invert coordinates',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'disabled',
+        'enabled',
+        'auto',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.aqara_spatial_multi_sensor_fp400_invert_coordinates',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'auto',
+  })
+# ---
+# name: test_selects[aqara_presence_fp400][select.aqara_spatial_multi_sensor_fp400_mounting_location-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'unknown',
+        'wall',
+        'ceiling',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B3-MatterNodeDevice'), ('matter', 'serial_serial_1203')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.aqara_spatial_multi_sensor_fp400_mounting_location',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Mounting location',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Mounting location',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mounting_location',
+    'unique_id': '00000000000004D2-00000000000004B3-MatterNodeDevice-1-AqaraAmbientSensingInstallMode-291503114-0',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[aqara_presence_fp400][select.aqara_spatial_multi_sensor_fp400_mounting_location-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Spatial Multi-Sensor FP400 Mounting location',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'unknown',
+        'wall',
+        'ceiling',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.aqara_spatial_multi_sensor_fp400_mounting_location',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'wall',
+  })
+# ---
+# name: test_selects[aqara_presence_fp400][select.aqara_spatial_multi_sensor_fp400_wall_mounting_position-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'unknown',
+        'wall',
+        'left_corner',
+        'right_corner',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B3-MatterNodeDevice'), ('matter', 'serial_serial_1203')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.aqara_spatial_multi_sensor_fp400_wall_mounting_position',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Wall mounting position',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Wall mounting position',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'wall_mounting_position',
+    'unique_id': '00000000000004D2-00000000000004B3-MatterNodeDevice-1-AqaraAmbientSensingSideInstall-291503114-2',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[aqara_presence_fp400][select.aqara_spatial_multi_sensor_fp400_wall_mounting_position-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Spatial Multi-Sensor FP400 Wall mounting position',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'unknown',
+        'wall',
+        'left_corner',
+        'right_corner',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.aqara_spatial_multi_sensor_fp400_wall_mounting_position',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'wall',
+  })
+# ---
 # name: test_selects[aqara_thermostat_w500][select.floor_heating_thermostat_temperature_display_mode-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
