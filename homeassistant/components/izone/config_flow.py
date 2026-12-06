@@ -41,7 +41,7 @@ from . import (
     async_bind_legacy_entry,
     discovery as izone_discovery,
 )
-from .const import DOMAIN, VERIFY_FAILURE_KEYS
+from .const import DOMAIN, SIGNAL_ENDPOINT_DISCOVERED, VERIFY_FAILURE_KEYS
 from .coordinator import IZoneConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -165,7 +165,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             self.hass, _SIGNAL_LEGACY_CONFLICT, note_conflict
         )
         unsubscribe_endpoints = async_dispatcher_connect(
-            self.hass, izone_discovery.SIGNAL_ENDPOINT_DISCOVERED, note_endpoint
+            self.hass, SIGNAL_ENDPOINT_DISCOVERED, note_endpoint
         )
         try:
             try:
@@ -394,13 +394,18 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                     entry, host, reason="reconfigure_successful"
                 )
             if endpoint is not None:
+                # Legacy binding can clear its host; compare the pre-binding address.
+                saved_hosts = {
+                    saved.entry_id: saved.data.get(CONF_HOST)
+                    for saved in self.hass.config_entries.async_entries(DOMAIN)
+                }
                 found = await self._async_route_found(endpoint, host)
                 if found is _FoundController.CONFIGURED:
                     other = self.hass.config_entries.async_entry_for_domain_unique_id(
                         DOMAIN, endpoint.uid
                     )
                     assert other is not None
-                    if other.data.get(CONF_HOST) != host:
+                    if saved_hosts.get(other.entry_id) != host:
                         return await self._async_update_entry_host(other, host)
                 errors = {"base": f"wrong_controller_{found}"}
                 placeholders |= {"host": host, "found_uid": endpoint.uid}
@@ -613,10 +618,13 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @callback
     def _async_current_discovery_conflicts(self) -> dict[str, str]:
-        """Classify only observed UIDs against current registry ownership."""
+        """Classify observed and existing shelf UIDs against current ownership."""
+        observed_uids = (self._user_discovery_uids or set()) | {
+            candidate.uid for candidate in self._async_user_candidates()
+        }
         return {
             uid: entry.title
-            for uid in self._user_discovery_uids or set()
+            for uid in observed_uids
             if (entry := self._async_unresolved_legacy_entry(uid)) is not None
         }
 

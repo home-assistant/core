@@ -5562,3 +5562,204 @@ async def test_reconfigure_other_uid_retains_disabled_legacy_ownership(
     assert restored_zone.device_id == device.id
     assert restored_zone.name == "Other zone"
     assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    ("card_uids", "expected_reason", "expected_placeholders"),
+    [
+        pytest.param(
+            ["000000001"],
+            "legacy_entry_conflict",
+            {"entry_title": "Restored AC", "controller_uid": "000000001"},
+            id="cached-conflict-without-another-response",
+        ),
+        pytest.param(
+            ["000000001", "000000005"],
+            "continue_setup",
+            None,
+            id="healthy-cached-card-keeps-priority",
+        ),
+    ],
+)
+async def test_user_search_cached_card_reports_restored_conflict_without_reply(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    card_uids: list[str],
+    expected_reason: str,
+    expected_placeholders: dict | None,
+) -> None:
+    """An existing shelf card is evidence even when the next scan receives no reply."""
+    cards = {}
+    for uid in card_uids:
+        cards[uid] = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+                "unique_id": uid,
+            },
+            data={CONF_HOST: "192.0.2.1"},
+        )
+        assert cards[uid]["type"] is FlowResultType.FORM
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        title="Restored AC",
+        data={CONF_HOST: "192.0.2.88", "retained": True},
+        options={"retained_option": True},
+        disabled_by=ConfigEntryDisabler.USER,
+        version=2,
+        minor_version=2,
+    )
+    legacy.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=legacy.entry_id, identifiers={(DOMAIN, "000000001")}
+    )
+    device_registry.async_get_or_create(
+        config_entry_id=legacy.entry_id, identifiers={(DOMAIN, "000000002")}
+    )
+    zone = entity_registry.async_get_or_create(
+        "climate", DOMAIN, "000000001_z1", config_entry=legacy, device_id=device.id
+    )
+    devices_before = {entry.id: entry for entry in device_registry.devices}
+    with (
+        patch_discovered_controllers([]),
+        patch.object(hass.config_entries, "async_remove") as remove,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await async_finish_user_discover(hass, result)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == expected_reason
+    assert result.get("description_placeholders") == expected_placeholders
+    assert (
+        result.get("next_flow")
+        == {
+            "legacy_entry_conflict": None,
+            "continue_setup": (
+                config_entries.FlowType.CONFIG_FLOW,
+                cards[card_uids[-1]]["flow_id"],
+            ),
+        }[expected_reason]
+    )
+    remove.assert_not_called()
+    assert hass.config_entries.async_entries(DOMAIN) == [legacy]
+    assert legacy.unique_id == DOMAIN
+    assert legacy.data == {CONF_HOST: "192.0.2.88", "retained": True}
+    assert legacy.options == {"retained_option": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert legacy.state is ConfigEntryState.NOT_LOADED
+    assert {entry.id: entry for entry in device_registry.devices} == devices_before
+    assert entity_registry.async_get(zone.entity_id) == zone
+    assert {
+        flow["flow_id"]
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    } == {card["flow_id"] for card in cards.values()}
+    assert DOMAIN not in hass.config.components
+    for card in cards.values():
+        hass.config_entries.flow.async_abort(card["flow_id"])
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize("other_uid", [DOMAIN, "000000002"], ids=["legacy", "modern"])
+async def test_reconfigure_other_saved_host_retries_after_legacy_binding(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    other_uid: str,
+) -> None:
+    """A wrong controller's saved address stays a retry, even if binding drops it."""
+    original = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="000000001",
+        title="Original AC",
+        data={CONF_HOST: "192.0.2.1", "original": True},
+        options={"original_option": True},
+        disabled_by=ConfigEntryDisabler.USER,
+        version=2,
+        minor_version=2,
+    )
+    original.add_to_hass(hass)
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=other_uid,
+        title="Other AC",
+        data={CONF_HOST: "other-izone.example", "retained": True},
+        options={"retained_option": True},
+        disabled_by=ConfigEntryDisabler.USER,
+        version=2,
+        minor_version=2,
+    )
+    other.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=other.entry_id, identifiers={(DOMAIN, "000000002")}
+    )
+    zone = entity_registry.async_get_or_create(
+        "climate", DOMAIN, "000000002_z1", config_entry=other, device_id=device.id
+    )
+    devices_before = {entry.id: entry for entry in device_registry.devices}
+    result = await original.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    with (
+        patch.object(
+            izone_discovery,
+            "async_discover_by_host",
+            new=AsyncMock(
+                side_effect=[
+                    ControllerEndpoint(uid="000000002", host="192.0.2.2"),
+                    ControllerEndpoint(uid="000000001", host="192.0.2.3"),
+                ]
+            ),
+        ) as probe,
+        patch.object(hass.config_entries, "async_remove") as remove,
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "other-izone.example"}
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "reconfigure"
+        assert result["errors"] == {"base": "wrong_controller_configured"}
+        assert result["description_placeholders"] == {
+            "controller_uid": "000000001",
+            "host": "other-izone.example",
+            "found_uid": "000000002",
+        }
+        assert original.data == {CONF_HOST: "192.0.2.1", "original": True}
+        assert (
+            other.data
+            == {
+                DOMAIN: {"retained": True},
+                "000000002": {CONF_HOST: "other-izone.example", "retained": True},
+            }[other_uid]
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "correct-izone.example"}
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert original.data == {CONF_HOST: "correct-izone.example", "original": True}
+    assert original.options == {"original_option": True}
+    assert original.disabled_by is ConfigEntryDisabler.USER
+    assert other.unique_id == "000000002"
+    assert other.title == "Other AC"
+    assert other.options == {"retained_option": True}
+    assert other.disabled_by is ConfigEntryDisabler.USER
+    assert other.state is ConfigEntryState.NOT_LOADED
+    assert {entry.id: entry for entry in device_registry.devices} == devices_before
+    assert entity_registry.async_get(zone.entity_id) == zone
+    assert {entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)} == {
+        original.entry_id,
+        other.entry_id,
+    }
+    assert probe.await_args_list == [
+        call(hass, "other-izone.example"),
+        call(hass, "correct-izone.example"),
+    ]
+    remove.assert_not_called()
+    reload.assert_not_called()
+    assert DOMAIN not in hass.config.components

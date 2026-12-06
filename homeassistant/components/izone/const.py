@@ -2,7 +2,9 @@
 
 from datetime import timedelta
 
-from pizone import VerifyFailure
+from pizone import ControllerEndpoint, VerifyFailure
+
+from homeassistant.helpers.dispatcher import SignalType
 
 DOMAIN = "izone"
 
@@ -10,6 +12,8 @@ TIMEOUT_DISCOVERY = 5
 DISCOVERY_IDLE_SECONDS = 4 * TIMEOUT_DISCOVERY
 # Match legacy pizone DISCOVERY_SLEEP (~5 min) for new-device hunt cadence.
 DISCOVERY_SCAN_INTERVAL = timedelta(minutes=5)
+
+SIGNAL_ENDPOINT_DISCOVERED = SignalType[ControllerEndpoint]("izone_endpoint_discovered")
 
 VERIFY_FAILURE_KEYS = {
     VerifyFailure.UNRESOLVED: "host_unresolved",

@@ -21,17 +21,18 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, async_noop, callback
 from homeassistant.helpers import aiohttp_client, discovery_flow
-from homeassistant.helpers.dispatcher import SignalType, async_dispatcher_send
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util.hass_dict import HassKey
 
-from .const import DISCOVERY_IDLE_SECONDS, DISCOVERY_SCAN_INTERVAL, DOMAIN
+from .const import (
+    DISCOVERY_IDLE_SECONDS,
+    DISCOVERY_SCAN_INTERVAL,
+    DOMAIN,
+    SIGNAL_ENDPOINT_DISCOVERED,
+)
 
 _LOGGER = logging.getLogger(__name__)
-
-SIGNAL_ENDPOINT_DISCOVERED = SignalType[pizone.ControllerEndpoint](
-    "izone_endpoint_discovered"
-)
 
 
 @dataclass(slots=True)
