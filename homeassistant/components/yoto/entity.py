@@ -142,6 +142,8 @@ class YotoAlarmEntity(YotoEntity):
             alarms[self._index] = replace(alarms[self._index], **changes)
             try:
                 await client.set_alarms(self._player_id, alarms)
+                # Yoto sorts alarms by time, so read back the stored order.
+                await client.update_player_info(self._player_id)
             except YotoError as err:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,

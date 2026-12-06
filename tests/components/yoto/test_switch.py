@@ -3,7 +3,7 @@
 import asyncio
 from dataclasses import replace
 from datetime import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -228,8 +228,9 @@ async def test_alarm_toggle(
         SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: ALARM_2}, blocking=True
     )
 
-    # The latest alarm list is fetched first so app-side changes are not lost.
-    mock_yoto_client.update_player_info.assert_awaited_once_with(PLAYER_ID)
+    # Fetched before the write to keep app-side changes, and after it to
+    # pick up the order Yoto stored.
+    assert mock_yoto_client.update_player_info.await_args_list == [call(PLAYER_ID)] * 2
     mock_yoto_client.set_alarms.assert_awaited_once_with(
         PLAYER_ID, [alarms[0], replace(alarms[1], enabled=expected_enabled)]
     )
