@@ -121,31 +121,32 @@ class YotoAlarmEntity(YotoEntity):
     async def _async_update_alarm(self, **changes: Any) -> None:
         """Change fields of this alarm, keeping every other alarm intact."""
         client = self.coordinator.client
-        try:
-            # The whole list is written back, so start from the latest copy
-            # to avoid dropping alarms changed in the Yoto app since the last poll.
-            await client.update_player_info(self._player_id)
-        except YotoError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="config_update_failed",
-            ) from err
-        alarms = list(client.players[self._player_id].info.config.alarms)
-        if self._index >= len(alarms):
-            self.coordinator.async_set_updated_data(client.players)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="alarm_not_found",
-                translation_placeholders={"number": str(self._index + 1)},
-            )
-        alarms[self._index] = replace(alarms[self._index], **changes)
-        try:
-            await client.set_alarms(self._player_id, alarms)
-        except YotoError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="config_update_failed",
-            ) from err
+        async with self.coordinator.alarm_locks[self._player_id]:
+            try:
+                # The whole list is written back, so start from the latest copy
+                # to avoid dropping alarms changed in the Yoto app since the last poll.
+                await client.update_player_info(self._player_id)
+            except YotoError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="config_update_failed",
+                ) from err
+            alarms = list(client.players[self._player_id].info.config.alarms)
+            if self._index >= len(alarms):
+                self.coordinator.async_set_updated_data(client.players)
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="alarm_not_found",
+                    translation_placeholders={"number": str(self._index + 1)},
+                )
+            alarms[self._index] = replace(alarms[self._index], **changes)
+            try:
+                await client.set_alarms(self._player_id, alarms)
+            except YotoError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="config_update_failed",
+                ) from err
         self.coordinator.async_set_updated_data(client.players)
 
 

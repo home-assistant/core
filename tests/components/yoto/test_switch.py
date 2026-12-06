@@ -1,5 +1,6 @@
 """Tests for the Yoto switch platform."""
 
+import asyncio
 from dataclasses import replace
 from datetime import time
 from unittest.mock import MagicMock, patch
@@ -15,6 +16,11 @@ from syrupy.assertion import SnapshotAssertion
 from yoto_api import Alarm, YotoError
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.components.time import (
+    DOMAIN as TIME_DOMAIN,
+    TimeService,
+    TimeServiceArgument,
+)
 from homeassistant.components.yoto.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -227,6 +233,54 @@ async def test_alarm_toggle(
     mock_yoto_client.set_alarms.assert_awaited_once_with(
         PLAYER_ID, [alarms[0], replace(alarms[1], enabled=expected_enabled)]
     )
+
+
+async def test_concurrent_alarm_edits_across_platforms(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Concurrent switch and time edits of one player's alarms both persist."""
+    with patch(
+        "homeassistant.components.yoto.PLATFORMS", [Platform.SWITCH, Platform.TIME]
+    ):
+        await setup_integration(hass, mock_config_entry)
+    config = mock_yoto_client.players[PLAYER_ID].info.config
+    original = list(config.alarms)
+
+    async def _fetch(player_id: str) -> None:
+        await asyncio.sleep(0)
+
+    async def _write(player_id: str, alarms: list[Alarm]) -> None:
+        # Yield before storing so an unserialized edit would read the stale list.
+        await asyncio.sleep(0)
+        config.alarms = list(alarms)
+
+    mock_yoto_client.update_player_info.side_effect = _fetch
+    mock_yoto_client.set_alarms.side_effect = _write
+
+    await asyncio.gather(
+        hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: ALARM_2},
+            blocking=True,
+        ),
+        hass.services.async_call(
+            TIME_DOMAIN,
+            TimeService.SET_VALUE,
+            {
+                TargetKey.ENTITY_ID: "time.nursery_yoto_alarm_1_time",
+                TimeServiceArgument.TIME: time(6, 0),
+            },
+            blocking=True,
+        ),
+    )
+
+    assert config.alarms == [
+        replace(original[0], time=time(6, 0)),
+        replace(original[1], enabled=True),
+    ]
 
 
 async def test_alarm_write_failure(
