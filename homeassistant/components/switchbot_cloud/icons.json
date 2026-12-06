@@ -14,6 +14,12 @@
       },
       "art_frame_previous_picture": {
         "default": "mdi:chevron-left-box"
+      },
+      "bot_custom_mode_off": {
+        "default": "mdi:power-off"
+      },
+      "bot_custom_mode_on": {
+        "default": "mdi:power-on"
       }
     },
     "climate": {
