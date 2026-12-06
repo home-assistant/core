@@ -1211,6 +1211,9 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
     @contextmanager
     def _busy(self) -> Iterator[None]:
         """Keep the flow from being aborted when its entry is removed."""
+        if self._async_entry_removed():
+            # The removal aborted the flow during an await of its running step
+            raise AbortFlow("entry_removed")
         context = cast(dict[str, Any], self.context)
         # Count, since concurrent submits of a step can overlap busy sections
         context[FLOW_BUSY_CONTEXT] = context.get(FLOW_BUSY_CONTEXT, 0) + 1

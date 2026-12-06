@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import uuid4
 
 from aiohasupervisor import SupervisorError
-from aiohasupervisor.models import AddonsOptions, Discovery
+from aiohasupervisor.models import AddonsOptions, Discovery, InstalledAddonComplete
 import aiohttp
 from probatio import InInvalid
 import pytest
@@ -39,7 +39,6 @@ from homeassistant.components.zwave_js.const import (
     CONF_SOCKET_PATH,
     CONF_USB_PATH,
     DOMAIN,
-    FLOW_BUSY_CONTEXT,
 )
 from homeassistant.components.zwave_js.helpers import SERVER_VERSION_TIMEOUT
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
@@ -7898,10 +7897,56 @@ async def test_migration_overlapping_app_config_writes(
     await first_submit
     await hass.async_block_till_done()
 
-    # The app start ended its busy section and finished the progress step
-    flow = hass.config_entries.flow.async_get(flow_id)
-    assert flow["step_id"] == "finish_addon_setup"
-    assert FLOW_BUSY_CONTEXT not in flow["context"]
+    # The app start finished the progress step
+    assert hass.config_entries.flow.async_get(flow_id)["step_id"] == (
+        "finish_addon_setup"
+    )
+
+    # The removal restores the app config
+    set_addon_options.side_effect = mock_set_addon_options
+    await hass.config_entries.async_remove(integration.entry_id)
+    await _async_wait_for_discovery_flows(hass)
+
+    # No busy section is left open, so the removal aborts the flow
+    _assert_rediscovered(hass, flow_id)
+
+
+@pytest.mark.usefixtures(
+    "supervisor",
+    "addon_running",
+    "backup_nvm",
+    "force_usb_polling_watcher",
+    "zwa2_connected",
+)
+async def test_usb_rediscovery_after_migration_looking_up_rf_region_when_entry_removed(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    addon_info: AsyncMock,
+    addon_options: dict[str, Any],
+    set_addon_options: AsyncMock,
+) -> None:
+    """Test a migration aborted during the RF region lookup doesn't write the app config."""
+    hass.config.country = None
+    addon_options.update({"device": "/dev/ttyUSB0", "rf_region": "Europe"})
+    flow_id = await _async_migrate_until_unplug(hass, integration)
+    info = addon_info.return_value
+
+    async def remove_entry_during_lookup(addon: str) -> InstalledAddonComplete:
+        addon_info.side_effect = None
+        await hass.config_entries.async_remove(integration.entry_id)
+        return info
+
+    addon_info.side_effect = remove_entry_during_lookup
+    result = await hass.config_entries.flow.async_configure(flow_id, {})
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_removed"
+
+    await _async_wait_for_discovery_flows(hass)
+
+    assert set_addon_options.call_count == 0
+    assert addon_options["device"] == "/dev/ttyUSB0"
+    _assert_rediscovered(hass, flow_id)
 
 
 @pytest.mark.usefixtures(
