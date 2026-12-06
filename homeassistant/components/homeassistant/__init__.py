@@ -6,10 +6,9 @@ import logging
 import struct
 from typing import Any
 
-from homeassistant.config_entries import SOURCE_SYSTEM
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, RESTART_EXIT_CODE
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, RESTART_EXIT_CODE, Platform
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers import discovery_flow, issue_registry as ir
+from homeassistant.helpers import discovery, issue_registry as ir
 from homeassistant.helpers.issue_registry import IssueSeverity
 from homeassistant.helpers.signal import KEY_HA_STOP
 from homeassistant.helpers.start import async_at_started
@@ -92,16 +91,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         if installation_type in {"Core", "Container"}:
             deprecated_method = installation_type == "Core"
             bit32 = _is_32_bit()
-            if (
-                installation_type == "Container"
-                and not bit32
-                and not any(
-                    entry.source == SOURCE_SYSTEM
-                    for entry in hass.config_entries.async_entries("version")
-                )
-            ):
-                discovery_flow.async_create_flow(
-                    hass, "version", context={"source": SOURCE_SYSTEM}, data={}
+            if installation_type == "Container" and not bit32:
+                await discovery.async_load_platform(
+                    hass, Platform.UPDATE, DOMAIN, {}, config
                 )
             arch = info["arch"]
             if bit32 and installation_type == "Container":

@@ -4,15 +4,9 @@ from datetime import timedelta
 from logging import Logger, getLogger
 from typing import Any, Final
 
-from awesomeversion import AwesomeVersion
 from pyhaversion.consts import HaVersionChannel, HaVersionSource
 
-from homeassistant.const import (
-    CONF_NAME,
-    CONF_SOURCE,
-    Platform,
-    __version__ as HA_VERSION,
-)
+from homeassistant.const import CONF_NAME, CONF_SOURCE, Platform
 
 DOMAIN: Final = "version"
 LOGGER: Final[Logger] = getLogger(__package__)
@@ -129,13 +123,3 @@ VALID_CONTAINER_IMAGES: Final[list[str]] = [
 VALID_CHANNELS: Final[list[str]] = [
     str(channel.value).title() for channel in HaVersionChannel
 ]
-
-
-def current_release_channel() -> str:
-    """Select the update channel for the running Home Assistant release."""
-    version = AwesomeVersion(HA_VERSION)
-    if version.dev:
-        return HaVersionChannel.DEV.value
-    if version.beta:
-        return HaVersionChannel.BETA.value
-    return HaVersionChannel.STABLE.value
