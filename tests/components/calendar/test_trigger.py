@@ -7,13 +7,14 @@ and create events using a relative time offset and then advance the clock
 forward exercising the triggers.
 """
 
+import asyncio
 from collections.abc import AsyncIterator, Callable, Generator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 import datetime as dt
 import logging
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 import zoneinfo
 
 from freezegun.api import FrozenDateTimeFactory
@@ -41,9 +42,11 @@ from homeassistant.const import (
     CONF_OPTIONS,
     CONF_PLATFORM,
     CONF_TARGET,
+    STATE_ON,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -1377,6 +1380,133 @@ async def test_config_entry_unload(
         )
 
     assert "Entity does not exist calendar.calendar_2" in caplog.text
+
+
+@pytest.fixture
+async def late_calendar(
+    hass: HomeAssistant,
+    test_entity: MockCalendarEntity,
+    entity_registry: er.EntityRegistry,
+) -> MockCalendarEntity:
+    """Leave a restored state in place while the calendar loads."""
+    await test_entity.platform.async_remove_entity(CALENDAR_ENTITY_ID)
+    entry = entity_registry.async_get(CALENDAR_ENTITY_ID)
+    assert entry is not None
+    entry.write_unavailable_state(hass)
+    return MockCalendarEntity("Calendar 2", unique_id=test_entity.unique_id)
+
+
+async def test_legacy_trigger_attaches_when_calendar_loads(
+    hass: HomeAssistant,
+    calls_data: Callable[[], list[dict[str, Any]]],
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    late_calendar: MockCalendarEntity,
+) -> None:
+    """Test that a legacy trigger starts its schedule when the calendar loads."""
+    trigger_format = LegacyTriggerFormat()
+    elapsed = dt.datetime.fromisoformat("2022-04-19 10:32:00+00:00")
+    load = dt.datetime.fromisoformat("2022-04-19 10:42:00+00:00")
+    start = dt.datetime.fromisoformat("2022-04-19 10:44:00+00:00")
+    duration = dt.timedelta(minutes=1)
+    late_calendar.create_event(start=elapsed, end=elapsed + duration)
+    event = late_calendar.create_event(start=start, end=start + duration)
+
+    async with create_automation(hass, trigger_format, EVENT_START):
+        assert hass.states.is_state("automation.start", STATE_ON)
+        await fake_schedule.fire_time(load)
+        await test_entity.platform.async_add_entities([late_calendar])
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert calls_data() == []
+
+        await fake_schedule.fire_time(start)
+        assert calls_data() == [
+            trigger_format.get_expected_call_data(
+                CALENDAR_ENTITY_ID, EVENT_START, event
+            )
+        ]
+
+
+async def test_disable_legacy_trigger_before_calendar_loads(
+    hass: HomeAssistant,
+    calls_data: Callable[[], list[dict[str, Any]]],
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    late_calendar: MockCalendarEntity,
+) -> None:
+    """Test that loading a calendar cannot start a disabled trigger."""
+    start = dt.datetime.fromisoformat("2022-04-19 10:34:00+00:00")
+    late_calendar.create_event(start=start, end=start + dt.timedelta(minutes=1))
+    fetch_events = AsyncMock(wraps=late_calendar.async_get_events)
+    late_calendar.async_get_events = fetch_events
+
+    async with create_automation(hass, LegacyTriggerFormat(), EVENT_START):
+        assert hass.states.is_state("automation.start", STATE_ON)
+
+    await test_entity.platform.async_add_entities([late_calendar])
+    await fake_schedule.fire_until(start + TEST_UPDATE_INTERVAL)
+    fetch_events.assert_not_awaited()
+    assert calls_data() == []
+
+
+async def test_disable_legacy_trigger_during_deferred_attachment(
+    hass: HomeAssistant,
+    calls_data: Callable[[], list[dict[str, Any]]],
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    late_calendar: MockCalendarEntity,
+) -> None:
+    """Test that disabling the trigger cancels a deferred first fetch."""
+    fetch_started = asyncio.Event()
+    finish_fetch = asyncio.Event()
+    fetch_cancelled = asyncio.Event()
+
+    async def blocked_fetch(
+        hass: HomeAssistant, start_date: dt.datetime, end_date: dt.datetime
+    ) -> list[calendar.CalendarEvent]:
+        fetch_started.set()
+        try:
+            await finish_fetch.wait()
+        except asyncio.CancelledError:
+            fetch_cancelled.set()
+            raise
+        return []
+
+    fetch_events = AsyncMock(side_effect=blocked_fetch)
+    late_calendar.async_get_events = fetch_events
+
+    try:
+        async with create_automation(hass, LegacyTriggerFormat(), EVENT_START):
+            await test_entity.platform.async_add_entities([late_calendar])
+            await hass.async_block_till_done()
+            assert fetch_started.is_set()
+    finally:
+        finish_fetch.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert fetch_cancelled.is_set()
+    await fake_schedule.fire_until(dt_util.utcnow() + TEST_UPDATE_INTERVAL)
+    fetch_events.assert_awaited_once()
+    assert calls_data() == []
+
+
+async def test_legacy_trigger_logs_deferred_fetch_failure(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    test_entity: MockCalendarEntity,
+    late_calendar: MockCalendarEntity,
+) -> None:
+    """Test that a failed deferred fetch reports the calendar and error."""
+    late_calendar.async_get_events = AsyncMock(
+        side_effect=HomeAssistantError("Calendar data unavailable")
+    )
+
+    async with create_automation(hass, LegacyTriggerFormat(), EVENT_START):
+        await test_entity.platform.async_add_entities([late_calendar])
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert f"Failed to attach calendar trigger for {CALENDAR_ENTITY_ID}" in caplog.text
+    assert "Calendar data unavailable" in caplog.text
 
 
 @pytest.mark.usefixtures("target_calendars")
