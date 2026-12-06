@@ -485,13 +485,27 @@ class SamsungTVConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> None:
         """Move the entities to the new unique id so they keep their entity id."""
         entity_registry = er.async_get(self.hass)
+        to_migrate: list[str] = []
         for entity_entry in er.async_entries_for_config_entry(
             entity_registry, entry.entry_id
         ):
-            if entity_entry.unique_id == entry.unique_id:
-                entity_registry.async_update_entity(
-                    entity_entry.entity_id, new_unique_id=new_unique_id
-                )
+            if entity_entry.unique_id != entry.unique_id:
+                continue
+            if existing_id := entity_registry.async_get_entity_id(
+                entity_entry.domain, DOMAIN, new_unique_id
+            ):
+                existing = entity_registry.async_get(existing_id)
+                if existing is None or existing.config_entry_id not in (
+                    None,
+                    entry.entry_id,
+                ):
+                    # Held by another config entry, leave both alone
+                    continue
+                # A duplicate created under the new id, keep the original
+                entity_registry.async_remove(existing_id)
+            to_migrate.append(entity_entry.entity_id)
+        for entity_id in to_migrate:
+            entity_registry.async_update_entity(entity_id, new_unique_id=new_unique_id)
 
     @callback
     def _async_start_discovery_with_mac_address(self) -> None:
