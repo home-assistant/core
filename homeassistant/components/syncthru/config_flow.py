@@ -56,7 +56,9 @@ class SyncThruConfigFlow(ConfigFlow, domain=DOMAIN):
         self.url = norm_url
 
         for existing_entry in (
-            x for x in self._async_current_entries() if x.data[CONF_URL] == self.url
+            x
+            for x in self._async_current_entries(include_ignore=False)
+            if x.data[CONF_URL] == self.url
         ):
             # Update unique id of entry with the same URL
             if not existing_entry.unique_id:
