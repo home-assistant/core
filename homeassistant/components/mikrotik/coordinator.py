@@ -1,5 +1,6 @@
 """The Mikrotik router class."""
 
+from asyncio import Future, shield
 from contextlib import suppress
 from datetime import timedelta
 import ssl
@@ -396,6 +397,7 @@ class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
     ) -> None:
         """Initialize the Mikrotik Client."""
         self._mk_data = mk_data
+        self._refresh_worker: Future[None] | None = None
         # MACs which have a device tracker entity
         self.tracked_macs: set[str] = set()
         super().__init__(
@@ -472,7 +474,17 @@ class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
     @override
     async def _async_update_data(self) -> None:
         """Update Mikrotik devices information."""
-        await self.hass.async_add_executor_job(self._mk_data.update_devices)
+        worker = self.hass.async_add_executor_job(self._mk_data.update_devices)
+        self._refresh_worker = worker
+        await shield(worker)
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Stop scheduling refreshes and drain outstanding API work."""
+        await super().async_shutdown()
+        if self._refresh_worker is not None:
+            with suppress(Exception):
+                await shield(self._refresh_worker)
 
 
 def get_api(entry: dict[str, Any]) -> librouteros.Api:

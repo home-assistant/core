@@ -1,6 +1,6 @@
 """Test Mikrotik setup process."""
 
-from asyncio import Event, wait_for
+from asyncio import Event, sleep, wait_for
 from collections.abc import Callable
 from datetime import timedelta
 from threading import Event as ThreadEvent
@@ -15,6 +15,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import mikrotik
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.mikrotik.const import (
     ARP,
     ATTR_SERIAL_NUMBER,
@@ -30,7 +31,7 @@ from homeassistant.components.mikrotik.const import (
     ROUTERBOARD,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import CONF_VERIFY_SSL, STATE_UNAVAILABLE
+from homeassistant.const import CONF_VERIFY_SSL, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
@@ -945,48 +946,45 @@ async def test_api_commands_and_disconnect_are_serialized(
     hass: HomeAssistant,
     mock_api: MagicMock,
 ) -> None:
-    """Keep the connection exclusively owned until an API command finishes."""
-    entry = await setup_mikrotik_entry(hass)
-    api = entry.runtime_data.api
+    """Keep the connection open while a reboot service call is executing."""
+    entry = await setup_mikrotik_entry(hass, pref_disable_polling=True)
     mock_api.reset_mock()
-    loop = hass.loop
     entered = Event()
     release = ThreadEvent()
-    attempted = Event()
-    original_lock = api._api_lock
-
-    class ObservedLock:
-        """Observe lock acquisition attempts without changing locking behavior."""
-
-        def __enter__(self) -> None:
-            loop.call_soon_threadsafe(attempted.set)
-            original_lock.acquire()
-
-        def __exit__(self, *args: object) -> None:
-            original_lock.release()
+    unloading = Event()
 
     def respond(cmd: str, **params: Any) -> list[dict[str, Any]]:
         if cmd == "/system/reboot":
-            loop.call_soon_threadsafe(entered.set)
+            hass.loop.call_soon_threadsafe(entered.set)
             assert release.wait(5)
         return []
 
+    async def unload() -> bool:
+        unloading.set()
+        return await hass.config_entries.async_unload(entry.entry_id)
+
     mock_api.side_effect = respond
-
-    with patch.object(api, "_api_lock", ObservedLock()):
-        reboot = hass.async_add_executor_job(api.command, "/system/reboot")
+    reboot = hass.async_create_background_task(
+        hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: "button.mikrotik_restart"},
+            blocking=True,
+        ),
+        "Reboot MikroTik",
+    )
+    try:
         await wait_for(entered.wait(), timeout=5)
-        attempted.clear()
-        disconnect = hass.async_add_executor_job(api.disconnect)
-        try:
-            await wait_for(attempted.wait(), timeout=5)
-            assert not disconnect.done()
-            mock_api.close.assert_not_called()
-        finally:
-            release.set()
-        await wait_for(reboot, timeout=5)
-        await wait_for(disconnect, timeout=5)
-
+        unload_task = hass.async_create_background_task(unload(), "Unload MikroTik")
+        await wait_for(unloading.wait(), timeout=5)
+        await sleep(0)
+        assert not unload_task.done()
+        mock_api.close.assert_not_called()
+    finally:
+        release.set()
+    await wait_for(reboot, timeout=5)
+    assert await wait_for(unload_task, timeout=5)
+    assert entry.state is ConfigEntryState.NOT_LOADED
     assert mock_api.call_args_list == [call("/system/reboot")]
     mock_api.close.assert_called_once()
-    assert api.api is None
+    assert mock_api.mock_calls[-1] == call.close()

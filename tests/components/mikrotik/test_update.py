@@ -3,6 +3,7 @@
 from asyncio import Event, sleep, wait_for
 from copy import deepcopy
 from datetime import timedelta
+from threading import Event as ThreadEvent
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
@@ -14,6 +15,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.update import DOMAIN as UPDATE_DOMAIN, UpdateService
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
@@ -290,12 +292,14 @@ async def test_no_update_available(
     assert state.state == STATE_OFF
 
 
+@pytest.mark.parametrize("unload", [False, True])
 async def test_routerboard_confirmation_timeout_keeps_refresh_alive(
     hass: HomeAssistant,
     mock_api: MagicMock,
     freezer: FrozenDateTimeFactory,
+    unload: bool,
 ) -> None:
-    """Do not cancel an in-flight coordinator refresh at the reboot deadline."""
+    """Drain a real refresh even if the installation deadline expires."""
     entry = await setup_mikrotik_entry(
         hass, pref_disable_polling=True, **ROUTERBOARD_DATA[0]
     )
@@ -303,24 +307,27 @@ async def test_routerboard_confirmation_timeout_keeps_refresh_alive(
     mock_api.side_effect = [[], ConnectionClosed()]
     waiting = Event()
     refreshing = Event()
-    release = Event()
-    completed = Event()
+    release = ThreadEvent()
+    routerboard_data = {**ROUTERBOARD_DATA[0], "current-firmware": TEST_LATEST_VERSION}
 
     async def wait_before_refresh(delay: float) -> None:
         waiting.set()
         await sleep(delay)
 
-    async def blocked_refresh() -> None:
-        refreshing.set()
-        await release.wait()
-        completed.set()
+    def respond(cmd: str, **params: Any) -> list[dict[str, Any]]:
+        if cmd == "/system/routerboard/getall":
+            hass.loop.call_soon_threadsafe(refreshing.set)
+            assert release.wait(5)
+            return [routerboard_data]
+        return []
 
+    new_api = MagicMock(side_effect=respond)
     with (
+        patch("librouteros.connect", return_value=new_api) as reconnect,
         patch(
             "homeassistant.components.mikrotik.update.sleep",
             side_effect=wait_before_refresh,
         ),
-        patch.object(entry.runtime_data, "async_refresh", side_effect=blocked_refresh),
     ):
         install_task = hass.async_create_background_task(
             hass.services.async_call(
@@ -341,11 +348,28 @@ async def test_routerboard_confirmation_timeout_keeps_refresh_alive(
             with pytest.raises(HomeAssistantError) as exc_info:
                 await wait_for(install_task, timeout=5)
             assert exc_info.value.translation_key == "reboot_not_confirmed"
-            assert not completed.is_set()
+            if unload:
+                unload_task = hass.async_create_background_task(
+                    hass.config_entries.async_unload(entry.entry_id),
+                    "Unload MikroTik",
+                )
+                await sleep(0)
+                assert not unload_task.done()
+                new_api.close.assert_not_called()
         finally:
             release.set()
-        await wait_for(completed.wait(), timeout=5)
-        await hass.async_block_till_done(wait_background_tasks=True)
+        if unload:
+            assert await wait_for(unload_task, timeout=5)
+            assert entry.state is ConfigEntryState.NOT_LOADED
+            new_api.close.assert_called_once()
+            assert new_api.mock_calls[-1] == call.close()
+        else:
+            await hass.async_block_till_done(wait_background_tasks=True)
+            assert (state := hass.states.get(ROUTERBOARD_UPDATE_ENTITY_ID))
+            assert state.state == STATE_OFF
+            assert state.attributes["installed_version"] == TEST_LATEST_VERSION
+
+        assert reconnect.call_count == 1
 
     assert mock_api.call_args_list == [
         call("/system/routerboard/upgrade"),
@@ -354,24 +378,28 @@ async def test_routerboard_confirmation_timeout_keeps_refresh_alive(
 
 
 async def test_parallel_routerboard_install_is_serialized(
-    hass: HomeAssistant, mock_api: MagicMock
+    hass: HomeAssistant, mock_api: MagicMock, freezer: FrozenDateTimeFactory
 ) -> None:
     """Do not reboot twice when another install is queued during confirmation."""
-    entry = await setup_mikrotik_entry(
-        hass, pref_disable_polling=True, **ROUTERBOARD_DATA[0]
-    )
+    await setup_mikrotik_entry(hass, pref_disable_polling=True, **ROUTERBOARD_DATA[0])
     mock_api.reset_mock()
     mock_api.side_effect = [[], ConnectionClosed()]
     waiting = Event()
-    release = Event()
+    refreshing = Event()
+    release = ThreadEvent()
     second_started = Event()
+    routerboard_data = {**ROUTERBOARD_DATA[0], "current-firmware": TEST_LATEST_VERSION}
 
-    async def confirm_update(target_version: str) -> None:
+    async def wait_before_refresh(delay: float) -> None:
         waiting.set()
-        await release.wait()
-        entry.runtime_data.api.system["routerboard"]["current-firmware"] = (
-            target_version
-        )
+        await sleep(delay)
+
+    def respond(cmd: str, **params: Any) -> list[dict[str, Any]]:
+        if cmd == "/system/routerboard/getall":
+            hass.loop.call_soon_threadsafe(refreshing.set)
+            assert release.wait(5)
+            return [routerboard_data]
+        return []
 
     async def second_install() -> None:
         second_started.set()
@@ -382,10 +410,13 @@ async def test_parallel_routerboard_install_is_serialized(
             blocking=True,
         )
 
-    with patch(
-        "homeassistant.components.mikrotik.update.MikrotikUpdateEntity."
-        "_async_confirm_routerboard_update",
-        side_effect=confirm_update,
+    new_api = MagicMock(side_effect=respond)
+    with (
+        patch("librouteros.connect", return_value=new_api),
+        patch(
+            "homeassistant.components.mikrotik.update.sleep",
+            side_effect=wait_before_refresh,
+        ),
     ):
         first = hass.async_create_background_task(
             hass.services.async_call(
@@ -396,11 +427,14 @@ async def test_parallel_routerboard_install_is_serialized(
             ),
             "First RouterBOARD install",
         )
-        await wait_for(waiting.wait(), timeout=5)
-        second = hass.async_create_background_task(
-            second_install(), "Second RouterBOARD install"
-        )
         try:
+            await wait_for(waiting.wait(), timeout=5)
+            freezer.tick(timedelta(seconds=10))
+            async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+            await wait_for(refreshing.wait(), timeout=5)
+            second = hass.async_create_background_task(
+                second_install(), "Second RouterBOARD install"
+            )
             await wait_for(second_started.wait(), timeout=5)
             await sleep(0)
             assert not second.done()
@@ -416,3 +450,5 @@ async def test_parallel_routerboard_install_is_serialized(
         call("/system/routerboard/upgrade"),
         call("/system/reboot"),
     ]
+    assert call("/system/routerboard/upgrade") not in new_api.call_args_list
+    assert call("/system/reboot") not in new_api.call_args_list
