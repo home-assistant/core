@@ -157,6 +157,7 @@ class TuyaClimateEntity(TuyaEntity, ClimateEntity):
         super().__init__(device, device_manager, description)
         self._current_humidity_wrapper = definition.current_humidity_wrapper
         self._current_temperature = definition.current_temperature_wrapper
+        self._last_current_temperature: float | None = None
         self._fan_mode_wrapper = definition.fan_mode_wrapper
         self._hvac_mode_wrapper = definition.hvac_mode_wrapper
         self._preset_wrapper = definition.preset_wrapper
@@ -310,15 +311,21 @@ class TuyaClimateEntity(TuyaEntity, ClimateEntity):
     def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         value = self._read_wrapper(self._current_temperature)
-        if (
-            value is not None
-            and self._current_temp_unit
-            and self._current_temp_unit != self.native_temperature_unit
-        ):
-            return TemperatureConverter.convert(
-                value, self._current_temp_unit, self.native_temperature_unit
-            )
-        return value
+
+        if value is not None:
+            if (
+                self._current_temp_unit
+                and self._current_temp_unit != self.native_temperature_unit
+            ):
+                value = TemperatureConverter.convert(
+                    value,
+                    self._current_temp_unit,
+                    self.native_temperature_unit,
+                )
+
+            self._last_current_temperature = value
+
+        return self._last_current_temperature
 
     @property
     @override
