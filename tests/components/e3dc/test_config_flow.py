@@ -1,12 +1,11 @@
 """Tests for the E3/DC config flow."""
 
-from collections.abc import AsyncIterator, Generator, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Generator, Sequence
 from ipaddress import IPv4Address, IPv6Address, ip_address
-from unittest.mock import AsyncMock, _patch, patch
+from unittest.mock import AsyncMock, patch
 
 from modbus_connection import ModbusTcpParams, ModbusTimeoutError
-from modbus_connection.mock import MockModbusConnection, MockModbusUnit
+from modbus_connection.mock import MockModbusConnection
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -19,23 +18,15 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
-from . import MOCK_ENTRY_DATA, MOCK_MODEL, MOCK_SERIAL, MOCK_TITLE, seed, seed_identity
-
-
-def _patch_temporary_unit(connection: MockModbusConnection) -> _patch[AsyncMock]:
-    """Stand in for async_get_temporary_unit, handing out a unit on connection."""
-
-    @asynccontextmanager
-    async def _get_temporary_unit(
-        hass: HomeAssistant, params: ModbusTcpParams, unit_id: int
-    ) -> AsyncIterator[MockModbusUnit]:
-        yield connection.for_unit(unit_id)
-
-    return patch(
-        "homeassistant.components.e3dc.config_flow.async_get_temporary_unit",
-        side_effect=_get_temporary_unit,
-    )
-
+from . import (
+    MOCK_ENTRY_DATA,
+    MOCK_MODEL,
+    MOCK_SERIAL,
+    MOCK_TITLE,
+    patch_temporary_unit,
+    seed,
+    seed_identity,
+)
 
 # The power station also announces an address on a network of its own
 DISCOVERED_ADDRESSES: tuple[IPv4Address | IPv6Address, ...] = (
@@ -113,7 +104,7 @@ async def test_user_step_success(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
 
-    with _patch_temporary_unit(identified) as mock_temporary_unit:
+    with patch_temporary_unit(identified) as mock_temporary_unit:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_HOST: "192.168.1.100", CONF_PORT: 1502}
         )
@@ -155,7 +146,7 @@ async def test_user_step_cannot_connect(
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": expected}
 
-    with _patch_temporary_unit(identified):
+    with patch_temporary_unit(identified):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], MOCK_ENTRY_DATA
         )
@@ -171,7 +162,7 @@ async def test_user_step_timeout(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    with _patch_temporary_unit(identified):
+    with patch_temporary_unit(identified):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], MOCK_ENTRY_DATA
         )
@@ -179,7 +170,7 @@ async def test_user_step_timeout(
     assert result["errors"] == {"base": "cannot_connect"}
 
     identified.for_unit(1).fail_requests(None)
-    with _patch_temporary_unit(identified):
+    with patch_temporary_unit(identified):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], MOCK_ENTRY_DATA
         )
@@ -204,7 +195,7 @@ async def test_user_step_wrong_device(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    with _patch_temporary_unit(connection):
+    with patch_temporary_unit(connection):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], MOCK_ENTRY_DATA
         )
@@ -212,7 +203,7 @@ async def test_user_step_wrong_device(
     assert result["errors"] == {"base": expected}
 
     seed_identity(connection.for_unit(1))
-    with _patch_temporary_unit(connection):
+    with patch_temporary_unit(connection):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], MOCK_ENTRY_DATA
         )
@@ -230,7 +221,7 @@ async def test_user_step_already_configured(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    with _patch_temporary_unit(identified):
+    with patch_temporary_unit(identified):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], MOCK_ENTRY_DATA
         )
@@ -255,7 +246,7 @@ async def test_reconfigure(
         for key in result["data_schema"].schema
     } == MOCK_ENTRY_DATA
 
-    with _patch_temporary_unit(identified) as mock_temporary_unit:
+    with patch_temporary_unit(identified) as mock_temporary_unit:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_HOST: "192.168.1.200", CONF_PORT: 1502}
         )
@@ -276,7 +267,7 @@ async def test_reconfigure_other_device(
     seed_identity(connection.for_unit(1), serial="S10-99999999999")
     mock_config_entry.add_to_hass(hass)
     result = await mock_config_entry.start_reconfigure_flow(hass)
-    with _patch_temporary_unit(connection):
+    with patch_temporary_unit(connection):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_HOST: "192.168.1.200", CONF_PORT: 502}
         )
@@ -305,7 +296,7 @@ async def test_reconfigure_cannot_connect(
     assert result["errors"] == {"base": "cannot_connect"}
     assert mock_config_entry.data == MOCK_ENTRY_DATA
 
-    with _patch_temporary_unit(identified):
+    with patch_temporary_unit(identified):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_HOST: "192.168.1.200", CONF_PORT: 502}
         )
@@ -322,7 +313,7 @@ async def test_reconfigure_reloads_a_loaded_entry(
     """Test reconfiguring a loaded entry sets it up again on the new port."""
     result = await init_integration.start_reconfigure_flow(hass)
     with (
-        _patch_temporary_unit(identified),
+        patch_temporary_unit(identified),
         patch(
             "homeassistant.components.e3dc.async_setup_entry",
             new_callable=AsyncMock,
@@ -342,7 +333,7 @@ async def test_reconfigure_reloads_a_loaded_entry(
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_zeroconf(hass: HomeAssistant, identified: MockModbusConnection) -> None:
     """Test discovery picks the address on Home Assistant's network and probes it."""
-    with _patch_temporary_unit(identified) as mock_temporary_unit:
+    with patch_temporary_unit(identified) as mock_temporary_unit:
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf_info()
         )
@@ -372,7 +363,7 @@ async def test_zeroconf_cannot_connect(
 ) -> None:
     """Test discovery of a power station that does not answer aborts."""
     identified.for_unit(1).fail_requests(ModbusTimeoutError())
-    with _patch_temporary_unit(identified):
+    with patch_temporary_unit(identified):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf_info()
         )
@@ -394,7 +385,7 @@ async def test_zeroconf_wrong_device(
     """Test discovery aborts for a device in SunSpec mode or without a serial number."""
     connection = MockModbusConnection()
     seed(connection.for_unit(1), holding)
-    with _patch_temporary_unit(connection):
+    with patch_temporary_unit(connection):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf_info()
         )
