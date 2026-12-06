@@ -310,11 +310,15 @@ class OTBRData:
             )
         extended_pan_id = str(xpan).lower()
         windows = await async_get_propagation_windows(hass)
-        if remaining := windows.seconds_left(extended_pan_id):
+        if remaining := windows.pending_seconds_left(extended_pan_id):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="dataset_propagating",
                 translation_placeholders={"remaining": str(remaining)},
+            )
+        if windows.seconds_left(extended_pan_id):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="network_devices_moving"
             )
         # The router may have missed a change the store has not followed yet,
         # and one built on its dataset would clash with it.
@@ -376,7 +380,7 @@ class OTBRData:
         except HomeAssistantError:
             # A window kept is a write that may land yet; one handed back was
             # refused unsent.
-            if remaining := windows.seconds_left(extended_pan_id):
+            if remaining := windows.pending_seconds_left(extended_pan_id):
                 await self.async_read_back_later(
                     hass, extended_pan_id, remaining, generation
                 )
@@ -384,7 +388,10 @@ class OTBRData:
                 await changes.async_restore(extended_pan_id, previous, store)
             raise
         await self.async_read_back_later(
-            hass, extended_pan_id, windows.seconds_left(extended_pan_id), generation
+            hass,
+            extended_pan_id,
+            windows.pending_seconds_left(extended_pan_id),
+            generation,
         )
 
     async def async_read_back_later(

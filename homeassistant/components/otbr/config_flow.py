@@ -154,7 +154,7 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
                 # Until its window closes, the mesh is leaving the stored dataset,
                 # and until the store follows the change it may be the old one.
                 if thread_dataset_xpan and (
-                    (remaining := windows.seconds_left(thread_dataset_xpan))
+                    (remaining := windows.pending_seconds_left(thread_dataset_xpan))
                     or changes.is_unconfirmed(thread_dataset_xpan, store)
                 ):
                     raise DatasetPropagating(remaining, thread_dataset_xpan)
@@ -382,7 +382,7 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is None:
             windows = await async_get_propagation_windows(self.hass)
             changes = await async_get_unconfirmed_changes(self.hass)
-            remaining = windows.seconds_left(self._held_for)
+            remaining = windows.pending_seconds_left(self._held_for)
             error = None
             if remaining:
                 error = "dataset_propagating"

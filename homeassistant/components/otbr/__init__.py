@@ -125,7 +125,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
         extended_pan_id = str(xpan).lower()
         windows = await async_get_propagation_windows(hass)
         changes = await async_get_unconfirmed_changes(hass)
-        if remaining := windows.seconds_left(extended_pan_id):
+        if remaining := windows.pending_seconds_left(extended_pan_id):
             await otbrdata.async_read_back_later(hass, extended_pan_id, remaining, None)
         elif changes.is_unconfirmed(extended_pan_id, await async_get_store(hass)):
             await otbrdata.async_read_back_later(hass, extended_pan_id, 0, None)
