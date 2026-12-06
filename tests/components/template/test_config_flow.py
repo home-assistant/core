@@ -10,6 +10,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from pytest_unordered import unordered
 
 from homeassistant import config_entries
+from homeassistant.components.light import LightEntityFeature
 from homeassistant.components.template import DOMAIN, async_setup_entry
 from homeassistant.components.template.vacuum import (
     DEPRECATED_HELPER_INCOMPLETE_FAN_SPEED_ISSUE_ID,
@@ -275,9 +276,9 @@ NUMBER_OPTIONS = {
             "on",
             {"one": "on", "two": "off"},
             {},
-            {"turn_on": [], "turn_off": []},
-            {"turn_on": [], "turn_off": []},
-            {},
+            {"turn_on": [], "turn_off": [], "supports_transition": "{{ true }}"},
+            {"turn_on": [], "turn_off": [], "supports_transition": "{{ true }}"},
+            {"supported_features": LightEntityFeature.TRANSITION},
         ),
         (
             "light",
