@@ -1,4 +1,46 @@
 {
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "step": {
+      "user": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]"
+        },
+        "data_description": {
+          "host": "Hostname or IP address of the charging station. Its UDP interface must be enabled."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Could not find a charging station at {host}"
+    },
+    "not_loaded": {
+      "message": "The charging station is not set up."
+    },
+    "wrong_station": {
+      "message": "The charging station at {host} is not the one that was set up. Remove the integration and set it up again to use this charging station."
+    }
+  },
+  "issues": {
+    "deprecated_yaml_import_issue_cannot_connect": {
+      "description": "Configuring {integration_title} using YAML is being removed, but the charging station at {host} could not be reached while importing your YAML configuration. Make sure the charging station is switched on and connected to the network, and restart Home Assistant to try the import again, or remove the `{domain}` entry from your `configuration.yaml` and set up the integration from the UI. Until the import succeeds, the entities of the charging station are not available.",
+      "title": "The {integration_title} YAML configuration import failed"
+    },
+    "deprecated_yaml_import_issue_unknown": {
+      "description": "Configuring {integration_title} using YAML is being removed, but an unknown error occurred while importing your YAML configuration. Restart Home Assistant to try the import again, or remove the `{domain}` entry from your `configuration.yaml` and set up the integration from the UI. Until the import succeeds, the entities of the charging station are not available.",
+      "title": "[%key:component::keba::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    }
+  },
   "services": {
     "authorize": {
       "description": "Authorizes a charging process with the predefined RFID tag of the configuration file.",
