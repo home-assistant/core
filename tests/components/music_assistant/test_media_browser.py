@@ -410,16 +410,54 @@ async def test_browse_media_can_search(
     assert browse_item.can_search is True
 
 
-async def test_browse_media_root_cannot_search(
+async def test_search_media_websocket_from_root(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
 ) -> None:
-    """Test that the root listing does not offer search."""
+    """Test that searching from the root only searches Music Assistant."""
     await setup_integration_from_fixtures(hass, music_assistant_client)
 
-    browse_item = await async_browse_media(hass, music_assistant_client, None, None)
+    root = await async_browse_media(hass, music_assistant_client, None, None)
+    assert root.can_search is True
 
-    assert browse_item.can_search is False
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(
+            music_assistant_client.music,
+            "search",
+            return_value=MockSearchResults(["track"]),
+        ) as mock_search,
+        patch(
+            "homeassistant.components.media_source.async_search_media"
+        ) as mock_media_source_search,
+    ):
+        # the media browser leaves out the content id and type at the root
+        await client.send_json_auto_id(
+            {
+                "type": "media_player/search_media",
+                "entity_id": "media_player.test_player_1",
+                "search_query": "test",
+            }
+        )
+        msg = await client.receive_json()
+
+    assert msg["success"]
+    mock_media_source_search.assert_not_called()
+    assert mock_search.call_args.kwargs["media_types"] == [
+        MASSMediaType.ARTIST,
+        MASSMediaType.ALBUM,
+        MASSMediaType.TRACK,
+        MASSMediaType.PLAYLIST,
+        MASSMediaType.RADIO,
+        MASSMediaType.AUDIOBOOK,
+        MASSMediaType.PODCAST,
+    ]
+    assert len(msg["result"]["result"]) == 5
+    assert all(
+        not item["media_content_id"].startswith("media-source://")
+        for item in msg["result"]["result"]
+    )
 
 
 async def test_browse_artist_search_media_classes(

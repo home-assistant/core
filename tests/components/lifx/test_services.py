@@ -22,6 +22,7 @@ from . import IP_ADDRESS, SERIAL
 from .helpers import create_mock_hev_light
 
 SERVICES = (
+    LIFXService.EFFECT_CLOUDS,
     LIFXService.EFFECT_COLORLOOP,
     LIFXService.EFFECT_FLAME,
     LIFXService.EFFECT_MORPH,
@@ -29,6 +30,8 @@ SERVICES = (
     LIFXService.EFFECT_PULSE,
     LIFXService.EFFECT_SKY,
     LIFXService.EFFECT_STOP,
+    LIFXService.EFFECT_SUNRISE,
+    LIFXService.EFFECT_SUNSET,
     LIFXService.PAINT_THEME,
     LIFXService.SET_MOOD,
 )
