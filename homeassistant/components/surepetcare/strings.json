@@ -24,12 +24,22 @@
       }
     }
   },
+  "entity": {
+    "switch": {
+      "indoor_mode": {
+        "name": "Indoor mode ({flap_name})"
+      }
+    }
+  },
   "exceptions": {
     "invalid_flap_id": {
       "message": "Unknown Sure Petcare flap ID: {flap_id}"
     },
     "invalid_pet_name": {
       "message": "Unknown Sure Petcare pet: {pet_name}"
+    },
+    "set_indoor_mode_failed": {
+      "message": "Failed to set the pet's indoor mode on the flap."
     }
   },
   "services": {
