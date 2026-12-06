@@ -70,10 +70,10 @@ class ModbusCover(ModbusBaseEntity, CoverEntity, RestoreEntity):
             self._write_type = CALL_TYPE_WRITE_COIL
             self._write_address = self._address
             if self._status_register is None:
-                self._state_closed = False
-                self._state_open = True
-                self._state_closing = None
-                self._state_opening = None
+                self._state_closed = [False]
+                self._state_open = [True]
+                self._state_closing = []
+                self._state_opening = []
         else:
             # If we read cover status from the main register (i.e., an optional
             # status register is not specified), we need to make sure the register_type
@@ -94,17 +94,17 @@ class ModbusCover(ModbusBaseEntity, CoverEntity, RestoreEntity):
                 CoverState.CLOSING: self._state_closing,
                 CoverState.OPENING: self._state_opening,
                 CoverState.OPEN: self._state_open,
-                STATE_UNAVAILABLE: None,
-                STATE_UNKNOWN: None,
+                STATE_UNAVAILABLE: [],
+                STATE_UNKNOWN: [],
             }
-            if (value := convert[state.state]) is not None:
-                self._set_attr_state(value)
+            if values := convert[state.state]:
+                self._set_attr_state(values[0])
 
     def _set_attr_state(self, value: str | bool | int) -> None:
         """Convert received value to HA state."""
-        self._attr_is_opening = value == self._state_opening
-        self._attr_is_closing = value == self._state_closing
-        self._attr_is_closed = value == self._state_closed
+        self._attr_is_opening = value in self._state_opening
+        self._attr_is_closing = value in self._state_closing
+        self._attr_is_closed = value in self._state_closed
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
@@ -112,7 +112,7 @@ class ModbusCover(ModbusBaseEntity, CoverEntity, RestoreEntity):
         result = await self._hub.async_pb_call(
             self._device_address,
             self._write_address,
-            self._state_open,
+            self._state_open[0],
             self._write_type,
         )
         self._attr_available = result is not None
@@ -124,7 +124,7 @@ class ModbusCover(ModbusBaseEntity, CoverEntity, RestoreEntity):
         result = await self._hub.async_pb_call(
             self._device_address,
             self._write_address,
-            self._state_closed,
+            self._state_closed[0],
             self._write_type,
         )
         self._attr_available = result is not None
