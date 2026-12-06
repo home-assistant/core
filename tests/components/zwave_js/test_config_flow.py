@@ -5,6 +5,7 @@ from collections.abc import Generator
 import dataclasses
 from datetime import UTC, datetime
 from ipaddress import ip_address
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import uuid4
@@ -2929,7 +2930,80 @@ async def test_concurrent_flow_during_addon_config_write(
 
 @pytest.mark.usefixtures("supervisor", "addon_info")
 async def test_abort_usb_discovery_addon_required(hass: HomeAssistant) -> None:
-    """Test usb discovery aborted when existing entry not using add-on."""
+    """Test usb discovery aborted when entries without the add-on are ambiguous."""
+    for unique_id, url in (
+        ("1234", "ws://localhost:3000"),
+        ("5678", "ws://other:3000"),
+    ):
+        MockConfigEntry(
+            domain=DOMAIN,
+            data={"url": url},
+            title=TITLE,
+            unique_id=unique_id,
+        ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "addon_required"
+
+
+@pytest.mark.usefixtures("supervisor", "addon_info")
+async def test_usb_discovery_external_server_adapter_in_use(
+    hass: HomeAssistant,
+) -> None:
+    """Test usb discovery stores the port of an external server's adapter."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000", "use_addon": False},
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "usb_external_server"
+    assert result["description_placeholders"] == {
+        "name": "zwave radio",
+        "url": "ws://localhost:3000",
+    }
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "usb_external_server_in_use"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "usb_path_saved"
+    assert entry.data == {
+        "url": "ws://localhost:3000",
+        "use_addon": False,
+        "usb_path": "/dev/zwave",
+    }
+
+    # The adapter is now known, so it is not offered again
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("supervisor", "addon_installed")
+async def test_usb_discovery_external_server_stopped_app_with_adapter(
+    hass: HomeAssistant,
+    addon_options: dict[str, Any],
+) -> None:
+    """Test a stopped app that names the adapter does not hide the question."""
+    addon_options["device"] = "/dev/zwave"
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={"url": "ws://localhost:3000"},
@@ -2943,8 +3017,114 @@ async def test_abort_usb_discovery_addon_required(hass: HomeAssistant) -> None:
         context={"source": config_entries.SOURCE_USB},
         data=USB_DISCOVERY_INFO,
     )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "usb_external_server"
+
+
+@pytest.mark.usefixtures("supervisor", "addon_running")
+async def test_usb_discovery_external_server_running_app_with_adapter(
+    hass: HomeAssistant,
+    addon_options: dict[str, Any],
+) -> None:
+    """Test discovery of the adapter a running app uses still aborts."""
+    addon_options["device"] = "/dev/zwave"
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000"},
+        title=TITLE,
+        unique_id="1234",
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("supervisor", "addon_info")
+@pytest.mark.parametrize(
+    ("changed_data", "expected_data"),
+    [
+        (
+            {"usb_path": "/dev/other"},
+            {"url": "ws://localhost:3000", "usb_path": "/dev/other"},
+        ),
+        (
+            {"use_addon": True},
+            {"url": "ws://localhost:3000", "use_addon": True},
+        ),
+        (None, None),
+    ],
+)
+async def test_usb_discovery_external_server_entry_changed(
+    hass: HomeAssistant,
+    changed_data: dict[str, Any] | None,
+    expected_data: dict[str, Any] | None,
+) -> None:
+    """Test a discovery prompt does not save a port if the entry changed."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000"},
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "usb_external_server"
+
+    # The entry changes while the prompt waits for an answer
+    if changed_data is None:
+        await hass.config_entries.async_remove(entry.entry_id)
+    else:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, **changed_data}
+        )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "usb_external_server_in_use"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    if expected_data is not None:
+        assert entry.data == expected_data
+
+
+@pytest.mark.usefixtures("supervisor", "addon_info")
+async def test_usb_discovery_external_server_adapter_not_in_use(
+    hass: HomeAssistant,
+) -> None:
+    """Test usb discovery of an adapter the external server does not use."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000"},
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "usb_external_server"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "usb_external_server_not_in_use"}
+    )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "addon_required"
+    assert entry.data == {"url": "ws://localhost:3000"}
 
 
 async def test_usb_discovery_requires_supervisor(hass: HomeAssistant) -> None:
@@ -7459,3 +7639,311 @@ async def test_addon_skip_rf_region(
     entry = result["result"]
     await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is config_entries.ConfigEntryState.NOT_LOADED
+
+
+async def _start_manual_reconfigure(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> dict[str, Any]:
+    """Open the manual reconfigure step."""
+    result = await entry.start_reconfigure_flow(hass)
+
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "reconfigure"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "intent_reconfigure"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "manual_reconfigure"
+    return result
+
+
+def _usb_path_options(result: dict[str, Any]) -> dict[str, str] | None:
+    """Return the serial ports offered by a form, None when it has no such field."""
+    for key, validator in result["data_schema"].schema.items():
+        if key == CONF_USB_PATH:
+            return {
+                option["value"]: option["label"]
+                for option in validator.config["options"]
+            }
+    return None
+
+
+def _usb_path_suggestion(result: dict[str, Any]) -> str | None:
+    """Return the serial port suggested by a form."""
+    for key in result["data_schema"].schema:
+        if key == CONF_USB_PATH:
+            return key.description["suggested_value"]
+    return None
+
+
+async def test_reconfigure_manual_set_usb_path(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test naming the serial port of a server not run by the app."""
+    entry = integration
+    hass.config_entries.async_update_entry(entry, unique_id="1234")
+    assert not entry.data.get(CONF_USB_PATH)
+
+    result = await _start_manual_reconfigure(hass, entry)
+
+    options = _usb_path_options(result)
+    assert options is not None
+    assert list(options) == ["not_connected", "/test", "/new", "/no_vid"]
+    assert _usb_path_suggestion(result) == "not_connected"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"url": "ws://localhost:3000", "usb_path": "/test"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["url"] == "ws://localhost:3000"
+    assert entry.data["usb_path"] == "/test"
+    assert entry.data["use_addon"] is False
+    assert entry.data["integration_created_addon"] is False
+
+
+async def test_reconfigure_manual_usb_path_stored_by_id(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    mock_usb_serial_by_id: MagicMock,
+) -> None:
+    """Test the stable by-id path of the selected port is stored."""
+    entry = integration
+    hass.config_entries.async_update_entry(entry, unique_id="1234")
+    mock_usb_serial_by_id.side_effect = lambda path: f"/dev/serial/by-id{path}"
+
+    result = await _start_manual_reconfigure(hass, entry)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"url": "ws://localhost:3000", "usb_path": "/test"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["usb_path"] == "/dev/serial/by-id/test"
+
+
+@pytest.mark.parametrize("user_input", [{"usb_path": "not_connected"}, {}])
+async def test_reconfigure_manual_clear_usb_path(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    user_input: dict[str, str],
+) -> None:
+    """Test removing the serial port of a server that moved off this system."""
+    entry = integration
+    hass.config_entries.async_update_entry(
+        entry, unique_id="1234", data={**entry.data, "usb_path": "/new"}
+    )
+
+    result = await _start_manual_reconfigure(hass, entry)
+    assert _usb_path_suggestion(result) == "/new"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"url": "ws://localhost:3000", **user_input}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["usb_path"] is None
+
+
+async def test_reconfigure_manual_unplugged_usb_path_kept(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a stored port stays selectable while the adapter is not connected."""
+    entry = integration
+    hass.config_entries.async_update_entry(
+        entry, unique_id="1234", data={**entry.data, "usb_path": "/gone"}
+    )
+
+    result = await _start_manual_reconfigure(hass, entry)
+
+    options = _usb_path_options(result)
+    assert options is not None
+    assert options["/gone"] == "/gone"
+    assert _usb_path_suggestion(result) == "/gone"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"url": "ws://localhost:3000", "usb_path": "/gone"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["usb_path"] == "/gone"
+
+
+async def test_reconfigure_manual_unknown_usb_path_rejected(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a port that is not offered cannot be stored."""
+    entry = integration
+    hass.config_entries.async_update_entry(entry, unique_id="1234")
+
+    result = await _start_manual_reconfigure(hass, entry)
+
+    with pytest.raises(data_entry_flow.InvalidData):
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"url": "ws://localhost:3000", "usb_path": "/nope"}
+        )
+
+    assert not entry.data.get(CONF_USB_PATH)
+
+
+async def test_reconfigure_manual_usb_ports_failure(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    mock_scan_serial_ports: MagicMock,
+) -> None:
+    """Test the server URL can be changed when the ports cannot be listed."""
+    entry = integration
+    hass.config_entries.async_update_entry(entry, unique_id="1234")
+    mock_scan_serial_ports.side_effect = OSError("test_error")
+
+    result = await _start_manual_reconfigure(hass, entry)
+    assert _usb_path_options(result) is None
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"url": "ws://1.1.1.1:3001"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["url"] == "ws://1.1.1.1:3001"
+
+
+async def test_reconfigure_manual_error_keeps_usb_path_choice(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the selected port is shown again after a wrong URL."""
+    entry = integration
+    hass.config_entries.async_update_entry(entry, unique_id="1234")
+
+    result = await _start_manual_reconfigure(hass, entry)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"url": "http://localhost:3000", "usb_path": "/new"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "manual_reconfigure"
+    assert result["errors"] == {"base": "invalid_ws_url"}
+    assert _usb_path_suggestion(result) == "/new"
+    assert not entry.data.get(CONF_USB_PATH)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"url": "ws://localhost:3000", "usb_path": "/new"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_USB_PATH] == "/new"
+
+
+@pytest.mark.usefixtures("supervisor", "addon_info")
+async def test_usb_discovery_external_server_adapter_already_configured(
+    hass: HomeAssistant,
+) -> None:
+    """Test usb discovery of the adapter an external server entry names."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000", "usb_path": USB_DISCOVERY_INFO.device},
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("supervisor", "addon_info")
+async def test_usb_discovery_external_server_adapter_matched_by_id(
+    hass: HomeAssistant,
+    mock_usb_serial_by_id: MagicMock,
+) -> None:
+    """Test the stored and the discovered path are compared by their by-id path."""
+    mock_usb_serial_by_id.side_effect = lambda path: {
+        "/dev/ttyACM0": "/dev/serial/by-id/zwave",
+        USB_DISCOVERY_INFO.device: "/dev/serial/by-id/zwave",
+    }.get(path, path)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000", "usb_path": "/dev/ttyACM0"},
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("supervisor", "addon_info")
+async def test_usb_discovery_external_server_adapter_matched_by_device_node(
+    hass: HomeAssistant,
+    tmp_path: Path,
+) -> None:
+    """Test a stored alias without a by-id path is matched by its device node."""
+    device = tmp_path / "ttyACM0"
+    device.touch()
+    alias = tmp_path / "zwave"
+    alias.symlink_to(device)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000", "usb_path": str(alias)},
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=dataclasses.replace(USB_DISCOVERY_INFO, device=str(device)),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("supervisor", "addon_info")
+async def test_usb_discovery_external_server_other_adapter_addon_required(
+    hass: HomeAssistant,
+) -> None:
+    """Test usb discovery of another adapter than the external server's."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000", "usb_path": "/dev/other"},
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "addon_required"
