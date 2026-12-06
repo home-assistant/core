@@ -28,6 +28,7 @@
       'ADVICE': 'Catch your breath!',
       'CAQI': 7.29,
       'CO': 162.49,
+      'COLOR': '#6BC926',
       'CO_LIMIT': 4000,
       'CO_PERCENT': 4.06,
       'DESCRIPTION': 'Great air here today!',
