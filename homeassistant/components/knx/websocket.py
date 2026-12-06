@@ -25,7 +25,6 @@ from homeassistant.const import CONF_ENTITY_ID, CONF_PLATFORM, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.typing import VolDictType
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -40,7 +39,7 @@ from .device import async_create_ui_device
 from .dpt import get_supported_dpts
 from .project import async_set_project
 from .storage.config_store import ConfigStoreException
-from .storage.const import CONF_DATA
+from .storage.const import CONF_DATA, CONF_REGISTRY
 from .storage.entity_store_schema import (
     CREATE_ENTITY_BASE_SCHEMA,
     UPDATE_ENTITY_BASE_SCHEMA,
@@ -57,7 +56,7 @@ from .storage.entity_suggestions import (
 from .storage.entity_suggestions.areas import async_project_areas
 from .storage.entity_suggestions.const import SuggestionFilter
 from .storage.expose_controller import validate_expose_data
-from .storage.serialize import get_serialized_schema
+from .storage.serialize import get_serialized_registry_schema, get_serialized_schema
 from .storage.time_server import validate_time_server_data
 from .telegrams import TelegramDict
 
@@ -597,13 +596,14 @@ def ws_subscribe_telegram(
     connection.send_result(msg["id"])
 
 
-# applied once to the entity registry when an entity is created, never stored
-_REGISTRY_OPTIONS_SCHEMA: Final[VolDictType] = {
-    probatio.Optional("registry"): {
-        probatio.Exclusive("area_id", "area"): str,
-        probatio.Exclusive("area_from_space", "area"): str,
-    }
-}
+def _validate_new_entity_data(msg: dict) -> tuple[dict, Any]:
+    """Return the validated entity data and the registry options of a new entity.
+
+    The registry options are applied once to the registry entry and never stored.
+    """
+    data = dict(msg[CONF_DATA])
+    registry_options = data.pop(CONF_REGISTRY, None)
+    return validate_entity_data({**msg, CONF_DATA: data}), registry_options
 
 
 @websocket_api.require_admin
@@ -611,7 +611,6 @@ _REGISTRY_OPTIONS_SCHEMA: Final[VolDictType] = {
     {
         probatio.Required("type"): "knx/validate_entity",
         **CREATE_ENTITY_BASE_SCHEMA,
-        **_REGISTRY_OPTIONS_SCHEMA,
     }
 )
 @websocket_api.async_response
@@ -624,9 +623,11 @@ async def ws_validate_entity(
 ) -> None:
     """Validate entity data and the registry options of a new entity."""
     try:
-        validated_data = validate_entity_data(msg)
+        validated_data, registry_options = _validate_new_entity_data(msg)
         await knx.config_store.validate_registry_options(
-            msg.get("registry", {}), validated_data[CONF_DATA]
+            validated_data[CONF_PLATFORM],
+            registry_options,
+            validated_data[CONF_DATA],
         )
     except EntityStoreValidationException as exc:
         connection.send_result(msg["id"], exc.validation_error)
@@ -650,8 +651,12 @@ async def ws_get_schema(
     msg: dict,
 ) -> None:
     """Provide serialized schema for platform."""
-    if schema := get_serialized_schema(msg[CONF_PLATFORM]):
-        connection.send_result(msg["id"], schema)
+    platform = msg[CONF_PLATFORM]
+    if schema := get_serialized_schema(platform):
+        connection.send_result(
+            msg["id"],
+            {"knx": schema, "registry": get_serialized_registry_schema(platform)},
+        )
         return
     connection.send_error(
         msg["id"], websocket_api.const.ERR_HOME_ASSISTANT_ERROR, "Unknown platform"
@@ -663,7 +668,6 @@ async def ws_get_schema(
     {
         probatio.Required("type"): "knx/create_entity",
         **CREATE_ENTITY_BASE_SCHEMA,
-        **_REGISTRY_OPTIONS_SCHEMA,
     }
 )
 @websocket_api.async_response
@@ -676,7 +680,7 @@ async def ws_create_entity(
 ) -> None:
     """Create entity in entity store and load it."""
     try:
-        validated_data = validate_entity_data(msg)
+        validated_data, registry_options = _validate_new_entity_data(msg)
     except EntityStoreValidationException as exc:
         connection.send_result(msg["id"], exc.validation_error)
         return
@@ -685,7 +689,7 @@ async def ws_create_entity(
             # use validation result so defaults are applied
             validated_data[CONF_PLATFORM],
             validated_data[CONF_DATA],
-            msg.get("registry"),
+            registry_options,
         )
     except EntityStoreValidationException as exc:
         connection.send_result(msg["id"], exc.validation_error)
