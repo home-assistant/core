@@ -171,8 +171,8 @@ Every check has a code following the
 | `W7441` | [`home-assistant-tests-config-flow-error-recovery`](#w7441-home-assistant-tests-config-flow-error-recovery) | Config flow tests that show an error should finish the flow afterwards |
 | `W7442` | [`home-assistant-redundant-translation-key`](#w7442-home-assistant-redundant-translation-key) | `translation_key` only repeats the name the `device_class` already provides |
 | `W7443` | [`home-assistant-step_id-match-method`](#w7443-home-assistant-step_id-match-method) | Config flow should use `step_id` parameter value same as the method it's in |
+| `W7444` | [`home-assistant-executor-job-in-loop`](#w7444-home-assistant-executor-job-in-loop) | Executor job inside a loop should be moved into a single executor job |
 | `W7445` | [`home-assistant-test-flow-start-helper`](#w7445-home-assistant-test-flow-start-helper) | Use `MockConfigEntry` helpers to start reauth/reconfigure flows in tests |
-| `W7447` | [`home-assistant-coordinator-untyped-config-entry`](#w7447-home-assistant-coordinator-untyped-config-entry) | Coordinator should use the integration's typed config entry instead of `ConfigEntry` |
 | `W7448` | [`home-assistant-coordinator-redundant-config-entry`](#w7448-home-assistant-coordinator-redundant-config-entry) | Coordinator assigns `self.config_entry` that `DataUpdateCoordinator.__init__` already sets |
 | `W7449` | [`home-assistant-coordinator-entity-available`](#w7449-home-assistant-coordinator-entity-available) | `CoordinatorEntity` overrides `available` with only `coordinator.data` and without `super().available` |
 | `W7450` | [`home-assistant-log-and-raise`](#w7450-home-assistant-log-and-raise) | Don't log an error that is raised to Home Assistant, which already reports it |
@@ -184,6 +184,8 @@ Every check has a code following the
 | `W7460` | [`home-assistant-runtime-data-untyped-config-entry`](#w7460-home-assistant-runtime-data-untyped-config-entry) | Config entry that sets `runtime_data` should use a typed config entry instead of `ConfigEntry` |
 | `W7463` | [`home-assistant-callback-override-missing-decorator`](#w7463-home-assistant-callback-override-missing-decorator) | Override of a `@callback` method should be decorated with `@callback` |
 | `W7464` | [`home-assistant-use-typed-config-entry`](#w7464-home-assistant-use-typed-config-entry) | Use the integration's typed config entry instead of `ConfigEntry` |
+| `W7465` | [`home-assistant-tests-setup-component-config-entry`](#w7465-home-assistant-tests-setup-component-config-entry) | Tests should set up the config entry of an integration that is only set up through config entries |
+| `W7466` | [`home-assistant-action-exceptions-exempt`](#w7466-home-assistant-action-exceptions-exempt) | `action-exceptions` should not be exempt when a platform provides entity actions |
 
 ## `home_assistant_logger` checker
 
@@ -453,24 +455,6 @@ for migration guidance.
 ## `home_assistant_coordinator_config_entry` checker
 
 Checks how a `DataUpdateCoordinator` handles its config entry.
-
-### `W7447`: `home-assistant-coordinator-untyped-config-entry`
-
-When an integration defines a typed config entry, such as
-`type MyConfigEntry = ConfigEntry[MyCoordinator]`, its coordinators should use
-it for the `config_entry` class annotation and `__init__` argument, so
-`self.config_entry.runtime_data` is typed as well:
-
-```python
-class MyCoordinator(DataUpdateCoordinator[MyData]):
-    config_entry: MyConfigEntry
-
-    def __init__(self, hass: HomeAssistant, config_entry: MyConfigEntry) -> None: ...
-```
-
-When the alias lives in `__init__.py`, import it in the coordinator under
-`if TYPE_CHECKING:` to avoid a circular import, or move it to
-`coordinator.py`.
 
 ### `W7448`: `home-assistant-coordinator-redundant-config-entry`
 
@@ -847,6 +831,40 @@ skipped too: they make a mock raise an exception through `side_effect` or
 expect non-empty `errors`. Resetting a `side_effect` to `None`, replacing a
 method with a function or a mock, or returning a list of values doesn't count
 as an error.
+
+
+## `home_assistant_tests_setup_component_config_entry` checker
+
+Detects tests that set up an integration with `async_setup_component` when
+the integration is only set up through config entries.
+
+### `W7465`: `home-assistant-tests-setup-component-config-entry`
+
+When an integration has a config flow and doesn't accept YAML configuration,
+`async_setup_component` only sets up its config entries. Tests should set up
+the config entry directly instead, so it's clear which entry the test sets up:
+
+```python
+# Bad
+entry.add_to_hass(hass)
+await async_setup_component(hass, DOMAIN, {})
+
+# Good
+entry.add_to_hass(hass)
+await hass.config_entries.async_setup(entry.entry_id)
+```
+
+Only modules in `tests/components/<domain>/` are checked, and only calls that
+set up `<domain>` itself, so setting up other integrations, such as
+`homeassistant` or `automation`, is fine. An integration doesn't accept YAML
+when its `manifest.json` sets `config_flow` and its `__init__.py` has no
+`async_setup`, or sets `CONFIG_SCHEMA` with
+`cv.config_entry_only_config_schema` or `cv.empty_config_schema`.
+
+Integrations that are loaded without a config entry in practice are skipped:
+the ones `default_config` sets up, like `bluetooth` and `sun`, ones other
+integrations depend on, like `esphome` and `thread`, and ones the system sets
+up, like `marketplace`.
 
 
 ## `home_assistant_tests_config_flow_error_recovery` checker
@@ -1553,6 +1571,20 @@ Silver rule. Fires only when the integration claims the rule as `done`.
 Platform module should define a module-level `PARALLEL_UPDATES` constant.
 
 
+## `home_assistant_action_exceptions` checker
+
+Quality-scale-gated checker for the
+[`action-exceptions`](https://contributors.home-assistant.io/core/quality-scale/action-exceptions/)
+Silver rule. Fires only when the integration marks the rule as `exempt`.
+
+### `W7466`: `home-assistant-action-exceptions-exempt`
+
+The `action-exceptions` rule covers entity actions too, not only actions the
+integration registers. A platform module for a platform whose entities can be
+controlled, such as `switch`, `light`, `cover`, `climate`, `button`, `number`
+or `select`, provides entity actions, so the rule should not be exempt.
+
+
 ## `home_assistant_diagnostics` checker
 
 Quality-scale-gated checker for the
@@ -1578,16 +1610,43 @@ Integration's `__init__.py` should implement `async_unload_entry`.
 
 ## `home_assistant_sequential_executor_jobs` checker
 
-Detects consecutive `async_add_executor_job` calls in integration modules
-that could be grouped into a single executor job.
+Detects executor jobs in integration modules that could be grouped into a
+single executor job, either because they run in sequence or in a loop.
 
 ### `W7415`: `home-assistant-sequential-executor-jobs`
 
-Two or more `async_add_executor_job` calls appearing as consecutive
-statements (uninterrupted by control flow such as `if`/`try`/`with`/`for`)
-should be combined into a single executor job that performs all the work,
-avoiding unnecessary context switches back to the event loop between
-blocking calls. The rule applies to integration modules only.
+Two or more awaited executor jobs that run without yielding to the event
+loop in between should be combined into a single executor job that performs
+all the work, avoiding unnecessary context switches back to the event loop
+between blocking calls. The rule applies to integration modules only.
+
+Executor jobs are `async_add_executor_job`, `async_add_import_executor_job`,
+`loop.run_in_executor` and `asyncio.to_thread` calls. A statement counts as
+an executor job when the executor job is its only `await`, so
+`x = (await hass.async_add_executor_job(func)) == "1"` is included.
+
+Jobs are only grouped when they run on the same executor: `hass`,
+`self.hass`, `run_in_executor(None, ...)` and `asyncio.to_thread` share the
+default executor, while import executor jobs and jobs on other receivers
+(such as the recorder's `get_instance(hass)`) are tracked separately.
+
+Plain statements between the jobs (assignments, expressions, `assert`,
+`del`, `pass`) do not break the sequence, unless they `await` or call a
+function named `async_*`, as those must run in the event loop. Control
+flow such as `if`/`try`/`with`/`for`/`match` breaks the sequence, but the
+checker also inspects the bodies of these blocks.
+
+### `W7444`: `home-assistant-executor-job-in-loop`
+
+A `for` or `while` loop that only awaits executor jobs switches back to the
+event loop on every iteration. Move the loop into a single function and run
+it in one executor job. The rule applies to integration modules only.
+
+The rule only fires when all awaits in the loop are executor jobs on the
+same executor. Loops that await other work, use `async for`, `async with`
+or async comprehensions, `return`, `yield` or call loop-only functions
+(`async_*`, `create_task` and similar) are not flagged. In nested loops,
+only the outermost loop that qualifies is flagged.
 
 
 ## `home_assistant_sequential_add_entities` checker
@@ -1597,10 +1656,14 @@ could be grouped into a single call.
 
 ### `W7454`: `home-assistant-sequential-add-entities`
 
-Two or more `async_add_entities` (or `add_entities`) calls appearing as
-consecutive statements (uninterrupted by control flow such as
-`if`/`try`/`with`/`for`) should be combined into a single call that adds all
-entities at once. Calls with different arguments besides the entities, such
+Two or more sequential `async_add_entities` (or `add_entities`) calls should
+be combined into a single call that adds all entities at once. Calls are
+sequential when only statements that can't suspend or leave the function run
+between them (no `await`, `async for`, `async with`, `yield`, `return`,
+`raise`, `break` or `continue`), and these statements don't use the names that
+the calls' other arguments, such as `config_subentry_id`, refer to.
+The later call can be nested in an `if`, `with` or `try` block, but not in a
+loop, an `async with` or an `except` handler. Calls with different arguments besides the entities, such
 as a different `config_subentry_id` when adding entities for multiple
 subentries or a different `update_before_add`, cannot be combined and are not
 flagged. Only calls to the callback passed to the platform setup function

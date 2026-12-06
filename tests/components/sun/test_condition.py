@@ -1968,6 +1968,21 @@ async def test_golden_blue_hour_condition_period_validation(
             ],
             id="options",
         ),
+        pytest.param(
+            {"condition": "sun"},
+            [([], "at least one of ['before', 'after'] is required")],
+            id="top_level_missing_fields",
+        ),
+        pytest.param(
+            {"condition": "sun", "options": {}},
+            [
+                (
+                    ["options"],
+                    "at least one of ['before', 'after'] is required at 'options'",
+                )
+            ],
+            id="options_missing_fields",
+        ),
     ],
 )
 async def test_legacy_condition_error_paths(
