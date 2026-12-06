@@ -23,6 +23,7 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
 )
 from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.helpers.typing import ConfigType
 
@@ -49,6 +50,7 @@ from .const import (
     CONF_KNX_TUNNELING_TCP,
     CONF_KNX_TUNNELING_TCP_SECURE,
     KNX_ADDRESS,
+    SIGNAL_KNX_CONNECTION_STATE_CHANGED,
     GroupAddressEntity,
     KNXConfigEntryOptions,
     KnxEntityIdentifier,
@@ -309,8 +311,7 @@ class KNXModule:
     def connection_state_changed_cb(self, state: XknxConnectionState) -> None:
         """Call invoked after a KNX connection state change was received."""
         self.connected = state is XknxConnectionState.CONNECTED
-        for device in self.xknx.devices:
-            device.after_update()
+        async_dispatcher_send(self.hass, SIGNAL_KNX_CONNECTION_STATE_CHANGED)
 
     def telegram_received_cb(self, telegram: Telegram) -> None:
         """Call invoked after a KNX telegram was received."""

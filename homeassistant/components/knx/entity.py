@@ -1,11 +1,15 @@
 """Base classes for KNX entities."""
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 import logging
+import time
 from typing import TYPE_CHECKING, Any, override
 
 from xknx.devices import Device as XknxDevice
+from xknx.telegram import telegram_context
 from xknx.telegram.address import DeviceGroupAddress, GroupAddress
+from xknx.telegram.apci import GroupValueWrite
 
 from homeassistant.const import (
     CONF_DEVICE,
@@ -13,21 +17,30 @@ from homeassistant.const import (
     CONF_ID,
     CONF_NAME,
     CONF_UNIQUE_ID,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     EntityStateAttribute,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import CONTEXT_RECENT_TIME_SECONDS, Entity
 from homeassistant.helpers.entity_platform import (
     EntityPlatform,
     async_get_current_platform,
 )
 from homeassistant.helpers.entity_registry import RegistryEntry
 
-from .const import CONF_DEFAULT_ENTITY_ID, DOMAIN, KnxEntityIdentifier
+from .const import (
+    CONF_DEFAULT_ENTITY_ID,
+    DOMAIN,
+    SIGNAL_KNX_CONNECTION_STATE_CHANGED,
+    KnxEntityIdentifier,
+)
 from .storage.config_store import PlatformControllerBase
 from .storage.entity_store_schema import BaseEntityConfig, KnxEntityData
+from .telegrams import KnxTelegramContext
 
 if TYPE_CHECKING:
     from .knx_module import KNXModule
@@ -143,8 +156,14 @@ class _KnxEntityBase(Entity):
         """Request a state update from KNX bus."""
         await self._device.sync()
 
+    @callback
+    def _async_connection_state_changed(self) -> None:
+        """Update availability without replacing a device action's feedback cause."""
+        super().async_set_context(Context())
+        self.async_write_ha_state()
+
     def after_update_callback(self, device: XknxDevice) -> None:
-        """Call after device was updated."""
+        """Write the updated device state."""
         self.async_write_ha_state()
 
     @override
@@ -191,6 +210,14 @@ class _KnxEntityBase(Entity):
                 identifier=identifier,
             )
 
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_KNX_CONNECTION_STATE_CHANGED,
+                self._async_connection_state_changed,
+            )
+        )
+
         # super call needed to have methods of multi-inherited classes called
         # eg. for restoring state (like _KNXSwitch)
         await super().async_added_to_hass()
@@ -207,6 +234,98 @@ class _KnxEntityBase(Entity):
         """Disconnect device object when removed."""
         self._device.unregister_device_updated_cb(self.after_update_callback)
         self._device.xknx.devices.async_remove(self._device)
+
+
+class _KnxActorEntity(_KnxEntityBase):
+    """Attribute actor state changes to KNX telegrams or HA actions."""
+
+    _device_state_initialized = False
+    _service_context: Context | None = None
+    _service_context_set: float = 0
+
+    @callback
+    @override
+    def async_set_context(self, context: Context) -> None:
+        """Remember the context supplied by HA for a new action."""
+        self._service_context = context
+        self._service_context_set = time.time()
+        super().async_set_context(context)
+
+    @property
+    def _recent_service_context(self) -> Context | None:
+        """Return the service cause without extending its window on feedback."""
+        if time.time() - self._service_context_set <= CONTEXT_RECENT_TIME_SECONDS:
+            return self._service_context
+        return None
+
+    def _telegram_context(self) -> AbstractContextManager[None]:
+        """Pass only a recent HA action cause to newly created telegrams."""
+        return telegram_context(self._recent_service_context)
+
+    def _context_for_update(self, context: Context) -> Context:
+        """Resolve feedback against the recent HA service cause."""
+        update = self._device.last_update
+        if update.telegram is not None and not update.from_state_address:
+            # Commands received through passive addresses also replace HA causes.
+            if isinstance(context, KnxTelegramContext) or not isinstance(
+                update.context, Context
+            ):
+                self._service_context = None
+            else:
+                # Commands from the same automation run can share a context.
+                self._service_context = context
+                self._service_context_set = time.time()
+        if (
+            isinstance(context, KnxTelegramContext)
+            and update.from_state_address
+            and (service_context := self._recent_service_context) is not None
+        ):
+            return service_context
+        return context
+
+    def _remember_update_context(self, context: Context) -> None:
+        """Allow platforms to retain the cause for subsequent feedback."""
+
+    @override
+    def after_update_callback(self, device: XknxDevice) -> None:
+        """Apply the explicit cause and record relevant actor state transitions."""
+        update = device.last_update
+        context = update.context if isinstance(update.context, Context) else Context()
+        state = self.state
+        context = self._context_for_update(context)
+        feedback_context = context
+        if not self.available:
+            # HA publishes unavailable while the device's travel timer can still run.
+            context = Context()
+        elif isinstance(context, KnxTelegramContext):
+            old_state = self.hass.states.get(self.entity_id)
+            can_attribute = old_state is not None and (
+                (
+                    self._device_state_initialized
+                    and old_state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+                )
+                or (
+                    update.telegram is not None
+                    and isinstance(update.telegram.payload, GroupValueWrite)
+                )
+            )
+            if can_attribute and old_state is not None and state is not None:
+                if old_state.state != state:
+                    # Log the origin before the state event for live Activity.
+                    context.async_log(self.hass)
+                elif old_state.context is not context:
+                    # Another entity logging this telegram does not attribute ours.
+                    context = Context()
+            else:
+                context = feedback_context = Context()
+        self._remember_update_context(feedback_context)
+        super().async_set_context(context)
+        self._device_state_initialized = self._knx_state_initialized()
+        self.async_write_ha_state()
+
+    def _knx_state_initialized(self) -> bool:
+        """Return whether incoming responses can represent a new state change."""
+        return self.state is not None and not self.assumed_state
 
 
 class KnxYamlEntity(_KnxEntityBase):
