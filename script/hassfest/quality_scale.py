@@ -270,7 +270,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "dsmr_reader",
     "dunehd",
     "duotecno",
-    "dwd_weather_warnings",
     "dweet",
     "dynalite",
     "eafm",
