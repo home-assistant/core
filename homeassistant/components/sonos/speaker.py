@@ -63,7 +63,11 @@ from .const import (
 )
 from .exception import S1BatteryMissing, SonosSubscriptionsFailed, SonosUpdateError
 from .favorites import SonosFavorites
-from .helpers import soco_error
+from .helpers import (
+    async_create_subscriptions_failed_issue,
+    async_delete_subscriptions_failed_issue,
+    soco_error,
+)
 from .media import SonosMedia
 from .statistics import ActivityStatistics, EventStatistics
 
@@ -404,18 +408,8 @@ class SonosSpeaker:
         if not subscriptions:
             return
 
-        _LOGGER.debug("Creating subscriptions for %s", self.zone_name)
-        results = await asyncio.gather(*subscriptions, return_exceptions=True)
-        for result in results:
-            self.log_subscription_result(
-                result, "Creating subscription", logging.WARNING
-            )
-
-        if any(isinstance(result, Exception) for result in results):
-            raise SonosSubscriptionsFailed
-
-        # Create a polling task in case subscriptions fail
-        # or callback events do not arrive
+        # Arm the fallback poll before subscribing so events that arrive
+        # while other subscriptions are pending can cancel it
         if not self._poll_timer:
             self._poll_timer = async_track_time_interval(
                 self.hass,
@@ -426,6 +420,16 @@ class SonosSpeaker:
                 ),
                 SCAN_INTERVAL,
             )
+
+        _LOGGER.debug("Creating subscriptions for %s", self.zone_name)
+        results = await asyncio.gather(*subscriptions, return_exceptions=True)
+        for result in results:
+            self.log_subscription_result(
+                result, "Creating subscription", logging.WARNING
+            )
+
+        if any(isinstance(result, Exception) for result in results):
+            raise SonosSubscriptionsFailed
 
     async def _subscribe(
         self, target: SubscriptionBase, sub_callback: Callable
@@ -480,6 +484,28 @@ class SonosSpeaker:
         self.log_subscription_result(exception, "Subscription renewal", logging.WARNING)
         await self.async_offline()
 
+    async def async_subscriptions_failed(self) -> None:
+        """Fall back to polling and raise a repair issue when events do not arrive."""
+        if self.subscriptions_failed:
+            return
+        self.subscriptions_failed = True
+        if listener_address := self.subscription_address:
+            async_create_subscriptions_failed_issue(
+                self.hass,
+                self.config_entry,
+                self.uid,
+                self.zone_name,
+                self.soco.ip_address,
+                listener_address,
+            )
+        await self.async_unsubscribe()
+
+    @callback
+    def async_clear_subscriptions_failed(self) -> None:
+        """Reset the subscription failure state and its repair issue."""
+        self.subscriptions_failed = False
+        async_delete_subscriptions_failed_issue(self.hass, self.uid)
+
     @callback
     def async_dispatch_event(self, event: SonosEvent) -> None:
         """Handle callback event and route as needed."""
@@ -489,6 +515,9 @@ class SonosSpeaker:
             )
             self._poll_timer()
             self._poll_timer = None
+
+        if self.subscriptions_failed:
+            self.async_clear_subscriptions_failed()
 
         self.speaker_activity(f"{event.service.service_type} subscription")
         self.event_stats.receive(event)
