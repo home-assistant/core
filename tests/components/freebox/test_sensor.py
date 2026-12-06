@@ -176,6 +176,25 @@ async def test_disk_partition_missing(
     assert hass.states.get("sensor.disk_3000_freebox_free_space").state == "88.27"
 
 
+async def test_disk_removed(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, router: Mock
+) -> None:
+    """Test a disk sensor becomes unavailable when its disk disappears."""
+    await setup_platform(hass, SENSOR_DOMAIN)
+
+    assert hass.states.get("sensor.disk_3000_freebox_free_space").state == "88.27"
+
+    # The disk is unplugged, or renumbered by the Freebox
+    router().storage.get_disks.return_value = DATA_STORAGE_GET_DISKS[:2]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert (
+        hass.states.get("sensor.disk_3000_freebox_free_space").state
+        == STATE_UNAVAILABLE
+    )
+
+
 async def test_battery(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, router: Mock
 ) -> None:
