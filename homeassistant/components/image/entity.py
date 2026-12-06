@@ -8,7 +8,6 @@ from random import SystemRandom
 from typing import Any, Final, final, override
 
 import httpx2
-from propcache.api import cached_property
 
 from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant, callback
@@ -87,7 +86,7 @@ class ImageEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         self.access_tokens: collections.deque = collections.deque(maxlen=2)
         self.async_update_token()
 
-    @cached_property
+    @property
     def content_type(self) -> str:
         """Image content type."""
         return self._attr_content_type
@@ -100,12 +99,12 @@ class ImageEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return self._attr_entity_picture
         return ENTITY_IMAGE_URL.format(self.entity_id, self.access_tokens[-1])
 
-    @cached_property
+    @property
     def image_last_updated(self) -> datetime | None:
         """Time the image was last updated."""
         return self._attr_image_last_updated
 
-    @cached_property
+    @property
     def image_url(self) -> str | Undefined | None:
         """Return URL of image."""
         return self._attr_image_url

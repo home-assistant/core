@@ -5,8 +5,6 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.core import callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.entity import Entity, EntityDescription
@@ -66,12 +64,12 @@ class StateVacuumEntity(
             return {VacuumEntityCapabilityAttribute.FAN_SPEED_LIST: self.fan_speed_list}
         return None
 
-    @cached_property
+    @property
     def fan_speed(self) -> str | None:
         """Return the fan speed of the vacuum cleaner."""
         return self._attr_fan_speed
 
-    @cached_property
+    @property
     def fan_speed_list(self) -> list[str]:
         """Get the list of available fan speed steps of the vacuum cleaner."""
         return self._attr_fan_speed_list
@@ -97,7 +95,7 @@ class StateVacuumEntity(
             return activity
         return None
 
-    @cached_property
+    @property
     def activity(self) -> VacuumActivity | None:
         """Return the current vacuum activity.
 
@@ -106,7 +104,7 @@ class StateVacuumEntity(
         """
         return self._attr_activity
 
-    @cached_property
+    @property
     @override
     def supported_features(self) -> VacuumEntityFeature:
         """Flag vacuum cleaner features that are supported."""

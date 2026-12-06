@@ -8,8 +8,6 @@ import logging
 from math import ceil, floor, isfinite, log10
 from typing import Any, Self, cast, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.const import CONF_UNIT_OF_MEASUREMENT, EntityCategory
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
@@ -250,7 +248,7 @@ class SensorEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self.device_class not in (None, SensorDeviceClass.ENUM)
 
-    @cached_property
+    @property
     @override
     def device_class(self) -> SensorDeviceClass | None:
         """Return the class of this entity."""
@@ -271,7 +269,7 @@ class SensorEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             self.suggested_display_precision,
         )
 
-    @cached_property
+    @property
     def options(self) -> list[str] | None:
         """Return a set of possible options."""
         if hasattr(self, "_attr_options"):
@@ -280,7 +278,7 @@ class SensorEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return self.entity_description.options
         return None
 
-    @cached_property
+    @property
     def state_class(self) -> SensorStateClass | None:
         """Return the state class of this entity, if any."""
         if hasattr(self, "_attr_state_class"):
@@ -289,7 +287,7 @@ class SensorEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return self.entity_description.state_class
         return None
 
-    @cached_property
+    @property
     def last_reset(self) -> datetime | None:
         """Return the time when the sensor was last reset, if any."""
         if hasattr(self, "_attr_last_reset"):
@@ -410,12 +408,12 @@ class SensorEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
         return None
 
-    @cached_property
+    @property
     def native_value(self) -> StateType | date | datetime | Decimal:
         """Return the value reported by the sensor."""
         return self._attr_native_value
 
-    @cached_property
+    @property
     def suggested_display_precision(self) -> int | None:
         """Return the suggested number of decimal digits for display."""
         if hasattr(self, "_attr_suggested_display_precision"):
@@ -424,7 +422,7 @@ class SensorEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return self.entity_description.suggested_display_precision
         return None
 
-    @cached_property
+    @property
     def native_unit_of_measurement(self) -> str | None:
         """Return the unit of measurement of the sensor, if any."""
         if hasattr(self, "_attr_native_unit_of_measurement"):
@@ -447,7 +445,7 @@ class SensorEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             native_unit_of_measurement,
         )
 
-    @cached_property
+    @property
     def suggested_unit_of_measurement(self) -> str | None:
         """Return the unit which should be used for the sensor's state.
 

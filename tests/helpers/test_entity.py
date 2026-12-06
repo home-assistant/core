@@ -3845,6 +3845,47 @@ async def test_cached_entity_property_class_attribute(hass: HomeAssistant) -> No
         assert getattr(ent[1], property_name) == values[0]
 
 
+async def test_cached_entity_property_from_property() -> None:
+    """Test a property listed in cached_properties is cached and invalidated."""
+    calls = 0
+
+    class EntityWithCachedProperty(entity.Entity, cached_properties={"my_value"}):
+        _attr_my_value: int = 1
+
+        @property
+        def my_value(self) -> int:
+            """Return my value."""
+            nonlocal calls
+            calls += 1
+            return self._attr_my_value
+
+    assert isinstance(EntityWithCachedProperty.__dict__["my_value"], cached_property)
+
+    ent = EntityWithCachedProperty()
+    assert ent.my_value == 1
+    assert ent.my_value == 1
+    assert calls == 1
+
+    ent._attr_my_value = 2
+    assert ent.my_value == 2
+    assert calls == 2
+
+
+async def test_cached_entity_property_from_property_with_setter() -> None:
+    """Test a property with a setter can't be listed in cached_properties."""
+    with pytest.raises(TypeError, match="Cached property my_value must be read-only"):
+
+        class EntityWithSettableProperty(entity.Entity, cached_properties={"my_value"}):
+            @property
+            def my_value(self) -> int:
+                """Return my value."""
+                return 1
+
+            @my_value.setter
+            def my_value(self, value: int) -> None:
+                """Set my value."""
+
+
 async def test_cached_entity_property_override(hass: HomeAssistant) -> None:
     """Test overriding cached _attr_ raises."""
 

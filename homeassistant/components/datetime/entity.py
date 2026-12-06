@@ -54,7 +54,7 @@ class DateTimeEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
         return value.astimezone(UTC).isoformat(timespec="seconds")
 
-    @cached_property
+    @property
     def native_value(self) -> datetime | None:
         """Return the value reported by the datetime."""
         return self._attr_native_value

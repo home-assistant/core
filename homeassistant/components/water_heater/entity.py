@@ -3,8 +3,6 @@
 import functools as ft
 from typing import Any, Final, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.const import (
     PRECISION_TENTHS,
     PRECISION_WHOLE,
@@ -172,7 +170,7 @@ class WaterHeaterEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
         return data
 
-    @cached_property
+    @property
     def native_temperature_unit(self) -> str:
         """Return the unit of measurement the entity reports temperatures in."""
         return self._attr_native_temperature_unit
@@ -188,17 +186,17 @@ class WaterHeaterEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         core_integration_behavior=ReportBehavior.ERROR,
     )
 
-    @cached_property
+    @property
     def current_operation(self) -> str | None:
         """Return current operation ie. eco, electric, performance, ..."""
         return self._attr_current_operation
 
-    @cached_property
+    @property
     def operation_list(self) -> list[str] | None:
         """Return the list of available operation modes."""
         return self._attr_operation_list
 
-    @cached_property
+    @property
     def native_current_temperature(self) -> float | None:
         """Return the current temperature in the native unit."""
         return self._attr_native_current_temperature
@@ -214,7 +212,7 @@ class WaterHeaterEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         core_integration_behavior=ReportBehavior.ERROR,
     )
 
-    @cached_property
+    @property
     def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach, in the native unit."""
         return self._attr_native_target_temperature
@@ -230,7 +228,7 @@ class WaterHeaterEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         core_integration_behavior=ReportBehavior.ERROR,
     )
 
-    @cached_property
+    @property
     def native_target_temperature_high(self) -> float | None:
         """Return the highbound target temperature we try to reach.
 
@@ -249,7 +247,7 @@ class WaterHeaterEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         core_integration_behavior=ReportBehavior.ERROR,
     )
 
-    @cached_property
+    @property
     def native_target_temperature_low(self) -> float | None:
         """Return the lowbound target temperature we try to reach.
 
@@ -268,12 +266,12 @@ class WaterHeaterEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         core_integration_behavior=ReportBehavior.ERROR,
     )
 
-    @cached_property
+    @property
     def target_temperature_step(self) -> float | None:
         """Return the supported step of target temperature."""
         return self._attr_target_temperature_step
 
-    @cached_property
+    @property
     def is_away_mode_on(self) -> bool | None:
         """Return true if away mode is on."""
         return self._attr_is_away_mode_on

@@ -2,8 +2,6 @@
 
 from typing import Any, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.helpers.entity import ToggleEntity, ToggleEntityDescription
 
 from .const import (
@@ -81,7 +79,7 @@ class HumidifierEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_AT
 
         return data
 
-    @cached_property
+    @property
     @override
     def device_class(self) -> HumidifierDeviceClass | None:
         """Return the class of this entity."""
@@ -116,22 +114,22 @@ class HumidifierEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_AT
 
         return data
 
-    @cached_property
+    @property
     def action(self) -> HumidifierAction | None:
         """Return the current action."""
         return self._attr_action
 
-    @cached_property
+    @property
     def current_humidity(self) -> float | None:
         """Return the current humidity."""
         return self._attr_current_humidity
 
-    @cached_property
+    @property
     def target_humidity(self) -> float | None:
         """Return the humidity we try to reach."""
         return self._attr_target_humidity
 
-    @cached_property
+    @property
     def mode(self) -> str | None:
         """Return the current mode, e.g., home, auto, baby.
 
@@ -139,7 +137,7 @@ class HumidifierEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_AT
         """
         return self._attr_mode
 
-    @cached_property
+    @property
     def available_modes(self) -> list[str] | None:
         """Return a list of available modes.
 
@@ -163,22 +161,22 @@ class HumidifierEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_AT
         """Set new mode."""
         await self.hass.async_add_executor_job(self.set_mode, mode)
 
-    @cached_property
+    @property
     def target_humidity_step(self) -> float | None:
         """Return the supported step of humidity."""
         return self._attr_target_humidity_step
 
-    @cached_property
+    @property
     def min_humidity(self) -> float:
         """Return the minimum humidity."""
         return self._attr_min_humidity
 
-    @cached_property
+    @property
     def max_humidity(self) -> float:
         """Return the maximum humidity."""
         return self._attr_max_humidity
 
-    @cached_property
+    @property
     @override
     def supported_features(self) -> HumidifierEntityFeature:
         """Return the list of supported features."""
