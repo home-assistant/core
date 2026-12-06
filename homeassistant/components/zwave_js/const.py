@@ -1,5 +1,6 @@
 """Constants for the Z-Wave JS integration."""
 
+import asyncio
 from enum import StrEnum
 import logging
 
@@ -12,6 +13,7 @@ from zwave_js_server.const.command_class.window_covering import (
 )
 
 from homeassistant.const import APPLICATION_NAME, __version__ as HA_VERSION
+from homeassistant.util.hass_dict import HassKey
 
 from .models import ValueType, ZWaveValueDiscoverySchema
 
@@ -43,6 +45,19 @@ CONF_USE_ADDON = "use_addon"
 CONF_DATA_COLLECTION_OPTED_IN = "data_collection_opted_in"
 DOMAIN = "zwave_js"
 
+# Config flow context flags. A busy flow runs work that aborting would cancel or
+# race, so removing its entry flags it instead of aborting it.
+FLOW_BUSY_CONTEXT = "zwave_js_flow_busy"
+FLOW_ENTRY_REMOVED_CONTEXT = "zwave_js_flow_entry_removed"
+# The form links the network backup, so removing the entry keeps the flow
+FLOW_STEP_RESTORE_FAILED = "restore_failed"
+
+# Config entries being removed
+DATA_ENTRY_REMOVALS: HassKey[set[str]] = HassKey(f"{DOMAIN}_entry_removals")
+# Add-on config restores of aborted config flows
+DATA_ADDON_CONFIG_RESTORES: HassKey[set[asyncio.Task[None]]] = HassKey(
+    f"{DOMAIN}_addon_config_restores"
+)
 
 EVENT_DEVICE_ADDED_TO_REGISTRY = f"{DOMAIN}_device_added_to_registry"
 EVENT_VALUE_ADDED = "value added"
