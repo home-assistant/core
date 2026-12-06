@@ -855,6 +855,9 @@ class DPCode(StrEnum):
     PHASE_S20 = "phase_s20"
     PH_CURRENT = "ph_current"
     PIR = "pir"  # Motion sensor
+    PIR_DELAY = "pir_delay"
+    PIR_SENSITIVITY = "pir_sensitivity"
+    PIR_STATE = "pir_state"
     PM1 = "pm1"
     PM10 = "pm10"
     PM25 = "pm25"
@@ -915,6 +918,8 @@ class DPCode(StrEnum):
     SPEED_CURRENT = "speed_current"
     SPEED_SET = "speed_set"
     SPRAY_MODE = "spray_mode"  # Spraying mode
+    STANDBY_BRIGHT = "standby_bright"
+    STANDBY_TIME = "standby_time"
     START = "start"  # Start
     STATUS = "status"
     STERILIZATION = "sterilization"  # Sterilization
@@ -955,6 +960,7 @@ class DPCode(StrEnum):
     SWITCH_MODE9 = "switch_mode9"
     SWITCH_MUSIC = "switch_music"
     SWITCH_NIGHT_LIGHT = "switch_night_light"
+    SWITCH_PIR = "switch_pir"
     SWITCH_SAVE_ENERGY = "switch_save_energy"
     SWITCH_SOUND = "switch_sound"  # Voice switch
     SWITCH_SPRAY = "switch_spray"  # Spraying switch

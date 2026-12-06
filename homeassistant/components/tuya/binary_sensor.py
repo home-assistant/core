@@ -284,6 +284,13 @@ BINARY_SENSORS: dict[DeviceCategory, tuple[TuyaBinarySensorEntityDescription, ..
             )
         ),
     ),
+    DeviceCategory.GYD: (
+        TuyaBinarySensorEntityDescription(
+            key=DPCode.PIR_STATE,
+            device_class=BinarySensorDeviceClass.MOTION,
+            on_value="pir",
+        ),
+    ),
     DeviceCategory.HPS: (
         TuyaBinarySensorEntityDescription(
             key=DPCode.PRESENCE_STATE,

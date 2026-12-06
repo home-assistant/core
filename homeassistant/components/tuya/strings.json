@@ -382,6 +382,9 @@
       "minimum_brightness": {
         "name": "Minimum brightness"
       },
+      "motion_delay": {
+        "name": "Motion detection delay"
+      },
       "move_down": {
         "name": "Move down"
       },
@@ -405,6 +408,12 @@
       },
       "speed": {
         "name": "[%key:component::sensor::entity_component::speed::name%]"
+      },
+      "standby_brightness": {
+        "name": "Standby brightness"
+      },
+      "standby_time": {
+        "name": "Standby time"
       },
       "target_dis_closest": {
         "name": "Closest target distance"
@@ -666,6 +675,14 @@
           "0": "[%key:common::state::low%]",
           "1": "[%key:common::state::medium%]",
           "2": "[%key:common::state::high%]"
+        }
+      },
+      "motion_sensor_sensitivity": {
+        "name": "Motion sensor sensitivity",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "middle": "[%key:common::state::medium%]"
         }
       },
       "odor_elimination_mode": {
@@ -1320,6 +1337,9 @@
       },
       "motion_recording": {
         "name": "Motion recording"
+      },
+      "motion_sensor": {
+        "name": "Motion sensor"
       },
       "motion_tracking": {
         "name": "Motion tracking"
