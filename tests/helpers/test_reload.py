@@ -1,6 +1,7 @@
 """Tests for the reload helper."""
 
 import logging
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import probatio
@@ -228,6 +229,103 @@ async def test_async_integration_yaml_config(hass: HomeAssistant) -> None:
             hass, DOMAIN, raise_on_failure=True
         )
         assert processed_config == {DOMAIN: [{"name": "one"}, {"name": "two"}]}
+
+
+@pytest.mark.parametrize(
+    ("packages", "error"),
+    [
+        pytest.param(
+            "{test_package: {test_domain: []}}",
+            "cannot be merged, expected a dict",
+            id="invalid-integration",
+        ),
+        pytest.param(
+            "{test_package: []}", "Invalid package definition", id="invalid-package"
+        ),
+        pytest.param("[]", "Invalid package configuration", id="invalid-packages"),
+    ],
+)
+async def test_async_integration_yaml_config_package_errors(
+    hass: HomeAssistant, tmp_path: Path, packages: str, error: str
+) -> None:
+    """Reject package errors only when strict package validation is requested."""
+    mock_integration(hass, MockModule(DOMAIN))
+    config_path = tmp_path / "configuration.yaml"
+    config_path.write_text(
+        f"homeassistant:\n  packages: {packages}\n{DOMAIN}: {{name: base}}\n",
+        encoding="utf-8",
+    )
+
+    with patch.object(config, "YAML_CONFIG_FILE", str(config_path)):
+        result = await async_integration_yaml_config(
+            hass, DOMAIN, raise_on_failure=True
+        )
+        assert result[DOMAIN] == {"name": "base"}
+
+        with pytest.raises(HomeAssistantError, match=error):
+            await async_integration_yaml_config(
+                hass, DOMAIN, raise_on_package_error=True
+            )
+
+
+@pytest.fixture(
+    params=[
+        pytest.param((depth, duplicate_first), id=f"depth-{depth}-{ordering}")
+        for depth in (1, 2, 3)
+        for duplicate_first, ordering in (
+            (True, "duplicate-first"),
+            (False, "duplicate-last"),
+        )
+    ]
+)
+def nested_package_duplicate(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> dict[str, object]:
+    """Write a package with a nested duplicate and a valid sibling."""
+    depth, duplicate_first = request.param
+    mock_integration(hass, MockModule(DOMAIN))
+    config_path = tmp_path / "configuration.yaml"
+    base = "{key: base}"
+    duplicate = "{key: new, skipped: 1}"
+    expected: dict[str, object] = {"key": "base"}
+    for _ in range(depth):
+        base = f"{{nested: {base}}}"
+        duplicate = f"{{nested: {duplicate}}}"
+        expected = {"nested": expected}
+
+    siblings = (duplicate[1:-1], "other: {added: 2}")
+    package = ", ".join(siblings if duplicate_first else reversed(siblings))
+    config_path.write_text(
+        f"homeassistant:\n  packages:\n    test_package:\n"
+        f"      {DOMAIN}: {{{package}}}\n{DOMAIN}: {base}\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(config, "YAML_CONFIG_FILE", str(config_path))
+    return {**expected, "other": {"added": 2}}
+
+
+@pytest.mark.usefixtures("nested_package_duplicate")
+async def test_async_integration_yaml_config_rejects_nested_package_duplicate(
+    hass: HomeAssistant,
+) -> None:
+    """Reject a partially merged package in strict mode."""
+    with pytest.raises(HomeAssistantError, match="duplicate key 'key'"):
+        await async_integration_yaml_config(hass, DOMAIN, raise_on_package_error=True)
+
+
+async def test_async_integration_yaml_config_logs_nested_package_duplicate(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    nested_package_duplicate: dict[str, object],
+) -> None:
+    """Log the duplicate while keeping the usable merge in default mode."""
+    result = await async_integration_yaml_config(hass, DOMAIN, raise_on_failure=True)
+    assert result[DOMAIN] == nested_package_duplicate
+    assert "duplicate key 'key'" in caplog.text
 
 
 async def test_async_integration_failing_yaml_config(hass: HomeAssistant) -> None:
