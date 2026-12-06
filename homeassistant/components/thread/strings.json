@@ -49,6 +49,9 @@
     "network_dataset_conflict": {
       "message": "{router} runs a different dataset than the stored one at the same timestamp, so it is unclear which one its Thread network runs."
     },
+    "network_devices_moving": {
+      "message": "Devices are being moved onto one of these Thread networks. Try again once that is done."
+    },
     "network_router_unreadable": {
       "message": "{router} could not be read, so its Thread network may have changed. Try again once it can be read."
     },
