@@ -30,10 +30,12 @@ from homeassistant.util.json import JsonObjectType
 
 from .const import DOMAIN, SUPPORTED_PLATFORMS_UI
 from .device import async_create_ui_device, async_remove_ui_entities_of_device
-from .storage.config_store import ConfigStoreException, EntityRegistryOptions
-from .storage.const import CONF_DATA
+from .storage.config_store import ConfigStoreException
+from .storage.const import CONF_AREA, CONF_AREA_FROM_SPACE, CONF_DATA
 from .storage.entity_store_validation import (
+    EntityRegistryOptions,
     EntityStoreValidationException,
+    async_validate_registry_options,
     validate_entity_data,
 )
 from .storage.entity_suggestions import async_get_entity_suggestions
@@ -496,7 +498,7 @@ async def _entity_store_data(
             if not entity.get("name"):
                 entity["name"] = suggestion["suggested_name"]
             if suggestion["suggested_area"] is not None and suggestion["space_id"]:
-                registry["area_from_space"] = suggestion["space_id"]
+                registry[CONF_AREA] = {CONF_AREA_FROM_SPACE: suggestion["space_id"]}
     elif platform is None:
         raise ValueError("One of `platform` or `suggestion_id` is required")
     return {
@@ -522,8 +524,8 @@ def _entity_func(*, create: bool) -> _ToolFunc:
                     validated[CONF_PLATFORM], validated[CONF_DATA], registry
                 )
             else:
-                await knx.config_store.validate_registry_options(
-                    registry, validated[CONF_DATA]
+                await async_validate_registry_options(
+                    knx.hass, validated[CONF_PLATFORM], registry, validated[CONF_DATA]
                 )
         except EntityStoreValidationException as err:
             return err.validation_error
