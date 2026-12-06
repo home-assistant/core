@@ -18,6 +18,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     FAN_DIFFUSE,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
@@ -102,6 +103,51 @@ async def test_emergency_heat_mode(
     state = hass.states.get(LCC_ENTITY_ID)
     assert state.state == HVACMode.HEAT
     assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
+
+
+@pytest.mark.parametrize(
+    ("mode", "min_temp", "max_temp"),
+    [
+        pytest.param("Heat", 4.5, 32, id="heat"),
+        pytest.param("EmergencyHeat", 4.5, 32, id="emergency_heat"),
+        pytest.param("Cool", 10, 37, id="cool"),
+        pytest.param("Auto", 4.5, 37, id="heat_cool"),
+        pytest.param("Off", 4.5, 37, id="off"),
+    ],
+)
+async def test_min_max_temp_follow_mode(
+    hass: HomeAssistant,
+    mock_lyric: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    mode: str,
+    min_temp: float,
+    max_temp: float,
+) -> None:
+    """Test the setpoint range uses the limits of the current mode."""
+    set_changeable_values(mock_lyric, LCC_MAC_ID, mode=mode)
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    attributes = hass.states.get(LCC_ENTITY_ID).attributes
+    assert attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == min_temp
+    assert attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == max_temp
+
+
+async def test_min_max_temp_heat_only(
+    hass: HomeAssistant, mock_lyric: MagicMock, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the range only uses the heat limits when cooling is not allowed."""
+    lyric_device = mock_lyric.locations[0].devices_dict[LCC_MAC_ID]
+    lyric_device.attributes["allowedModes"] = ["Heat", "Off"]
+    set_changeable_values(mock_lyric, LCC_MAC_ID, mode="Off")
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    attributes = hass.states.get(LCC_ENTITY_ID).attributes
+    assert attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 4.5
+    assert attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 32
 
 
 @pytest.mark.parametrize(
