@@ -23,12 +23,11 @@ from homeassistant.components.ubus.const import (
 )
 from homeassistant.components.ubus.coordinator import (
     UPDATE_INTERVAL,
-    DeadlineExceeded,
     UbusDataUpdateCoordinator,
-    _UbusHost,
 )
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
 from homeassistant.components.ubus.hub import hub_manager
+from homeassistant.components.ubus.poll_queue import poll_queue
 from homeassistant.config_entries import (
     ConfigEntries,
     ConfigEntry,
@@ -82,7 +81,7 @@ async def test_setup_creates_single_coordinator(
     _mock, ubus = mock_ubus_by_host
     two_router_hub.add_to_hass(hass)
     assert await hass.config_entries.async_setup(two_router_hub.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert two_router_hub.state is ConfigEntryState.LOADED
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 1
@@ -99,7 +98,7 @@ async def test_setup_entry_without_subentries(
     entry.add_to_hass(hass)
 
     assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert entry.state is ConfigEntryState.LOADED
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 0
@@ -174,7 +173,7 @@ async def test_reenabled_entry_racing_hub_reload_merges_into_hub(
     # consolidation consolidates nothing.
     assert await async_setup_component(hass, DOMAIN, {})
     assert await hass.config_entries.async_set_disabled_by(hub.entry_id, None)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hub.state is ConfigEntryState.LOADED
 
     # The legacy entry appears only after the hub is set up: a disabled
@@ -252,7 +251,7 @@ async def test_collision_only_entry_merge_normalizes_tracker_ids(
     hub.add_to_hass(hass)
     ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
     assert await hass.config_entries.async_setup(hub.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # The late entry's router collides with the hub's, so the merge
     # transfers trackers only; its tracker carries the router's raw case.
@@ -317,7 +316,7 @@ async def test_differing_collision_entry_merge_skips_hub_reload(
     )
     hub.add_to_hass(hass)
     assert await hass.config_entries.async_setup(hub.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     coordinator: UbusDataUpdateCoordinator = hub.runtime_data
 
     # The late entry's only router collides with the hub's on differing
@@ -395,7 +394,7 @@ async def test_hub_merge_skips_candidate_reenabled_mid_loop(
     )
     re_enabled.add_to_hass(hass)
     assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     hub = MockConfigEntry(
         domain=DOMAIN,
         data={},
@@ -469,7 +468,7 @@ async def test_late_merge_hub_disabled_mid_merge_keeps_entrant(
     )
     hub.add_to_hass(hass)
     assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hub.state is ConfigEntryState.LOADED
 
     # An unloaded hub keeps its reservation, so the entrant's setup is a
@@ -638,7 +637,7 @@ async def test_merge_into_failed_unload_hub_defers_removal(
     )
     hub.add_to_hass(hass)
     assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hub.state is ConfigEntryState.LOADED
 
     # A failed platform unload leaves the hub in a failed-unload state,
@@ -694,7 +693,7 @@ async def test_late_merge_hub_removal_winning_lock_queue_keeps_entrant(
     )
     hub.add_to_hass(hass)
     assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hub.state is ConfigEntryState.LOADED
 
     # The entrant appears only after the hub is set up, so the startup
@@ -764,7 +763,7 @@ async def test_late_merge_hub_removed_after_transfer_leaves_no_repair(
     )
     hub.add_to_hass(hass)
     assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hub.state is ConfigEntryState.LOADED
 
     # The entrant appears only after the hub is set up, so the startup
@@ -831,7 +830,7 @@ async def test_two_entrants_waiting_on_removed_hub_merge_into_one(
     )
     hub.add_to_hass(hass)
     assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hub.state is ConfigEntryState.LOADED
 
     # The entrants appear only after the hub is set up, so the startup
@@ -914,7 +913,7 @@ async def test_consolidation_covers_hub_and_migrating_entry_only(
     )
     hub.add_to_hass(hass)
     assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # The hub's device carries both clients' connections, as do the
     # migrating entry's two devices, one per client; the third entry's
@@ -997,7 +996,7 @@ async def test_consolidation_skips_disabled_entry_in_failed_unload(
     )
     legacy.add_to_hass(hass)
     assert await hass.config_entries.async_setup(legacy.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # A failed platform unload on the disable's reload leaves the
     # entry disabled in a failed-unload state.
@@ -1020,7 +1019,7 @@ async def test_consolidation_skips_disabled_entry_in_failed_unload(
     )
     hub.add_to_hass(hass)
     assert await hass.config_entries.async_setup(hub.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # The consolidation skipped the failed-unload candidate: its
     # router is still on its own entry, and nothing was left to repair.
@@ -1054,7 +1053,7 @@ async def test_consolidation_skips_disabled_entry_in_unload_race(
     # The component is set up before the hub, so the startup
     # consolidation elects no hub and consolidates nothing.
     assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     hub = MockConfigEntry(
         domain=DOMAIN,
         data={},
@@ -1073,7 +1072,7 @@ async def test_consolidation_skips_disabled_entry_in_unload_race(
 
     with patch.object(hass.config_entries, "async_unload", refuse_candidate):
         assert await hass.config_entries.async_setup(hub.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # The consolidation skipped the candidate instead of aborting the
     # hub's setup: the candidate is untouched, and nothing was left to
@@ -1111,7 +1110,7 @@ async def test_consolidation_retries_disabled_entry_after_hub_claim(
     )
     legacy.add_to_hass(hass)
     assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     # The startup migration made the legacy entry the hub, so its router
     # is its own subentry and its reservation is what the next setup
     # must take over.
@@ -1193,7 +1192,7 @@ async def test_hub_property_excludes_merging_entries(
     )
     hub.add_to_hass(hass)
     assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hub.state is ConfigEntryState.LOADED
     entrant = MockConfigEntry(
         domain=DOMAIN,
@@ -1277,7 +1276,7 @@ async def test_entry_setup_refuses_newer_schema_entries(
     )
     legacy.add_to_hass(hass)
     assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # The entry was left in place, on the schema which owns it.
     assert legacy.state is ConfigEntryState.MIGRATION_ERROR
@@ -1329,7 +1328,7 @@ async def test_collision_notice_survives_hub_removal(
 
     with patch.object(ConfigEntries, "async_remove", side_effect=take_the_hub_first):
         assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # The hub went with its routers, so the colliding entry was
     # removed and nothing was left to repair; the log still records
@@ -1629,7 +1628,7 @@ async def test_subentry_added_polls_new_router(
         "clients": {MAC_PHONE: {"authorized": True}}
     }
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     hass.config_entries.async_add_subentry(
         mock_config_entry,
@@ -1681,7 +1680,7 @@ async def test_partial_failure_keeps_healthy_routers_reporting(
     }
     two_router_hub.add_to_hass(hass)
     assert await hass.config_entries.async_setup(two_router_hub.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # Both routers report, so both clients are home.
     phone_id = entity_registry.async_get_entity_id(
@@ -1726,7 +1725,7 @@ async def test_credentials_change_preserves_sightings(
     }
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
@@ -1770,10 +1769,11 @@ async def test_credentials_change_during_tick_keeps_sightings(
 ) -> None:
     """Test a credentials change mid-tick keeps the sighting history.
 
-    The tick that started with the old credentials discards its in-flight
-    result, but the router still polls the same host, so the stamps stay
-    grounded; once polling resumes on the new configuration, the absent
-    client reports not_home rather than staying unavailable.
+    The poll that started with the old credentials settles discarded
+    against the newer settings, and the reconfigure's follow-up skips
+    the host as in flight: the stamps stay grounded on the same host,
+    and the absent client reports not_home on the next tick's fresh
+    poll rather than staying unavailable.
     """
     _mock, ubus = mock_ubus_by_host
     ubus[MOCK_HOST].get_hostapd_clients.return_value = {
@@ -1781,7 +1781,7 @@ async def test_credentials_change_during_tick_keeps_sightings(
     }
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
@@ -1814,16 +1814,19 @@ async def test_credentials_change_during_tick_keeps_sightings(
             mock_config_entry, subentry, data=data
         )
         await hass.async_block_till_done()
-        # The tick's poll settles; the tick discards the in-flight
-        # result, and the refresh it triggers polls the same host.
+        # The tick's poll settles discarded, as it stood for the old
+        # settings; the reconfigure's follow-up skipped the host as
+        # in flight, so the next tick polls the same host fresh.
         await held.settle(MOCK_HOST)
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
         await held.await_started(MOCK_HOST)
         await held.settle(MOCK_HOST)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    # The in-flight result was for the old configuration, so the tick drops
-    # it, but the stamps stand on the same host; the refresh it triggers
-    # polls successfully, so the client stays known away.
+    # The in-flight result stood for the old configuration, so its
+    # settle discarded it; the same host polls fresh on the next tick,
+    # so the client stays known away.
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_NOT_HOME
@@ -1848,7 +1851,7 @@ async def test_host_reconfiguration_publishes_new_source(
     ubus[MOCK_HOST_B].get_hostapd_clients.return_value = clients
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
@@ -1878,16 +1881,17 @@ async def test_slow_router_does_not_stretch_refresh_interval(
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a slow tick schedules the next tick from the tick's start.
+    """Test a slow router does not stretch the refresh interval.
 
     A router which takes twenty seconds to answer must not stretch the
-    thirty second period; the next tick is due ten seconds after the
-    tick completes, not thirty.
+    thirty second period: the tick submits its polls and returns, and
+    the next tick is due on the interval from the tick's start, not
+    from the slow poll's settle.
     """
     _mock, ubus = mock_ubus_by_host
     two_router_hub.add_to_hass(hass)
     assert await hass.config_entries.async_setup(two_router_hub.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # The first tick polled both routers.
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 1
@@ -1906,14 +1910,14 @@ async def test_slow_router_does_not_stretch_refresh_interval(
         await hass.async_block_till_done(wait_background_tasks=True)
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 2
 
-    # The next tick is due ten seconds after the slow tick completed
+    # The next tick is due ten seconds after the slow tick started
     # (tick start plus the period), not thirty seconds after it finished.
-    # Tick deadlines carry up to a second of grid jitter and
+    # Tick scheduling carries up to a second of grid jitter and
     # async_fire_time_changed covers a half second window, so the margins
     # below are wider than that in both directions.
     freezer.tick(timedelta(seconds=8))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 2
     freezer.tick(timedelta(seconds=4))
     async_fire_time_changed(hass)
@@ -1921,7 +1925,7 @@ async def test_slow_router_does_not_stretch_refresh_interval(
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 3
     freezer.tick(timedelta(seconds=13))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 3
     freezer.tick(timedelta(seconds=19))
     async_fire_time_changed(hass)
@@ -1939,7 +1943,7 @@ async def test_presence_publishes_at_each_settle(
 
     A router's fresh view must reach the coordinator's data while the
     tick's other polls are still in flight, so a slow router does not
-    hold the fleet's data hostage to its own deadline.
+    hold the fleet's data hostage to its own settle.
     """
     _mock, ubus = mock_ubus_by_host
     ubus[MOCK_HOST].get_hostapd_clients.return_value = {
@@ -1947,7 +1951,7 @@ async def test_presence_publishes_at_each_settle(
     }
     two_router_hub.add_to_hass(hass)
     assert await hass.config_entries.async_setup(two_router_hub.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     coordinator: UbusDataUpdateCoordinator = two_router_hub.runtime_data
 
     # The coordinator's listeners fire at every publication, the
@@ -2000,7 +2004,7 @@ async def test_complete_publishes_at_each_settle(
     _mock, ubus = mock_ubus_by_host
     two_router_hub.add_to_hass(hass)
     assert await hass.config_entries.async_setup(two_router_hub.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     coordinator: UbusDataUpdateCoordinator = two_router_hub.runtime_data
 
     published = asyncio.Event()
@@ -2028,22 +2032,24 @@ async def test_complete_publishes_at_each_settle(
     assert not coordinator.data.complete
 
 
-async def test_overrun_tick_keeps_polling(
+async def test_poll_overrunning_the_interval_keeps_the_ticks_running(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    caplog: pytest.LogCaptureFixture,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a tick which overruns its interval keeps polling automatically.
+    """Test a poll which outruns the interval keeps the ticks flowing.
 
-    The phase-anchored scheduling clamps an overrun tick's delay to a
-    small positive one, so the next tick fires right away and polling
-    does not stop until a manual refresh.
+    The tick no longer waits for its polls to settle, so a poll which
+    outruns the interval cannot stall the schedule: the next tick
+    fires on its due time, skips the host as in flight, and re-polls
+    it on the following tick once its earlier poll has settled.
     """
     _mock, ubus = mock_ubus_by_host
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # Start the next tick on the period, and hold its poll past the
     # tick's interval, so the round overruns it.
@@ -2051,16 +2057,20 @@ async def test_overrun_tick_keeps_polling(
         freezer.tick(timedelta(seconds=31))
         async_fire_time_changed(hass)
         await held.await_started(MOCK_HOST)
-        # The held poll settles one second past the tick's interval.
+        # The next tick's deadline passes while the poll is still
+        # held: the tick skips the host as in flight instead of
+        # stalling, and the schedule keeps running.
         freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        assert "a poll for it is already in flight" in caplog.text
         await held.settle(MOCK_HOST)
         await hass.async_block_till_done(wait_background_tasks=True)
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
 
-    # The overrun tick's next tick is clamped to a small positive
-    # delay from the round's end, so it fires right away, without a
-    # manual refresh.
-    freezer.tick(timedelta(seconds=2))
+    # The overrun tick's skip does not stall the schedule: the next
+    # tick fires on its deadline and re-polls the host, which has
+    # settled.
+    freezer.tick(timedelta(seconds=31))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 3
@@ -2119,6 +2129,14 @@ async def test_lease_reread_does_not_stretch_sighting_time(
     freezer.tick(timedelta(seconds=2))
     assert await setup_task
     await hass.async_block_till_done()
+    # The setup's poll settles in the background: wait for it to
+    # publish the stamp before reading it.
+    for _ in range(1000):
+        if poll_queue(hass).async_pending_poll(MOCK_HOST) is None:
+            break
+        await asyncio.sleep(0)
+    else:
+        raise AssertionError("the setup poll did not settle")
 
     coordinator: UbusDataUpdateCoordinator = mock_config_entry.runtime_data
     subentry = next(iter(mock_config_entry.subentries.values()))
@@ -2136,22 +2154,22 @@ async def test_router_addition_refreshes_while_tick_in_flight(
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test adding a router subentry polls it right after the tick completes.
+    """Test adding a router subentry polls it without the next tick.
 
-    The refresh must not be debounced away while the tick holds the refresh
-    lock; the new router is polled without the debounce waiting out.
+    The addition's follow-up refresh polls the new router at once,
+    while the tick's poll of the existing router is still in flight.
     """
     _mock, ubus = mock_ubus_by_host
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # Start the next tick and hold its poll in flight.
     with HeldPolls(ubus, hass) as held:
         freezer.tick(timedelta(seconds=30))
         async_fire_time_changed(hass)
         await held.await_started(MOCK_HOST)
-        # A router is added while the tick is in flight.
+        # A router is added while the tick's poll is in flight.
         hass.config_entries.async_add_subentry(
             mock_config_entry,
             ConfigSubentry(
@@ -2162,16 +2180,14 @@ async def test_router_addition_refreshes_while_tick_in_flight(
             ),
         )
         # The tick's poll settles; the follow-up refresh then polls
-        # both routers.
+        # the new router.
         await held.settle(MOCK_HOST)
-        await held.await_started(MOCK_HOST)
         await held.await_started(MOCK_HOST_B)
-        await held.settle(MOCK_HOST)
         await held.settle(MOCK_HOST_B)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    # The new router was polled right after the tick, without the clock
-    # advancing to the refresh debounce.
+    # The new router was polled by the follow-up, without the clock
+    # advancing to the next tick.
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 1
 
 
@@ -2200,7 +2216,7 @@ async def test_subentry_removal_releases_stamps_and_keeps_tracker(
         "clients": {MAC_LAPTOP: {"authorized": True}}
     }
     assert await hass.config_entries.async_setup(two_router_hub.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     phone_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
@@ -2266,11 +2282,11 @@ async def test_midtick_subentry_removal_keeps_client_on_older_stamp(
 ) -> None:
     """Test removing a router mid-tick drops its newest stamp.
 
-    The removed router's result still settles within the tick, in a
-    later batch, and is discarded; the client's newest sighting stood
-    on that router, so the older stamp on the remaining router keeps
-    it home until it expires, after which the remaining router's
-    complete view establishes the absence.
+    The removed router's poll is still in flight when the subentry
+    goes, so its late settle is discarded: the client's newest
+    sighting stood on that router, and the older stamp on the
+    remaining router keeps it home until it expires, after which the
+    remaining router's complete view establishes the absence.
     """
     _mock, ubus = mock_ubus_by_host
     a_reads = 0
@@ -2290,7 +2306,7 @@ async def test_midtick_subentry_removal_keeps_client_on_older_stamp(
     }
     two_router_hub.add_to_hass(hass)
     assert await hass.config_entries.async_setup(two_router_hub.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     subentry_b = next(
         subentry
@@ -2313,9 +2329,9 @@ async def test_midtick_subentry_removal_keeps_client_on_older_stamp(
         == subentry_b.subentry_id
     )
 
-    # Start the next tick; both routers read in parallel. Remove the
-    # second router while its result is still held, so the result
-    # settles in a later batch and is discarded.
+    # Start the next tick; both routers poll in parallel. Remove the
+    # second router while its poll is still held, so the poll settles
+    # after the removal and is discarded.
     with HeldPolls(ubus, hass) as held:
         freezer.tick(timedelta(seconds=30))
         async_fire_time_changed(hass)
@@ -2326,9 +2342,6 @@ async def test_midtick_subentry_removal_keeps_client_on_older_stamp(
         )
         await held.settle(MOCK_HOST)
         await held.settle(MOCK_HOST_B)
-        # The removal's refresh polls the remaining router.
-        await held.await_started(MOCK_HOST)
-        await held.settle(MOCK_HOST)
         await hass.async_block_till_done(wait_background_tasks=True)
 
     # The removed router's stamps are gone, and the client is still
@@ -2340,7 +2353,7 @@ async def test_midtick_subentry_removal_keeps_client_on_older_stamp(
     # view establishes the client's absence.
     freezer.tick(timedelta(seconds=181))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(phone_id).state == STATE_NOT_HOME
 
 
@@ -2358,7 +2371,7 @@ async def test_disabling_entry_disables_trackers(
         "clients": {MAC_PHONE: {"authorized": True}}
     }
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
     )
@@ -2403,7 +2416,7 @@ async def test_ubus_client_construction(
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     mock_ubus.assert_called_once_with(
         f"{'https' if ssl else 'http'}://{MOCK_HOST}/ubus",
@@ -2427,7 +2440,7 @@ async def test_ubus_client_defaults_without_ssl_options(
     mock_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_subentry(mock_config_entry, subentry, data=data)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     mock_ubus.assert_called_once_with(
         f"http://{MOCK_HOST}/ubus",
@@ -2458,7 +2471,7 @@ async def test_session_refreshed_after_permission_error(
 
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert mock_ubus.return_value.connect.call_count == 2
@@ -2466,152 +2479,6 @@ async def test_session_refreshed_after_permission_error(
         entity_registry, mock_config_entry.entry_id
     )
     assert {e.unique_id for e in entries} == {MAC_PHONE, MAC_LAPTOP}
-
-
-class _FakeClock:
-    """A manually advanced monotonic clock for the deadline tests."""
-
-    def __init__(self) -> None:
-        self._now = 0.0
-
-    def time(self) -> float:
-        return self._now
-
-    def tick(self, seconds: float) -> None:
-        self._now += seconds
-
-
-def _host_with_recording_client() -> tuple[
-    _UbusHost,
-    MagicMock,
-    list[tuple[str, float]],
-    dict[str, MagicMock],
-    _FakeClock,
-]:
-    """Build a host whose ubus client records its timeout before each call."""
-    subentry = ConfigSubentry(
-        data=MappingProxyType(MOCK_CONFIG),
-        subentry_type=SUBENTRY_TYPE_ROUTER,
-        title=MOCK_HOST,
-        unique_id=MOCK_HOST,
-    )
-    clock = _FakeClock()
-    host = _UbusHost(clock.time, subentry)
-    client = MagicMock()
-    client.session_id = None
-    client.timeout = UPDATE_INTERVAL.total_seconds()
-    client.connect.return_value = "session-id"
-    client.get_hostapd.return_value = {"hostapd.wlan0": {}}
-    client.get_hostapd_clients.return_value = {"clients": {}}
-    client.get_uci_config.return_value = {"values": {"cfg01": {"leasefile": "/leases"}}}
-    client.file_read.return_value = {"data": ""}
-    timeouts: list[tuple[str, float]] = []
-    callers = {
-        name: getattr(client, name)
-        for name in (
-            "connect",
-            "get_hostapd",
-            "get_hostapd_clients",
-            "get_uci_config",
-            "file_read",
-        )
-    }
-    for name, caller in callers.items():
-
-        def record(*args: Any, _name: str = name, _caller=caller, **kwargs: Any) -> Any:
-            timeouts.append((_name, client.timeout))
-            return _caller(*args, **kwargs)
-
-        setattr(client, name, record)
-    host.ubus = client
-    return host, client, timeouts, callers, clock
-
-
-def test_poll_deadline_shrinks_timeout_before_each_call() -> None:
-    """Test each blocking call sees the time left before the deadline."""
-    host, client, timeouts, _, clock = _host_with_recording_client()
-    horizon = UPDATE_INTERVAL - timedelta(seconds=4)
-
-    host.poll(clock.time() + horizon.total_seconds())
-
-    assert [name for name, _ in timeouts] == [
-        "connect",
-        "get_hostapd",
-        "get_hostapd_clients",
-        "get_uci_config",
-        "file_read",
-    ]
-    # The frozen clock leaves the full horizon before every call.
-    assert all(timeout == horizon.total_seconds() for _, timeout in timeouts), timeouts
-    # The poll ends with the client's timeout as configured.
-    assert client.timeout == UPDATE_INTERVAL.total_seconds()
-
-
-def test_poll_deadline_passed_raises_deadline_exceeded() -> None:
-    """Test a passed deadline fails the poll at the next call boundary."""
-    host, client, _, _, clock = _host_with_recording_client()
-    host._poll_deadline = clock.time() + 2
-
-    host._adjust_ubus_timeout_to_deadline()
-    assert client.timeout == 2.0
-    clock.tick(2)
-    with pytest.raises(DeadlineExceeded):
-        host._adjust_ubus_timeout_to_deadline()
-
-
-def test_poll_without_deadline_keeps_configured_timeout() -> None:
-    """Test a poll without a deadline never touches the ubus timeout."""
-    host, client, timeouts, _, _ = _host_with_recording_client()
-
-    host.poll()
-
-    assert all(timeout == UPDATE_INTERVAL.total_seconds() for _, timeout in timeouts), (
-        timeouts
-    )
-    assert client.timeout == UPDATE_INTERVAL.total_seconds()
-
-
-def test_poll_deadline_restores_timeout_when_poll_fails() -> None:
-    """Test a failed poll leaves the ubus client's timeout as configured."""
-    host, client, _, callers, clock = _host_with_recording_client()
-    callers["connect"].side_effect = ConnectionError("down")
-
-    with pytest.raises(UpdateFailed):
-        host.poll(clock.time() + UPDATE_INTERVAL.total_seconds() - 2)
-
-    assert client.timeout == UPDATE_INTERVAL.total_seconds()
-    assert host._poll_deadline is None
-
-
-@pytest.mark.usefixtures("freezer")
-async def test_tick_hands_its_polls_one_shared_deadline(
-    hass: HomeAssistant,
-    two_router_hub: MockConfigEntry,
-    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
-) -> None:
-    """Test every poll of a tick is handed the tick's shared deadline."""
-    _mock, _ubus = mock_ubus_by_host
-    submitted: list[float] = []
-    original_add_job = hass.async_add_executor_job
-
-    def capture_add_job(target: Any, *args: Any) -> Any:
-        if args and isinstance(args[0], _UbusHost):
-            submitted.append(args[1])
-        return original_add_job(target, *args)
-
-    hass.async_add_executor_job = capture_add_job
-    two_router_hub.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    hass.async_add_executor_job = original_add_job
-
-    assert len(submitted) == 2, "the tick did not submit both routers' polls"
-    assert all(deadline == submitted[0] for deadline in submitted)
-    # The deadline is the tick start on the loop's monotonic clock plus
-    # the budget, and this read lags the tick start by the tick's own
-    # duration, so assert a window, not an equality.
-    budget = UPDATE_INTERVAL.total_seconds() - 2
-    assert budget - 1 < submitted[0] - hass.loop.time() <= budget
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -2631,7 +2498,7 @@ async def test_new_router_interface_is_discovered_on_next_poll(
     }
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     phone_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
@@ -2669,7 +2536,7 @@ async def test_unload_entry(
     """Test the config entry unloads cleanly."""
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
@@ -2699,7 +2566,7 @@ async def test_merged_entry_removal_does_not_log_platform_unload(
     )
     hub.add_to_hass(hass)
     assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     migrator = MockConfigEntry(
         domain=DOMAIN,
@@ -2743,7 +2610,7 @@ async def test_remove_config_entry_device(
     )
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert await async_setup_component(hass, "config", {})
     ws_client = await hass_ws_client(hass)
     connection = (dr.CONNECTION_NETWORK_MAC, MAC_PHONE)
@@ -2796,7 +2663,7 @@ async def test_remove_config_entry_device_rejects_child_device(
     """Test removing an unexpected child device is rejected."""
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert await async_setup_component(hass, "config", {})
     parent_device = device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id,
@@ -2825,7 +2692,7 @@ async def test_remove_device_of_unloaded_entry(
     """Test a client device can be removed while the entry is not loaded."""
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert await async_setup_component(hass, "config", {})

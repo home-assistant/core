@@ -16,7 +16,7 @@ from homeassistant.components.ubus.const import (
     SUBENTRY_TYPE_ROUTER,
 )
 from homeassistant.components.ubus.coordinator import UPDATE_INTERVAL
-from homeassistant.components.ubus.hub import hub_manager
+from homeassistant.components.ubus.poll_queue import poll_queue
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -256,16 +256,17 @@ class HeldPolls:
         would otherwise read whatever clock the test has advanced to.
 
         The worker still has to finish the poll after the held call
-        answers, and the poll leaves the executor's registry only when
-        its future resolves; waiting for that keeps a tick started next
-        from adopting the settled poll instead of re-polling the host.
+        answers, and the poll leaves the queue's pending list only
+        when its future resolves; waiting for that keeps a tick
+        started next from skipping the host as in flight instead of
+        re-polling it.
         """
         hold = self._holds[host]
         async with self._cond:
             await self._cond.wait_for(lambda: hold.holding)
         hold.released.set()
         await hold.finished.wait()
-        while hub_manager(self._hass).async_inflight_poll(host) is not None:
+        while poll_queue(self._hass).async_pending_poll(host) is not None:
             await asyncio.sleep(0)
         hold.finished.clear()
         hold.released.clear()

@@ -50,9 +50,6 @@ from .const import (
     SUBENTRY_TYPE_ROUTER,
 )
 
-if TYPE_CHECKING:
-    from .coordinator import ClientView
-
 _LOGGER = logging.getLogger(__name__)
 
 # Seconds to wait before re-running a consolidation pass which skipped
@@ -122,14 +119,6 @@ class HubLifecycleManager:
         self._hass = hass
         self._hub_entry_id: str | None = None
         self._merging: set[str] = set()
-        # The polls still running in the executor, keyed by host, each
-        # with the subentry signature it was produced under. A drain
-        # cancelled by an entry unload leaves them running, and the
-        # next coordinator on the host reuses one instead of opening
-        # a concurrent ubus session only when it polls under the same
-        # signature, as a poll's view stands only for the settings
-        # it was produced under.
-        self._inflight: dict[str, tuple[tuple, asyncio.Future[ClientView]]] = {}
 
     @property
     def hub(self) -> ConfigEntry | None:
@@ -155,40 +144,6 @@ class HubLifecycleManager:
             )
         ]
         return self._elect_hub(candidates)
-
-    @callback
-    def async_inflight_poll(
-        self, host: str
-    ) -> tuple[tuple, asyncio.Future[ClientView]] | None:
-        """Return the host's poll and the signature it was produced under, if one is still running in the executor."""
-        return self._inflight.get(host)
-
-    @callback
-    def async_inflight_poll_count(self) -> int:
-        """Return how many polls are still running in the executor.
-
-        The count spans the ticks, entries and reloads that submitted
-        them, as the registry outlives the queues that poll through
-        it: a queue counting only its own polls would open a full
-        concurrency of sessions while a passed tick's still runs.
-        """
-        return len(self._inflight)
-
-    @callback
-    def async_inflight_polls(self) -> frozenset[asyncio.Future[ClientView]]:
-        """Return the polls still running in the executor, as futures."""
-        return frozenset(poll for _, poll in self._inflight.values())
-
-    @callback
-    def async_register_inflight(
-        self,
-        host: str,
-        signature: tuple,
-        poll: asyncio.Future[ClientView],
-    ) -> None:
-        """Track a poll running in the executor, dropping it when it settles."""
-        self._inflight[host] = (signature, poll)
-        poll.add_done_callback(lambda f: self._inflight.pop(host, None))
 
     @callback
     def async_host_is_known(self, host: str) -> bool:

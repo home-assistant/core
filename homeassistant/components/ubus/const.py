@@ -6,10 +6,13 @@ from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
     from .hub import HubLifecycleManager
+    from .poll_queue import PollQueue
 
 DOMAIN = "ubus"
 
 DATA_UBUS: HassKey[HubLifecycleManager] = HassKey(DOMAIN)
+
+DATA_UBUS_POLL_QUEUE: HassKey[PollQueue] = HassKey("ubus_poll_queue")
 
 # The highest config entry schema version this release can read; an
 # entry on a newer schema belongs to a newer release and is left in
