@@ -441,3 +441,66 @@ async def test_temperature_unit_conversion(
     mock_manager.send_commands.assert_called_once_with(
         mock_device.id, [{"code": "temp_set", "value": expected_set_value}]
     )
+
+
+@pytest.mark.parametrize("mock_device_code", ["kt_5wnlzekkstwcdsvm"])
+@pytest.mark.parametrize(
+    ("temp_current_native_unit", "initial_temp", "missing_temp", "recovery_temp", "expected_initial", "expected_recovery"),
+    [
+        pytest.param("℃", 22, None, 0, 22.0, 0.0, id="celsius"),
+        pytest.param("℉", 72, None, 32, 22.2, 0.0, id="fahrenheit-converted-to-celsius"),
+    ],
+)
+async def test_current_temperature_retained_when_missing(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+    temp_current_native_unit: str,
+    initial_temp: int,
+    missing_temp: int | None,
+    recovery_temp: int,
+    expected_initial: float,
+    expected_recovery: float,
+) -> None:
+    """Test that the last valid current temperature is retained when missing."""
+    hass.config.units = METRIC_SYSTEM
+    _override_temperature_unit(
+        mock_device,
+        temp_set="℃",
+        temp_current=temp_current_native_unit,
+    )
+    mock_device.status["temp_current"] = initial_temp
+
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    state = hass.states.get("climate.air_conditioner")
+    assert state is not None
+    assert (
+        state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE]
+        == expected_initial
+    )
+
+    mock_device.status["temp_current"] = missing_temp
+    await notification_helper.async_send_device_update(
+        mock_device, {"temp_current": missing_temp}
+    )
+
+    state = hass.states.get("climate.air_conditioner")
+    assert state is not None
+    assert (
+        state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE]
+        == expected_initial
+    )
+
+    await notification_helper.async_send_device_update(
+        mock_device, {"temp_current": recovery_temp}
+    )
+
+    state = hass.states.get("climate.air_conditioner")
+    assert state is not None
+    assert (
+        state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE]
+        == expected_recovery
+    )
