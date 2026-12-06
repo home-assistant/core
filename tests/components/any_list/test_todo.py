@@ -123,7 +123,7 @@ async def test_update_item_deleted_before_write(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: ITEM_ID, ATTR_RENAME: "Oat milk"},
+            {TodoServiceArgument.ITEM: ITEM_ID, TodoServiceArgument.RENAME: "Oat milk"},
             target={TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
@@ -199,7 +199,10 @@ async def test_assist_waits_for_service_write(
             hass.services.async_call(
                 TODO_DOMAIN,
                 TodoServices.UPDATE_ITEM,
-                {ATTR_ITEM: ITEM_ID, ATTR_RENAME: "Oat milk"},
+                {
+                    TodoServiceArgument.ITEM: ITEM_ID,
+                    TodoServiceArgument.RENAME: "Oat milk",
+                },
                 target={TargetKey.ENTITY_ID: ENTITY_ID},
                 blocking=True,
             )
@@ -436,7 +439,7 @@ async def test_inflight_write_preserves_outage(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "Apples"},
+        {TodoServiceArgument.ITEM: "Apples"},
         target={TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
