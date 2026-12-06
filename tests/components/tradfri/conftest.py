@@ -21,8 +21,7 @@ from .common import CommandStore
 @pytest.fixture
 def mock_entry_setup() -> Generator[AsyncMock]:
     """Mock entry setup."""
-    with patch(f"{TRADFRI_PATH}.async_setup_entry") as mock_setup:
-        mock_setup.return_value = True
+    with patch(f"{TRADFRI_PATH}.async_setup_entry", return_value=None) as mock_setup:
         yield mock_setup
 
 

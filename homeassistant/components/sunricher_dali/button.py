@@ -11,7 +11,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .entity import DaliDeviceEntity
+from .entity import DaliDeviceEntity, exception_handler
 from .types import DaliCenterConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -48,6 +48,7 @@ class DaliCenterIdentifyButton(DaliDeviceEntity, ButtonEntity):
         super().__init__(hass, device, entry)
         self._attr_unique_id = f"{device.unique_id}_identify"
 
+    @exception_handler
     @override
     async def async_press(self) -> None:
         """Handle button press to identify device."""

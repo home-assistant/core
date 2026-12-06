@@ -69,12 +69,12 @@ async def test_target_temperature_value(
     assert hass.states.get(entity_id).state == "220"
 
 
-async def test_set_target_temperature(
+async def test_set_target_temperature_while_cooking(
     hass: HomeAssistant,
     oven_number_entity: tuple[str, str, whirlpool.oven.Cavity],
     request: pytest.FixtureRequest,
 ) -> None:
-    """Test setting the target temperature issues a cook command."""
+    """Test setting the target temperature while cooking modifies the cook."""
     entity_id, mock_fixture, cavity = oven_number_entity
     mock = request.getfixturevalue(mock_fixture)
     mock.get_cook_mode.return_value = whirlpool.oven.CookMode.Broil
@@ -87,7 +87,10 @@ async def test_set_target_temperature(
         blocking=True,
     )
     mock.set_cook.assert_called_once_with(
-        target_temp=220, mode=whirlpool.oven.CookMode.Broil, cavity=cavity
+        target_temp=220,
+        mode=whirlpool.oven.CookMode.Broil,
+        cavity=cavity,
+        operation_type=whirlpool.oven.CookOperation.Modify,
     )
 
 
@@ -112,7 +115,10 @@ async def test_set_fractional_target_temperature(
         blocking=True,
     )
     mock.set_cook.assert_called_once_with(
-        target_temp=220.5, mode=whirlpool.oven.CookMode.Broil, cavity=cavity
+        target_temp=220.5,
+        mode=whirlpool.oven.CookMode.Broil,
+        cavity=cavity,
+        operation_type=whirlpool.oven.CookOperation.Modify,
     )
 
 
@@ -169,7 +175,7 @@ async def test_set_target_temperature_from_idle(
     request: pytest.FixtureRequest,
     current_mode: whirlpool.oven.CookMode | None,
 ) -> None:
-    """Test that setting the temperature with no active cook defaults to Bake."""
+    """Test that setting the temperature with no active cook starts a Bake."""
     entity_id, mock_fixture, cavity = oven_number_entity
     mock = request.getfixturevalue(mock_fixture)
     mock.get_cook_mode.return_value = current_mode
@@ -182,5 +188,8 @@ async def test_set_target_temperature_from_idle(
         blocking=True,
     )
     mock.set_cook.assert_called_once_with(
-        target_temp=220, mode=whirlpool.oven.CookMode.Bake, cavity=cavity
+        target_temp=220,
+        mode=whirlpool.oven.CookMode.Bake,
+        cavity=cavity,
+        operation_type=whirlpool.oven.CookOperation.Start,
     )
