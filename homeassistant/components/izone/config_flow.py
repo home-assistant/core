@@ -45,6 +45,7 @@ from .const import (
     DOMAIN,
     SIGNAL_AUTOMATIC_HOST_UPDATE,
     SIGNAL_ENDPOINT_DISCOVERED,
+    SIGNAL_EXPLICIT_HOST_SAVE,
     VERIFY_FAILURE_KEYS,
 )
 from .coordinator import IZoneConfigEntry
@@ -377,7 +378,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                 description_placeholders={
                     "controller_uid": str(entry.unique_id),
                     "title": entry.title,
-                    "old_host": entry.data.get(CONF_HOST, ""),
+                    "old_host": entry.data[CONF_HOST],
                     "new_host": host,
                 },
             )
@@ -402,6 +403,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                 entry_id: data.get(CONF_HOST) for entry_id, data in saved_data.items()
             }
             automatic_data: dict[str, Mapping[str, object]] = dict(saved_data)
+            explicit_saves: set[str] = set()
 
             @callback
             def note_automatic_update(
@@ -414,12 +416,21 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                 else:
                     automatic_data.pop(entry_id, None)
 
+            @callback
+            def note_explicit_save(entry_id: str) -> None:
+                explicit_saves.add(entry_id)
+                automatic_data.pop(entry_id, None)
+
             unsubscribe = async_dispatcher_connect(
                 self.hass, SIGNAL_AUTOMATIC_HOST_UPDATE, note_automatic_update
+            )
+            unsubscribe_explicit = async_dispatcher_connect(
+                self.hass, SIGNAL_EXPLICIT_HOST_SAVE, note_explicit_save
             )
             try:
                 endpoint, errors = await self._async_probe_host(host)
             finally:
+                unsubscribe_explicit()
                 unsubscribe()
             if endpoint is not None and endpoint.uid == entry.unique_id:
                 return await self._async_update_entry_host(
@@ -444,8 +455,13 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                         other.entry_id
                     ) is other.data and other.data is not saved_data.get(other.entry_id)
                     if (
-                        old_host == captured_host or automatic_refresh
-                    ) and old_host != host:
+                        other.entry_id not in explicit_saves
+                        and (
+                            old_host == captured_host
+                            or (automatic_refresh and host != captured_host)
+                        )
+                        and old_host != host
+                    ):
                         return await self._async_update_entry_host(other, host)
                 errors = {"base": f"wrong_controller_{found}"}
                 placeholders |= {"host": host, "found_uid": endpoint.uid}
@@ -789,6 +805,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         self.hass.config_entries.async_update_entry(
             entry, data={**entry.data, CONF_HOST: host}
         )
+        async_dispatcher_send(self.hass, SIGNAL_EXPLICIT_HOST_SAVE, entry.entry_id)
         if entry.state is ConfigEntryState.LOADED:
             assert entry.unique_id is not None
             service = await izone_discovery.async_ensure_discovery(self.hass)

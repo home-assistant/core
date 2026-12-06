@@ -98,6 +98,25 @@ def _verify_failure_not_ready(err: pizone.EndpointVerifyError) -> ConfigEntryNot
     )
 
 
+@callback
+def _async_save_automatic_host(
+    hass: HomeAssistant, entry: IZoneConfigEntry, host: str
+) -> None:
+    """Record an automatic setup/discovery address write that survives Core listeners."""
+    before_data = entry.data
+    updated_data = {**before_data, CONF_HOST: host}
+    hass.config_entries.async_update_entry(entry, data=updated_data)
+    # A synchronous Core listener may have replaced this automatic write.
+    if entry.data == updated_data:
+        async_dispatcher_send(
+            hass,
+            SIGNAL_AUTOMATIC_HOST_UPDATE,
+            entry.entry_id,
+            before_data,
+            entry.data,
+        )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> None:
     """Set up from a config entry."""
     try:
@@ -131,10 +150,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> Non
                 translation_key="controller_not_found",
                 translation_placeholders={"uid": uid},
             )
-        host = endpoint.host
-        hass.config_entries.async_update_entry(
-            entry, data={**entry.data, CONF_HOST: host}
-        )
+        host = entry.data.get(CONF_HOST)
+        if host is None:
+            host = endpoint.host
+            _async_save_automatic_host(hass, entry, host)
 
     @callback
     def _async_on_address_changed(endpoint: pizone.ControllerEndpoint) -> None:
@@ -142,18 +161,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> Non
         # A hostname is the user's way to follow the bridge where discovery can't.
         if endpoint.host == host or not is_ip_address(host):
             return
-        before_data = entry.data
-        updated_data = {**before_data, CONF_HOST: endpoint.host}
-        hass.config_entries.async_update_entry(entry, data=updated_data)
-        # A synchronous Core listener may have replaced this automatic write.
-        if entry.data == updated_data:
-            async_dispatcher_send(
-                hass,
-                SIGNAL_AUTOMATIC_HOST_UPDATE,
-                entry.entry_id,
-                before_data,
-                entry.data,
-            )
+        _async_save_automatic_host(hass, entry, endpoint.host)
 
     try:
         controller = await discovery.create_controller(

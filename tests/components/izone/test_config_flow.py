@@ -3619,20 +3619,11 @@ async def test_ignore_in_recovery_preserves_entries_and_discovery_card(
     assert DOMAIN not in hass.config.components
 
 
-@pytest.mark.parametrize(
-    ("original_data", "old_host"),
-    [
-        pytest.param(
-            {"preserved_data": "keep", CONF_HOST: "192.0.2.2"},
-            "192.0.2.2",
-            id="saved-host",
-        )
-    ],
-)
 async def test_manual_host_confirmation_description_with_saved_host(
-    hass: HomeAssistant, original_data: dict[str, str], old_host: str
+    hass: HomeAssistant,
 ) -> None:
     """Render the translated prompt when upstream still requires confirmation."""
+    original_data = {"preserved_data": "keep", CONF_HOST: "192.0.2.2"}
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="000000001",
@@ -3649,7 +3640,7 @@ async def test_manual_host_confirmation_description_with_saved_host(
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm_update_host"
-    assert result["description_placeholders"]["old_host"] == old_host
+    assert result["description_placeholders"]["old_host"] == original_data[CONF_HOST]
     translations = await async_get_translations(hass, "en", "config", {DOMAIN})
     description = translations[
         "component.izone.config.step.confirm_update_host.description"
@@ -4590,29 +4581,14 @@ async def test_user_search_recovery_transition_ignores_discovery_ownership(
 
 
 @pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
-@pytest.mark.parametrize(
-    ("entry_uid", "original_data", "expected_before_confirmation", "expected_old_host"),
-    [
-        pytest.param(
-            "000000001",
-            {CONF_HOST: "192.0.2.2", "retained": True},
-            {CONF_HOST: "192.0.2.2", "retained": True},
-            "192.0.2.2",
-            id="modern-stale-host",
-        )
-    ],
-)
 async def test_manual_host_stale_card_verifies_current_owner_before_host_update(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
-    entry_uid: str,
-    original_data: dict,
-    expected_before_confirmation: dict,
-    expected_old_host: str,
 ) -> None:
     """A cached card cannot bypass verified host update for a restored owner."""
     new_host = "izone.example"
+    original_data = {CONF_HOST: "192.0.2.2", "retained": True}
     stale_card = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={
@@ -4633,7 +4609,7 @@ async def test_manual_host_stale_card_verifies_current_owner_before_host_update(
     assert other_card["type"] is FlowResultType.FORM
     entry = MockConfigEntry(
         domain=DOMAIN,
-        unique_id=entry_uid,
+        unique_id="000000001",
         title="Restored AC",
         data=original_data,
         options={"retained_option": True},
@@ -4679,10 +4655,10 @@ async def test_manual_host_stale_card_verifies_current_owner_before_host_update(
     assert result["description_placeholders"] == {
         "controller_uid": "000000001",
         "title": "Restored AC",
-        "old_host": expected_old_host,
+        "old_host": original_data[CONF_HOST],
         "new_host": new_host,
     }
-    assert entry.data == expected_before_confirmation
+    assert entry.data == original_data
     with patch.object(hass.config_entries, "async_schedule_reload") as reload:
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
         await hass.async_block_till_done()
@@ -6197,7 +6173,12 @@ async def _async_reconfigure_during_address_operation(
     async def probe_host(_hass: HomeAssistant, _host: str) -> ControllerEndpoint:
         started.set()
         await release.wait()
-        return ControllerEndpoint(uid="000000002", host="192.0.2.99")
+        return ControllerEndpoint(
+            uid="000000002",
+            host={"192.0.2.2": "192.0.2.2", "192.0.2.99": "192.0.2.99"}.get(
+                _host, "192.0.2.99"
+            ),
+        )
 
     result = await original.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
@@ -6266,9 +6247,101 @@ async def test_reconfigure_saves_hostname_after_genuine_automatic_refresh(
     reload.assert_not_called()
 
 
+async def _async_submit_accepted_other_host(
+    hass: HomeAssistant, other: MockConfigEntry, host: str
+) -> None:
+    """Submit a supported own-target address save, even when its value is unchanged."""
+    result = await other.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    with patch.object(
+        izone_discovery,
+        "async_discover_by_host",
+        new=AsyncMock(return_value=ControllerEndpoint(uid="000000002", host=host)),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: host}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert other.data[CONF_HOST] == host
+
+
+async def _auto_then_explicit_noop_save(
+    hass: HomeAssistant,
+    other: MockConfigEntry,
+    address_changed: Callable[[ControllerEndpoint], None],
+) -> None:
+    """Accept a no-op save after a genuine automatic address refresh."""
+    address_changed(ControllerEndpoint(uid="000000002", host="192.0.2.99"))
+    before_data = other.data
+    await _async_submit_accepted_other_host(hass, other, "192.0.2.99")
+    assert other.data is before_data
+
+
+async def _auto_then_explicit_captured_host_save(
+    hass: HomeAssistant,
+    other: MockConfigEntry,
+    address_changed: Callable[[ControllerEndpoint], None],
+) -> None:
+    """Accept an explicit change back to the captured address after discovery."""
+    address_changed(ControllerEndpoint(uid="000000002", host="192.0.2.99"))
+    await _async_submit_accepted_other_host(hass, other, "192.0.2.2")
+
+
+async def _explicit_noop_without_automatic_save(
+    hass: HomeAssistant,
+    other: MockConfigEntry,
+    _address_changed: Callable[[ControllerEndpoint], None],
+) -> None:
+    """Accept a no-op save while preserving the same immutable data mapping."""
+    before_data = other.data
+    await _async_submit_accepted_other_host(hass, other, "192.0.2.2")
+    assert other.data is before_data
+
+
+async def _explicit_address_round_trip(
+    hass: HomeAssistant,
+    other: MockConfigEntry,
+    _address_changed: Callable[[ControllerEndpoint], None],
+) -> None:
+    """Accept two explicit saves ending at the original captured value."""
+    await _async_submit_accepted_other_host(hass, other, "192.0.2.98")
+    await _async_submit_accepted_other_host(hass, other, "192.0.2.2")
+
+
 @pytest.mark.parametrize(
     ("operation", "typed_host", "expected_host"),
     [
+        pytest.param(
+            _automatic_address_once,
+            "192.0.2.2",
+            "192.0.2.99",
+            id="auto-refresh-does-not-restore-typed-captured-ip",
+        ),
+        pytest.param(
+            _auto_then_explicit_noop_save,
+            "other-izone.example",
+            "192.0.2.99",
+            id="accepted-noop-after-auto-breaks-provenance",
+        ),
+        pytest.param(
+            _auto_then_explicit_captured_host_save,
+            "other-izone.example",
+            "192.0.2.2",
+            id="accepted-change-back-after-auto-keeps-latest-choice",
+        ),
+        pytest.param(
+            _explicit_noop_without_automatic_save,
+            "other-izone.example",
+            "192.0.2.2",
+            id="accepted-noop-blocks-stable-host-alternative",
+        ),
+        pytest.param(
+            _explicit_address_round_trip,
+            "other-izone.example",
+            "192.0.2.2",
+            id="accepted-explicit-round-trip-keeps-latest-choice",
+        ),
         pytest.param(
             _explicit_endpoint_ip,
             "192.0.2.99",
@@ -6372,5 +6445,205 @@ async def test_reconfigure_preserves_explicit_saves_during_probe(
         original.entry_id,
         other.entry_id,
     }
+    remove.assert_not_called()
+    reload.assert_not_called()
+
+
+@pytest.fixture
+async def hostless_setup_reconfigure_entries(
+    hass: HomeAssistant,
+    mock_create_discovery: AsyncMock,
+    mock_discovery_service: Mock,
+) -> AsyncGenerator[tuple[MockConfigEntry, MockConfigEntry]]:
+    """Prepare an unloaded hostless modern entry for real concurrent UID setup."""
+    original = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="000000001",
+        title="Original AC",
+        data={CONF_HOST: "192.0.2.1", "original": True},
+        options={"original_option": True},
+        disabled_by=ConfigEntryDisabler.USER,
+        version=2,
+        minor_version=2,
+    )
+    original.add_to_hass(hass)
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="000000002",
+        title="Hostless AC",
+        data={"retained": True},
+        options={"retained_option": True},
+        version=2,
+        minor_version=2,
+    )
+    other.add_to_hass(hass)
+    mock_discovery_service.create_controller.return_value = create_mock_controller(
+        "000000002", "192.0.2.99"
+    )
+    with patch("homeassistant.components.izone.PLATFORMS", []):
+        yield original, other
+
+
+async def _leave_initial_setup_hostless(
+    _hass: HomeAssistant, _other: MockConfigEntry
+) -> None:
+    """Allow UID discovery to supply the initial saved address."""
+
+
+async def _save_host_while_initial_uid_lookup_waits(
+    hass: HomeAssistant, other: MockConfigEntry
+) -> None:
+    """Persist a user-selected address during the actual UID lookup."""
+    hass.config_entries.async_update_entry(
+        other, data={**other.data, CONF_HOST: "chosen-during-setup.example"}
+    )
+
+
+async def _async_finish_setup_during_reconfigure_probe(
+    hass: HomeAssistant,
+    original: MockConfigEntry,
+    other: MockConfigEntry,
+    mock_discovery_service: Mock,
+    during_lookup: Callable[[HomeAssistant, MockConfigEntry], Awaitable[None]],
+) -> config_entries.ConfigFlowResult:
+    """Run real entry setup and its UID lookup inside a pending public host probe."""
+    probe_started = asyncio.Event()
+    release_probe = asyncio.Event()
+    uid_started = asyncio.Event()
+    release_uid = asyncio.Event()
+
+    async def pending_probe(_hass: HomeAssistant, _host: str) -> ControllerEndpoint:
+        probe_started.set()
+        await release_probe.wait()
+        return ControllerEndpoint(uid="000000002", host="192.0.2.99")
+
+    async def pending_uid_lookup(_uid: str) -> ControllerEndpoint:
+        uid_started.set()
+        await release_uid.wait()
+        return ControllerEndpoint(uid="000000002", host="192.0.2.99")
+
+    result = await original.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    with (
+        patch.object(
+            izone_discovery,
+            "async_discover_by_host",
+            new=AsyncMock(side_effect=pending_probe),
+        ),
+        patch.object(
+            mock_discovery_service,
+            "discover_by_uid",
+            new=AsyncMock(side_effect=pending_uid_lookup),
+        ) as uid_lookup,
+    ):
+        probe_task = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_HOST: "other-izone.example"}
+            )
+        )
+        setup_tasks = []
+        try:
+            await asyncio.wait_for(probe_started.wait(), timeout=5)
+            setup_tasks.append(
+                hass.async_create_task(hass.config_entries.async_setup(other.entry_id))
+            )
+            await asyncio.wait_for(uid_started.wait(), timeout=5)
+            await during_lookup(hass, other)
+            release_uid.set()
+            assert await setup_tasks[0]
+            assert other.state is ConfigEntryState.LOADED
+        finally:
+            release_uid.set()
+            release_probe.set()
+            await asyncio.gather(probe_task, *setup_tasks)
+        result = probe_task.result()
+    uid_lookup.assert_awaited_once_with("000000002")
+    return result
+
+
+async def test_reconfigure_tracks_initial_host_save_during_real_setup(
+    hass: HomeAssistant,
+    mock_discovery_service: Mock,
+    hostless_setup_reconfigure_entries: tuple[MockConfigEntry, MockConfigEntry],
+) -> None:
+    """A hostless companion finishing setup can accept the verified hostname."""
+    original, other = hostless_setup_reconfigure_entries
+    with (
+        patch.object(hass.config_entries, "async_remove") as remove,
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await _async_finish_setup_during_reconfigure_probe(
+            hass, original, other, mock_discovery_service, _leave_initial_setup_hostless
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    assert other.data == {"retained": True, CONF_HOST: "other-izone.example"}
+    assert other.options == {"retained_option": True}
+    assert other.unique_id == "000000002"
+    assert other.state is ConfigEntryState.LOADED
+    assert other.disabled_by is None
+    assert original.data == {CONF_HOST: "192.0.2.1", "original": True}
+    assert original.disabled_by is ConfigEntryDisabler.USER
+    assert mock_discovery_service.create_controller.await_args.args == (
+        "000000002",
+        "192.0.2.99",
+    )
+    mock_discovery_service.set_host_name.assert_called_once_with(
+        "000000002", "other-izone.example"
+    )
+    remove.assert_not_called()
+    reload.assert_not_called()
+
+
+async def test_initial_setup_keeps_address_saved_during_uid_lookup(
+    hass: HomeAssistant,
+    mock_discovery_service: Mock,
+    hostless_setup_reconfigure_entries: tuple[MockConfigEntry, MockConfigEntry],
+) -> None:
+    """UID discovery and the pending wrong-target flow both keep a newer saved choice."""
+    original, other = hostless_setup_reconfigure_entries
+    with (
+        patch.object(hass.config_entries, "async_remove") as remove,
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await _async_finish_setup_during_reconfigure_probe(
+            hass,
+            original,
+            other,
+            mock_discovery_service,
+            _save_host_while_initial_uid_lookup_waits,
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "reconfigure"
+        assert result["errors"] == {"base": "wrong_controller_configured"}
+        assert other.data == {
+            "retained": True,
+            CONF_HOST: "chosen-during-setup.example",
+        }
+        assert mock_discovery_service.create_controller.await_args.args == (
+            "000000002",
+            "chosen-during-setup.example",
+        )
+        with patch.object(
+            izone_discovery,
+            "async_discover_by_host",
+            new=AsyncMock(
+                return_value=ControllerEndpoint(uid="000000001", host="192.0.2.3")
+            ),
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_HOST: "correct-izone.example"}
+            )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert other.data == {"retained": True, CONF_HOST: "chosen-during-setup.example"}
+    assert other.options == {"retained_option": True}
+    assert other.state is ConfigEntryState.LOADED
+    assert other.disabled_by is None
+    assert original.data == {CONF_HOST: "correct-izone.example", "original": True}
+    assert original.disabled_by is ConfigEntryDisabler.USER
+    mock_discovery_service.set_host_name.assert_not_called()
     remove.assert_not_called()
     reload.assert_not_called()
