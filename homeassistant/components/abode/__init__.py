@@ -13,7 +13,7 @@ from jaraco.abode.exceptions import (
 from jaraco.abode.helpers.timeline import Groups as GROUPS
 from requests.exceptions import ConnectTimeout, HTTPError
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     ATTR_DATE,
     ATTR_DEVICE_ID,
@@ -131,6 +131,8 @@ async def async_remove_config_entry_device(
     device_entry: dr.AnyDeviceEntry,
 ) -> bool:
     """Remove a device that is no longer in the Abode account."""
+    if config_entry.state is not ConfigEntryState.LOADED:
+        return False
     devices = await hass.async_add_executor_job(
         config_entry.runtime_data.abode.get_devices
     )

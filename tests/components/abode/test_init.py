@@ -23,6 +23,8 @@ from homeassistant.setup import async_setup_component
 
 from .common import setup_platform
 
+REJECTED = "Failed to remove device entry, rejected by integration"
+
 
 async def test_change_settings(hass: HomeAssistant) -> None:
     """Test change_setting service."""
@@ -148,7 +150,18 @@ async def test_remove_device(
     assert live_device is not None
     response = await client.remove_device(live_device.id)
     assert not response["success"]
+    assert response["error"]["message"] == REJECTED
     assert device_registry.async_get(live_device.id) is not None
+
+    # The alarm panel is still in the account, though not a peripheral device
+    panel_device = device_registry.async_get_or_create(
+        config_entry_id=mock_entry.entry_id,
+        identifiers={(DOMAIN, "area_1")},
+    )
+    response = await client.remove_device(panel_device.id)
+    assert not response["success"]
+    assert response["error"]["message"] == REJECTED
+    assert device_registry.async_get(panel_device.id) is not None
 
     stale_device = device_registry.async_get_or_create(
         config_entry_id=mock_entry.entry_id,
@@ -157,3 +170,26 @@ async def test_remove_device(
     response = await client.remove_device(stale_device.id)
     assert response["success"]
     assert device_registry.async_get(stale_device.id) is None
+
+
+async def test_remove_device_entry_not_loaded(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test devices can't be removed while the entry is not loaded."""
+    assert await async_setup_component(hass, "config", {})
+    mock_entry = await setup_platform(hass, BINARY_SENSOR_DOMAIN)
+    client = await hass_ws_client(hass)
+
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=mock_entry.entry_id,
+        identifiers={(DOMAIN, "RF:deadbeef")},
+    )
+    assert await hass.config_entries.async_unload(mock_entry.entry_id)
+    assert mock_entry.state is ConfigEntryState.NOT_LOADED
+
+    response = await client.remove_device(stale_device.id)
+    assert not response["success"]
+    assert response["error"]["message"] == REJECTED
+    assert device_registry.async_get(stale_device.id) is not None
