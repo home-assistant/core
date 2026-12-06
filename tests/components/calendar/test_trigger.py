@@ -17,6 +17,7 @@ from unittest.mock import patch
 import zoneinfo
 
 from freezegun.api import FrozenDateTimeFactory
+import probatio
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -49,6 +50,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     label_registry as lr,
 )
+from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -1544,3 +1546,54 @@ async def test_trigger_with_targets(
         {TargetKey.ENTITY_ID: "automation.end_trigger"},
         blocking=True,
     )
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "calendar", "entity_id": "calendar.x", "event": "bad"},
+            [([0, "event"], "value must be one of ['end', 'start'] at '[0].event'")],
+            id="top_level",
+        ),
+        pytest.param(
+            {
+                "platform": "calendar",
+                "entity_id": "calendar.x",
+                "event": "bad",
+                "offset": "bad",
+            },
+            [
+                ([0, "event"], "value must be one of ['end', 'start'] at '[0].event'"),
+                (
+                    [0, "offset"],
+                    "offset bad should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at '[0].offset'",
+                ),
+            ],
+            id="top_level_multiple",
+        ),
+        pytest.param(
+            {
+                "platform": "calendar",
+                "options": {"entity_id": "calendar.x", "event": "bad"},
+            },
+            [
+                (
+                    [0, "options", "event"],
+                    "value must be one of ['end', 'start'] at '[0].options.event'",
+                )
+            ],
+            id="options",
+        ),
+    ],
+)
+async def test_legacy_trigger_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors

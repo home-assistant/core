@@ -5,10 +5,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
-)
+from homeassistant.components.cover import CoverEntityStateAttribute
 from homeassistant.components.wmspro.const import (
     DOMAIN,
     WebControlProService,
@@ -73,8 +70,8 @@ async def test_set_cover_position_and_tilt_service_executes(
 
     entity = hass.states.get(entity_id)
     assert entity is not None
-    assert entity.attributes[ATTR_CURRENT_POSITION] == 0
-    assert entity.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert entity.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
+    assert entity.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
 
     with patch(
         "wmspro.destination.Destination.refresh",
@@ -98,8 +95,8 @@ async def test_set_cover_position_and_tilt_service_executes(
         entity = hass.states.get(entity_id)
         assert entity is not None
         assert entity.state == STATE_OPEN
-        assert entity.attributes[ATTR_CURRENT_POSITION] == 30
-        assert entity.attributes[ATTR_CURRENT_TILT_POSITION] == 80
+        assert entity.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 30
+        assert entity.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 80
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + 2
         assert len(mock_action_list_call.mock_calls) == before_action_list + 1

@@ -67,10 +67,10 @@ from homeassistant.components import sensor
 from homeassistant.components.mqtt.const import DOMAIN
 from homeassistant.components.mqtt.sensor import MQTT_SENSOR_ATTRIBUTES_BLOCKED
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     EVENT_STATE_CHANGED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfElectricPotential,
     UnitOfReactiveEnergy,
     UnitOfReactivePower,
@@ -1068,7 +1068,7 @@ async def test_device_class_with_equivalent_unit_of_measurement_received(
     state = hass.states.get("sensor.test")
     assert state is not None
     assert state.state == "100"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is unit
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is unit
 
     caplog.clear()
 
@@ -1088,7 +1088,7 @@ async def test_device_class_with_equivalent_unit_of_measurement_received(
     state = hass.states.get("sensor.bla")
     assert state is not None
     assert state.state == "21"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is unit
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is unit
 
 
 @pytest.mark.parametrize(
@@ -1118,7 +1118,7 @@ async def test_equivalent_unit_of_measurement_received_without_device_class(
     assert state is not None
     assert state.state == "100"
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         is UnitOfElectricPotential.MICROVOLT
     )
 
@@ -1140,7 +1140,7 @@ async def test_equivalent_unit_of_measurement_received_without_device_class(
     assert state is not None
     assert state.state == "21"
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         is UnitOfElectricPotential.MICROVOLT
     )
 

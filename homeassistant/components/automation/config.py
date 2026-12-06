@@ -402,9 +402,11 @@ async def async_validate_config_item(
     Raises ValidationErrors if the config is not valid, with all errors which
     were found. The path of each error is its path in config as it was passed.
     The errors of a blueprint automation which are not about a key of config
-    are located at use_blueprint. When config has both a key and the key it is
-    renamed to, such as trigger and triggers, the schema stops there, and only
-    that error is raised.
+    are located at the input they are in, such as use_blueprint, input and the
+    name of the input, or else at use_blueprint. Errors of a blueprint
+    automation which are identical are raised once. When config has both a key
+    and the key it is renamed to, such as trigger and triggers, the schema
+    stops there, and only that error is raised.
     """
     # The schema renames keys of config in place
     submitted_keys = set(config) if isinstance(config, dict) else set()
@@ -432,12 +434,7 @@ async def async_validate_config_item(
         hass, config, fail_fast_errors, submitted_keys
     )
     if uses_blueprint:
-        errors = [
-            info
-            if info.path and info.path[0] in submitted_keys
-            else ValidationErrorInfo(info.exception, (blueprint.CONF_USE_BLUEPRINT,))
-            for info in errors
-        ]
+        errors = blueprint_inputs.async_instance_errors(errors, submitted_keys)
     raise ValidationErrors(errors)
 
 

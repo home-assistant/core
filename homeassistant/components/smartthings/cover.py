@@ -5,10 +5,10 @@ from typing import Any, override
 from pysmartthings import Attribute, Capability, Command, SmartThings
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
     CoverState,
 )
 from homeassistant.const import ATTR_BATTERY_LEVEL
@@ -105,7 +105,7 @@ class SmartThingsCover(SmartThingsEntity, CoverEntity):
         await self.execute_device_command(
             self.level_capability,
             self.level_command,
-            argument=kwargs[ATTR_POSITION],
+            argument=kwargs[CoverServiceArgument.POSITION],
         )
 
     @override

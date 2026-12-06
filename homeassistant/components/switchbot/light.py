@@ -7,13 +7,10 @@ import switchbot
 from switchbot import ColorMode as SwitchBotColorMode
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_RGB_COLOR,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
@@ -95,13 +92,15 @@ class SwitchbotAirPurifierLightEntity(SwitchbotEntity, LightEntity, RestoreEntit
         """Instruct the light to turn on."""
         _LOGGER.debug("Turning on light %s, address %s", kwargs, self._address)
         brightness = round(
-            cast(int, kwargs.get(ATTR_BRIGHTNESS, self.brightness)) / 255 * 100
+            cast(int, kwargs.get(LightServiceArgument.BRIGHTNESS, self.brightness))
+            / 255
+            * 100
         )
-        if ATTR_RGB_COLOR in kwargs:
-            rgb = kwargs[ATTR_RGB_COLOR]
+        if LightServiceArgument.RGB_COLOR in kwargs:
+            rgb = kwargs[LightServiceArgument.RGB_COLOR]
             await self._device.set_rgb(brightness, rgb[0], rgb[1], rgb[2])
             return
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             await self._device.set_brightness(brightness)
             return
         await self._device.turn_led_on()
@@ -199,26 +198,30 @@ class SwitchbotLightEntity(SwitchbotEntity, LightEntity):
         """Instruct the light to turn on."""
         _LOGGER.debug("Turning on light %s, address %s", kwargs, self._address)
         brightness = round(
-            cast(int, kwargs.get(ATTR_BRIGHTNESS, self.brightness)) / 255 * 100
+            cast(int, kwargs.get(LightServiceArgument.BRIGHTNESS, self.brightness))
+            / 255
+            * 100
         )
 
         if (
             self.supported_color_modes
             and ColorMode.COLOR_TEMP in self.supported_color_modes
-            and ATTR_COLOR_TEMP_KELVIN in kwargs
+            and LightServiceArgument.COLOR_TEMP_KELVIN in kwargs
         ):
-            kelvin = max(2700, min(6500, kwargs[ATTR_COLOR_TEMP_KELVIN]))
+            kelvin = max(
+                2700, min(6500, kwargs[LightServiceArgument.COLOR_TEMP_KELVIN])
+            )
             await self._device.set_color_temp(brightness, kelvin)
             return
-        if ATTR_EFFECT in kwargs:
-            effect = kwargs[ATTR_EFFECT]
+        if LightServiceArgument.EFFECT in kwargs:
+            effect = kwargs[LightServiceArgument.EFFECT]
             await self._device.set_effect(effect)
             return
-        if ATTR_RGB_COLOR in kwargs:
-            rgb = kwargs[ATTR_RGB_COLOR]
+        if LightServiceArgument.RGB_COLOR in kwargs:
+            rgb = kwargs[LightServiceArgument.RGB_COLOR]
             await self._device.set_rgb(brightness, rgb[0], rgb[1], rgb[2])
             return
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             await self._device.set_brightness(brightness)
             return
         await self._device.turn_on()
@@ -273,7 +276,7 @@ class SwitchbotCirculatorFanProLightEntity(SwitchbotEntity, LightEntity):
         """Turn the night light on (picking high/low from the requested brightness)."""
         _LOGGER.debug("Turning on night light %s, address %s", kwargs, self._address)
         low = (
-            requested := kwargs.get(ATTR_BRIGHTNESS)
+            requested := kwargs.get(LightServiceArgument.BRIGHTNESS)
         ) is not None and requested <= 128
         await self._device.turn_on_light(low=low)
 
