@@ -83,6 +83,7 @@ from .const import (
     DEVICE_WIPE_IN_PROGRESS,
     DEVICE_WIPED_TIMESTAMP,
     DOMAIN,
+    FIND_MY_KEEP_ALIVE_INTERVAL,
 )
 
 if TYPE_CHECKING:
@@ -204,6 +205,16 @@ def _cannot_connect(err: PyiCloudConnectionException) -> ConfigEntryNotReady:
     )
 
 
+def stop_find_my_monitor(api: PyiCloudService) -> None:
+    """Stop the Find My keep-alive thread pyicloud started for a service."""
+    # The devices property builds the Find My manager on first use, which sends
+    # requests, so only an existing one is stopped. pyicloud has no public way
+    # to ask for it without creating it, and a service whose manager was never
+    # built has no thread to stop.
+    if (devices := getattr(api, "_devices", None)) is not None:
+        devices.stop_event.set()
+
+
 class IcloudAccount:
     """Representation of an iCloud account."""
 
@@ -285,7 +296,7 @@ class IcloudAccount:
                 self._icloud_dir.path,
                 with_family=self._with_family,
                 authenticate=True,
-                refresh_interval=None,
+                refresh_interval=FIND_MY_KEEP_ALIVE_INTERVAL,
             )
 
         except PyiCloudConnectionException as err:
@@ -351,7 +362,7 @@ class IcloudAccount:
             self._icloud_dir.path,
             with_family=self._with_family,
             authenticate=False,
-            refresh_interval=None,
+            refresh_interval=FIND_MY_KEEP_ALIVE_INTERVAL,
         )
 
     def _recover_setup_rejection(
@@ -373,6 +384,10 @@ class IcloudAccount:
         with self._setup_recovery_lock:
             if rejected is not None and self.api is not rejected:
                 return False
+            if rejected is not None:
+                # Its keep-alive thread would otherwise keep polling with the
+                # session iCloud just rejected, next to the replacement's.
+                stop_find_my_monitor(rejected)
 
             try:
                 replacement = self._create_setup_recovery_service()
@@ -381,7 +396,7 @@ class IcloudAccount:
                 # caller decide whether setup should be retried.
                 return False
             except PyiCloudException as login_err:
-                self.api = None
+                self._discard_api()
                 self._handle_auth_required(
                     two_factor=_is_setup_mfa_challenge(login_err), keep_session=False
                 )
@@ -398,7 +413,7 @@ class IcloudAccount:
                     self.api = replacement
                     self._handle_auth_required(two_factor=True, keep_session=True)
                 else:
-                    self.api = None
+                    self._discard_api()
                     self._handle_auth_required(two_factor=False, keep_session=False)
                 return True
 
@@ -521,7 +536,7 @@ class IcloudAccount:
         if not keep_session:
             # Without a session the reauth flow goes to the password form,
             # which starts a fresh login and re-issues any challenge.
-            self.api = None
+            self._discard_api()
 
         if two_factor and keep_session:
             _LOGGER.warning(
@@ -775,7 +790,7 @@ class IcloudAccount:
                 self._config_entry.data[CONF_USERNAME],
             )
         else:
-            self.api = None
+            self._discard_api()
             _LOGGER.error(
                 (
                     "Your iCloud account for '%s' is no longer working; Go to the "
@@ -863,6 +878,17 @@ class IcloudAccount:
             self._max_interval,
         )
 
+    def stop_find_my_keep_alive(self) -> None:
+        """Stop pyicloud's Find My keep-alive thread, in the executor."""
+        if self.api is not None:
+            stop_find_my_monitor(self.api)
+
+    def _discard_api(self) -> None:
+        """Drop the current service and stop its Find My keep-alive thread."""
+        if self.api is not None:
+            stop_find_my_monitor(self.api)
+            self.api = None
+
     def cancel_fetch(self) -> None:
         """Cancel the scheduled fetch timer."""
         if self._unsub_fetch is not None:
@@ -915,7 +941,7 @@ class IcloudAccount:
                 # after logging in but before reading the account's owner and
                 # family names, and those are only filled in by a full setup.
                 _LOGGER.exception("Error setting up iCloud account, will retry")
-                self.api = None
+                self._discard_api()
 
         if self.api is None:
             # Still no session. Try again at the longest interval rather than
