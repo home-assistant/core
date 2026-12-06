@@ -158,9 +158,20 @@ class MatterUpdate(MatterEntity, UpdateEntity):
                 node_id=self._endpoint.node.node_id
             )
             if not update_information:
+                if self._software_update is not None:
+                    is_installed = (
+                        self._software_update.software_version
+                        == self._installed_software_version
+                    )
+                else:
+                    is_installed = (
+                        self._attr_latest_version == self._attr_installed_version
+                    )
+                if not is_installed:
+                    # Only keep the release URL of the installed version
+                    self._attr_release_url = None
                 self._software_update = None
                 self._attr_latest_version = self._attr_installed_version
-                self._attr_release_url = None
                 return
 
             self._software_update = update_information
@@ -213,6 +224,9 @@ class MatterUpdate(MatterEntity, UpdateEntity):
         if state := await self.async_get_last_state():
             self._attr_latest_version = state.attributes.get(
                 UpdateEntityStateAttribute.LATEST_VERSION
+            )
+            self._attr_release_url = state.attributes.get(
+                UpdateEntityStateAttribute.RELEASE_URL
             )
 
         if extra_data := await self.async_get_last_extra_data():
