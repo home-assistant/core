@@ -39,6 +39,7 @@ from homeassistant.components.zwave_js.const import (
     CONF_SOCKET_PATH,
     CONF_USB_PATH,
     DOMAIN,
+    FLOW_BUSY_CONTEXT,
 )
 from homeassistant.components.zwave_js.helpers import SERVER_VERSION_TIMEOUT
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
@@ -7860,6 +7861,56 @@ async def test_usb_rediscovery_after_migration_writing_app_config_when_entry_rem
     "force_usb_polling_watcher",
     "zwa2_connected",
 )
+async def test_migration_overlapping_app_config_writes(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    set_addon_options: AsyncMock,
+) -> None:
+    """Test overlapping app config writes of a migration don't clear its busy state early."""
+    flow_id = await _async_migrate_until_unplug(hass, integration)
+    mock_set_addon_options = set_addon_options.side_effect
+    writes_done = [asyncio.Event(), asyncio.Event()]
+    writes_started = 0
+
+    async def blocked_write(addon_slug: str, options: AddonsOptions) -> None:
+        nonlocal writes_started
+        write_done = writes_done[writes_started]
+        writes_started += 1
+        await write_done.wait()
+        await mock_set_addon_options(addon_slug, options)
+
+    set_addon_options.side_effect = blocked_write
+    # A double submit of the unplug form runs the step twice
+    first_submit = hass.async_create_task(
+        hass.config_entries.flow.async_configure(flow_id, {})
+    )
+    second_submit = hass.async_create_task(
+        hass.config_entries.flow.async_configure(flow_id, {})
+    )
+    await asyncio.sleep(0)
+
+    assert writes_started == 2
+
+    # The second write ends first, then the app start runs while the first write ends
+    writes_done[1].set()
+    await second_submit
+    writes_done[0].set()
+    await first_submit
+    await hass.async_block_till_done()
+
+    # The app start ended its busy section and finished the progress step
+    flow = hass.config_entries.flow.async_get(flow_id)
+    assert flow["step_id"] == "finish_addon_setup"
+    assert FLOW_BUSY_CONTEXT not in flow["context"]
+
+
+@pytest.mark.usefixtures(
+    "supervisor",
+    "addon_running",
+    "backup_nvm",
+    "force_usb_polling_watcher",
+    "zwa2_connected",
+)
 @pytest.mark.parametrize(
     "restart_error",
     [
@@ -8073,6 +8124,64 @@ async def test_usb_rediscovery_waits_for_app_config_restore_of_aborted_flow(
     await _async_wait_for_discovery_flows(hass)
 
     # The adapter isn't taken as configured by the unconfirmed app config
+    assert addon_options["device"] == "/test"
+    _assert_rediscovered(hass, flow_id)
+
+
+@pytest.mark.usefixtures(
+    "supervisor", "addon_running", "force_usb_polling_watcher", "zwa2_connected"
+)
+async def test_usb_rediscovery_waits_for_app_config_restore_of_abandoned_flow(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    addon_options: dict[str, Any],
+    set_addon_options: AsyncMock,
+    mock_scan_serial_ports: MagicMock,
+) -> None:
+    """Test the rediscovery waits for the restore of a flow abandoned before the removal."""
+    addon_options.update({"device": "/test", "s0_legacy_key": "old123"})
+    hass.config_entries.async_update_entry(
+        integration,
+        unique_id="1234",
+        data={**integration.data, "use_addon": True},
+    )
+    mock_scan_serial_ports.return_value = [ZWA2_USB_DEVICE]
+    await _async_usb_discovery(hass)
+    flow_id = await _async_start_addon_reconfigure(hass, integration)
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"usb_path": ZWA2_USB_DEVICE.device, "s0_legacy_key": "old123"}
+    )
+
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "start_addon"
+
+    await hass.async_block_till_done()
+
+    assert addon_options["device"] == ZWA2_USB_DEVICE.device
+
+    mock_set_addon_options = set_addon_options.side_effect
+    restore_done = asyncio.Event()
+
+    async def blocked_restore(addon_slug: str, options: AddonsOptions) -> None:
+        await restore_done.wait()
+        await mock_set_addon_options(addon_slug, options)
+
+    set_addon_options.side_effect = blocked_restore
+    # The user closes the flow, which starts the restore while the entry exists
+    hass.config_entries.flow.async_abort(flow_id)
+    remove_task = hass.async_create_task(
+        hass.config_entries.async_remove(integration.entry_id)
+    )
+    await asyncio.sleep(0)
+
+    # The removal waits for the restore before it rediscovers
+    assert not remove_task.done()
+
+    restore_done.set()
+    await remove_task
+    await hass.async_block_till_done()
+    await _async_wait_for_discovery_flows(hass)
+
     assert addon_options["device"] == "/test"
     _assert_rediscovered(hass, flow_id)
 

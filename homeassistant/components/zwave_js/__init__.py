@@ -111,6 +111,7 @@ from .const import (
     CONF_SOCKET_PATH,
     CONF_USB_PATH,
     CONF_USE_ADDON,
+    DATA_ADDON_CONFIG_RESTORES,
     DOMAIN,
     ESPHOME_ADDON_VERSION,
     EVENT_DEVICE_ADDED_TO_REGISTRY,
@@ -1309,6 +1310,10 @@ async def async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> 
             context[FLOW_ENTRY_REMOVED_CONTEXT] = True
             continue
         hass.config_entries.flow.async_abort(flow["flow_id"])
+
+    if restores := hass.data.get(DATA_ADDON_CONFIG_RESTORES):
+        # The rediscovery must not compare the adapter with an unconfirmed add-on config
+        await asyncio.wait(restores)
 
     if entry.data.get(CONF_INTEGRATION_CREATED_ADDON):
         await _async_remove_addon(hass)

@@ -53,6 +53,7 @@ from .const import (
     CONF_SOCKET_PATH,
     CONF_USB_PATH,
     CONF_USE_ADDON,
+    DATA_ADDON_CONFIG_RESTORES,
     DOMAIN,
     FLOW_BUSY_CONTEXT,
     FLOW_ENTRY_REMOVED_CONTEXT,
@@ -1211,11 +1212,13 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
     def _busy(self) -> Iterator[None]:
         """Keep the flow from being aborted when its entry is removed."""
         context = cast(dict[str, Any], self.context)
-        context[FLOW_BUSY_CONTEXT] = True
+        # Count, since concurrent submits of a step can overlap busy sections
+        context[FLOW_BUSY_CONTEXT] = context.get(FLOW_BUSY_CONTEXT, 0) + 1
         try:
             yield
         finally:
-            del context[FLOW_BUSY_CONTEXT]
+            if (busy := context.pop(FLOW_BUSY_CONTEXT) - 1) > 0:
+                context[FLOW_BUSY_CONTEXT] = busy
 
     async def _async_run_busy(self, target: Coroutine[Any, Any, None]) -> None:
         """Run a progress task that must not be cancelled by an entry removal."""
@@ -1227,15 +1230,16 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_remove(self) -> None:
         """Recover the config entry, and rediscover if the entry was removed."""
         restore_task = self._async_recover_entry()
-        if restore_task is not None and self._async_entry_removed():
-            # The discovery at entry removal may have compared the adapter
-            # with the add-on config before it was restored
+        if not cast(dict[str, Any], self.context).get(FLOW_ENTRY_REMOVED_CONTEXT):
+            return
+        # The entry removal kept this flow, which blocked the rediscovery
+        if restore_task is None:
+            usb.async_rediscover(self.hass, DOMAIN)
+        else:
+            # Don't compare the adapter with the add-on config before it's restored
             restore_task.add_done_callback(
                 lambda _: usb.async_rediscover(self.hass, DOMAIN)
             )
-        elif cast(dict[str, Any], self.context).get(FLOW_ENTRY_REMOVED_CONTEXT):
-            # The entry removal kept this flow, which blocked the rediscovery
-            usb.async_rediscover(self.hass, DOMAIN)
 
     @callback
     def _async_recover_entry(self) -> asyncio.Task[None] | None:
@@ -1256,9 +1260,14 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             # The flow changed the add-on config without completing.
             # Restore the config before reloading the entry, so the entry
             # doesn't adopt the unconfirmed adapter and keys on setup.
-            return self.hass.async_create_task(
+            restore_task = self.hass.async_create_task(
                 self._async_restore_addon_config_and_reload(original_config)
             )
+            # The entry removal waits for the restore before it rediscovers
+            restores = self.hass.data.setdefault(DATA_ADDON_CONFIG_RESTORES, set())
+            restores.add(restore_task)
+            restore_task.add_done_callback(restores.discard)
+            return restore_task
         self._async_schedule_entry_reload()
         return None
 
