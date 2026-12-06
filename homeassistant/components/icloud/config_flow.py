@@ -68,22 +68,6 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    @callback
-    def async_remove(self) -> None:
-        """Stop the keep-alive of a service the reauth flow reused.
-
-        The flow reads the devices of the entry's service, which starts its
-        Find My keep-alive thread. A loaded entry stops that thread when it is
-        unloaded; one whose setup failed already ran its cleanup, so nothing
-        else would.
-        """
-        if (
-            self.source == SOURCE_REAUTH
-            and self.api is not None
-            and self._get_reauth_entry().state is not ConfigEntryState.LOADED
-        ):
-            stop_find_my_monitor(self.api)
-
     def __init__(self) -> None:
         """Initialize iCloud config flow."""
         self.api = None
@@ -104,6 +88,23 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
 
         self._existing_entry_data: dict[str, Any] | None = None
         self._description_placeholders: dict[str, str] | None = None
+
+    @callback
+    @override
+    def async_remove(self) -> None:
+        """Stop the keep-alive of a service the reauth flow reused.
+
+        The flow reads the devices of the entry's service, which starts its
+        Find My keep-alive thread. A loaded entry stops that thread when it is
+        unloaded; one whose setup failed already ran its cleanup, so nothing
+        else would.
+        """
+        if (
+            self.source == SOURCE_REAUTH
+            and self.api is not None
+            and self._get_reauth_entry().state is not ConfigEntryState.LOADED
+        ):
+            stop_find_my_monitor(self.api)
 
     @property
     def _requires_2fa(self) -> bool:
