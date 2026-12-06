@@ -365,6 +365,216 @@ async def test_update_check_with_same_numeric_version(
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_dimmable_light"])
+async def test_update_info_kept_when_still_applicable(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    check_node_update: AsyncMock,
+    update_node: AsyncMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test a still applicable update is kept when the device updates itself."""
+    await async_setup_component(hass, HA_DOMAIN, {})
+
+    check_node_update.return_value = MatterSoftwareVersion(
+        vid=65521,
+        pid=32768,
+        software_version=3,
+        software_version_string="v3.0",
+        firmware_information="",
+        min_applicable_software_version=0,
+        max_applicable_software_version=2,
+        release_notes_url="http://home-assistant.io/non-existing-product",
+        update_source=UpdateSource.LOCAL,
+    )
+
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {
+            CommonServiceArgument.ENTITY_ID: "update.mock_dimmable_light_firmware",
+        },
+        blocking=True,
+    )
+
+    state = hass.states.get("update.mock_dimmable_light_firmware")
+    assert state
+    assert state.attributes.get("latest_version") == "v3.0"
+    assert (
+        state.attributes.get("release_url")
+        == "http://home-assistant.io/non-existing-product"
+    )
+
+    set_node_attribute_typed(
+        matter_node,
+        0,
+        clusters.BasicInformation.Attributes.SoftwareVersion,
+        2,
+    )
+    set_node_attribute_typed(
+        matter_node,
+        0,
+        clusters.BasicInformation.Attributes.SoftwareVersionString,
+        "v2.0",
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("update.mock_dimmable_light_firmware")
+    assert state
+    assert state.state == STATE_ON
+    assert state.attributes.get("installed_version") == "v2.0"
+    assert state.attributes.get("latest_version") == "v3.0"
+    assert (
+        state.attributes.get("release_url")
+        == "http://home-assistant.io/non-existing-product"
+    )
+
+    await hass.services.async_call(
+        UPDATE_DOMAIN,
+        UpdateService.INSTALL,
+        {
+            TargetKey.ENTITY_ID: "update.mock_dimmable_light_firmware",
+        },
+        blocking=True,
+    )
+
+    assert update_node.call_count == 1
+    assert update_node.call_args[1]["software_version"] == 3
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_dimmable_light"])
+async def test_update_info_reset_when_device_catches_up(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    check_node_update: AsyncMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test cached update info is reset when the device reaches that version."""
+    await async_setup_component(hass, HA_DOMAIN, {})
+
+    check_node_update.return_value = MatterSoftwareVersion(
+        vid=65521,
+        pid=32768,
+        software_version=3,
+        software_version_string="v3.0",
+        firmware_information="",
+        min_applicable_software_version=0,
+        max_applicable_software_version=2,
+        release_notes_url="http://home-assistant.io/non-existing-product",
+        update_source=UpdateSource.LOCAL,
+    )
+
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {
+            CommonServiceArgument.ENTITY_ID: "update.mock_dimmable_light_firmware",
+        },
+        blocking=True,
+    )
+
+    state = hass.states.get("update.mock_dimmable_light_firmware")
+    assert state
+    assert state.attributes.get("latest_version") == "v3.0"
+
+    set_node_attribute_typed(
+        matter_node,
+        0,
+        clusters.BasicInformation.Attributes.SoftwareVersion,
+        3,
+    )
+    set_node_attribute_typed(
+        matter_node,
+        0,
+        clusters.BasicInformation.Attributes.SoftwareVersionString,
+        "v3.0",
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("update.mock_dimmable_light_firmware")
+    assert state
+    assert state.state == STATE_OFF
+    assert state.attributes.get("installed_version") == "v3.0"
+    assert state.attributes.get("latest_version") == "v3.0"
+    assert state.attributes.get("release_url") is None
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_dimmable_light"])
+async def test_latest_version_synced_with_separate_version_reports(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test latest_version is synced when version attributes arrive separately."""
+    state = hass.states.get("update.mock_dimmable_light_firmware")
+    assert state
+    assert state.attributes.get("latest_version") == "v1.0"
+
+    set_node_attribute_typed(
+        matter_node,
+        0,
+        clusters.BasicInformation.Attributes.SoftwareVersion,
+        2,
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    set_node_attribute_typed(
+        matter_node,
+        0,
+        clusters.BasicInformation.Attributes.SoftwareVersionString,
+        "v2.0",
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("update.mock_dimmable_light_firmware")
+    assert state
+    assert state.attributes.get("installed_version") == "v2.0"
+    assert state.attributes.get("latest_version") == "v2.0"
+
+
+@pytest.mark.parametrize(
+    ("update_state", "expected_in_progress"),
+    [
+        (
+            clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kUnknown,
+            False,
+        ),
+        (
+            clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kIdle,
+            False,
+        ),
+        (
+            clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kQuerying,
+            True,
+        ),
+        (
+            clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDownloading,
+            True,
+        ),
+    ],
+)
+@pytest.mark.parametrize("node_fixture", ["mock_dimmable_light"])
+async def test_update_in_progress_state(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    update_state: clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum,
+    expected_in_progress: bool,
+) -> None:
+    """Test the in progress state follows the device update state."""
+    set_node_attribute_typed(
+        matter_node,
+        0,
+        clusters.OtaSoftwareUpdateRequestor.Attributes.UpdateState,
+        update_state,
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("update.mock_dimmable_light_firmware")
+    assert state
+    assert state.attributes["in_progress"] is expected_in_progress
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_dimmable_light"])
 async def test_update_install(
     hass: HomeAssistant,
     matter_client: MagicMock,
