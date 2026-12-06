@@ -1,7 +1,7 @@
 """Support for Tuya Climate."""
 
 from dataclasses import dataclass
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 from tuya_device_handlers.definition.climate import (
     ClimateDefinition,
@@ -303,16 +303,15 @@ class TuyaClimateEntity(TuyaEntity, ClimateEntity):
     @override
     async def async_set_humidity(self, humidity: int) -> None:
         """Set new target humidity."""
-        target_humidity_wrapper = self._target_humidity_wrapper
-        if target_humidity_wrapper is None:
-            return
+        if TYPE_CHECKING:
+            assert self._target_humidity_wrapper is not None
         humidity = _normalize_humidity(
             humidity,
             min_humidity=self.min_humidity,
             max_humidity=self.max_humidity,
-            step=target_humidity_wrapper.value_step,
+            step=self._target_humidity_wrapper.value_step,
         )
-        await self._async_send_wrapper_updates(target_humidity_wrapper, humidity)
+        await self._async_send_wrapper_updates(self._target_humidity_wrapper, humidity)
 
     @override
     async def async_set_swing_mode(self, swing_mode: str) -> None:
