@@ -16,6 +16,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN, UPDATE_TIMEOUT, imou_device_identifier
+from .countdown import CountdownTracker
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,6 +51,7 @@ class ImouDataUpdateCoordinator(DataUpdateCoordinator[None]):
         self._devices_initialized = False
         self.new_device_callbacks: list[Callable[[list[ImouHaDevice]], None]] = []
         self.open_api_quota_exceeded = False
+        self.countdown = CountdownTracker()
 
     @property
     def devices(self) -> list[ImouHaDevice]:
@@ -108,6 +110,7 @@ class ImouDataUpdateCoordinator(DataUpdateCoordinator[None]):
             self.open_api_quota_exceeded = False
             return
 
+        poll_revs = self.countdown.write_revisions()
         try:
             async with asyncio.timeout(UPDATE_TIMEOUT):
                 await self._device_manager.async_update_devices_status(devices)
@@ -127,6 +130,7 @@ class ImouDataUpdateCoordinator(DataUpdateCoordinator[None]):
             raise self._update_failed(err, "update_devices_failed") from err
 
         self.open_api_quota_exceeded = False
+        self.countdown.sync_all(self.hass, self, poll_revs=poll_revs)
 
     def _update_failed(
         self, error: ImouException, translation_key: str
