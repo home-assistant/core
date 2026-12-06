@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from aioairzone.const import AZD_MQTT, AZD_ONLINE
+from aioairzone.const import AZD_MQTT_ONLINE, AZD_WEBSERVER
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -99,7 +99,7 @@ async def test_mqtt_messages_and_unload(
 
         assert coordinator.airzone.mqtt.event_online.is_set()
         assert coordinator.airzone.mqtt.event_status.is_set()
-        assert coordinator.data[AZD_MQTT][AZD_ONLINE] is True
+        assert coordinator.data[AZD_WEBSERVER][AZD_MQTT_ONLINE] is True
 
         listener = Mock()
         remove_listener = coordinator.async_add_listener(listener)
@@ -108,7 +108,7 @@ async def test_mqtt_messages_and_unload(
                 topic=f"{MQTT_TOPIC}/v1/online", payload='{"online": false}'
             )
         )
-        assert coordinator.data[AZD_MQTT][AZD_ONLINE] is False
+        assert coordinator.data[AZD_WEBSERVER][AZD_MQTT_ONLINE] is False
         listener.assert_called_once_with()
         remove_listener()
 
