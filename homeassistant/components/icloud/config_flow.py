@@ -96,14 +96,15 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
 
         The flow reads the devices of the entry's service, which starts its
         Find My keep-alive thread. A loaded entry stops that thread when it is
-        unloaded; one whose setup failed already ran its cleanup, so nothing
-        else would.
+        unloaded; one whose setup failed, or that was deleted, has no unload to
+        do it, so the flow does.
         """
-        if (
-            self.source == SOURCE_REAUTH
-            and self.api is not None
-            and self._get_reauth_entry().state is not ConfigEntryState.LOADED
-        ):
+        if self.source != SOURCE_REAUTH or self.api is None:
+            return
+        # A deleted entry is gone from the registry before its reauth flows are
+        # aborted, so it can be missing here, and nothing will unload it then.
+        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        if entry is None or entry.state is not ConfigEntryState.LOADED:
             stop_find_my_monitor(self.api)
 
     @property

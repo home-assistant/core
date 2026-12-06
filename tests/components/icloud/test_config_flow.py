@@ -1246,6 +1246,31 @@ async def test_reauth_stops_the_keep_alive_of_a_failed_entry(
     assert api._devices.stop_event.is_set() is stopped
 
 
+async def test_reauth_stops_the_keep_alive_when_the_entry_is_deleted(
+    hass: HomeAssistant,
+) -> None:
+    """Test that deleting an entry stops the keep-alive of its reauth flow.
+
+    Home Assistant removes the entry from the registry before it aborts the
+    entry's flows, so the flow can no longer look the entry up.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+    api = MagicMock(requires_2fa=True, requires_2sa=False)
+    api._devices.stop_event = threading.Event()
+    config_entry.runtime_data = MagicMock(api=api, requires_verification_code=True)
+
+    result = await config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert not api._devices.stop_event.is_set()
+
+    await hass.config_entries.async_remove(config_entry.entry_id)
+
+    assert api._devices.stop_event.is_set()
+
+
 async def test_password_update_wrong_password(
     hass: HomeAssistant, service_password_update_failed: MagicMock
 ) -> None:
