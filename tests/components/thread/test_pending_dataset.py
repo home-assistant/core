@@ -3,10 +3,11 @@
 import asyncio
 from datetime import timedelta
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.thread import (
     after,
@@ -21,9 +22,13 @@ from homeassistant.components.thread.pending_dataset import (
     LATE_TAKE_S,
     PROPAGATION_WINDOWS_STORAGE_KEY,
     PROPAGATION_WINDOWS_STORAGE_VERSION,
+    READ_BACK_RETRY_S,
+    READ_BACK_SLOW_RETRY_S,
+    READ_BACK_TRIES,
     UNCONFIRMED_CHANGES_STORAGE_KEY,
     UNCONFIRMED_CHANGES_STORAGE_VERSION,
     UNCONFIRMED_MAX_S,
+    async_read_back_later,
 )
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -491,3 +496,31 @@ async def test_a_change_recorded_while_the_store_saves_stays(
         await changes.async_record(XPAN_A, (1000, 0), store)
 
     assert changes.is_unconfirmed(xpan, store)
+
+
+async def test_a_change_kept_after_the_retries_is_read_on_slowly(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """A change not_landed keeps is read again, more slowly, while unconfirmed."""
+    reads = 0
+
+    async def read_back() -> bool:
+        nonlocal reads
+        reads += 1
+        return False
+
+    kept = AsyncMock()
+    async_read_back_later(
+        hass, read_back, 0, "router", unconfirmed=lambda: True, not_landed=kept
+    )
+    for seconds in (0, *[READ_BACK_RETRY_S] * (READ_BACK_TRIES - 1)):
+        freezer.tick(seconds)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert reads == READ_BACK_TRIES
+    kept.assert_awaited_once()
+
+    freezer.tick(READ_BACK_SLOW_RETRY_S)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert reads == READ_BACK_TRIES + 1

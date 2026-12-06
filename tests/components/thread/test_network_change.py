@@ -1,0 +1,1384 @@
+"""Test changing a Thread network through a managed border router."""
+
+import asyncio
+from collections.abc import Awaitable, Callable, Collection
+import dataclasses
+from typing import Any, override
+from unittest.mock import patch
+
+from freezegun.api import FrozenDateTimeFactory
+import pytest
+from pytest_homeassistant.common import MockUser, async_fire_time_changed
+from pytest_homeassistant.typing import WebSocketGenerator
+from python_otbr_api import tlv_parser
+from python_otbr_api.tlv_parser import MeshcopTLVType
+
+from homeassistant.components.thread import (
+    BorderRouterManager,
+    ManagedBorderRouter,
+    active_timestamp,
+    async_add_dataset,
+    async_get_propagation_windows,
+    async_get_store,
+    async_get_unconfirmed_changes,
+    async_register_border_router_manager,
+)
+from homeassistant.components.thread.const import DOMAIN
+from homeassistant.components.thread.dataset_store import DatasetStore
+from homeassistant.components.thread.network_change import (
+    async_drop_unless_landed,
+    async_list_managed_networks,
+    async_merge_network,
+)
+from homeassistant.components.thread.pending_dataset import (
+    READ_BACK_RETRY_S,
+    READ_BACK_SLOW_RETRY_S,
+    READ_BACK_TRIES,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+
+from . import (
+    DATASET_1,
+    DATASET_2,
+    DATASET_3,
+    LATE_TAKE_S,
+    PROPAGATION_WINDOWS_STORAGE_KEY,
+    PROPAGATION_WINDOWS_STORAGE_VERSION,
+    UNCONFIRMED_CHANGES_STORAGE_KEY,
+    UNCONFIRMED_CHANGES_STORAGE_VERSION,
+    async_open_window,
+)
+
+XPAN_1 = "1111111122222222"
+XPAN_2 = "1111111122222233"
+XPAN_3 = "1111111122222244"
+
+
+def _with_timestamp(dataset: str, seconds: int) -> str:
+    tlvs = tlv_parser.parse_tlv(dataset)
+    tlvs[MeshcopTLVType.ACTIVETIMESTAMP] = tlv_parser.Timestamp.from_values(
+        MeshcopTLVType.ACTIVETIMESTAMP, seconds
+    )
+    return tlv_parser.encode_tlv(tlvs)
+
+
+def _with_channel(dataset: str, channel: int) -> str:
+    tlvs = tlv_parser.parse_tlv(dataset)
+    tlvs[MeshcopTLVType.CHANNEL] = tlv_parser.Channel.from_channel(channel)
+    return tlv_parser.encode_tlv(tlvs)
+
+
+class FakeManager(BorderRouterManager):
+    """Border routers kept in memory."""
+
+    integration = "fake"
+    write_timeout = 60
+
+    def __init__(self, routers: dict[str, str]) -> None:
+        """Hold routers by name, each with the active dataset it runs."""
+        self.active = {name: bytes.fromhex(tlv) for name, tlv in routers.items()}
+        self.pending: dict[str, bytes] = {}
+        self.written: list[tuple[str, bytes]] = []
+        self.border_agents: dict[str, str] = {}
+        self.pins: dict[str, int] = {}
+        self.merged: list[bytes] = []
+        self.changed_networks: list[set[str]] = []
+        self.write_error: HomeAssistantError | None = None
+        self.in_flight = False
+        self.list_error: Exception | None = None
+        # A failed write that the router took all the same
+        self.lands_anyway = False
+        self.read_hook: Callable[[], Awaitable[None]] | None = None
+        # Runs before a write is checked and sent, as a router's reads do
+        self.write_hook: Callable[[], Awaitable[None]] | None = None
+
+    def _xpan(self, name: str) -> str:
+        return str(
+            tlv_parser.parse_tlv(self.active[name].hex())[MeshcopTLVType.EXTPANID]
+        ).lower()
+
+    @override
+    async def async_get_routers(self) -> list[ManagedBorderRouter]:
+        if self.list_error:
+            raise self.list_error
+        return [
+            ManagedBorderRouter(
+                key=name,
+                extended_pan_id=self._xpan(name),
+                name=name,
+                integration=self.integration,
+                border_agent_id=self.border_agents.get(name),
+            )
+            for name in self.active
+        ]
+
+    @override
+    async def async_get_active_dataset(
+        self, router: ManagedBorderRouter
+    ) -> bytes | None:
+        if self.read_hook is not None:
+            await self.read_hook()
+        return self.active.get(str(router.key))
+
+    @override
+    async def async_has_pending_dataset(self, router: ManagedBorderRouter) -> bool:
+        return str(router.key) in self.pending
+
+    @override
+    async def async_set_pending_dataset(
+        self, router: ManagedBorderRouter, dataset: bytes, check: Callable[[], None]
+    ) -> None:
+        if self.write_hook is not None:
+            await self.write_hook()
+        check()
+        if self.write_error and not self.lands_anyway:
+            raise self.write_error
+        self.written.append((str(router.key), dataset))
+        self.pending[str(router.key)] = dataset
+        if self.write_error:
+            raise self.write_error
+
+    @override
+    async def async_write_in_flight(
+        self, router: ManagedBorderRouter, err: HomeAssistantError
+    ) -> bool:
+        return self.in_flight
+
+    @override
+    async def async_get_pinned_channels(
+        self, extended_pan_id: str, channel: int
+    ) -> set[int]:
+        return {
+            pin
+            for name, pin in self.pins.items()
+            if self._xpan(name) == extended_pan_id and pin != channel
+        }
+
+    @override
+    async def async_network_changed(
+        self, dataset: bytes, extended_pan_ids: Collection[str]
+    ) -> None:
+        self.merged.append(dataset)
+        self.changed_networks.append(set(extended_pan_ids))
+
+    def apply_pending(self) -> None:
+        """Run the pending datasets, as the network does once their delay is over."""
+        for name, dataset in self.pending.items():
+            applied = _parsed(dataset)
+            del applied[MeshcopTLVType.PENDINGTIMESTAMP]
+            del applied[MeshcopTLVType.DELAYTIMER]
+            self.active[name] = bytes.fromhex(tlv_parser.encode_tlv(applied))
+        self.pending.clear()
+
+
+@pytest.fixture
+async def preferred(hass: HomeAssistant) -> str:
+    """Store DATASET_1 as the preferred network, DATASET_2 as another one."""
+    await async_add_dataset(hass, "test", DATASET_1)
+    await async_add_dataset(hass, "test", DATASET_2)
+    store = await async_get_store(hass)
+    dataset_id = next(
+        entry.id
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() == XPAN_1
+    )
+    store.preferred_dataset = dataset_id
+    return dataset_id
+
+
+def _register(hass: HomeAssistant, routers: dict[str, str]) -> FakeManager:
+    manager = FakeManager(routers)
+    async_register_border_router_manager(hass, manager)
+    return manager
+
+
+def _parsed(tlvs: bytes) -> dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem]:
+    return tlv_parser.parse_tlv(tlvs.hex())
+
+
+async def _wait(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: float
+) -> None:
+    freezer.tick(seconds)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def _record(
+    hass_storage: dict[str, Any], extended_pan_id: str, until: tuple[int, int]
+) -> None:
+    """Have a change of the network await confirmation at startup."""
+    hass_storage[UNCONFIRMED_CHANGES_STORAGE_KEY] = {
+        "version": UNCONFIRMED_CHANGES_STORAGE_VERSION,
+        "data": {
+            extended_pan_id: {
+                "until": list(until),
+                "written": dt_util.utcnow().timestamp(),
+                "generation": "a",
+            }
+        },
+    }
+
+
+async def _unreadable() -> None:
+    raise HomeAssistantError("unreachable")
+
+
+def _stored_stamp(store: DatasetStore, dataset_id: str) -> int:
+    entry = store.async_get(dataset_id)
+    assert entry is not None
+    stamp = entry.dataset[MeshcopTLVType.ACTIVETIMESTAMP]
+    assert isinstance(stamp, tlv_parser.Timestamp)
+    return stamp.seconds
+
+
+async def test_list_managed_networks(hass: HomeAssistant, preferred: str) -> None:
+    """One router per network, the preferred one included."""
+    _register(
+        hass,
+        {"a": DATASET_1, "b": DATASET_2, "c": _with_timestamp(DATASET_2, 5)},
+    )
+    failing = _register(hass, {"d": DATASET_3})
+    failing.list_error = HomeAssistantError("unreachable")
+
+    routers = await async_list_managed_networks(hass)
+
+    assert [(router.extended_pan_id, router.name) for router in routers] == [
+        (XPAN_1, "a"),
+        (XPAN_2, "b"),
+    ]
+
+
+async def test_listing_a_newer_dataset_tells_the_managers(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A newer dataset the listing finds and stores is announced to the managers."""
+    newer = _with_timestamp(DATASET_2, 9)
+    manager = _register(hass, {"b": newer})
+
+    await async_list_managed_networks(hass)
+
+    assert [_parsed(dataset) for dataset in manager.merged] == [
+        tlv_parser.parse_tlv(newer)
+    ]
+    assert manager.changed_networks == [{XPAN_2}]
+
+
+async def test_list_managed_networks_without_preferred(
+    hass: HomeAssistant,
+) -> None:
+    """A network is listed whether or not one is preferred."""
+    _register(hass, {"b": DATASET_2})
+    (router,) = await async_list_managed_networks(hass)
+    assert router.extended_pan_id == XPAN_2
+
+
+async def test_merge(
+    hass: HomeAssistant, preferred: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """The router gets the preferred dataset stamped above both networks.
+
+    The store follows once the network runs it, and the managers are told.
+    """
+    other = _register(hass, {"a": _with_timestamp(DATASET_1, 70)})
+    manager = _register(hass, {"b": _with_timestamp(DATASET_2, 40)})
+    await async_add_dataset(hass, "test", _with_timestamp(DATASET_1, 70))
+
+    assert await async_merge_network(hass, XPAN_2.upper()) == 300
+
+    assert [name for name, _ in manager.written] == ["b"]
+    pending = _parsed(manager.written[0][1])
+    stamp = pending[MeshcopTLVType.ACTIVETIMESTAMP]
+    assert isinstance(stamp, tlv_parser.Timestamp)
+    assert stamp.seconds == 71
+    delay = pending[MeshcopTLVType.DELAYTIMER]
+    assert isinstance(delay, tlv_parser.DelayTimer)
+    assert delay.delay == 300_000
+    expected = tlv_parser.parse_tlv(DATASET_1)
+    for tag in (MeshcopTLVType.EXTPANID, MeshcopTLVType.NETWORKKEY):
+        assert pending[tag] == expected[tag]
+
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left(XPAN_1) == 300
+    assert windows.seconds_left(XPAN_2) == 300
+    store = await async_get_store(hass)
+    assert _stored_stamp(store, preferred) == 70
+    assert manager.merged == []
+
+    manager.apply_pending()
+    await _wait(hass, freezer, 300)
+
+    assert store.preferred_dataset == preferred
+    assert _stored_stamp(store, preferred) == 71
+    stored = store.async_get(preferred)
+    assert stored is not None
+    assert MeshcopTLVType.DELAYTIMER not in stored.dataset
+    assert manager.merged == other.merged
+    assert len(manager.merged) == 1
+    assert _parsed(manager.merged[0]) == stored.dataset
+    assert manager.changed_networks == [{XPAN_1, XPAN_2}]
+
+
+async def test_merge_through_preferred_border_agent(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """The network's preferred border agent is used when it is managed."""
+    dataset = _with_timestamp(DATASET_2, 2)
+    manager = _register(hass, {"b": dataset, "c": dataset})
+    manager.border_agents = {"b": "aa" * 16, "c": "cc" * 16}
+    await async_add_dataset(
+        hass,
+        "test",
+        dataset,
+        preferred_border_agent_id="cc" * 16,
+        preferred_extended_address="11" * 8,
+    )
+
+    await async_merge_network(hass, XPAN_2)
+
+    assert [name for name, _ in manager.written] == ["c"]
+
+
+@pytest.mark.parametrize(
+    ("network", "error"),
+    [
+        (XPAN_1, "already_preferred"),
+        (XPAN_3, "no_border_router"),
+    ],
+)
+async def test_merge_refused_network(
+    hass: HomeAssistant, preferred: str, network: str, error: str
+) -> None:
+    """The preferred network itself, or one without a router, is refused."""
+    manager = _register(hass, {"a": DATASET_1, "b": DATASET_2})
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, network)
+
+    assert exc_info.value.translation_key == error
+    assert manager.written == []
+
+
+async def test_merge_without_preferred(hass: HomeAssistant) -> None:
+    """Without a preferred network nothing merges."""
+    manager = _register(hass, {"b": DATASET_2})
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "no_preferred_network"
+    assert manager.written == []
+
+
+async def test_merge_into_incomplete_dataset(hass: HomeAssistant) -> None:
+    """A preferred dataset that does not name the whole network is refused."""
+    tlvs = tlv_parser.parse_tlv(DATASET_1)
+    del tlvs[MeshcopTLVType.PSKC]
+    await async_add_dataset(hass, "test", tlv_parser.encode_tlv(tlvs))
+    store = await async_get_store(hass)
+    store.preferred_dataset = next(iter(store.datasets))
+    manager = _register(hass, {"b": DATASET_2})
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "preferred_dataset_incomplete"
+    assert manager.written == []
+
+
+@pytest.mark.parametrize("propagating", [XPAN_1, XPAN_2])
+async def test_merge_while_propagating(
+    hass: HomeAssistant, preferred: str, propagating: str
+) -> None:
+    """A change still propagating on either network refuses the merge."""
+    manager = _register(hass, {"b": DATASET_2})
+    await async_open_window(hass, propagating, 120)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "dataset_propagating"
+    assert exc_info.value.translation_placeholders == {"remaining": "120"}
+    assert manager.written == []
+
+
+@pytest.mark.parametrize("active", [None, DATASET_3])
+async def test_merge_router_moved(
+    hass: HomeAssistant, preferred: str, active: str | None
+) -> None:
+    """A router no longer on the network refuses the merge."""
+    manager = _register(hass, {"b": DATASET_2})
+    original = manager.async_get_active_dataset
+
+    async def moved(router: ManagedBorderRouter) -> bytes | None:
+        await original(router)
+        return None if active is None else bytes.fromhex(active)
+
+    manager.async_get_active_dataset = moved  # type: ignore[method-assign]
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "router_moved"
+    assert manager.written == []
+
+
+async def test_merge_with_pending_dataset(hass: HomeAssistant, preferred: str) -> None:
+    """A router holding a pending dataset refuses the merge."""
+    manager = _register(hass, {"b": DATASET_2})
+    manager.pending["b"] = bytes.fromhex(DATASET_3)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "pending_dataset_in_place"
+    assert manager.written == []
+
+
+async def test_merge_off_pinned_channel(hass: HomeAssistant, preferred: str) -> None:
+    """A radio of the network pinned to another channel refuses the merge."""
+    manager = _register(hass, {"b": DATASET_2})
+    pinned = _register(hass, {"c": _with_channel(DATASET_2, 20)})
+    pinned.pins = {"c": 20}
+    on_target = _register(hass, {"d": DATASET_1})
+    on_target.pins = {"d": 25}
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "channel_conflict"
+    assert exc_info.value.translation_placeholders == {
+        "channel": "15",
+        "pinned": "20",
+    }
+    assert manager.written == []
+
+
+async def test_merge_on_pinned_channel(hass: HomeAssistant, preferred: str) -> None:
+    """A radio pinned to the preferred network's channel lets the merge go."""
+    manager = _register(hass, {"b": DATASET_2})
+    manager.pins = {"b": 15}
+
+    await async_merge_network(hass, XPAN_2)
+
+    assert len(manager.written) == 1
+
+
+async def test_merge_preferred_changed(hass: HomeAssistant, preferred: str) -> None:
+    """A preferred dataset changed while the merge was prepared refuses it."""
+    manager = _register(hass, {"b": DATASET_2})
+    original = manager.async_has_pending_dataset
+
+    async def import_meanwhile(router: ManagedBorderRouter) -> bool:
+        await async_add_dataset(hass, "test", _with_timestamp(DATASET_1, 9))
+        return await original(router)
+
+    manager.async_has_pending_dataset = import_meanwhile  # type: ignore[method-assign]
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "preferred_dataset_changed"
+    assert manager.written == []
+
+
+async def test_merge_preferred_changed_while_window_saved(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A preferred dataset changed while the window is saved refuses the write."""
+    manager = _register(hass, {"b": DATASET_2})
+    windows = await async_get_propagation_windows(hass)
+    original = windows._store.async_save
+    saves = 0
+
+    async def import_on_first_save(data: Any) -> None:
+        nonlocal saves
+        saves += 1
+        if saves == 1:
+            await async_add_dataset(hass, "test", _with_timestamp(DATASET_1, 9))
+        await original(data)
+
+    with (
+        patch.object(windows._store, "async_save", import_on_first_save),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "preferred_dataset_changed"
+    assert manager.written == []
+    # Nothing was sent, so the window is handed back.
+    assert windows.seconds_left(XPAN_1) == 0
+    assert windows.seconds_left(XPAN_2) == 0
+
+
+async def test_merge_router_outdated(hass: HomeAssistant, preferred: str) -> None:
+    """A router behind the stored dataset of its network is not written to."""
+    manager = _register(hass, {"b": DATASET_2})
+    await async_add_dataset(hass, "test", _with_timestamp(DATASET_2, 9))
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "router_dataset_outdated"
+    assert exc_info.value.translation_placeholders == {"router": "b"}
+    assert manager.written == []
+
+
+async def test_merge_router_apart_from_the_store(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A router running another dataset at the stored timestamp is not written to."""
+    manager = _register(hass, {"b": DATASET_2})
+    store = await async_get_store(hass)
+    (entry,) = (
+        entry
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() == XPAN_2
+    )
+    renamed = tlv_parser.parse_tlv(DATASET_2)
+    renamed[MeshcopTLVType.NETWORKNAME] = tlv_parser.NetworkName(
+        MeshcopTLVType.NETWORKNAME, b"Renamed"
+    )
+    store.datasets[entry.id] = dataclasses.replace(
+        entry, tlv=tlv_parser.encode_tlv(renamed)
+    )
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "router_dataset_outdated"
+    assert manager.written == []
+
+
+async def test_list_catches_up_with_routers(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """Listing stores the newer dataset a router of a stored network runs."""
+    _register(
+        hass,
+        {
+            "a": DATASET_1,
+            "b": _with_timestamp(DATASET_2, 7),
+            "c": DATASET_3,
+        },
+    )
+
+    await async_list_managed_networks(hass)
+
+    store = await async_get_store(hass)
+    by_network = {
+        entry.extended_pan_id.lower(): entry for entry in store.datasets.values()
+    }
+    stamp = by_network[XPAN_2].dataset[MeshcopTLVType.ACTIVETIMESTAMP]
+    assert isinstance(stamp, tlv_parser.Timestamp)
+    assert stamp.seconds == 7
+    # A network the store does not know is not added.
+    assert XPAN_3 not in by_network
+    assert len(store.datasets) == 2
+
+
+async def test_list_catches_up_with_every_router(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A newer dataset on a later router of a network is stored too."""
+    _register(hass, {"b": DATASET_2, "c": _with_timestamp(DATASET_2, 7)})
+
+    (listed,) = await async_list_managed_networks(hass)
+
+    assert listed.key == "b"
+    store = await async_get_store(hass)
+    (entry,) = (
+        entry
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() == XPAN_2
+    )
+    stamp = entry.dataset[MeshcopTLVType.ACTIVETIMESTAMP]
+    assert isinstance(stamp, tlv_parser.Timestamp)
+    assert stamp.seconds == 7
+
+
+async def test_list_does_not_bring_back_a_deleted_network(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A network deleted while its router is read stays deleted."""
+    manager = _register(hass, {"b": _with_timestamp(DATASET_2, 7)})
+    store = await async_get_store(hass)
+    (stored,) = (
+        entry.id
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() == XPAN_2
+    )
+
+    async def delete() -> None:
+        store.async_delete(stored)
+
+    manager.read_hook = delete
+    await async_list_managed_networks(hass)
+
+    assert all(
+        entry.extended_pan_id.lower() != XPAN_2 for entry in store.datasets.values()
+    )
+
+
+async def test_list_does_not_wait_for_a_dataset_read(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A router that does not answer the read is listed without catching up."""
+    manager = _register(hass, {"b": _with_timestamp(DATASET_2, 7)})
+    never = asyncio.Event()
+
+    async def hang() -> None:
+        await never.wait()
+
+    manager.read_hook = hang
+    with patch("homeassistant.components.thread.network_change.LIST_TIMEOUT", 0.01):
+        async with asyncio.timeout(1):
+            (listed,) = await async_list_managed_networks(hass)
+
+    assert listed.key == "b"
+
+
+async def test_merge_refused_when_the_network_is_stored_meanwhile(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A dataset of the network stored after the router was judged calls the merge off."""
+    manager = _register(hass, {"b": DATASET_2})
+
+    async def import_newer() -> None:
+        await async_add_dataset(hass, "test", _with_timestamp(DATASET_2, 7))
+
+    manager.write_hook = import_newer
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "network_dataset_changed"
+    assert manager.written == []
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left(XPAN_2) == 0
+
+
+async def test_an_unknown_outcome_is_stored_once_through(
+    hass: HomeAssistant, preferred: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """A change the router took without answering is stored once it took effect."""
+    manager = _register(hass, {"b": DATASET_2})
+    manager.write_error = HomeAssistantError("timed out")
+    manager.in_flight = True
+    manager.lands_anyway = True
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+    assert exc_info.value.translation_key == "change_outcome_unknown"
+    assert exc_info.value.translation_placeholders is not None
+
+    ((_, written),) = manager.written
+    manager.apply_pending()
+    await _wait(
+        hass, freezer, int(exc_info.value.translation_placeholders["remaining"])
+    )
+
+    store = await async_get_store(hass)
+    (entry,) = (
+        entry
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() == XPAN_1
+    )
+    assert (
+        entry.dataset[MeshcopTLVType.ACTIVETIMESTAMP]
+        == _parsed(written)[MeshcopTLVType.ACTIVETIMESTAMP]
+    )
+    assert len(manager.merged) == 1
+
+
+async def test_merge_refused_while_the_target_changes(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A pending dataset on a router of the preferred network refuses the merge."""
+    manager = _register(hass, {"a": DATASET_1, "b": DATASET_2})
+    # Scheduled elsewhere: no window was opened here.
+    manager.pending["a"] = bytes.fromhex(DATASET_1)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "pending_dataset_in_place"
+    assert exc_info.value.translation_placeholders == {"router": "a"}
+    assert manager.written == []
+
+
+async def test_merge_refused_while_another_router_of_the_network_changes(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A pending dataset on any router of the network merged refuses the merge."""
+    manager = _register(hass, {"b": DATASET_2, "c": DATASET_2})
+    # Scheduled elsewhere, and not on the router picked for the merge.
+    manager.pending["c"] = bytes.fromhex(DATASET_3)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "pending_dataset_in_place"
+    assert exc_info.value.translation_placeholders == {"router": "c"}
+    assert manager.written == []
+
+
+async def test_merge_refused_when_the_preferred_network_changed_elsewhere(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A newer preferred dataset on one of its routers is stored, the merge refused."""
+    newer = _with_timestamp(DATASET_1, 90)
+    manager = _register(hass, {"a": newer, "b": DATASET_2})
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "preferred_dataset_changed"
+    assert manager.written == []
+    store = await async_get_store(hass)
+    assert newer in [entry.tlv for entry in store.datasets.values()]
+
+
+async def test_merge_timestamp_exhausted(hass: HomeAssistant, preferred: str) -> None:
+    """A timestamp that cannot go up refuses the merge."""
+    manager = _register(hass, {"b": _with_timestamp(DATASET_2, 2**48 - 1)})
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "timestamp_exhausted"
+    assert manager.written == []
+
+
+async def test_merge_write_failed(hass: HomeAssistant, preferred: str) -> None:
+    """A write that sent nothing raises its error and changes nothing."""
+    manager = _register(hass, {"b": DATASET_2})
+    manager.write_error = HomeAssistantError("refused")
+    store = await async_get_store(hass)
+    before = store.async_get(preferred)
+
+    with pytest.raises(HomeAssistantError, match="refused"):
+        await async_merge_network(hass, XPAN_2)
+
+    assert store.async_get(preferred) == before
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left(XPAN_1) == 0
+    assert windows.seconds_left(XPAN_2) == 0
+    assert manager.merged == []
+
+
+async def test_merge_outcome_unknown(hass: HomeAssistant, preferred: str) -> None:
+    """A write that may have landed keeps the windows but not the dataset."""
+    manager = _register(hass, {"b": DATASET_2})
+    manager.write_error = HomeAssistantError("timed out")
+    manager.in_flight = True
+    store = await async_get_store(hass)
+    before = store.async_get(preferred)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "change_outcome_unknown"
+    assert exc_info.value.translation_placeholders == {
+        "router": "b",
+        "remaining": str(300 + FakeManager.write_timeout + LATE_TAKE_S),
+    }
+    assert store.async_get(preferred) == before
+    windows = await async_get_propagation_windows(hass)
+    # The window opened before the write: it may reach the leader late.
+    assert windows.seconds_left(XPAN_1) == 300 + FakeManager.write_timeout + LATE_TAKE_S
+    assert windows.seconds_left(XPAN_2) == 300 + FakeManager.write_timeout + LATE_TAKE_S
+
+
+async def test_merge_refused_through_a_router_behind_another_of_its_network(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A router behind another managed router of its network is refused."""
+    manager = _register(hass, {"b": DATASET_2, "c": _with_timestamp(DATASET_2, 7)})
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "router_dataset_outdated"
+    assert exc_info.value.translation_placeholders == {"router": "b"}
+    assert manager.written == []
+
+
+async def test_a_manager_set_up_again_is_read_back(
+    hass: HomeAssistant, preferred: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """The read-back goes through the manager registered when it runs."""
+    manager = FakeManager({"b": DATASET_2})
+    unregister = async_register_border_router_manager(hass, manager)
+    await async_merge_network(hass, XPAN_2)
+    store = await async_get_store(hass)
+    before = _stored_stamp(store, preferred)
+
+    # Set up again: the new manager's router runs the change.
+    unregister()
+    manager.apply_pending()
+    again = _register(hass, {"b": manager.active["b"].hex()})
+    manager.active["b"] = bytes.fromhex(DATASET_2)
+    await _wait(hass, freezer, 300)
+
+    assert _stored_stamp(store, preferred) > before
+    assert len(again.merged) == 1
+
+
+async def test_a_network_switching_late_is_read_again(
+    hass: HomeAssistant, preferred: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """A router still on its old network when the window closes is read again."""
+    manager = _register(hass, {"b": DATASET_2})
+    await async_merge_network(hass, XPAN_2)
+    store = await async_get_store(hass)
+    before = _stored_stamp(store, preferred)
+
+    await _wait(hass, freezer, 300)
+    assert _stored_stamp(store, preferred) == before
+    assert manager.merged == []
+
+    manager.apply_pending()
+    await _wait(hass, freezer, READ_BACK_RETRY_S)
+    assert _stored_stamp(store, preferred) > before
+    assert len(manager.merged) == 1
+
+
+async def test_a_change_spreading_at_a_restart_is_read_back(
+    hass: HomeAssistant,
+    preferred: str,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A network whose window is open at startup is read back once it closes."""
+    hass_storage[PROPAGATION_WINDOWS_STORAGE_KEY] = {
+        "version": PROPAGATION_WINDOWS_STORAGE_VERSION,
+        "data": {XPAN_2: [dt_util.utcnow().timestamp() + 300, 300]},
+    }
+    manager = _register(hass, {"b": DATASET_2})
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    changed = _with_timestamp(DATASET_2, 9)
+    manager.active["b"] = bytes.fromhex(changed)
+    await _wait(hass, freezer, 300)
+
+    store = await async_get_store(hass)
+    assert [
+        entry.tlv
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() == XPAN_2
+    ] == [changed]
+    assert manager.changed_networks == [{XPAN_2}]
+
+
+async def test_a_merge_holds_the_network_until_it_is_confirmed(
+    hass: HomeAssistant, preferred: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """A router that cannot be read is read on, more slowly, while the merge is unconfirmed."""
+    manager = _register(hass, {"b": DATASET_2})
+    await async_merge_network(hass, XPAN_2)
+    changes = await async_get_unconfirmed_changes(hass)
+    store = await async_get_store(hass)
+
+    async def unreadable() -> None:
+        raise HomeAssistantError("unreachable")
+
+    manager.read_hook = unreadable
+    await _wait(hass, freezer, 300)
+    for _ in range(READ_BACK_TRIES - 1):
+        await _wait(hass, freezer, READ_BACK_RETRY_S)
+    assert changes.is_unconfirmed(XPAN_1, store)
+
+    manager.read_hook = None
+    manager.apply_pending()
+    await _wait(hass, freezer, READ_BACK_SLOW_RETRY_S)
+
+    assert not changes.is_unconfirmed(XPAN_1, store)
+    assert len(manager.merged) == 1
+
+
+async def test_a_merge_that_did_not_land_holds_nothing(
+    hass: HomeAssistant, preferred: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """A router read back on its old network throughout did not take the merge."""
+    _register(hass, {"b": DATASET_2})
+    await async_merge_network(hass, XPAN_2)
+    changes = await async_get_unconfirmed_changes(hass)
+    store = await async_get_store(hass)
+    assert changes.is_unconfirmed(XPAN_1, store)
+
+    await _wait(hass, freezer, 300)
+    for _ in range(READ_BACK_TRIES - 1):
+        await _wait(hass, freezer, READ_BACK_RETRY_S)
+
+    assert not changes.is_unconfirmed(XPAN_1, store)
+
+
+async def test_an_unconfirmed_change_is_read_back_after_a_restart(
+    hass: HomeAssistant,
+    preferred: str,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A change through but not yet followed by the store is read back at startup."""
+    _record(hass_storage, XPAN_2, (9, 0))
+    changed = _with_timestamp(DATASET_2, 9)
+    manager = _register(hass, {"b": changed})
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _wait(hass, freezer, 1)
+
+    store = await async_get_store(hass)
+    assert changed in [entry.tlv for entry in store.datasets.values()]
+    assert manager.changed_networks == [{XPAN_2}]
+
+
+async def test_a_merge_awaits_confirmation_before_it_is_sent(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """The merge is recorded before the router has it, to the timestamp it sends."""
+    manager = _register(hass, {"b": DATASET_2})
+    changes = await async_get_unconfirmed_changes(hass)
+    store = await async_get_store(hass)
+    recorded: list[bool] = []
+
+    async def record() -> None:
+        recorded.append(changes.is_unconfirmed(XPAN_1, store))
+
+    manager.write_hook = record
+    await async_merge_network(hass, XPAN_2)
+
+    assert recorded == [True]
+    change = changes.get(XPAN_1)
+    assert change is not None
+    assert change.until == active_timestamp(_parsed(manager.written[0][1]))
+
+
+async def test_a_merge_refused_unsent_holds_nothing(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A merge the router refused takes its record back."""
+    manager = _register(hass, {"b": DATASET_2})
+    manager.write_error = HomeAssistantError("refused")
+    with pytest.raises(HomeAssistantError):
+        await async_merge_network(hass, XPAN_2)
+
+    changes = await async_get_unconfirmed_changes(hass)
+    assert not changes.is_unconfirmed(XPAN_1, await async_get_store(hass))
+
+
+async def test_a_dataset_older_than_the_merge_does_not_confirm_it(
+    hass: HomeAssistant, preferred: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """A newer dataset a router of the preferred network runs is stored, the merge still awaited."""
+    manager = _register(hass, {"a": DATASET_1, "b": DATASET_2})
+    await async_merge_network(hass, XPAN_2)
+    changes = await async_get_unconfirmed_changes(hass)
+    store = await async_get_store(hass)
+
+    tlvs = tlv_parser.parse_tlv(DATASET_1)
+    tlvs[MeshcopTLVType.ACTIVETIMESTAMP] = tlv_parser.Timestamp.from_values(
+        MeshcopTLVType.ACTIVETIMESTAMP, 1, ticks=5
+    )
+    meanwhile = tlv_parser.encode_tlv(tlvs)
+    manager.active["a"] = bytes.fromhex(meanwhile)
+    await _wait(hass, freezer, 300)
+    assert meanwhile in [entry.tlv for entry in store.datasets.values()]
+    assert changes.is_unconfirmed(XPAN_1, store)
+
+    for _ in range(READ_BACK_TRIES - 1):
+        await _wait(hass, freezer, READ_BACK_RETRY_S)
+    assert not changes.is_unconfirmed(XPAN_1, store)
+
+
+async def test_no_merge_onto_a_preferred_network_awaiting_confirmation(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """The stored preferred dataset may be one its network has left."""
+    manager = _register(hass, {"b": DATASET_2})
+    changes = await async_get_unconfirmed_changes(hass)
+    await changes.async_record(XPAN_1, (1000, 0), await async_get_store(hass))
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "preferred_change_unconfirmed"
+    assert manager.written == []
+
+
+async def test_a_restart_read_back_reads_every_router(
+    hass: HomeAssistant,
+    preferred: str,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A router that cannot be read does not keep the others from being read."""
+    _record(hass_storage, XPAN_2, (9, 0))
+    _register(hass, {"b": DATASET_2}).read_hook = _unreadable
+    changed = _with_timestamp(DATASET_2, 9)
+    _register(hass, {"c": changed})
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _wait(hass, freezer, 1)
+
+    store = await async_get_store(hass)
+    assert changed in [entry.tlv for entry in store.datasets.values()]
+
+
+async def test_a_restart_read_back_waits_for_a_router_that_cannot_be_read(
+    hass: HomeAssistant,
+    preferred: str,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The others on the dataset from before do not prove the change failed."""
+    _record(hass_storage, XPAN_2, (9, 0))
+    _register(hass, {"b": DATASET_2}).read_hook = _unreadable
+    _register(hass, {"c": DATASET_2})
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _wait(hass, freezer, 1)
+    for _ in range(READ_BACK_TRIES - 1):
+        await _wait(hass, freezer, READ_BACK_RETRY_S)
+
+    changes = await async_get_unconfirmed_changes(hass)
+    assert changes.is_unconfirmed(XPAN_2, await async_get_store(hass))
+
+
+async def test_a_restart_read_back_reads_on_until_the_change_is_confirmed(
+    hass: HomeAssistant,
+    preferred: str,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A dataset stored meanwhile, older than the change, keeps the routers read."""
+    _record(hass_storage, XPAN_2, (9, 0))
+    manager = _register(hass, {"b": _with_timestamp(DATASET_2, 5)})
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _wait(hass, freezer, 1)
+    changes = await async_get_unconfirmed_changes(hass)
+    store = await async_get_store(hass)
+    assert changes.is_unconfirmed(XPAN_2, store)
+
+    changed = _with_timestamp(DATASET_2, 9)
+    manager.active["b"] = bytes.fromhex(changed)
+    await _wait(hass, freezer, READ_BACK_RETRY_S)
+
+    assert changed in [entry.tlv for entry in store.datasets.values()]
+    assert not changes.is_unconfirmed(XPAN_2, store)
+
+
+async def test_no_merge_of_a_network_awaiting_confirmation(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A router may have missed the change, which a merge built on it would clash with."""
+    manager = _register(hass, {"b": DATASET_2})
+    changes = await async_get_unconfirmed_changes(hass)
+    await changes.async_record(XPAN_2, (1000, 0), await async_get_store(hass))
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "network_change_unconfirmed"
+    assert manager.written == []
+
+
+async def test_a_restart_read_back_ends_once_the_change_is_confirmed(
+    hass: HomeAssistant,
+    preferred: str,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A router read on a dataset older than the change is stored; the change did not land."""
+    _record(hass_storage, XPAN_2, (9, 0))
+    ahead = _with_timestamp(DATASET_2, 5)
+    _register(hass, {"b": ahead})
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _wait(hass, freezer, 1)
+    changes = await async_get_unconfirmed_changes(hass)
+    store = await async_get_store(hass)
+    assert ahead in [entry.tlv for entry in store.datasets.values()]
+    assert changes.is_unconfirmed(XPAN_2, store)
+
+    for _ in range(READ_BACK_TRIES - 1):
+        await _wait(hass, freezer, READ_BACK_RETRY_S)
+    assert not changes.is_unconfirmed(XPAN_2, store)
+
+
+async def test_a_newer_dataset_stored_meanwhile_is_kept(
+    hass: HomeAssistant, preferred: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """A dataset stored during the change, newer than the network runs, stays."""
+    manager = _register(hass, {"b": DATASET_2})
+    await async_merge_network(hass, XPAN_2)
+    await async_add_dataset(hass, "test", _with_timestamp(DATASET_1, 99))
+    reads = 0
+
+    async def count_reads() -> None:
+        nonlocal reads
+        reads += 1
+
+    manager.read_hook = count_reads
+    manager.apply_pending()
+    await _wait(hass, freezer, 300)
+
+    store = await async_get_store(hass)
+    assert _stored_stamp(store, preferred) == 99
+    assert manager.merged == []
+    # Nothing left to read back.
+    assert reads == 0
+
+
+async def test_merge_ends_without_its_caller(
+    hass: HomeAssistant, preferred: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """A merge the router took is stored and announced, its caller cancelled."""
+    manager = _register(hass, {"b": DATASET_2})
+    original = manager.async_set_pending_dataset
+    accepted = asyncio.Event()
+    release = asyncio.Event()
+
+    async def accept_then_wait(
+        router: ManagedBorderRouter, dataset: bytes, check: Callable[[], None]
+    ) -> None:
+        await original(router, dataset, check)
+        accepted.set()
+        await release.wait()
+
+    manager.async_set_pending_dataset = accept_then_wait  # type: ignore[method-assign]
+    caller = asyncio.create_task(async_merge_network(hass, XPAN_2))
+    await accepted.wait()
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    release.set()
+    await hass.async_block_till_done()
+    manager.apply_pending()
+    await _wait(hass, freezer, 300)
+
+    ((_, written),) = manager.written
+    assert len(manager.merged) == 1
+    stamp = _parsed(written)[MeshcopTLVType.ACTIVETIMESTAMP]
+    store = await async_get_store(hass)
+    entry = store.async_get(preferred)
+    assert entry is not None
+    assert entry.dataset[MeshcopTLVType.ACTIVETIMESTAMP] == stamp
+
+
+async def test_unregister(hass: HomeAssistant, preferred: str) -> None:
+    """An unregistered manager's routers are gone."""
+    unregister = async_register_border_router_manager(
+        hass, FakeManager({"b": DATASET_2})
+    )
+    assert len(await async_list_managed_networks(hass)) == 1
+    unregister()
+    assert await async_list_managed_networks(hass) == []
+
+
+async def test_websocket(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, preferred: str
+) -> None:
+    """The panel lists the managed networks and merges one."""
+    assert await async_setup_component(hass, "thread", {})
+    manager = _register(hass, {"b": DATASET_2})
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": "thread/list_managed_networks"})
+    msg: dict[str, Any] = await client.receive_json()
+    assert msg["success"]
+    assert msg["result"] == {
+        "networks": [
+            {
+                "extended_pan_id": XPAN_2,
+                "border_router": {"name": "b", "integration": "fake"},
+            }
+        ]
+    }
+
+    await client.send_json_auto_id(
+        {"type": "thread/merge_network", "extended_pan_id": XPAN_2}
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert msg["result"] == {"delay": 300}
+    assert len(manager.written) == 1
+
+    await client.send_json_auto_id(
+        {"type": "thread/merge_network", "extended_pan_id": XPAN_2}
+    )
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "home_assistant_error"
+    assert "still spreading" in msg["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        {"type": "thread/list_managed_networks"},
+        {"type": "thread/merge_network", "extended_pan_id": XPAN_2},
+    ],
+)
+async def test_websocket_requires_admin(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
+    command: dict[str, Any],
+) -> None:
+    """Both commands are for administrators."""
+    assert await async_setup_component(hass, "thread", {})
+    hass_admin_user.groups = []
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(command)
+    msg = await client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "unauthorized"
+
+
+async def test_a_change_another_router_runs_is_stored(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A router of the network that took the change confirms it."""
+    changed = _with_timestamp(DATASET_2, 9)
+    _register(hass, {"b": DATASET_2})
+    _register(hass, {"c": changed})
+    changes = await async_get_unconfirmed_changes(hass)
+    store = await async_get_store(hass)
+    generation = await changes.async_record(XPAN_2, (9, 0), store)
+
+    await async_drop_unless_landed(hass, XPAN_2, generation)
+
+    assert changed in [entry.tlv for entry in store.datasets.values()]
+    assert not changes.is_unconfirmed(XPAN_2, store)
+
+
+async def test_a_change_is_kept_while_a_router_cannot_be_read(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A router that cannot be read may run the change."""
+    _register(hass, {"b": DATASET_2})
+    _register(hass, {"c": DATASET_2}).read_hook = _unreadable
+    changes = await async_get_unconfirmed_changes(hass)
+    store = await async_get_store(hass)
+    generation = await changes.async_record(XPAN_2, (9, 0), store)
+
+    await async_drop_unless_landed(hass, XPAN_2, generation)
+
+    assert changes.is_unconfirmed(XPAN_2, store)
+
+
+@pytest.mark.parametrize(
+    "routers",
+    [
+        pytest.param({"b": DATASET_2, "c": DATASET_2}, id="old dataset"),
+        pytest.param({"d": DATASET_3}, id="none listed"),
+    ],
+)
+async def test_a_change_no_router_runs_is_dropped(
+    hass: HomeAssistant, preferred: str, routers: dict[str, str]
+) -> None:
+    """Every router of the network read on its old dataset, or none listed."""
+    _register(hass, routers)
+    changes = await async_get_unconfirmed_changes(hass)
+    store = await async_get_store(hass)
+    generation = await changes.async_record(XPAN_2, (9, 0), store)
+
+    await async_drop_unless_landed(hass, XPAN_2, generation)
+
+    assert not changes.is_unconfirmed(XPAN_2, store)
+
+
+async def test_a_change_is_kept_while_a_router_cannot_be_read_and_another_ran_older(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A dataset older than the change, stored meanwhile, does not settle it."""
+    older = _with_timestamp(DATASET_2, 5)
+    _register(hass, {"b": older})
+    _register(hass, {"c": DATASET_2}).read_hook = _unreadable
+    changes = await async_get_unconfirmed_changes(hass)
+    store = await async_get_store(hass)
+    generation = await changes.async_record(XPAN_2, (9, 0), store)
+
+    await async_drop_unless_landed(hass, XPAN_2, generation)
+
+    assert older in [entry.tlv for entry in store.datasets.values()]
+    assert changes.is_unconfirmed(XPAN_2, store)
+
+
+async def test_a_merge_is_read_on_while_a_router_cannot_be_read(
+    hass: HomeAssistant, preferred: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """A dataset of the preferred network older than the merge does not settle it."""
+    manager = _register(hass, {"a": DATASET_1, "b": DATASET_2})
+    _register(hass, {"d": DATASET_1}).read_hook = _unreadable
+    await async_merge_network(hass, XPAN_2)
+    changes = await async_get_unconfirmed_changes(hass)
+    store = await async_get_store(hass)
+
+    await _wait(hass, freezer, 300)
+    for _ in range(READ_BACK_TRIES - 2):
+        await _wait(hass, freezer, READ_BACK_RETRY_S)
+    # Stored on the last try.
+    tlvs = tlv_parser.parse_tlv(DATASET_1)
+    tlvs[MeshcopTLVType.ACTIVETIMESTAMP] = tlv_parser.Timestamp.from_values(
+        MeshcopTLVType.ACTIVETIMESTAMP, 1, ticks=5
+    )
+    manager.active["a"] = bytes.fromhex(tlv_parser.encode_tlv(tlvs))
+    await _wait(hass, freezer, READ_BACK_RETRY_S)
+
+    assert changes.is_unconfirmed(XPAN_1, store)
+
+
+async def test_a_restart_read_back_is_read_on_while_a_router_cannot_be_read(
+    hass: HomeAssistant,
+    preferred: str,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A dataset older than the change, stored after the restart, does not settle it."""
+    _record(hass_storage, XPAN_2, (9, 0))
+    manager = _register(hass, {"b": DATASET_2})
+    _register(hass, {"c": DATASET_2}).read_hook = _unreadable
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _wait(hass, freezer, 1)
+    for _ in range(READ_BACK_TRIES - 2):
+        await _wait(hass, freezer, READ_BACK_RETRY_S)
+    # Stored on the last try.
+    older = _with_timestamp(DATASET_2, 5)
+    manager.active["b"] = bytes.fromhex(older)
+    await _wait(hass, freezer, READ_BACK_RETRY_S)
+
+    changes = await async_get_unconfirmed_changes(hass)
+    store = await async_get_store(hass)
+    assert older in [entry.tlv for entry in store.datasets.values()]
+    assert changes.is_unconfirmed(XPAN_2, store)
+
+
+async def test_a_change_of_a_network_the_store_does_not_know_is_read_back_after_a_restart(
+    hass: HomeAssistant,
+    preferred: str,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Stored once a router of it runs the change, its manager set up late included."""
+    _record(hass_storage, XPAN_3, (9, 0))
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _wait(hass, freezer, 1)
+
+    changed = _with_timestamp(DATASET_3, 9)
+    _register(hass, {"d": changed})
+    await _wait(hass, freezer, READ_BACK_RETRY_S)
+
+    store = await async_get_store(hass)
+    assert changed in [entry.tlv for entry in store.datasets.values()]
+    changes = await async_get_unconfirmed_changes(hass)
+    assert not changes.is_unconfirmed(XPAN_3, store)
