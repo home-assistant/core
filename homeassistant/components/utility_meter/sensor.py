@@ -444,33 +444,18 @@ class UtilityMeterSensor(RestoreSensor):
         return None
 
     @callback
-    def async_set_available(self, available: bool) -> None:
-        """Update availability and write state if changed."""
-        if (
-            not self._added
-            or self.hass is None
-            or not self.enabled
-            or self._sensor_always_available
-            or self._attr_available == available
-        ):
+    def _async_source_availability_change(
+        self, event: Event[EventStateChangedData]
+    ) -> None:
+        """Update availability when paused and source availability changes."""
+        if self._collecting is not None and self._collecting is not async_noop:
+            return
+        source_state = self.hass.states.get(self._sensor_source_id)
+        available = source_state is not None and source_state.state != STATE_UNAVAILABLE
+        if self._attr_available == available:
             return
         self._attr_available = available
         self.async_write_ha_state()
-
-    @callback
-    def _async_set_tariff_sensors_available(self, available: bool) -> None:
-        """Propagate source availability to sibling tariff sensors."""
-        if self._sensor_always_available:
-            return
-        if (
-            parent_meter_info := self.hass.data.get(DATA_UTILITY, {}).get(
-                self._parent_meter
-            )
-        ) is None:
-            return
-        for sensor in parent_meter_info[DATA_TARIFF_SENSORS]:
-            if sensor is not self:
-                sensor.async_set_available(available)
 
     @callback
     def async_reading(self, event: Event[EventStateChangedData]) -> None:
@@ -481,19 +466,15 @@ class UtilityMeterSensor(RestoreSensor):
             if not self._sensor_always_available:
                 self._attr_available = False
                 self.async_write_ha_state()
-                self._async_set_tariff_sensors_available(False)
             return
-
-        was_available = self._attr_available
-        self._attr_available = True
 
         old_state = event.data["old_state"]
         new_state = event.data["new_state"]
         if new_state is None:
-            if not was_available:
-                self.async_write_ha_state()
-                self._async_set_tariff_sensors_available(True)
             return
+
+        was_available = self._attr_available
+        self._attr_available = True
         new_state_attributes: Mapping[str, Any] = new_state.attributes or {}
 
         # First check if the new_state is valid (see discussion in PR #88446)
@@ -506,7 +487,6 @@ class UtilityMeterSensor(RestoreSensor):
             )
             if not was_available:
                 self.async_write_ha_state()
-                self._async_set_tariff_sensors_available(True)
             return
 
         if self.native_value is None:
@@ -535,7 +515,6 @@ class UtilityMeterSensor(RestoreSensor):
         )
         self._last_valid_state = new_state_val
         self.async_write_ha_state()
-        self._async_set_tariff_sensors_available(True)
 
     @callback
     def async_tariff_change(self, event: Event[EventStateChangedData]) -> None:
@@ -685,6 +664,14 @@ class UtilityMeterSensor(RestoreSensor):
                         self.hass, [self._tariff_entity], self.async_tariff_change
                     )
                 )
+                if not self._sensor_always_available:
+                    self.async_on_remove(
+                        async_track_state_change_event(
+                            self.hass,
+                            [self._sensor_source_id],
+                            self._async_source_availability_change,
+                        )
+                    )
 
                 tariff_entity_state = self.hass.states.get(self._tariff_entity)
                 if not tariff_entity_state:

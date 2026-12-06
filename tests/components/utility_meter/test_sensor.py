@@ -2799,3 +2799,103 @@ async def test_restore_unavailable_source_missing_tariff_entity_at_startup(
     onpeak_state = hass.states.get("sensor.energy_bill_onpeak")
     assert onpeak_state is not None
     assert onpeak_state.state == STATE_UNAVAILABLE
+
+    # Restored collecting tariff (async_noop placeholder) still recovers when source returns
+    hass.states.async_set(
+        "sensor.energy",
+        "700",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+    )
+    await hass.async_block_till_done()
+
+    onpeak_state = hass.states.get("sensor.energy_bill_onpeak")
+    assert onpeak_state is not None
+    assert onpeak_state.state == "2175"
+
+
+async def test_restore_unavailable_source_selected_tariff_disabled(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test enabled paused tariff recovers when the selected tariff sensor is disabled."""
+    hass.set_state(CoreState.not_running)
+    last_reset = "2026-12-01T00:00:00+00:00"
+
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(
+                    "sensor.energy_bill_offpeak",
+                    "1000",
+                    attributes={
+                        UtilityMeterEntityStateAttribute.STATUS: PAUSED,
+                        UtilityMeterEntityStateAttribute.LAST_RESET: last_reset,
+                        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+                    },
+                ),
+                {
+                    "native_value": {
+                        "__type": "<class 'decimal.Decimal'>",
+                        "decimal_str": "1000",
+                    },
+                    "native_unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+                    "last_reset": last_reset,
+                    "last_period": "0",
+                    "last_valid_state": "500",
+                    "status": PAUSED,
+                    "input_device_class": SensorDeviceClass.ENERGY,
+                },
+            ),
+        ],
+    )
+
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "cycle": "none",
+            "delta_values": False,
+            "name": "Energy bill",
+            "net_consumption": False,
+            "offset": 0,
+            "periodically_resetting": True,
+            "source": "sensor.energy",
+            "tariffs": ["onpeak", "offpeak"],
+            "always_available": False,
+        },
+        title="Energy bill",
+        version=2,
+    )
+    config_entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{config_entry.entry_id}_onpeak",
+        config_entry=config_entry,
+        suggested_object_id="energy_bill_onpeak",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    hass.states.async_set("sensor.energy", STATE_UNAVAILABLE)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.energy_bill_onpeak") is None
+    offpeak_state = hass.states.get("sensor.energy_bill_offpeak")
+    assert offpeak_state is not None
+    assert offpeak_state.state == STATE_UNAVAILABLE
+
+    hass.states.async_set(
+        "sensor.energy",
+        "700",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+    )
+    await hass.async_block_till_done()
+
+    offpeak_state = hass.states.get("sensor.energy_bill_offpeak")
+    assert offpeak_state is not None
+    assert offpeak_state.state == "1000"
