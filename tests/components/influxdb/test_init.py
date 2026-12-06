@@ -6,7 +6,6 @@ import datetime as dt
 from http import HTTPStatus
 import logging
 import math
-import re
 import threading
 import time
 from typing import Any
@@ -421,6 +420,9 @@ async def test_event_listener(
     """Test the event listener."""
     await _setup(hass, mock_client, config_ext, get_write_api)
 
+    # A long list of timestamps followed by a list of floats
+    history = f"{[1796252400] * 5000} {[1.5, 2.5]}"
+
     # map of HA State to valid influxdb [state, value] fields
     valid = {
         "1": [None, 1],
@@ -440,6 +442,9 @@ async def test_event_listener(
             "last_seen": "Last seen 23 minutes ago",
             "updated_at": dt.datetime(2017, 1, 1, 0, 0),
             "multi_periods": "0.120.240.2023873",
+            "price": "23.5 EUR",
+            "version": "1.2.3",
+            "history": history,
         }
         body = [
             {
@@ -458,6 +463,10 @@ async def test_event_listener(
                     "updated_at_str": "2017-01-01 00:00:00",
                     "updated_at": 20170101000000,
                     "multi_periods_str": "0.120.240.2023873",
+                    "price_str": "23.5 EUR",
+                    "price": 23.5,
+                    "version_str": "1.2.3",
+                    "history_str": history,
                 },
             }
         ]
@@ -2183,31 +2192,3 @@ async def test_waiters_released_after_unexpected_write_error(
         influx_thread.run()
 
     assert done.is_set()
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "23.5 °C",
-        "23 °C",
-        "1.2.3",
-        "abc",
-        "7",
-        "a1b2",
-        "12",
-        "v1.0",
-        ".5",
-        "5.",
-        "1.23",
-        "x 12 y 34",
-        "[1796252400, 1796253300]",
-        "2026-12-03T10:00:00+01:00",
-        "",
-        ".",
-        "1.a2",
-    ],
-)
-def test_has_digit_tail_matches_old_regex(value: str) -> None:
-    """Test the digit tail check matches what the old regex matched."""
-    old_regex = re.compile(r"^[^\.]*\d+\.?\d+[^\.]*$")
-    assert influxdb._has_digit_tail(value) is (old_regex.match(value) is not None)

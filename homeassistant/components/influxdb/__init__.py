@@ -111,11 +111,7 @@ RE_DIGIT_DOT_DIGIT = re.compile(r"\d\.\d")
 
 
 def _has_digit_tail(value: str) -> bool:
-    """Return True if the value holds a number with at most one decimal point.
-
-    Matches the same strings as the former digit tail regex, in linear time.
-    That regex backtracked quadratically on long runs of digits.
-    """
+    """Return True if the value holds a number with at most one decimal point."""
     dots = value.count(".")
     if dots == 0:
         return RE_DIGIT_PAIR.search(value) is not None
