@@ -92,19 +92,13 @@ async def validate_station(
 
 
 async def validate_api_key(
-    hass: HomeAssistant, api_key: str, entry: TVTrainConfigEntry
+    hass: HomeAssistant, api_key: str, station_signature: str
 ) -> dict[str, str]:
-    """Validate an API key by looking up the entry's departure station."""
+    """Validate an API key by looking up a configured station by its signature."""
     try:
         web_session = async_get_clientsession(hass)
         train_api = TrafikverketTrain(web_session, api_key)
-        if entry.version == 1:
-            # Not migrated yet, so the entry still holds a station name
-            await train_api.async_search_train_stations(entry.data[CONF_FROM])
-        else:
-            await train_api.async_get_train_station_from_signature(
-                entry.data[CONF_FROM]
-            )
+        await train_api.async_get_train_station_from_signature(station_signature)
     except InvalidAuthentication:
         return {"base": "invalid_auth"}
     except NoTrainStationFound:
@@ -156,7 +150,9 @@ class TVTrainConfigFlow(ConfigFlow, domain=DOMAIN):
             api_key = user_input[CONF_API_KEY]
 
             reauth_entry = self._get_reauth_entry()
-            errors = await validate_api_key(self.hass, api_key, reauth_entry)
+            errors = await validate_api_key(
+                self.hass, api_key, reauth_entry.data[CONF_FROM]
+            )
             if not errors:
                 return self.async_update_reload_and_abort(
                     reauth_entry,
