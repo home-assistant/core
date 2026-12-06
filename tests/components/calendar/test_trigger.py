@@ -1538,6 +1538,47 @@ async def test_refetch_only_reporting_calendars(
     assert calls_data() == []
 
 
+async def test_refresh_replaces_pending_refetch(
+    hass: HomeAssistant,
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    trigger_format: TriggerFormat,
+) -> None:
+    """Test a refresh right after a report does not fetch its window again."""
+    async with create_automation(hass, trigger_format, EVENT_START):
+        await fake_schedule.fire_time(_test_time("10:38:01.500000"))
+
+        test_entity.async_get_events.reset_mock()
+        test_entity.async_update_event_listeners()
+        # The window starting at 10:38:02 is read before the refetch is due
+        await fake_schedule.fire_time(_test_time("10:38:02"))
+        await fake_schedule.fire_time(_test_time("10:38:05"))
+
+        test_entity.async_get_events.assert_called_once()
+
+
+@pytest.mark.usefixtures("target_calendars")
+async def test_calendar_added_to_target(
+    hass: HomeAssistant,
+    fake_schedule: FakeSchedule,
+    test_entities: list[MockCalendarEntity],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a calendar added to a target is read without reading the others again."""
+    calendar_1, calendar_2 = test_entities[:2]
+    async with create_label_automation(hass):
+        calendar_1.async_get_events.reset_mock()
+        calendar_2.async_get_events.reset_mock()
+
+        entity_registry.async_update_entity(
+            "calendar.calendar_2", labels={"calendar_1_label"}
+        )
+        await hass.async_block_till_done()
+
+        calendar_1.async_get_events.assert_not_called()
+        calendar_2.async_get_events.assert_called_once()
+
+
 async def test_failed_initial_read(
     hass: HomeAssistant,
     fake_schedule: FakeSchedule,

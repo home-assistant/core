@@ -126,7 +126,7 @@ class CalendarGroup(GroupEntity, CalendarEntity):
         }
         self._attr_unique_id = unique_id
         self._member_events: list[CalendarEvent] = []
-        self._report_passed_on = False
+        self._passing_on_report = False
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -147,7 +147,7 @@ class CalendarGroup(GroupEntity, CalendarEntity):
                 self.hass, self._entity_ids, async_member_reported
             )
         )
-        for entity_id in self._entity_ids:
+        for entity_id in set(self._entity_ids):
             self.async_on_remove(
                 async_dispatcher_connect(
                     self.hass,
@@ -159,22 +159,14 @@ class CalendarGroup(GroupEntity, CalendarEntity):
     @callback
     def _async_member_events_updated(self) -> None:
         """Pass on that the events of a member have changed."""
-        # A report can reach a group through several members, or come back around
-        # a cycle of nested groups. Pass reports on once per event loop iteration:
-        # triggers fetch events after a cooldown, so they still see every change.
-        if self._report_passed_on:
-            # The push for the report passed on may already have run
-            if self._event_listener_debouncer:
-                self._event_listener_debouncer.async_schedule_call()
+        # Stops a report coming back around a cycle of nested groups
+        if self._passing_on_report:
             return
-        self._report_passed_on = True
-        self.hass.loop.call_soon(self._async_allow_report)
-        self.async_update_event_listeners()
-
-    @callback
-    def _async_allow_report(self) -> None:
-        """Allow passing on the next report of a member."""
-        self._report_passed_on = False
+        self._passing_on_report = True
+        try:
+            self.async_update_event_listeners()
+        finally:
+            self._passing_on_report = False
 
     @property
     @override

@@ -586,18 +586,36 @@ async def test_subscribe_updates_on_member_report(
     ]
 
 
+@pytest.mark.parametrize(
+    "groups",
+    [
+        pytest.param([FAMILY_GROUP], id="group"),
+        pytest.param(
+            [
+                {**FAMILY_GROUP, "entities": ["calendar.nested"]},
+                {
+                    "platform": DOMAIN,
+                    "entities": ["calendar.work", "calendar.home"],
+                    "name": "Nested",
+                },
+            ],
+            id="nested_group",
+        ),
+    ],
+)
 async def test_subscribe_updates_on_member_reports_in_one_iteration(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     freezer: FrozenDateTimeFactory,
     calendar_platform: list[MockCalendarEntity],
+    groups: list[ConfigType],
 ) -> None:
-    """Test subscribers get a report the group doesn't pass on again.
+    """Test subscribers get both of two reports made in one event loop iteration.
 
     With no member available, the first report's push completes before the
-    second report is made, in the same event loop iteration.
+    second report is made.
     """
-    await _setup_groups(hass)
+    await _setup_groups(hass, groups)
     client = await hass_ws_client(hass)
 
     await client.send_json_auto_id(
@@ -702,17 +720,14 @@ async def test_trigger_updates_on_member_change(
     assert [call.data["summary"] for call in calls] == ["Call"]
 
 
-async def test_member_report_passed_on_once(
-    hass: HomeAssistant, calendar_platform: list[MockCalendarEntity]
+async def test_member_listed_twice(
+    hass: HomeAssistant,
+    calendar_platform: list[MockCalendarEntity],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a group passes on a report once when it reaches it through two members."""
+    """Test a member listed twice is passed on once and unsubscribed cleanly."""
     await _setup_groups(
-        hass,
-        [
-            {**FAMILY_GROUP, "entities": ["calendar.left", "calendar.right"]},
-            {"platform": DOMAIN, "entities": ["calendar.home"], "name": "Left"},
-            {"platform": DOMAIN, "entities": ["calendar.home"], "name": "Right"},
-        ],
+        hass, [{**FAMILY_GROUP, "entities": ["calendar.home", "calendar.home"]}]
     )
     reports: list[None] = []
     async_dispatcher_connect(
@@ -725,10 +740,9 @@ async def test_member_report_passed_on_once(
     await hass.async_block_till_done()
     assert len(reports) == 1
 
-    # A later report is passed on again
-    calendar_platform[1].async_update_event_listeners()
+    await hass.data[CALENDAR_DOMAIN].async_remove_entity(GROUP_ENTITY_ID)
     await hass.async_block_till_done()
-    assert len(reports) == 2
+    assert "Unable to remove unknown dispatcher" not in caplog.text
 
 
 @pytest.mark.usefixtures("calendar_platform")
