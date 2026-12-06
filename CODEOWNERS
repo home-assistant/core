@@ -1460,6 +1460,8 @@ AGENTS.md @home-assistant/core
 /tests/components/openai_conversation/ @Shulyaka
 /homeassistant/components/opendisplay/ @g4bri3lDev
 /tests/components/opendisplay/ @g4bri3lDev
+/homeassistant/components/openems/ @Lamarqe
+/tests/components/openems/ @Lamarqe
 /homeassistant/components/openerz/ @misialq
 /tests/components/openerz/ @misialq
 /homeassistant/components/openevse/ @c00w @firstof9

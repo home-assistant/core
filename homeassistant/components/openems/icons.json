@@ -1,0 +1,45 @@
+{
+  "entity": {
+    "sensor": {
+      "actual_mode": {
+        "default": "mdi:cog"
+      },
+      "charge_mode": {
+        "default": "mdi:ev-station"
+      },
+      "delay_charge_state": {
+        "default": "mdi:timer-sand"
+      },
+      "grid_mode": {
+        "default": "mdi:transmission-tower",
+        "state": {
+          "off-grid": "mdi:transmission-tower-off",
+          "off-grid_genset": "mdi:transmission-tower-off"
+        }
+      },
+      "phases": {
+        "default": "mdi:sine-wave"
+      },
+      "sell_to_grid_limit_state": {
+        "default": "mdi:transmission-tower-export"
+      },
+      "state": {
+        "default": "mdi:check-circle-outline",
+        "state": {
+          "fault": "mdi:alert-circle",
+          "info": "mdi:information-outline",
+          "warning": "mdi:alert-outline"
+        }
+      },
+      "state_machine": {
+        "default": "mdi:state-machine"
+      },
+      "status": {
+        "default": "mdi:information-outline"
+      },
+      "target_minute": {
+        "default": "mdi:clock-outline"
+      }
+    }
+  }
+}

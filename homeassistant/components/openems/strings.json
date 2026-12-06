@@ -1,0 +1,1496 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "hostname_in_use": "A system with the hostname {hostname} is already configured ({title}). If it is the same system at a new address, remove that entry and add the system again. If it is another OpenEMS edge, give each edge its own hostname."
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "cannot_read_components": "Cannot read edge components",
+      "custom_url_missing": "Custom URL must not be empty",
+      "error_processing_edge": "Cannot read the selected edge",
+      "host_missing": "Enter the host for a local connection",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "invalid_host": "Invalid host",
+      "invalid_url": "Invalid URL provided",
+      "no_edges": "No system is available for this account",
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "url_not_absolute": "Custom URL must be absolute"
+    },
+    "step": {
+      "edges": {
+        "data": {
+          "edges": "OpenEMS Edge to be integrated"
+        },
+        "data_description": {
+          "edges": "The edge of the account to set up. Only edges which are online are offered."
+        }
+      },
+      "user": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "password": "[%key:common::config_flow::data::password%]",
+          "username": "[%key:common::config_flow::data::username%]"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of your FENECON or OpenEMS system",
+          "password": "For local monitoring, common values are \"user\" or \"owner\"",
+          "username": "The username to access the system. Use \"x\" for local monitoring access"
+        },
+        "description": "Enter the parameters to connect to your FEMS / OpenEMS system",
+        "sections": {
+          "more_options": {
+            "data": {
+              "type": "Connection type",
+              "url": "Custom URL"
+            },
+            "data_description": {
+              "type": "How Home Assistant connects to the system: directly to the edge, via the local monitoring, via the FENECON portal or via a custom WebSocket URL",
+              "url": "Custom WebSocket URL, for example ws://192.168.1.100:8888/websocket"
+            },
+            "name": "More options"
+          }
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "ac_output_type": {
+        "state": {
+          "single_phase": "Single phase",
+          "three_phase_four_wire_system": "Three phase four wire system",
+          "three_phase_three_wire_system": "Three phase three wire system"
+        }
+      },
+      "active_power": {
+        "name": "Active power"
+      },
+      "active_production_energy": {
+        "name": "Active production energy"
+      },
+      "actual_energy": {
+        "name": "Actual energy"
+      },
+      "actual_mode": {
+        "name": "Actual mode",
+        "state": {
+          "force": "Force",
+          "minimum": "Minimum",
+          "surplus": "Surplus",
+          "zero": "Zero"
+        }
+      },
+      "actual_power": {
+        "name": "Actual power"
+      },
+      "arc_self_check_status": {
+        "state": {
+          "activated": "Activated",
+          "failure": "Failure"
+        }
+      },
+      "backup_led": {
+        "state": {
+          "led_flash": "LED flash",
+          "led_off": "LED off",
+          "led_on": "LED on"
+        }
+      },
+      "balancing_error_debug": {
+        "state": {
+          "baseline_min_missing": "Baseline min missing",
+          "delta_above_threshold": "Delta above threshold",
+          "delta_negative": "Delta negative",
+          "internal_error": "Internal error",
+          "max_voltage_undefined": "Max voltage undefined",
+          "min_voltage_undefined": "Min voltage undefined",
+          "none": "None",
+          "timeout": "Timeout"
+        }
+      },
+      "battery2_mode": {
+        "state": {
+          "charging": "Charging",
+          "discharging": "Discharging",
+          "no_battery_inverter_disconnects_to_battery": "No battery, inverter disconnects to battery",
+          "standby_no_discharging_and_no_charging": "Standby, no discharging and no charging"
+        }
+      },
+      "battery2_protocol": {
+        "state": {
+          "byd_box_h": "Byd box h",
+          "byd_box_premium_hvm_hvl": "Byd box premium hvm / hvl",
+          "byd_box_premium_hvs": "Byd box premium hvs",
+          "ems_battery": "EMS Battery",
+          "for_oloid_is_lbs_for_dyness_is_tower_for_soluna_is_hv_battery": "For Oloid is LBS, For DYNESS is Tower, For SOLUNA is HV Battery",
+          "powercube_h1_force_h1_force_h2": "Powercube H1 / Force H1 / Force H2",
+          "resu_hv_type-r": "Resu_hv_type-r",
+          "secu-s_lx_s-h_lx_f-h": "SECU-S / LX S-H / LX F-H"
+        }
+      },
+      "battery_hardware_type": {
+        "state": {
+          "fenecon_home_battery_52ah": "FENECON Home Battery 52Ah",
+          "fenecon_home_battery_64_4ah": "FENECON Home Battery 64,4Ah"
+        }
+      },
+      "battery_led": {
+        "state": {
+          "led_flash": "LED flash",
+          "led_off": "LED off",
+          "led_on": "LED on"
+        }
+      },
+      "battery_mode": {
+        "state": {
+          "charging": "Charging",
+          "discharging": "Discharging",
+          "no_battery_inverter_disconnects_to_battery": "No battery, inverter disconnects to battery",
+          "standby_no_discharging_and_no_charging": "Standby, no discharging and no charging"
+        }
+      },
+      "battery_protocol": {
+        "state": {
+          "byd_box_h": "Byd box h",
+          "byd_box_premium_hvm_hvl": "Byd box premium hvm / hvl",
+          "byd_box_premium_hvs": "Byd box premium hvs",
+          "ems_battery": "EMS Battery",
+          "for_oloid_is_lbs_for_dyness_is_tower_for_soluna_is_hv_battery": "For Oloid is LBS, For DYNESS is Tower, For SOLUNA is HV Battery",
+          "powercube_h1_force_h1_force_h2": "Powercube H1 / Force H1 / Force H2",
+          "resu_hv_type-r": "Resu_hv_type-r",
+          "secu-s_lx_s-h_lx_f-h": "SECU-S / LX S-H / LX F-H"
+        }
+      },
+      "battery_protocol_arm": {
+        "state": {
+          "byd_box_h": "Byd box h",
+          "byd_box_premium_hvm_hvl": "Byd box premium hvm / hvl",
+          "byd_box_premium_hvs": "Byd box premium hvs",
+          "ems_battery": "EMS Battery",
+          "for_oloid_is_lbs_for_dyness_is_tower_for_soluna_is_hv_battery": "For Oloid is LBS, For DYNESS is Tower, For SOLUNA is HV Battery",
+          "powercube_h1_force_h1_force_h2": "Powercube H1 / Force H1 / Force H2",
+          "resu_hv_type-r": "Resu_hv_type-r",
+          "secu-s_lx_s-h_lx_f-h": "SECU-S / LX S-H / LX F-H"
+        }
+      },
+      "bp_force_charge": {
+        "state": {
+          "block_mode": "Block mode",
+          "force_mode": "Force mode",
+          "wait_for_force_mode": "Wait for force mode"
+        }
+      },
+      "bp_force_discharge": {
+        "state": {
+          "block_mode": "Block mode",
+          "force_mode": "Force mode",
+          "wait_for_force_mode": "Wait for force mode"
+        }
+      },
+      "capacity": {
+        "name": "Capacity"
+      },
+      "charge_mode": {
+        "state": {
+          "force-charge": "Force-charge",
+          "use_surplus_power": "Use surplus power"
+        }
+      },
+      "charge_power": {
+        "name": "Charge power"
+      },
+      "charge_state": {
+        "state": {
+          "charging": "Charging",
+          "decreasing": "Decreasing",
+          "increasing": "Increasing",
+          "not_charging": "Not charging",
+          "waiting_for_available_power": "Waiting for available power"
+        }
+      },
+      "charging_type": {
+        "state": {
+          "ac": "AC",
+          "ccs": "CCS",
+          "chademo": "Chademo"
+        }
+      },
+      "com_led_state": {
+        "state": {
+          "led_flash": "LED flash",
+          "led_off": "LED off",
+          "led_on": "LED on"
+        }
+      },
+      "com_mode": {
+        "state": {
+          "gprs": "GPRS",
+          "lan_e20": "LAN e20",
+          "lan_mode_of_wifi_lan_module": "LAN mode of Wi-Fi+LAN module",
+          "wifi": "Wi-Fi",
+          "wifi_mode_of_wifi_lan_module": "Wi-Fi mode of Wi-Fi+LAN module"
+        }
+      },
+      "consumption_active_power": {
+        "name": "Consumption active power"
+      },
+      "consumption_max_active_power": {
+        "name": "Consumption max active power"
+      },
+      "cpld_warning_code": {
+        "state": {
+          "battery_over_current_hw": "Battery over current hw",
+          "battery_relay_fail": "Battery relay fail",
+          "bus_over_voltage_hw": "Bus over voltage hw",
+          "pv_1_over_current_hw": "PV 1 over current hw",
+          "pv_2_over_current_hw": "PV 2 over current hw",
+          "r_inverter_over_current_hw": "R inverter over current hw",
+          "s_inverter_over_current_hw": "S inverter over current hw",
+          "t_inverter_over_current_hw": "T inverter over current hw"
+        }
+      },
+      "currency": {
+        "state": {
+          "chf": "CHF",
+          "eur": "EUR",
+          "sek": "SEK"
+        }
+      },
+      "dc_charge_energy": {
+        "name": "DC charge energy"
+      },
+      "dc_discharge_energy": {
+        "name": "DC discharge energy"
+      },
+      "dc_discharge_power": {
+        "name": "DC discharge power"
+      },
+      "debug_ems_power_mode": {
+        "state": {
+          "auto": "Auto",
+          "battery_standby": "Battery standby",
+          "buy_power": "Buy power",
+          "charge_bat": "Charge bat",
+          "charge_pv": "Charge PV",
+          "conserve": "Conserve",
+          "discharge_bat": "Discharge bat",
+          "discharge_pv": "Discharge PV",
+          "export_ac": "Export AC",
+          "import_ac": "Import AC",
+          "off-grid": "Off-grid",
+          "sell_power": "Sell power",
+          "stopped": "Stopped"
+        }
+      },
+      "debug_v2_apm_enable_pf_overfrequenzy_curve": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "debug_v2_apm_enable_pf_underfrequenzy_curve": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "debug_v2_apm_enable_pu_curve": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "debug_v2_apm_pu_output_response_mode": {
+        "state": {
+          "disable": "Disable",
+          "gradient_control": "Gradient control",
+          "pt-1_behaviour": "PT-1 behaviour"
+        }
+      },
+      "debug_v2_cp_reconnection_gradient_enable": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "debug_v2_hvrt_enable": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "debug_v2_hvrt_zero_current_mode_enable": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "debug_v2_lvrt_enable": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "debug_v2_lvrt_zero_current_mode_enable": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "debug_v2_rpm_cos_phi_p_curve_mode": {
+        "state": {
+          "basic": "Basic",
+          "slope_model": "Slope model"
+        }
+      },
+      "debug_v2_rpm_cosphip_extended_functions": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "debug_v2_rpm_enable_curve_cos_phi_p": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "debug_v2_rpm_enable_fixed_q": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "debug_v2_rpm_enable_qp_curve": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "debug_v2_rpm_qp_curve_mode": {
+        "state": {
+          "basic": "Basic",
+          "slope_model": "Slope model"
+        }
+      },
+      "debug_v2_rpm_qu_curve_mode": {
+        "state": {
+          "basic": "Basic",
+          "slope_model": "Slope model"
+        }
+      },
+      "debug_v2_rpm_qu_enable_qu_curve": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "debug_v2_rpm_qu_extended_functions": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "debug_vrt_active_power_recovery_mode": {
+        "state": {
+          "disable": "Disable",
+          "gradient_control": "Gradient control",
+          "pt-1_behaviour": "PT-1 behaviour"
+        }
+      },
+      "debug_vrt_current_distribution_mode": {
+        "state": {
+          "active_power_priority_mode": "Active power priority mode",
+          "constant_current_mode": "Constant current mode",
+          "reactive_power_priority_mode": "Reactive power priority mode"
+        }
+      },
+      "debug_vrt_reactive_power_recovery_mode_end": {
+        "state": {
+          "disable": "Disable",
+          "gradient_control": "Gradient control",
+          "pt-1_behaviour": "PT-1 behaviour"
+        }
+      },
+      "delay_charge_maximum_charge_limit": {
+        "name": "Delay charge maximum charge limit"
+      },
+      "delay_charge_state": {
+        "name": "Delay charge state",
+        "state": {
+          "active_limit": "Active limit",
+          "avoid_charging_with_low_power_for_more_efficiency": "Avoid charging with low power for more efficiency",
+          "delay_charge_part_is_disabled": "Delay charge part is disabled",
+          "delay_charge_was_not_started_because_there_is_no_production_or_to_less_production": "Delay charge was not started because there is no production or to less production",
+          "limit_cannot_be_adapted_because_of_other_constraints_with_higher_priority": "Limit cannot be adapted because of other constraints with higher priority",
+          "no_active_limitation": "No active limitation",
+          "no_remaining_capacity": "No remaining capacity",
+          "no_remaining_time": "No remaining time",
+          "not_active_the_controller_has_no_flexibility_left_to_delay_charge_because_the_limitation_is_nearly_zero": "Not active. The controller has no flexibility left to delay charge, because the limitation is nearly zero.",
+          "target_minute_not_calculated": "Target minute not calculated"
+        }
+      },
+      "device_role": {
+        "state": {
+          "master": "Master",
+          "slave": "Slave",
+          "unknown": "Unknown"
+        }
+      },
+      "dred_cmd": {
+        "state": {
+          "dred_0": "Dred 0",
+          "dred_1_or_0_pv": "Dred 1 or 0% PV",
+          "dred_2_or_30_pv": "Dred 2 or 30% PV",
+          "dred_3_or_60_pv": "Dred 3 or 60% PV",
+          "dred_4_or_100_pv": "Dred 4 or 100% PV",
+          "dred_5": "Dred 5",
+          "dred_6": "Dred 6",
+          "dred_7": "Dred 7",
+          "dred_8": "Dred 8"
+        }
+      },
+      "dred_offgrid_check": {
+        "state": {
+          "dred_off_grid_is_off": "Dred off grid is off",
+          "dred_off_grid_is_on": "Dred off grid is on"
+        }
+      },
+      "eh_battery_function_active": {
+        "state": {
+          "activated": "Activated",
+          "deactivated": "Deactivated",
+          "failure": "Failure",
+          "locked": "Locked"
+        }
+      },
+      "ems_check_inverter_operation_status": {
+        "state": {
+          "checking": "Checking",
+          "fault": "Fault",
+          "normal": "Normal"
+        }
+      },
+      "ems_power_mode": {
+        "state": {
+          "auto": "Auto",
+          "battery_standby": "Battery standby",
+          "buy_power": "Buy power",
+          "charge_bat": "Charge bat",
+          "charge_pv": "Charge PV",
+          "conserve": "Conserve",
+          "discharge_bat": "Discharge bat",
+          "discharge_pv": "Discharge PV",
+          "export_ac": "Export AC",
+          "import_ac": "Import AC",
+          "off-grid": "Off-grid",
+          "sell_power": "Sell power",
+          "stopped": "Stopped"
+        }
+      },
+      "enable_curve_cos_phi_p": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "enable_fixed_power_factor_v2": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "enable_pf_curve": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "enable_power_slope_cos_phi_p": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "enable_pu_curve": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "enable_qu_curve": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "energy_led": {
+        "state": {
+          "led_flash": "LED flash",
+          "led_off": "LED off",
+          "led_on": "LED on"
+        }
+      },
+      "energy_session": {
+        "name": "Energy session"
+      },
+      "ess_active_power": {
+        "name": "ESS active power"
+      },
+      "ess_dc_charge_energy": {
+        "name": "ESS DC charge energy"
+      },
+      "ess_dc_discharge_energy": {
+        "name": "ESS DC discharge energy"
+      },
+      "ess_discharge_power": {
+        "name": "ESS discharge power"
+      },
+      "ess_max_discharge_power": {
+        "name": "ESS max discharge power"
+      },
+      "ess_min_discharge_power": {
+        "name": "ESS min discharge power"
+      },
+      "ess_soc": {
+        "name": "ESS SoC"
+      },
+      "external_ems_flag": {
+        "state": {
+          "alpha": "Alpha",
+          "normal": "Normal"
+        }
+      },
+      "ezlogger_pro_comm_status": {
+        "state": {
+          "not_good": "Not good",
+          "success": "Success"
+        }
+      },
+      "fault_led": {
+        "state": {
+          "led_flash": "LED flash",
+          "led_off": "LED off",
+          "led_on": "LED on"
+        }
+      },
+      "fixed_power_factor": {
+        "state": {
+          "0_80_lagging": "0.80 lagging",
+          "0_80_leading": "0.80 leading",
+          "0_81_lagging": "0.81 lagging",
+          "0_81_leading": "0.81 leading",
+          "0_82_lagging": "0.82 lagging",
+          "0_82_leading": "0.82 leading",
+          "0_83_lagging": "0.83 lagging",
+          "0_83_leading": "0.83 leading",
+          "0_84_lagging": "0.84 lagging",
+          "0_84_leading": "0.84 leading",
+          "0_85_lagging": "0.85 lagging",
+          "0_85_leading": "0.85 leading",
+          "0_86_lagging": "0.86 lagging",
+          "0_86_leading": "0.86 leading",
+          "0_87_lagging": "0.87 lagging",
+          "0_87_leading": "0.87 leading",
+          "0_88_lagging": "0.88 lagging",
+          "0_88_leading": "0.88 leading",
+          "0_89_lagging": "0.89 lagging",
+          "0_89_leading": "0.89 leading",
+          "0_90_lagging": "0.90 lagging",
+          "0_90_leading": "0.90 leading",
+          "0_91_lagging": "0.91 lagging",
+          "0_91_leading": "0.91 leading",
+          "0_92_lagging": "0.92 lagging",
+          "0_92_leading": "0.92 leading",
+          "0_93_lagging": "0.93 lagging",
+          "0_93_leading": "0.93 leading",
+          "0_94_lagging": "0.94 lagging",
+          "0_94_leading": "0.94 leading",
+          "0_95_lagging": "0.95 lagging",
+          "0_95_leading": "0.95 leading",
+          "0_96_lagging": "0.96 lagging",
+          "0_96_leading": "0.96 leading",
+          "0_97_lagging": "0.97 lagging",
+          "0_97_leading": "0.97 leading",
+          "0_98_lagging": "0.98 lagging",
+          "0_98_leading": "0.98 leading",
+          "0_99_lagging": "0.99 lagging",
+          "0_99_leading": "0.99 leading",
+          "1_leading_or_none": "1 leading or none"
+        }
+      },
+      "fixed_power_factor_v2": {
+        "state": {
+          "0_80_lagging": "0.80 lagging",
+          "0_80_leading": "0.80 leading",
+          "0_81_lagging": "0.81 lagging",
+          "0_81_leading": "0.81 leading",
+          "0_82_lagging": "0.82 lagging",
+          "0_82_leading": "0.82 leading",
+          "0_83_lagging": "0.83 lagging",
+          "0_83_leading": "0.83 leading",
+          "0_84_lagging": "0.84 lagging",
+          "0_84_leading": "0.84 leading",
+          "0_85_lagging": "0.85 lagging",
+          "0_85_leading": "0.85 leading",
+          "0_86_lagging": "0.86 lagging",
+          "0_86_leading": "0.86 leading",
+          "0_87_lagging": "0.87 lagging",
+          "0_87_leading": "0.87 leading",
+          "0_88_lagging": "0.88 lagging",
+          "0_88_leading": "0.88 leading",
+          "0_89_lagging": "0.89 lagging",
+          "0_89_leading": "0.89 leading",
+          "0_90_lagging": "0.90 lagging",
+          "0_90_leading": "0.90 leading",
+          "0_91_lagging": "0.91 lagging",
+          "0_91_leading": "0.91 leading",
+          "0_92_lagging": "0.92 lagging",
+          "0_92_leading": "0.92 leading",
+          "0_93_lagging": "0.93 lagging",
+          "0_93_leading": "0.93 leading",
+          "0_94_lagging": "0.94 lagging",
+          "0_94_leading": "0.94 leading",
+          "0_95_lagging": "0.95 lagging",
+          "0_95_leading": "0.95 leading",
+          "0_96_lagging": "0.96 lagging",
+          "0_96_leading": "0.96 leading",
+          "0_97_lagging": "0.97 lagging",
+          "0_97_leading": "0.97 leading",
+          "0_98_lagging": "0.98 lagging",
+          "0_98_leading": "0.98 leading",
+          "0_99_lagging": "0.99 lagging",
+          "0_99_leading": "0.99 leading",
+          "1_leading_or_none": "1 leading or none"
+        }
+      },
+      "goodwe_type": {
+        "state": {
+          "fenecon_100k": "FENECON 100K",
+          "fenecon_50k": "FENECON 50K",
+          "fenecon_et_gen2_10k": "FENECON ET Gen2 10K",
+          "fenecon_et_gen2_15k": "FENECON ET Gen2 15K",
+          "fenecon_et_gen2_6k": "FENECON ET Gen2 6K",
+          "fenecon_fhi_10_dah": "FENECON FHI 10 DAH",
+          "fenecon_fhi_20_dah": "FENECON FHI 20 DAH",
+          "fenecon_fhi_30_dah": "FENECON FHI 30 DAH",
+          "goodwe_gw10k-bt": "GoodWe GW10K-BT",
+          "goodwe_gw10k-et": "GoodWe GW10K-ET",
+          "goodwe_gw5k-bt": "GoodWe GW5K-BT",
+          "goodwe_gw5k-et": "GoodWe GW5K-ET",
+          "goodwe_gw8k-bt": "GoodWe GW8K-BT",
+          "goodwe_gw8k-et": "GoodWe GW8K-ET"
+        }
+      },
+      "grid_active_power": {
+        "name": "Grid active power"
+      },
+      "grid_buy_active_energy": {
+        "name": "Grid buy active energy"
+      },
+      "grid_feed_in_limitation_type": {
+        "state": {
+          "dynamic_limitation": "Dynamic limitation",
+          "no_limitation": "No limitation"
+        }
+      },
+      "grid_led": {
+        "state": {
+          "led_flash": "LED flash",
+          "led_off": "LED off",
+          "led_on": "LED on"
+        }
+      },
+      "grid_max_active_power": {
+        "name": "Grid max active power"
+      },
+      "grid_min_active_power": {
+        "name": "Grid min active power"
+      },
+      "grid_mode": {
+        "name": "Grid mode",
+        "state": {
+          "off-grid": "Off-grid",
+          "off-grid_genset": "Off-grid genset",
+          "on-grid": "On-grid"
+        }
+      },
+      "grid_protect": {
+        "state": {
+          "disable_grid_protect": "Disable grid protect",
+          "enable_grid_protect": "Enable grid protect"
+        }
+      },
+      "grid_sell_active_energy": {
+        "name": "Grid sell active energy"
+      },
+      "is_battery_balanced": {
+        "state": {
+          "balanced": "Balanced",
+          "error": "Error",
+          "not_balanced": "Not balanced",
+          "not_measured": "Not measured"
+        }
+      },
+      "load_mode_r": {
+        "state": {
+          "off_inverter_disconnects_to_load": "Off, inverter disconnects to load",
+          "on_inverter_connects_to_load": "On, inverter connects to load"
+        }
+      },
+      "load_mode_s": {
+        "state": {
+          "off_inverter_disconnects_to_load": "Off, inverter disconnects to load",
+          "on_inverter_connects_to_load": "On, inverter connects to load"
+        }
+      },
+      "load_mode_t": {
+        "state": {
+          "off_inverter_disconnects_to_load": "Off, inverter disconnects to load",
+          "on_inverter_connects_to_load": "On, inverter connects to load"
+        }
+      },
+      "load_regulation_index": {
+        "state": {
+          "disable": "Disable",
+          "switching_mode": "Switching mode",
+          "time_manage": "Time manage"
+        }
+      },
+      "maximum_hardware_power": {
+        "name": "Maximum hardware power"
+      },
+      "meter_communicate_status": {
+        "state": {
+          "ng": "NG",
+          "ok": "OK"
+        }
+      },
+      "meter_type": {
+        "state": {
+          "home_kit": "Home kit",
+          "single_phase_grid_meter": "Single phase grid meter",
+          "three_phase_four_wire_grid_meter": "Three phase four wire grid meter",
+          "three_phase_three_wire_grid_meter": "Three phase three wire grid meter"
+        }
+      },
+      "minimum_hardware_power": {
+        "name": "Minimum hardware power"
+      },
+      "operation_mode": {
+        "state": {
+          "cut_off_all_the_connection_to_inverter": "Cut off all the connection to inverter",
+          "fault_fault_mode_something_is_in_fault_mode": "Fault, fault mode, something is in fault mode",
+          "pv_inputs_to_inverter_first_battery_inputs_to_inverter_second_inverter_work_as_ac_source": "PV inputs to inverter(first), battery inputs to inverter(second), inverter work as AC source",
+          "pv_inputs_to_inverter_inverter_outputs_to_grid": "PV inputs to inverter, inverter outputs to grid"
+        }
+      },
+      "phases": {
+        "name": "Phases",
+        "state": {
+          "one_phase": "One phase",
+          "three_phase": "Three phase",
+          "two_phase": "Two phase"
+        }
+      },
+      "predictor_linear_model_prediction_state": {
+        "state": {
+          "insufficient_prediction_data": "Insufficient prediction data",
+          "model_outdated": "Model outdated",
+          "no_model_trained": "No model trained",
+          "no_prediction_data": "No prediction data",
+          "prediction_successful": "Prediction successful",
+          "predictor_deactivated": "Predictor deactivated",
+          "unknown_error": "Unknown error"
+        }
+      },
+      "predictor_linear_model_training_state": {
+        "state": {
+          "insufficient_training_data": "Insufficient training data",
+          "no_training_data": "No training data",
+          "predictor_deactivated": "Predictor deactivated",
+          "training_successful": "Training successful",
+          "unknown_error": "Unknown error"
+        }
+      },
+      "predictor_production_linear_model_snow_state": {
+        "state": {
+          "normal": "Normal",
+          "snow": "Snow"
+        }
+      },
+      "predictor_profile_clustering_model_prediction_state": {
+        "state": {
+          "insufficient_prediction_data": "Insufficient prediction data",
+          "model_outdated": "Model outdated",
+          "no_model_trained": "No model trained",
+          "no_prediction_data": "No prediction data",
+          "prediction_successful": "Prediction successful",
+          "predictor_deactivated": "Predictor deactivated",
+          "unknown_error": "Unknown error"
+        }
+      },
+      "predictor_profile_clustering_model_training_state": {
+        "state": {
+          "insufficient_training_data": "Insufficient training data",
+          "no_training_data": "No training data",
+          "predictor_deactivated": "Predictor deactivated",
+          "training_successful": "Training successful",
+          "unknown_error": "Unknown error"
+        }
+      },
+      "production_ac_active_power": {
+        "name": "Production AC active power"
+      },
+      "production_active_energy": {
+        "name": "Production active energy"
+      },
+      "production_active_power": {
+        "name": "Production active power"
+      },
+      "production_dc_actual_power": {
+        "name": "Production DC actual power"
+      },
+      "production_max_active_power": {
+        "name": "Production max active power"
+      },
+      "pv_mode": {
+        "state": {
+          "inverter_disconnects_to_pv": "Inverter disconnects to PV",
+          "pv_does_not_output_power": "PV does not output power",
+          "pv_output_power": "PV output power"
+        }
+      },
+      "s113_st": {
+        "state": {
+          "fault": "Fault",
+          "mppt": "MPPT",
+          "off": "Off",
+          "shutting_down": "Shutting down",
+          "sleeping": "Sleeping",
+          "standby": "Standby",
+          "starting": "Starting",
+          "throttled": "Throttled"
+        }
+      },
+      "safety_country": {
+        "state": {
+          "50hz_grid_default": "50Hz Grid Default",
+          "50hz_lv_default": "50Hz LV Default",
+          "60hz_grid_default": "60Hz Grid Default",
+          "60hz_lv_default": "60Hz LV Default",
+          "australia": "Australia",
+          "australia_ausgrid": "Australia Ausgrid",
+          "australia_energex": "Australia Energex",
+          "australia_ergon": "Australia Ergon",
+          "australia_essential": "Australia Essential",
+          "australia_horizon": "Australia Horizon",
+          "australia_microgrid": "Australia MicroGrid",
+          "australia_pwcore_citipw": "Australia Pwcore_CitiPW",
+          "australia_sapn": "Australia SAPN",
+          "australia_western": "Australia Western",
+          "australial": "AustraliaL",
+          "austria": "Austria",
+          "barbados": "Barbados",
+          "belgium": "Belgium",
+          "brazil": "Brazil",
+          "brazil_lv": "Brazil LV",
+          "bulgaria": "Bulgaria",
+          "cei_016": "CEI 016",
+          "chile": "Chile",
+          "china": "China",
+          "china_station": "China Station",
+          "chinese_standard_higher_performance": "Chinese Standard higher performance",
+          "cyprus": "Cyprus",
+          "czech": "Czech",
+          "denmark": "Denmark",
+          "dewa_lv": "DEWA LV",
+          "dewa_mv": "DEWA MV",
+          "en50549": "EN50549",
+          "energe30k": "Energe30K",
+          "ergon30k": "Ergon30K",
+          "france": "France",
+          "french_50hz": "French 50Hz",
+          "french_60hz": "French 60Hz",
+          "g59_3": "G59/3",
+          "g83_or_g59_according_to_model": "G83 or G59, according to model",
+          "germany": "Germany",
+          "germany_vde_4110": "Germany VDE 4110",
+          "greece_mainland": "GREECE MAINLAND",
+          "greengrid": "GreenGrid",
+          "holland": "Holland",
+          "holland_16_20a": "Holland 16/20A",
+          "hungary": "Hungary",
+          "iec61727_60hz": "IEC61727_60Hz",
+          "ieee1547_208vac": "IEEE1547 208Vac",
+          "ieee1547_220vac": "IEEE1547 220Vac",
+          "ieee1547_230vac": "IEEE1547 230VAC",
+          "ieee1547_240vac": "IEEE1547 240Vac",
+          "india": "India",
+          "india_higher": "India Higher",
+          "ireland": "Ireland",
+          "italy": "Italy",
+          "jp_50hz": "JP_50Hz",
+          "jp_60hz": "JP_60Hz",
+          "korea": "Korea",
+          "mauritius": "Mauritius",
+          "newzealand": "NewZealand",
+          "northern_ireland": "Northern Ireland",
+          "philippines": "Philippines",
+          "poland": "Poland",
+          "romania": "Romania",
+          "slovakia": "Slovakia",
+          "south_africa": "South Africa",
+          "spain": "Spain",
+          "spainislands": "SpainIslands",
+          "srilanka": "SriLanka",
+          "sweden": "Sweden",
+          "switzerland": "Switzerland",
+          "taiwan": "Taiwan",
+          "thailand_mea": "Thailand MEA",
+          "thailand_pea": "Thailand PEA",
+          "warehouse": "Warehouse"
+        }
+      },
+      "safety_country_code": {
+        "state": {
+          "50hz_grid_default": "50Hz Grid Default",
+          "50hz_lv_default": "50Hz LV Default",
+          "60hz_grid_default": "60Hz Grid Default",
+          "60hz_lv_default": "60Hz LV Default",
+          "australia": "Australia",
+          "australia_ausgrid": "Australia Ausgrid",
+          "australia_energex": "Australia Energex",
+          "australia_ergon": "Australia Ergon",
+          "australia_essential": "Australia Essential",
+          "australia_horizon": "Australia Horizon",
+          "australia_microgrid": "Australia MicroGrid",
+          "australia_pwcore_citipw": "Australia Pwcore_CitiPW",
+          "australia_sapn": "Australia SAPN",
+          "australia_western": "Australia Western",
+          "australial": "AustraliaL",
+          "austria": "Austria",
+          "barbados": "Barbados",
+          "belgium": "Belgium",
+          "brazil": "Brazil",
+          "brazil_lv": "Brazil LV",
+          "bulgaria": "Bulgaria",
+          "cei_016": "CEI 016",
+          "chile": "Chile",
+          "china": "China",
+          "china_station": "China Station",
+          "chinese_standard_higher_performance": "Chinese Standard higher performance",
+          "cyprus": "Cyprus",
+          "czech": "Czech",
+          "denmark": "Denmark",
+          "dewa_lv": "DEWA LV",
+          "dewa_mv": "DEWA MV",
+          "en50549": "EN50549",
+          "energe30k": "Energe30K",
+          "ergon30k": "Ergon30K",
+          "france": "France",
+          "french_50hz": "French 50Hz",
+          "french_60hz": "French 60Hz",
+          "g59_3": "G59/3",
+          "g83_or_g59_according_to_model": "G83 or G59, according to model",
+          "germany": "Germany",
+          "germany_vde_4110": "Germany VDE 4110",
+          "greece_mainland": "GREECE MAINLAND",
+          "greengrid": "GreenGrid",
+          "holland": "Holland",
+          "holland_16_20a": "Holland 16/20A",
+          "hungary": "Hungary",
+          "iec61727_60hz": "IEC61727_60Hz",
+          "ieee1547_208vac": "IEEE1547 208Vac",
+          "ieee1547_220vac": "IEEE1547 220Vac",
+          "ieee1547_230vac": "IEEE1547 230VAC",
+          "ieee1547_240vac": "IEEE1547 240Vac",
+          "india": "India",
+          "india_higher": "India Higher",
+          "ireland": "Ireland",
+          "italy": "Italy",
+          "jp_50hz": "JP_50Hz",
+          "jp_60hz": "JP_60Hz",
+          "korea": "Korea",
+          "mauritius": "Mauritius",
+          "newzealand": "NewZealand",
+          "northern_ireland": "Northern Ireland",
+          "philippines": "Philippines",
+          "poland": "Poland",
+          "romania": "Romania",
+          "slovakia": "Slovakia",
+          "south_africa": "South Africa",
+          "spain": "Spain",
+          "spainislands": "SpainIslands",
+          "srilanka": "SriLanka",
+          "sweden": "Sweden",
+          "switzerland": "Switzerland",
+          "taiwan": "Taiwan",
+          "thailand_mea": "Thailand MEA",
+          "thailand_pea": "Thailand PEA",
+          "warehouse": "Warehouse"
+        }
+      },
+      "select_work_mode": {
+        "state": {
+          "backup_mode": "Backup mode",
+          "economic_mode": "Economic mode",
+          "off_grid_mode": "Off grid mode",
+          "self_use_mode": "Self use mode"
+        }
+      },
+      "sell_to_grid_limit_minimum_charge_limit": {
+        "name": "Sell to grid limit minimum charge limit"
+      },
+      "sell_to_grid_limit_state": {
+        "name": "Sell to grid limit state",
+        "state": {
+          "active_limitation_fix_limit": "Active limitation - fix limit",
+          "active_limitation_minimum_charge_power": "Active limitation - minimum charge power",
+          "limit_cannot_be_adapted_because_of_other_constraints_with_higher_priority": "Limit cannot be adapted because of other constraints with higher priority",
+          "no_active_limitation": "No active limitation",
+          "not_active_the_controller_has_no_flexibility_left_to_delay_charge_because_the_limitation_is_nearly_zero": "Not active. The controller has no flexibility left to delay charge, because the limitation is nearly zero.",
+          "selltogridlimit_part_is_disabled": "SellToGridLimit part is disabled",
+          "selltogridlimit_part_was_not_started_because_there_is_no_production_or_to_less_production": "SellToGridLimit part was not started because there is no production or to less production"
+        }
+      },
+      "session_energy": {
+        "name": "Session energy"
+      },
+      "set_charge_power_limit": {
+        "name": "Set charge power limit"
+      },
+      "soc": {
+        "name": "SoC"
+      },
+      "soc_led1": {
+        "state": {
+          "led_flash": "LED flash",
+          "led_off": "LED off",
+          "led_on": "LED on"
+        }
+      },
+      "soc_led2": {
+        "state": {
+          "led_flash": "LED flash",
+          "led_off": "LED off",
+          "led_on": "LED on"
+        }
+      },
+      "soc_led3": {
+        "state": {
+          "led_flash": "LED flash",
+          "led_off": "LED off",
+          "led_on": "LED on"
+        }
+      },
+      "soc_led4": {
+        "state": {
+          "led_flash": "LED flash",
+          "led_off": "LED off",
+          "led_on": "LED on"
+        }
+      },
+      "solve_strategy": {
+        "state": {
+          "all_constraints": "All constraints",
+          "none": "None",
+          "optimize_by_keeping_all_inverters_equal": "Optimize by keeping all inverters equal",
+          "optimize_by_keeping_all_inverters_nearly_equal": "Optimize by keeping all inverters nearly equal",
+          "optimize_by_keeping_ess_in_balance": "Optimize by keeping ESS in balance",
+          "optimize_by_keeping_target_direction_and_maximizing_in_order": "Optimize by keeping target direction and maximizing in order",
+          "optimize_by_moving_towards_target": "Optimize by moving towards target"
+        }
+      },
+      "start_stop": {
+        "state": {
+          "start": "Start",
+          "stop": "Stop"
+        }
+      },
+      "state": {
+        "name": "State",
+        "state": {
+          "fault": "Fault",
+          "info": "Info",
+          "ok": "OK",
+          "warning": "Warning"
+        }
+      },
+      "state_machine": {
+        "name": "State machine",
+        "state": {
+          "abovereservesoc": "Above reserve SoC",
+          "abovetargetsoc": "Above target SoC",
+          "atreservesoc": "At reserve SoC",
+          "attargetsoc": "At target SoC",
+          "belowreservesoc": "Below reserve SoC",
+          "belowtargetsoc": "Below target SoC",
+          "charge_disabled": "Charging disabled",
+          "charge_paused": "Paused (low surplus)",
+          "charge_resuming": "Waiting for EV",
+          "charging": "Charging",
+          "check_balancing": "Checking balancing",
+          "done": "Done",
+          "error": "Error",
+          "error_abort": "Aborted (error)",
+          "ev_connected": "EV connected",
+          "ev_not_connected": "EV not connected",
+          "evaluate_result": "Evaluating result",
+          "finished_energy_session_limit": "Energy limit reached",
+          "finished_ev_stop": "Stopped by EV",
+          "firmware_update": "Firmware update",
+          "forcechargegrid": "Force charge grid",
+          "forcechargepv": "Force charge PV",
+          "go_running": "Go running",
+          "go_stopped": "Go stopped",
+          "idle": "Idle",
+          "maintenance": "Maintenance",
+          "measurement_cycle_charging": "Measurement: charging",
+          "measurement_cycle_charging_wait": "Measurement: rest after charge",
+          "measurement_cycle_discharging": "Measurement: discharging",
+          "measurement_cycle_discharging_wait": "Measurement: rest after discharge",
+          "nolimit": "No limit",
+          "not_ready": "Not ready",
+          "notstarted": "Not started",
+          "phase_switch_to_single_phase": "Switching to 1-phase",
+          "phase_switch_to_three_phase": "Switching to 3-phase",
+          "prepare": "Discharging to 0 %",
+          "prepare_precharge": "Pre-charging",
+          "reference_cycle_charging": "Reference: charging",
+          "reference_cycle_charging_wait": "Reference: rest after charge",
+          "reference_cycle_discharging": "Reference: discharging",
+          "reference_cycle_discharging_wait": "Reference: rest after discharge",
+          "referencecycle": "Reference cycle",
+          "running": "Running",
+          "startbattery": "Start battery",
+          "startbatteryinverter": "Start battery inverter",
+          "started": "Started",
+          "stopbattery": "Stop battery",
+          "stopbatteryinverter": "Stop battery inverter",
+          "stopped": "Stopped",
+          "withinlowertargetsocboundaries": "Within lower target SoC boundaries",
+          "withinuppertargetsocboundaries": "Within upper target SoC boundaries"
+        }
+      },
+      "status": {
+        "name": "Status",
+        "state": {
+          "blocks_everything_till_an_internal_maximum_time_of_default_two_hours": "Lock",
+          "charging": "Charging",
+          "charging_rejected": "Charging rejected",
+          "charging_with_ventilation_required_d": "Charging with ventilation required (D)",
+          "default_energy-efficient_operation": "Normal",
+          "error": "Error",
+          "error_communication_problem_e": "Error – communication problem (E)",
+          "error_serious_fault_f": "Error – serious fault (F)",
+          "force_all_possible_consumption_of_the_heat_pump": "Switch-on command",
+          "no_vehicle_connected_a": "No vehicle connected (A)",
+          "not_ready_for_charging": "Not ready for charging",
+          "ready_for_charging": "Ready for charging",
+          "recommendation_to_use_more_available_power": "Switch-on recommendation",
+          "starting": "Starting",
+          "the_charging_limit_reached": "The charging limit reached",
+          "vehicle_connected_and_charging_c": "Vehicle connected and charging (C)",
+          "vehicle_connected_not_charging_b": "Vehicle connected, not charging (B)"
+        }
+      },
+      "stop_soc_protect": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "system_led": {
+        "state": {
+          "led_flash": "LED flash",
+          "led_off": "LED off",
+          "led_on": "LED on"
+        }
+      },
+      "target_minute": {
+        "name": "Target minute"
+      },
+      "ups_std_volt_type": {
+        "state": {
+          "208_v": "208 V",
+          "220_v": "220 V",
+          "230_v": "230 V",
+          "240_v": "240 V"
+        }
+      },
+      "v2_apm_enable_pf_overfrequenzy_curve": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "v2_apm_enable_pf_underfrequenzy_curve": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "v2_apm_enable_pu_curve": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "v2_apm_pu_output_response_mode": {
+        "state": {
+          "disable": "Disable",
+          "gradient_control": "Gradient control",
+          "pt-1_behaviour": "PT-1 behaviour"
+        }
+      },
+      "v2_cp_reconnection_gradient_enable": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "v2_frt_enable": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "v2_hvrt_enable": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "v2_hvrt_zero_current_mode_enable": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "v2_lvrt_enable": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "v2_lvrt_zero_current_mode_enable": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "v2_rpm_cos_phi_p_curve_mode": {
+        "state": {
+          "basic": "Basic",
+          "slope_model": "Slope model"
+        }
+      },
+      "v2_rpm_cosphip_extended_functions": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "v2_rpm_enable_curve_cos_phi_p": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "v2_rpm_enable_fixed_q": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "v2_rpm_enable_qp_curve": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "v2_rpm_qp_curve_mode": {
+        "state": {
+          "basic": "Basic",
+          "slope_model": "Slope model"
+        }
+      },
+      "v2_rpm_qu_curve_mode": {
+        "state": {
+          "basic": "Basic",
+          "slope_model": "Slope model"
+        }
+      },
+      "v2_rpm_qu_enable_qu_curve": {
+        "state": {
+          "disable_curve": "Disable curve",
+          "enable_curve": "Enable curve"
+        }
+      },
+      "v2_rpm_qu_extended_functions": {
+        "state": {
+          "disable": "Disable",
+          "enable": "Enable"
+        }
+      },
+      "v2_vrt_active_power_recovery_mode": {
+        "state": {
+          "disable": "Disable",
+          "gradient_control": "Gradient control",
+          "pt-1_behaviour": "PT-1 behaviour"
+        }
+      },
+      "v2_vrt_current_distribution_mode": {
+        "state": {
+          "active_power_priority_mode": "Active power priority mode",
+          "constant_current_mode": "Constant current mode",
+          "reactive_power_priority_mode": "Reactive power priority mode"
+        }
+      },
+      "v2_vrt_reactive_power_recovery_mode_end": {
+        "state": {
+          "disable": "Disable",
+          "gradient_control": "Gradient control",
+          "pt-1_behaviour": "PT-1 behaviour"
+        }
+      },
+      "wave_form_detection": {
+        "state": {
+          "off-grid_operation_is_prioritized_with_high_precision": "Off-grid operation is prioritized with high precision",
+          "off-grid_operation_is_prioritized_with_low_precision": "Off-grid operation is prioritized with low precision",
+          "vde_4110_ride_through_operation_is_prioritized": "VDE 4110 ride through operation is prioritized"
+        }
+      },
+      "wifi_led_state": {
+        "state": {
+          "led_flash": "LED flash",
+          "led_off": "LED off",
+          "led_on": "LED on"
+        }
+      },
+      "wifi_or_lan_switch": {
+        "state": {
+          "led_flash": "LED flash",
+          "led_on": "LED on"
+        }
+      },
+      "wmeter_connect_check_flag": {
+        "state": {
+          "checking": "Checking",
+          "stop_checking": "Stop checking",
+          "wait_for_check": "Wait for check"
+        }
+      },
+      "work_mode": {
+        "state": {
+          "cut_off_all_the_connection_to_inverter": "Cut off all the connection to inverter",
+          "fault_fault_mode_something_is_in_fault_mode": "Fault, fault mode, something is in fault mode",
+          "inverter_upgrade": "Inverter upgrade",
+          "power_on_self-check_of_inverter": "Power on self-check of inverter",
+          "pv_inputs_to_inverter_first_battery_inputs_to_inverter_second_inverter_work_as_ac_source": "PV inputs to inverter(first), battery inputs to inverter(second), inverter work as AC source",
+          "pv_inputs_to_inverter_inverter_outputs_to_grid": "PV inputs to inverter, inverter outputs to grid"
+        }
+      },
+      "work_week1": {
+        "state": {
+          "backup_mode_disable": "Backup mode disable",
+          "backup_mode_enable": "Backup mode enable",
+          "dry_contact_load_mode_disable": "Dry contact load mode disable",
+          "dry_contact_load_mode_enable": "Dry contact load mode enable",
+          "dry_contact_smart_load_mode_disable": "Dry contact smart load mode disable",
+          "dry_contact_smart_load_mode_enable": "Dry contact smart load mode enable",
+          "eco_mode_disable": "Eco mode disable",
+          "eco_mode_enable": "Eco mode enable",
+          "peak_shaving_function_disable": "Peak shaving function disable",
+          "peak_shaving_function_enable": "Peak shaving function enable"
+        }
+      },
+      "work_week2": {
+        "state": {
+          "backup_mode_disable": "Backup mode disable",
+          "backup_mode_enable": "Backup mode enable",
+          "dry_contact_load_mode_disable": "Dry contact load mode disable",
+          "dry_contact_load_mode_enable": "Dry contact load mode enable",
+          "dry_contact_smart_load_mode_disable": "Dry contact smart load mode disable",
+          "dry_contact_smart_load_mode_enable": "Dry contact smart load mode enable",
+          "eco_mode_disable": "Eco mode disable",
+          "eco_mode_enable": "Eco mode enable",
+          "peak_shaving_function_disable": "Peak shaving function disable",
+          "peak_shaving_function_enable": "Peak shaving function enable"
+        }
+      },
+      "work_week3": {
+        "state": {
+          "backup_mode_disable": "Backup mode disable",
+          "backup_mode_enable": "Backup mode enable",
+          "dry_contact_load_mode_disable": "Dry contact load mode disable",
+          "dry_contact_load_mode_enable": "Dry contact load mode enable",
+          "dry_contact_smart_load_mode_disable": "Dry contact smart load mode disable",
+          "dry_contact_smart_load_mode_enable": "Dry contact smart load mode enable",
+          "eco_mode_disable": "Eco mode disable",
+          "eco_mode_enable": "Eco mode enable",
+          "peak_shaving_function_disable": "Peak shaving function disable",
+          "peak_shaving_function_enable": "Peak shaving function enable"
+        }
+      },
+      "work_week4": {
+        "state": {
+          "backup_mode_disable": "Backup mode disable",
+          "backup_mode_enable": "Backup mode enable",
+          "dry_contact_load_mode_disable": "Dry contact load mode disable",
+          "dry_contact_load_mode_enable": "Dry contact load mode enable",
+          "dry_contact_smart_load_mode_disable": "Dry contact smart load mode disable",
+          "dry_contact_smart_load_mode_enable": "Dry contact smart load mode enable",
+          "eco_mode_disable": "Eco mode disable",
+          "eco_mode_enable": "Eco mode enable",
+          "peak_shaving_function_disable": "Peak shaving function disable",
+          "peak_shaving_function_enable": "Peak shaving function enable"
+        }
+      },
+      "zvrt_config": {
+        "state": {
+          "both_enable": "Both enable",
+          "disable": "Disable",
+          "only_hvrt_enable": "Only HVRT enable",
+          "only_lvrt_enable": "Only LVRT enable"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Cannot connect to {host}."
+    },
+    "cannot_read_configuration": {
+      "message": "Cannot read the configuration of {host}."
+    },
+    "hostname_changed": {
+      "message": "The edge reports the hostname {new_hostname} instead of {hostname}. Devices and entities are identified by the hostname: change it back and reload the integration, or remove the integration entry and add the system again, which creates new devices and entities."
+    },
+    "invalid_auth": {
+      "message": "Wrong username or password for {host}."
+    },
+    "login_failed": {
+      "message": "Login to {host} failed."
+    }
+  },
+  "issues": {
+    "hostname_changed": {
+      "description": "The OpenEMS edge of {title} now reports the hostname {new_hostname} instead of {hostname}. Devices and entities of the integration are identified by the hostname, so the integration is not set up with the new one. This keeps the devices, entities and their settings.\n\nChange the hostname of the edge back to {hostname} and reload the integration. To use the new hostname instead, remove the integration entry and add the system again; this creates new devices and entities.",
+      "title": "Hostname of {title} changed"
+    }
+  },
+  "selector": {
+    "connection_type": {
+      "options": {
+        "custom_url": "Custom WebSocket URL (host option will not be used)",
+        "direct_edge": "Direct edge WebSocket connection (port 8085)",
+        "local_fems": "FEMS local monitoring (port 80)",
+        "local_openems": "OpenEMS local monitoring (port 8082)",
+        "web_fenecon": "FENECON online monitoring at portal.fenecon.de (host option will not be used)"
+      }
+    }
+  }
+}
