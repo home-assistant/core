@@ -145,6 +145,13 @@ def process_service_info(
             service_info.service_data,
             service_info.time,
         )
+    # The entities' device info does not include the firmware version
+    if data.firmware_version and (
+        device := device_registry.async_get_device_by_identifier(
+            (BLUETOOTH_DOMAIN, service_info.address), entry.entry_id
+        )
+    ):
+        device_registry.async_update_device(device.id, sw_version=data.firmware_version)
     if update.events:
         address = service_info.device.address
         for device_key, event in update.events.items():
