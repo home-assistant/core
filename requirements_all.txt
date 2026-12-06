@@ -3222,7 +3222,7 @@ solaredge-web==0.5.1
 solaredged==0.5.0
 
 # homeassistant.components.solarlog
-solarlog_cli==0.7.3
+solarlog_cli==0.7.4
 
 # homeassistant.components.solarman
 solarman-opendata==0.0.3
