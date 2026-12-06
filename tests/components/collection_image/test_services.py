@@ -1,5 +1,7 @@
 """Tests for the Collection Image integration services."""
 
+import asyncio
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -11,6 +13,7 @@ from homeassistant.components.collection_image.services import (
     CollectionImageService,
     CollectionImageServiceArgument,
 )
+from homeassistant.components.image import DATA_COMPONENT
 from homeassistant.components.media_source import PlayMedia
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -22,8 +25,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from .conftest import MediaSourceMocks, MediaSourceState
-from .const import DEFAULT_ENTITY_ID, MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_IMAGE_URI_2
-from .helpers import directory, image
+from .const import (
+    DEFAULT_ENTITY_ID,
+    MOCK_MEDIA_DIR_URI_1,
+    MOCK_MEDIA_DIR_URI_2,
+    MOCK_MEDIA_IMAGE_URI_1,
+    MOCK_MEDIA_IMAGE_URI_2,
+)
+from .helpers import config_entry_from_uri, directory, image
 
 
 async def _setup_integration(
@@ -86,7 +95,7 @@ async def test_navigation(
 
     with patch(
         "homeassistant.components.collection_image.image.random.choice",
-        new=Mock(return_value=images[1]),
+        new=Mock(return_value=(0, images[1])),
     ):
         await _setup_integration(hass, config_entry)
         await hass.async_block_till_done()
@@ -195,6 +204,185 @@ async def test_navigation(
     assert state and state.state == STATE_UNAVAILABLE
 
 
+async def test_navigation_after_shuffle(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    media_source_state: MediaSourceState,
+    mock_media_source: MediaSourceMocks,
+) -> None:
+    """Test that next steps from the image that shuffle picked."""
+    images = [image(f"media-source://mymedia/{idx}") for idx in range(3)]
+    media_source_state.browse_results = {
+        MOCK_MEDIA_DIR_URI_1: directory("My pictures", *images)
+    }
+    media_source_state.resolve_results = {
+        img.media_content_id: PlayMedia(url="", mime_type="image/png") for img in images
+    }
+
+    with patch(
+        "homeassistant.components.collection_image.image.random.choice",
+        side_effect=lambda candidates: candidates[0],
+    ):
+        await _setup_integration(hass, config_entry)
+        # Shuffle skips the current image, so it picks the second image.
+        await hass.services.async_call(
+            DOMAIN,
+            CollectionImageService.SHUFFLE,
+            {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+            blocking=True,
+        )
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_NEXT,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
+
+    state = hass.states.get(DEFAULT_ENTITY_ID)
+    assert state and state.attributes["current_media_id"] == images[2].media_content_id
+
+
+async def test_navigation_overlapping_actions(
+    hass: HomeAssistant,
+    media_source_state: MediaSourceState,
+    mock_media_source: MediaSourceMocks,
+) -> None:
+    """Test that the source matches the image when updates overlap."""
+    images = [image(f"media-source://mymedia/{idx}") for idx in range(4)]
+    # Two directories, so the next and last images come from different sources.
+    media_source_state.browse_results = {
+        MOCK_MEDIA_DIR_URI_1: directory("My pictures", *images[:2]),
+        MOCK_MEDIA_DIR_URI_2: directory("Other pictures", *images[2:]),
+    }
+    media_source_state.resolve_results = {
+        img.media_content_id: PlayMedia(url="", mime_type="image/png") for img in images
+    }
+    await _setup_integration(
+        hass, config_entry_from_uri([MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_DIR_URI_2])
+    )
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_FIRST,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
+
+    # Next resolves its image slowly, so select_last finishes first.
+    started = asyncio.Event()
+    release = asyncio.Event()
+    resolve = mock_media_source.resolve.side_effect
+
+    async def slow_resolve(*args: Any) -> PlayMedia:
+        if args[1] == images[1].media_content_id:
+            started.set()
+            await release.wait()
+        return await resolve(*args)
+
+    mock_media_source.resolve.side_effect = slow_resolve
+    next_task = hass.async_create_task(
+        hass.services.async_call(
+            DOMAIN,
+            CollectionImageService.SELECT_NEXT,
+            {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+            blocking=True,
+        )
+    )
+    await started.wait()
+    # Internal image updates do not pass through the action queue.
+    entity = hass.data[DATA_COMPONENT].get_entity(DEFAULT_ENTITY_ID)
+    assert isinstance(entity, CollectionImageImageEntity)
+    await entity.get_last_image()
+    release.set()
+    await next_task
+
+    # Next finished last, so the entity shows its image and continues from it.
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_NEXT,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
+    state = hass.states.get(DEFAULT_ENTITY_ID)
+    assert state and state.attributes["current_media_id"] == images[2].media_content_id
+
+
+async def test_navigation_duplicate_image(
+    hass: HomeAssistant,
+    media_source_state: MediaSourceState,
+    mock_media_source: MediaSourceMocks,
+) -> None:
+    """Test that next and previous show an image once per list entry."""
+    images = [image("media-source://mymedia/1"), image("media-source://mymedia/2")]
+    media_source_state.browse_results = {
+        MOCK_MEDIA_DIR_URI_1: directory("One picture", images[0]),
+        MOCK_MEDIA_DIR_URI_2: directory("Other picture", images[1]),
+    }
+    media_source_state.resolve_results = {
+        img.media_content_id: PlayMedia(url="", mime_type="image/png") for img in images
+    }
+    # The same directory twice puts its image in the list twice in a row.
+    await _setup_integration(
+        hass,
+        config_entry_from_uri(
+            [MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_DIR_URI_2]
+        ),
+    )
+
+    def current_image() -> str:
+        state = hass.states.get(DEFAULT_ENTITY_ID)
+        assert state
+        return state.attributes["current_media_id"]
+
+    wrap = {CollectionImageServiceArgument.WRAP: True}
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_FIRST,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
+    seen = [current_image()]
+    for _ in range(4):
+        await hass.services.async_call(
+            DOMAIN,
+            CollectionImageService.SELECT_NEXT,
+            {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID, **wrap},
+            blocking=True,
+        )
+        seen.append(current_image())
+    for _ in range(4):
+        await hass.services.async_call(
+            DOMAIN,
+            CollectionImageService.SELECT_PREVIOUS,
+            {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID, **wrap},
+            blocking=True,
+        )
+        seen.append(current_image())
+
+    first, second = (img.media_content_id for img in images)
+    assert seen == [first, first, second, first, first, first, second, first, first]
+
+    # After select_image, next continues from the first match of the image ID.
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_IMAGE,
+        {
+            TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID,
+            CollectionImageServiceArgument.IMAGE: {
+                "media_content_id": second,
+                "media_content_type": "image/png",
+            },
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_NEXT,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID, **wrap},
+        blocking=True,
+    )
+    assert current_image() == first
+
+
 async def test_first_unavailable(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -256,6 +444,48 @@ async def test_select_image(
 
     args, _kwargs = mock_media_source.resolve.call_args
     assert args[1] == MOCK_MEDIA_IMAGE_URI_2
+    state = hass.states.get(DEFAULT_ENTITY_ID)
+    assert state and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+    assert state.attributes["current_media_id"] == MOCK_MEDIA_IMAGE_URI_2
+
+
+async def test_select_image_not_in_list(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    media_source_state: MediaSourceState,
+    mock_media_source: MediaSourceMocks,
+) -> None:
+    """Test select_image with an image that is not in the list."""
+    await _setup_integration(hass, config_entry)
+
+    async def select_image() -> None:
+        await hass.services.async_call(
+            DOMAIN,
+            CollectionImageService.SELECT_IMAGE,
+            {
+                TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID,
+                CollectionImageServiceArgument.IMAGE: {
+                    "media_content_id": MOCK_MEDIA_IMAGE_URI_2,
+                    "media_content_type": "image/png",
+                },
+            },
+            blocking=True,
+        )
+
+    # Next starts at the first image.
+    await select_image()
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_NEXT,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
+    state = hass.states.get(DEFAULT_ENTITY_ID)
+    assert state and state.attributes["current_media_id"] == MOCK_MEDIA_IMAGE_URI_1
+
+    # The selected image overrides the list, so an empty list is fine.
+    media_source_state.browse_results[MOCK_MEDIA_DIR_URI_1] = directory("Empty")
+    await select_image()
     state = hass.states.get(DEFAULT_ENTITY_ID)
     assert state and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
     assert state.attributes["current_media_id"] == MOCK_MEDIA_IMAGE_URI_2

@@ -113,7 +113,7 @@ async def mock_init_component(
     mock_model_list: AsyncMock,
 ) -> None:
     """Initialize integration."""
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
 

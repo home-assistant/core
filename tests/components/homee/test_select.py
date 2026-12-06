@@ -7,16 +7,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.select import (
-    DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_FIRST,
-    SERVICE_SELECT_LAST,
-    SERVICE_SELECT_NEXT,
-    SERVICE_SELECT_OPTION,
-    SERVICE_SELECT_PREVIOUS,
-    SelectService,
-)
-from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
+from homeassistant.components.select import DOMAIN as SELECT_DOMAIN, SelectService
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -43,12 +35,12 @@ async def setup_select(
 @pytest.mark.parametrize(
     ("service", "extra_options", "expected"),
     [
-        (SERVICE_SELECT_FIRST, {}, 0),
-        (SERVICE_SELECT_LAST, {}, 2),
-        (SERVICE_SELECT_NEXT, {}, 2),
-        (SERVICE_SELECT_PREVIOUS, {}, 0),
+        (SelectService.SELECT_FIRST, {}, 0),
+        (SelectService.SELECT_LAST, {}, 2),
+        (SelectService.SELECT_NEXT, {}, 2),
+        (SelectService.SELECT_PREVIOUS, {}, 0),
         (
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             {
                 "option": "level2",
             },
@@ -67,7 +59,7 @@ async def test_select_services(
     """Test the select services."""
     await setup_select(hass, mock_homee, mock_config_entry)
 
-    OPTIONS = {ATTR_ENTITY_ID: "select.test_select_repeater_mode"}
+    OPTIONS = {TargetKey.ENTITY_ID: "select.test_select_repeater_mode"}
     OPTIONS.update(extra_options)
 
     await hass.services.async_call(

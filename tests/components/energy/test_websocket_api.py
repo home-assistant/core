@@ -148,8 +148,22 @@ async def test_save_preferences(
                 "entity_capacity": "sensor.my_battery_capacity",
                 "name": "Battery",
             },
-            {"type": "gas", "stat_energy_from": "sensor.gas", "name": "My gas"},
-            {"type": "water", "stat_energy_from": "sensor.water", "name": "My water"},
+            {
+                "type": "gas",
+                "stat_energy_from": "sensor.gas",
+                "stat_cost": None,
+                "entity_energy_price": None,
+                "number_energy_price": None,
+                "name": "My gas",
+            },
+            {
+                "type": "water",
+                "stat_energy_from": "sensor.water",
+                "stat_cost": None,
+                "entity_energy_price": None,
+                "number_energy_price": None,
+                "name": "My water",
+            },
         ],
         "device_consumption": [
             {
@@ -170,6 +184,24 @@ async def test_save_preferences(
                 "stat_consumption": "sensor.gas_meter",
                 "name": "Gas Meter",
             }
+        ],
+        "fixed_costs": [
+            {
+                "id": "standing_charge",
+                "type": "grid",
+                "name": "Standing charge",
+                "number_amount": 0.62,
+                "entity_amount": None,
+                "period": "day",
+            },
+            {
+                "id": "gas_standing_charge",
+                "type": "gas",
+                "name": "Gas standing charge",
+                "number_amount": None,
+                "entity_amount": "sensor.gas_standing_charge",
+                "period": "month",
+            },
         ],
     }
 
@@ -202,6 +234,10 @@ async def test_save_preferences(
             "sensor.return_to_grid_offpeak": (
                 "sensor.return_to_grid_offpeak_compensation"
             ),
+        },
+        "fixed_cost_sensors": {
+            "standing_charge": "sensor.standing_charge_fixed_cost",
+            "gas_standing_charge": "sensor.gas_standing_charge_fixed_cost",
         },
         "solar_forecast_domains": ["some_domain"],
     }
@@ -276,6 +312,42 @@ async def test_save_preferences_drops_cost_adjustment_day(
     ]
 
 
+async def test_save_preferences_meter_cost_defaults(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test gas and water meters store the cost keys they leave out as None."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "energy/save_prefs",
+            "energy_sources": [
+                {
+                    "type": source_type,
+                    "stat_energy_from": f"sensor.{source_type}",
+                    "number_energy_price": 0.5,
+                }
+                for source_type in ("gas", "water")
+            ],
+        }
+    )
+
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert msg["result"]["energy_sources"] == [
+        {
+            "type": source_type,
+            "stat_energy_from": f"sensor.{source_type}",
+            "stat_cost": None,
+            "entity_energy_price": None,
+            "number_energy_price": 0.5,
+        }
+        for source_type in ("gas", "water")
+    ]
+
+
 async def test_handle_duplicate_from_stat(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:
@@ -324,6 +396,7 @@ async def test_validate(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
     }
 
 

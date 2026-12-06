@@ -28,6 +28,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "boiler_internal_pump": {
+        "name": "Internal pump"
+      },
       "burner": {
         "name": "Burner"
       },
@@ -48,6 +51,9 @@
       },
       "domestic_hot_water_circulation_pump": {
         "name": "DHW circulation pump"
+      },
+      "domestic_hot_water_hygiene": {
+        "name": "DHW legionella protection"
       },
       "domestic_hot_water_pump": {
         "name": "DHW pump"
@@ -202,8 +208,17 @@
       "boiler_circuit_pump_power": {
         "name": "Boiler circuit pump"
       },
+      "boiler_internal_pump_modulation": {
+        "name": "Internal pump modulation"
+      },
+      "boiler_internal_pump_target_modulation": {
+        "name": "Internal pump target modulation"
+      },
       "boiler_supply_temperature": {
         "name": "Boiler supply temperature"
+      },
+      "boiler_target_temperature": {
+        "name": "Boiler target temperature"
       },
       "boiler_temperature": {
         "name": "Boiler temperature"
@@ -234,6 +249,48 @@
       },
       "burner_starts": {
         "name": "Burner starts"
+      },
+      "burner_stops_flame_loss_during_operation": {
+        "name": "Burner stops by flame loss"
+      },
+      "burner_stops_flue_gas_temperature_sensor": {
+        "name": "Burner stops by flue gas temperature sensor"
+      },
+      "burner_stops_ionization_alignment": {
+        "name": "Burner stops by ionization alignment"
+      },
+      "burner_stops_no_gas_at_start": {
+        "name": "Burner stops without gas at start"
+      },
+      "burner_stops_no_ignition_at_start": {
+        "name": "Burner stops without ignition at start"
+      },
+      "burner_stops_no_ionization_at_start": {
+        "name": "Burner stops without ionization at start"
+      },
+      "burner_stops_normal_stop": {
+        "name": "Normal burner stops"
+      },
+      "burner_stops_safety_shutdown": {
+        "name": "Burner stops by safety shutdown"
+      },
+      "burner_stops_safety_shutdown_error_shutdown": {
+        "name": "Burner stops by error shutdown"
+      },
+      "burner_stops_safety_time": {
+        "name": "Burner stops by safety time"
+      },
+      "burner_stops_stabilisation_process": {
+        "name": "Burner stops by stabilization process"
+      },
+      "burner_stops_temperature_monitor": {
+        "name": "Burner stops by temperature monitor"
+      },
+      "burner_stops_temperature_monitor_ionization_comparison": {
+        "name": "Burner stops by ionization comparison"
+      },
+      "burner_stops_undervoltage": {
+        "name": "Burner stops by undervoltage"
       },
       "collector_temperature": {
         "name": "Solar collector temperature"
@@ -599,6 +656,9 @@
           "production": "Producing",
           "ready": "[%key:common::state::standby%]"
         }
+      },
+      "power_consumption_current": {
+        "name": "Power consumption"
       },
       "power_consumption_this_month": {
         "name": "Electricity consumption this month"

@@ -1,4 +1,4 @@
-"""The BleBox devices integration."""
+"""The BleBox integration."""
 
 from blebox_uniapi.box import Box
 from blebox_uniapi.error import ConnectionError, Error, HttpError, UnauthorizedRequest
@@ -35,7 +35,7 @@ PLATFORMS = [
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: BleBoxConfigEntry) -> None:
-    """Set up BleBox devices from a config entry."""
+    """Set up BleBox from a config entry."""
     host = entry.data[CONF_HOST]
     port = entry.data[CONF_PORT]
 
