@@ -551,16 +551,14 @@ def _async_get_full_entity_name(
         full_name = overridden_name
 
     else:
-        raw_device_name: str | None = None
+        device: dr.AnyDeviceEntry | None = None
         device_name: str | None = None
         parent_device_name: str | None = None
         if device_id is not None:
             device_registry = dr.async_get(hass)
             if (device := device_registry.async_get(device_id)) is not None:
-                raw_device_name = device.name_by_user or device.name
-
                 if not use_next_name_part or next_name_part is NextNamePart.DEVICE:
-                    device_name = raw_device_name
+                    device_name = device.name_by_user or device.name
                     if (
                         EntityNamePart.PARENT_DEVICE in parts
                         and isinstance(device, dr.ChildDeviceEntry)
@@ -601,10 +599,8 @@ def _async_get_full_entity_name(
         entity_name = name
         if entity_name is None:
             if original_name_unprefixed is Undefined:
-                original_name_unprefixed = (
-                    _async_strip_prefix_from_entity_name(original_name, raw_device_name)
-                    if not has_entity_name
-                    else None
+                original_name_unprefixed = _unprefix_original_name(
+                    hass, original_name, has_entity_name, device=device
                 )
 
             entity_name = (
@@ -783,17 +779,32 @@ def _unprefix_original_name(
     hass: HomeAssistant,
     original_name: str | None,
     has_entity_name: bool,
-    device_id: str | None,
+    *,
+    device: dr.AnyDeviceEntry | None = None,
+    device_id: str | None = None,
 ) -> str | None:
-    """Calculate original_name_unprefixed."""
-    if has_entity_name or device_id is None:
+    """Calculate original_name_unprefixed.
+
+    Pass the device if already looked up, otherwise its ID.
+    """
+    if has_entity_name:
         return None
 
-    if (device := dr.async_get(hass).async_get(device_id)) is None:
+    if device is None and device_id is not None:
+        device = dr.async_get(hass).async_get(device_id)
+    if device is None:
         return None
 
-    device_name = device.name_by_user or device.name
-    return _async_strip_prefix_from_entity_name(original_name, device_name)
+    # The longer casefolded name goes first, as one can be a prefix of the other
+    device_names = [name for name in (device.name_by_user, device.name) if name]
+    for device_name in sorted(
+        device_names, key=lambda name: len(name.casefold()), reverse=True
+    ):
+        if (
+            stripped := _async_strip_prefix_from_entity_name(original_name, device_name)
+        ) is not None:
+            return stripped
+    return None
 
 
 @attr.s(frozen=True, slots=True)
@@ -1755,7 +1766,7 @@ class EntityRegistry(BaseRegistry):
         original_name_none = none_if_undefined(original_name)
         original_name = original_name_none
         original_name_unprefixed = _unprefix_original_name(
-            self.hass, original_name, has_entity_name_bool, device_id
+            self.hass, original_name, has_entity_name_bool, device_id=device_id
         )
         config_entry_none = none_if_undefined(config_entry)
         config_entry = config_entry_none
@@ -1950,7 +1961,6 @@ class EntityRegistry(BaseRegistry):
             entities = async_entries_for_device(
                 self, event.data["device_id"], include_disabled_entities=True
             )
-            device_name = device.name_by_user or device.name
             for entity in entities:
                 name: str | Undefined | None = Undefined
                 original_name_unprefixed: str | Undefined | None = Undefined
@@ -1959,8 +1969,11 @@ class EntityRegistry(BaseRegistry):
                     # original name so the new device name is not prefixed twice.
                     if by_user and entity.name is None:
                         name = entity.original_name_unprefixed
-                    original_name_unprefixed = _async_strip_prefix_from_entity_name(
-                        entity.original_name, device_name
+                    original_name_unprefixed = _unprefix_original_name(
+                        self.hass,
+                        entity.original_name,
+                        entity.has_entity_name,
+                        device=device,
                     )
 
                 self._async_update_entity(
@@ -2129,6 +2142,8 @@ class EntityRegistry(BaseRegistry):
                 new_values[attr_name] = value
                 old_values[attr_name] = getattr(old, attr_name)
 
+        _validate_area_and_labels(self.hass, new_values, old.labels)
+
         # Only validate if data has changed
         if new_values or new_unique_id is not Undefined:
             _validate_item(
@@ -2192,7 +2207,7 @@ class EntityRegistry(BaseRegistry):
             )
 
             original_name_unprefixed = _unprefix_original_name(
-                self.hass, original_name, has_entity_name, device_id
+                self.hass, original_name, has_entity_name, device_id=device_id
             )
             new_values["original_name_unprefixed"] = original_name_unprefixed
 
@@ -2215,6 +2230,11 @@ class EntityRegistry(BaseRegistry):
 
             if child_device is not None:
                 child_device_new_area_id = new.area_id
+                # Validate before committing, so a rejected area changes nothing
+                if child_device_new_area_id != child_device.area_id:
+                    _validate_area_and_labels(
+                        self.hass, {"area_id": child_device_new_area_id}, set()
+                    )
                 new = attr.evolve(new, area_id=None)
                 old_values.pop("area_id", None)
                 new_values.pop("area_id", None)
@@ -2497,7 +2517,7 @@ class EntityRegistry(BaseRegistry):
                     self.hass,
                     entity["original_name"],
                     entity["has_entity_name"],
-                    device_id,
+                    device_id=device_id,
                 )
 
                 entities[entity["entity_id"]] = RegistryEntry(
@@ -2878,6 +2898,28 @@ def async_config_entry_disabled_by_changed(
         if disabled_by is entity.disabled_by:
             continue
         registry._async_update_entity(entity.entity_id, disabled_by=disabled_by)  # noqa: SLF001
+
+
+def _validate_area_and_labels(
+    hass: HomeAssistant, new_values: dict[str, Any], old_labels: set[str]
+) -> None:
+    """Raise ValueError if a new area or a newly added label does not exist.
+
+    Only new values are checked, so removing a label or an area still works
+    when the entry refers to one that no longer exists.
+    """
+    from . import label_registry as lr  # noqa: PLC0415
+
+    if (area_id := new_values.get("area_id")) is not None and ar.async_get(
+        hass
+    ).async_get_area(area_id) is None:
+        raise ValueError(f"Area '{area_id}' not found.")
+    if "labels" in new_values and (
+        missing := lr.async_get_missing_label_ids(
+            hass, set(new_values["labels"]) - old_labels
+        )
+    ):
+        raise ValueError(f"Labels not found: {', '.join(sorted(missing))}")
 
 
 @callback

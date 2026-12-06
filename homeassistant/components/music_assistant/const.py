@@ -11,6 +11,7 @@ DEFAULT_NAME = "Music Assistant"
 AUTH_SCHEMA_VERSION = 28
 # Schema version where hassio discovery support was added
 HASSIO_DISCOVERY_SCHEMA_VERSION = 28
+PLAYER_SETTINGS_SCHEMA_VERSION = 101
 
 # The official Music Assistant Home Assistant app
 APP_SLUG = "d5369777_music_assistant"
@@ -49,6 +50,7 @@ ATTR_CURRENT_INDEX = "current_index"
 ATTR_ELAPSED_TIME = "elapsed_time"
 ATTR_CURRENT_ITEM = "current_item"
 ATTR_NEXT_ITEM = "next_item"
+ATTR_QUEUE_ITEMS = "queue_items"
 ATTR_QUEUE_ITEM_ID = "queue_item_id"
 ATTR_DURATION = "duration"
 ATTR_MEDIA_ITEM = "media_item"

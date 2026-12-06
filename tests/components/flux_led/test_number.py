@@ -6,7 +6,6 @@ from flux_led.const import COLOR_MODE_RGB as FLUX_COLOR_MODE_RGB
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components import flux_led
 from homeassistant.components.flux_led import number as flux_number
 from homeassistant.components.flux_led.const import DOMAIN
 from homeassistant.components.number import (
@@ -19,12 +18,11 @@ from homeassistant.const import (
     CONF_NAME,
     STATE_ON,
     STATE_UNAVAILABLE,
-    CommonServiceArgument,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import (
@@ -52,7 +50,7 @@ async def test_effects_speed_unique_id(
     config_entry.add_to_hass(hass)
     bulb = _mocked_bulb()
     with _patch_discovery(), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "number.bulb_rgbcw_ddeeff_effect_speed"
@@ -70,7 +68,7 @@ async def test_effects_speed_unique_id_no_discovery(
     config_entry.add_to_hass(hass)
     bulb = _mocked_bulb()
     with _patch_discovery(no_device=True), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "number.bulb_rgbcw_ddeeff_effect_speed"
@@ -92,7 +90,7 @@ async def test_rgb_light_effect_speed(hass: HomeAssistant) -> None:
     bulb.color_mode = FLUX_COLOR_MODE_RGB
 
     with _patch_discovery(), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     await async_mock_device_turn_on(hass, bulb)
@@ -104,7 +102,7 @@ async def test_rgb_light_effect_speed(hass: HomeAssistant) -> None:
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: number_entity_id,
+                TargetKey.ENTITY_ID: number_entity_id,
                 NumberServiceArgument.VALUE: 100,
             },
             blocking=True,
@@ -123,7 +121,7 @@ async def test_rgb_light_effect_speed(hass: HomeAssistant) -> None:
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
         {
-            CommonServiceArgument.ENTITY_ID: number_entity_id,
+            TargetKey.ENTITY_ID: number_entity_id,
             NumberServiceArgument.VALUE: 100,
         },
         blocking=True,
@@ -136,7 +134,7 @@ async def test_rgb_light_effect_speed(hass: HomeAssistant) -> None:
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
         {
-            CommonServiceArgument.ENTITY_ID: number_entity_id,
+            TargetKey.ENTITY_ID: number_entity_id,
             NumberServiceArgument.VALUE: 50,
         },
         blocking=True,
@@ -166,7 +164,7 @@ async def test_original_addressable_light_effect_speed(hass: HomeAssistant) -> N
     bulb.effect = "7 colors change gradually"
     bulb.speed = 50
     with _patch_discovery(), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     await async_mock_device_turn_on(hass, bulb)
@@ -187,7 +185,7 @@ async def test_original_addressable_light_effect_speed(hass: HomeAssistant) -> N
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: number_entity_id,
+                TargetKey.ENTITY_ID: number_entity_id,
                 NumberServiceArgument.VALUE: 100,
             },
             blocking=True,
@@ -198,7 +196,7 @@ async def test_original_addressable_light_effect_speed(hass: HomeAssistant) -> N
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
         {
-            CommonServiceArgument.ENTITY_ID: number_entity_id,
+            TargetKey.ENTITY_ID: number_entity_id,
             NumberServiceArgument.VALUE: 100,
         },
         blocking=True,
@@ -229,7 +227,7 @@ async def test_addressable_light_effect_speed(hass: HomeAssistant) -> None:
     bulb.effect = "RBM 1"
     bulb.speed = 50
     with _patch_discovery(), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     await async_mock_device_turn_on(hass, bulb)
@@ -249,7 +247,7 @@ async def test_addressable_light_effect_speed(hass: HomeAssistant) -> None:
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
         {
-            CommonServiceArgument.ENTITY_ID: number_entity_id,
+            TargetKey.ENTITY_ID: number_entity_id,
             NumberServiceArgument.VALUE: 100,
         },
         blocking=True,
@@ -262,7 +260,7 @@ async def test_addressable_light_effect_speed(hass: HomeAssistant) -> None:
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
         {
-            CommonServiceArgument.ENTITY_ID: number_entity_id,
+            TargetKey.ENTITY_ID: number_entity_id,
             NumberServiceArgument.VALUE: 100,
         },
         blocking=True,
@@ -290,7 +288,7 @@ async def test_addressable_light_pixel_config(hass: HomeAssistant) -> None:
     bulb.color_modes = {FLUX_COLOR_MODE_RGB}
     bulb.color_mode = FLUX_COLOR_MODE_RGB
     with _patch_discovery(), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     pixels_per_segment_entity_id = "number.bulb_rgbcw_ddeeff_pixels_per_segment"
@@ -317,7 +315,7 @@ async def test_addressable_light_pixel_config(hass: HomeAssistant) -> None:
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: pixels_per_segment_entity_id,
+                TargetKey.ENTITY_ID: pixels_per_segment_entity_id,
                 NumberServiceArgument.VALUE: 5000,
             },
             blocking=True,
@@ -327,7 +325,7 @@ async def test_addressable_light_pixel_config(hass: HomeAssistant) -> None:
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
         {
-            CommonServiceArgument.ENTITY_ID: pixels_per_segment_entity_id,
+            TargetKey.ENTITY_ID: pixels_per_segment_entity_id,
             NumberServiceArgument.VALUE: 100,
         },
         blocking=True,
@@ -345,7 +343,7 @@ async def test_addressable_light_pixel_config(hass: HomeAssistant) -> None:
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: music_pixels_per_segment_entity_id,
+                TargetKey.ENTITY_ID: music_pixels_per_segment_entity_id,
                 NumberServiceArgument.VALUE: 5000,
             },
             blocking=True,
@@ -355,7 +353,7 @@ async def test_addressable_light_pixel_config(hass: HomeAssistant) -> None:
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
         {
-            CommonServiceArgument.ENTITY_ID: music_pixels_per_segment_entity_id,
+            TargetKey.ENTITY_ID: music_pixels_per_segment_entity_id,
             NumberServiceArgument.VALUE: 100,
         },
         blocking=True,
@@ -372,7 +370,7 @@ async def test_addressable_light_pixel_config(hass: HomeAssistant) -> None:
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: segments_entity_id,
+                TargetKey.ENTITY_ID: segments_entity_id,
                 NumberServiceArgument.VALUE: 50,
             },
             blocking=True,
@@ -382,7 +380,7 @@ async def test_addressable_light_pixel_config(hass: HomeAssistant) -> None:
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
         {
-            CommonServiceArgument.ENTITY_ID: segments_entity_id,
+            TargetKey.ENTITY_ID: segments_entity_id,
             NumberServiceArgument.VALUE: 5,
         },
         blocking=True,
@@ -399,7 +397,7 @@ async def test_addressable_light_pixel_config(hass: HomeAssistant) -> None:
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: music_segments_entity_id,
+                TargetKey.ENTITY_ID: music_segments_entity_id,
                 NumberServiceArgument.VALUE: 50,
             },
             blocking=True,
@@ -409,7 +407,7 @@ async def test_addressable_light_pixel_config(hass: HomeAssistant) -> None:
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
         {
-            CommonServiceArgument.ENTITY_ID: music_segments_entity_id,
+            TargetKey.ENTITY_ID: music_segments_entity_id,
             NumberServiceArgument.VALUE: 5,
         },
         blocking=True,
@@ -443,7 +441,7 @@ async def test_addressable_light_pixel_config_music_disabled(
     bulb.color_modes = {FLUX_COLOR_MODE_RGB}
     bulb.color_mode = FLUX_COLOR_MODE_RGB
     with _patch_discovery(), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     pixels_per_segment_entity_id = "number.bulb_rgbcw_ddeeff_pixels_per_segment"

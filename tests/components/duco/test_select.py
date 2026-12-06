@@ -23,23 +23,17 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.duco.const import SCAN_INTERVAL
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
     DOMAIN as FAN_DOMAIN,
-    SERVICE_SET_PERCENTAGE,
+    FanService,
+    FanServiceArgument,
 )
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    CommonServiceArgument,
-    Platform,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -121,7 +115,7 @@ async def _async_select_option(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             SelectServiceArgument.OPTION: option,
         },
         blocking=True,
@@ -132,8 +126,8 @@ async def _async_set_fan_percentage(hass: HomeAssistant) -> None:
     """Set the ventilation fan percentage."""
     await hass.services.async_call(
         FAN_DOMAIN,
-        SERVICE_SET_PERCENTAGE,
-        {ATTR_ENTITY_ID: "fan.living", ATTR_PERCENTAGE: 33},
+        FanService.SET_PERCENTAGE,
+        {TargetKey.ENTITY_ID: "fan.living", FanServiceArgument.PERCENTAGE: 33},
         blocking=True,
     )
 
@@ -157,7 +151,7 @@ async def test_select_entity_created_with_dynamic_options(
 
     assert state is not None
     assert state.state == "AUTO"
-    assert state.attributes[ATTR_OPTIONS] == [
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
         "AUTO",
         "CNT1",
         "CNT2",
@@ -212,7 +206,7 @@ async def test_select_creates_entities_for_controllable_valve_nodes(
     assert hass.states.get(_CONTROLLABLE_SELECT_ENTITY) is not None
     valve_state = hass.states.get(_VALVE_SELECT_ENTITY)
     assert valve_state is not None
-    assert valve_state.attributes[ATTR_OPTIONS] == [
+    assert valve_state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
         "AUTO",
         "CNT1",
         "CNT2",
@@ -291,7 +285,12 @@ async def test_select_extended_manual_options_allow_normalized_readback(
 
     state = hass.states.get(_SELECT_ENTITY)
     assert state is not None
-    assert state.attributes[ATTR_OPTIONS] == ["AUTO", "MAN1", "MAN1x2", "MAN1x3"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "AUTO",
+        "MAN1",
+        "MAN1x2",
+        "MAN1x3",
+    ]
     box_node = mock_nodes[0]
     mock_duco_client.async_set_ventilation_state = AsyncMock()
     mock_duco_client.async_get_nodes.return_value = [
@@ -576,7 +575,7 @@ async def test_select_entity_is_added_when_action_discovery_succeeds_later(
 
     state = hass.states.get(_SELECT_ENTITY)
     assert state is not None
-    assert state.attributes[ATTR_OPTIONS] == [
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
         "AUTO",
         "CNT1",
         "CNT2",

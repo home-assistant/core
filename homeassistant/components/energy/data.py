@@ -3,13 +3,19 @@
 import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Callable
+import math
 from typing import Any, Literal, NotRequired, TypedDict, override
 
 import probatio
 
 from homeassistant.const import Platform
 from homeassistant.core import Event, HomeAssistant, callback, valid_entity_id
-from homeassistant.helpers import entity_registry as er, singleton, storage
+from homeassistant.helpers import (
+    config_validation as cv,
+    entity_registry as er,
+    singleton,
+    storage,
+)
 
 from .const import (
     BATTERY_CHARGE_DIRECTIONS,
@@ -19,7 +25,7 @@ from .const import (
 )
 
 STORAGE_VERSION = 1
-STORAGE_MINOR_VERSION = 4
+STORAGE_MINOR_VERSION = 6
 STORAGE_KEY = DOMAIN
 
 
@@ -115,8 +121,6 @@ class LegacyGridSourceType(TypedDict):
     flow_to: list[FlowToGridSourceType]
     power: NotRequired[list[GridPowerSourceType]]
 
-    cost_adjustment_day: float
-
 
 class GridSourceType(TypedDict):
     """Dictionary holding a unified grid connection (like batteries).
@@ -148,8 +152,6 @@ class GridSourceType(TypedDict):
     # positive when consuming from grid, negative when exporting
     stat_rate: NotRequired[str]
     power_config: NotRequired[PowerConfig]
-
-    cost_adjustment_day: float
 
     # An optional custom name for display in energy graphs
     name: NotRequired[str]
@@ -212,6 +214,9 @@ class BatterySourceType(TypedDict):
 
     # usable capacity in kWh, used to weight the combined state of charge
     capacity: NotRequired[float]
+
+    # entity_id of a sensor reporting usable capacity in an energy unit
+    entity_capacity: NotRequired[str]
 
     # An optional custom name for display in energy graphs
     name: NotRequired[str]
@@ -290,6 +295,20 @@ class DeviceConsumption(TypedDict):
     included_in_stat: NotRequired[str]
 
 
+class FixedCostType(TypedDict):
+    """Dictionary holding a fixed cost, like a standing charge."""
+
+    id: str
+    type: Literal["grid", "gas", "water"]
+    name: str
+
+    # Charged at the start of each period, exactly one of these is set
+    number_amount: float | None  # Fixed amount ($)
+    entity_amount: str | None  # entity_id providing the amount ($)
+
+    period: Literal["day", "month", "year"]
+
+
 class EnergyPreferences(TypedDict):
     """Dictionary holding the energy data."""
 
@@ -297,6 +316,7 @@ class EnergyPreferences(TypedDict):
     device_consumption: list[DeviceConsumption]
     device_consumption_water: NotRequired[list[DeviceConsumption]]
     device_consumption_gas: NotRequired[list[DeviceConsumption]]
+    fixed_costs: NotRequired[list[FixedCostType]]
 
 
 class EnergyPreferencesUpdate(EnergyPreferences, total=False):
@@ -554,7 +574,8 @@ GRID_SOURCE_SCHEMA = probatio.All(
             # Power measurement (optional)
             probatio.Optional("stat_rate"): str,
             probatio.Optional("power_config"): POWER_CONFIG_SCHEMA,
-            probatio.Required("cost_adjustment_day"): probatio.Coerce(float),
+            # cost_adjustment_day was removed in HA Core 2026.12
+            probatio.Remove("cost_adjustment_day"): probatio.Coerce(float),
             probatio.Optional("name"): str,
         }
     ),
@@ -649,8 +670,11 @@ BATTERY_SOURCE_SCHEMA = probatio.All(
             probatio.Optional("stat_rate"): str,
             probatio.Optional("power_config"): BATTERY_POWER_CONFIG_SCHEMA,
             probatio.Optional("stat_soc"): str,
-            probatio.Optional("capacity"): probatio.All(
+            probatio.Exclusive("capacity", "battery_capacity"): probatio.All(
                 probatio.Coerce(float), probatio.Range(min=0, min_included=False)
+            ),
+            probatio.Exclusive("entity_capacity", "battery_capacity"): cv.entity_domain(
+                "sensor"
             ),
             probatio.Optional("name"): str,
         }
@@ -665,11 +689,13 @@ GAS_SOURCE_SCHEMA = probatio.All(
             probatio.Required("type"): "gas",
             probatio.Required("stat_energy_from"): str,
             probatio.Optional("stat_rate"): str,
-            probatio.Optional("stat_cost"): probatio.Any(str, None),
+            probatio.Optional("stat_cost", default=None): probatio.Any(str, None),
             # entity_energy_from was removed in HA Core 2022.10
             probatio.Remove("entity_energy_from"): probatio.Any(str, None),
-            probatio.Optional("entity_energy_price"): probatio.Any(str, None),
-            probatio.Optional("number_energy_price"): probatio.Any(
+            probatio.Optional("entity_energy_price", default=None): probatio.Any(
+                str, None
+            ),
+            probatio.Optional("number_energy_price", default=None): probatio.Any(
                 probatio.Coerce(float), None
             ),
             probatio.Optional("name"): str,
@@ -683,9 +709,11 @@ WATER_SOURCE_SCHEMA = probatio.All(
             probatio.Required("type"): "water",
             probatio.Required("stat_energy_from"): str,
             probatio.Optional("stat_rate"): str,
-            probatio.Optional("stat_cost"): probatio.Any(str, None),
-            probatio.Optional("entity_energy_price"): probatio.Any(str, None),
-            probatio.Optional("number_energy_price"): probatio.Any(
+            probatio.Optional("stat_cost", default=None): probatio.Any(str, None),
+            probatio.Optional("entity_energy_price", default=None): probatio.Any(
+                str, None
+            ),
+            probatio.Optional("number_energy_price", default=None): probatio.Any(
                 probatio.Coerce(float), None
             ),
             probatio.Optional("name"): str,
@@ -820,6 +848,52 @@ DEVICE_CONSUMPTION_SCHEMA = probatio.Schema(
 )
 
 
+def _fixed_cost_entity_id(value: str) -> str:
+    """Validate the amount of a fixed cost comes from an entity."""
+    if not valid_entity_id(value):
+        raise probatio.Invalid("Fixed cost amount must be an entity")
+    return value
+
+
+def _fixed_cost_finite_amount(value: float) -> float:
+    """Validate the fixed amount of a fixed cost is a finite number."""
+    if not math.isfinite(value):
+        raise probatio.Invalid("Fixed cost amount must be a finite number")
+    return value
+
+
+def _fixed_cost_ensure_single_amount(val: dict[str, Any]) -> dict[str, Any]:
+    """Ensure a fixed cost has exactly one amount."""
+    if (val["number_amount"] is None) == (val["entity_amount"] is None):
+        raise probatio.Invalid(
+            "Define either an entity or a fixed number for the amount"
+        )
+    return val
+
+
+FIXED_COST_SCHEMA = probatio.All(
+    probatio.Schema(
+        {
+            probatio.Required("id"): probatio.All(str, probatio.Length(min=1)),
+            probatio.Required("type"): probatio.In(("grid", "gas", "water")),
+            probatio.Required("name"): probatio.All(str, probatio.Length(min=1)),
+            probatio.Optional("number_amount", default=None): probatio.Any(
+                None, probatio.All(probatio.Coerce(float), _fixed_cost_finite_amount)
+            ),
+            probatio.Optional("entity_amount", default=None): probatio.Any(
+                None, probatio.All(str, _fixed_cost_entity_id)
+            ),
+            probatio.Required("period"): probatio.In(("day", "month", "year")),
+        }
+    ),
+    _fixed_cost_ensure_single_amount,
+)
+
+FIXED_COSTS_SCHEMA = probatio.All(
+    [FIXED_COST_SCHEMA], _generate_unique_value_validator("id")
+)
+
+
 def _migrate_legacy_grid_to_unified(
     old_grid: dict[str, Any],
 ) -> list[dict[str, Any]]:
@@ -837,7 +911,6 @@ def _migrate_legacy_grid_to_unified(
     flow_from = old_grid.get("flow_from", [])
     flow_to = old_grid.get("flow_to", [])
     power_list = old_grid.get("power", [])
-    cost_adj = old_grid.get("cost_adjustment_day", 0.0)
 
     new_sources: list[dict[str, Any]] = []
     # Number of grid connections = max length across all three arrays
@@ -847,10 +920,7 @@ def _migrate_legacy_grid_to_unified(
         return []
 
     for i in range(max_len):
-        source: dict[str, Any] = {
-            "type": "grid",
-            "cost_adjustment_day": cost_adj,
-        }
+        source: dict[str, Any] = {"type": "grid"}
 
         # Import fields from flow_from
         if i < len(flow_from):
@@ -928,6 +998,13 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
             # Add device_consumption_gas field if it doesn't exist
             data.setdefault("device_consumption_gas", [])
 
+        if old_major_version == 1 and old_minor_version < 5:
+            for source in data.get("energy_sources", []):
+                source.pop("cost_adjustment_day", None)
+
+        if old_major_version == 1 and old_minor_version < 6:
+            data.setdefault("fixed_costs", [])
+
         return data
 
 
@@ -995,6 +1072,7 @@ class EnergyManager:
             "device_consumption": [],
             "device_consumption_water": [],
             "device_consumption_gas": [],
+            "fixed_costs": [],
         }
 
     async def async_update(self, update: EnergyPreferencesUpdate) -> None:
@@ -1009,6 +1087,7 @@ class EnergyManager:
             "device_consumption",
             "device_consumption_water",
             "device_consumption_gas",
+            "fixed_costs",
         ):
             if key in update:
                 data[key] = update[key]
