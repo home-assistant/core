@@ -67,6 +67,7 @@ class HomeConnectSensorEntityDescription(
     appliance_types: tuple[ApplianceType, ...] | None = None
     fetch_unit: bool = False
     value_fn: Callable[[str | float], StateType | datetime] | None = None
+    available_while_delayed_start: bool = True
 
 
 BSH_PROGRAM_SENSORS = (
@@ -103,6 +104,8 @@ BSH_PROGRAM_SENSORS = (
         native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         translation_key="program_progress",
         appliance_types=APPLIANCES_WITH_PROGRAMS,
+        # While a delayed start waits, the appliance counts the wait in it
+        available_while_delayed_start=False,
     ),
 )
 
@@ -780,7 +783,20 @@ class HomeConnectProgramSensor(HomeConnectSensor):
         # These sensors are only available if the program is
         # running, paused or finished. Otherwise, some sensors
         # report erroneous values.
-        return super().available and self.program_running
+        return (
+            super().available
+            and self.program_running
+            and (
+                self.entity_description.available_while_delayed_start
+                or not self.delayed_start
+            )
+        )
+
+    @property
+    def delayed_start(self) -> bool:
+        """Return whether a delayed start is waiting."""
+        status = self.appliance.status.get(StatusKey.BSH_COMMON_OPERATION_STATE)
+        return status is not None and status.value == BSH_OPERATION_STATE_DELAYED_START
 
     @override
     def update_native_value(self) -> None:
