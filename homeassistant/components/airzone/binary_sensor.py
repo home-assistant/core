@@ -62,25 +62,21 @@ WEBSERVER_BINARY_SENSOR_TYPES: Final[
     tuple[AirzoneBinarySensorEntityDescription, ...]
 ] = (
     AirzoneBinarySensorEntityDescription(
-        device_class=BinarySensorDeviceClass.CONNECTIVITY,
         entity_category=EntityCategory.DIAGNOSTIC,
         key=AZD_API_FEATURE_DHW,
         translation_key="api_feature_dhw",
     ),
     AirzoneBinarySensorEntityDescription(
-        device_class=BinarySensorDeviceClass.CONNECTIVITY,
         entity_category=EntityCategory.DIAGNOSTIC,
         key=AZD_API_FEATURE_IAQ,
         translation_key="api_feature_iaq",
     ),
     AirzoneBinarySensorEntityDescription(
-        device_class=BinarySensorDeviceClass.CONNECTIVITY,
         entity_category=EntityCategory.DIAGNOSTIC,
         key=AZD_API_FEATURE_SYSTEMS,
         translation_key="api_feature_systems",
     ),
     AirzoneBinarySensorEntityDescription(
-        device_class=BinarySensorDeviceClass.CONNECTIVITY,
         entity_category=EntityCategory.DIAGNOSTIC,
         key=AZD_API_FEATURE_WEBSERVER,
         translation_key="api_feature_webserver",
