@@ -190,8 +190,8 @@ async def test_setup_success_with_devices(
     assert account.owner_fullname == "user name"
     assert "johntravolta" in account.family_members_fullname
     assert account.family_members_fullname["johntravolta"] == "John TRAVOLTA"
-    # The account polls devices itself, so pyicloud's own Find My monitor is disabled.
-    assert mock_icloud_service.call_args.kwargs["refresh_interval"] is None
+    # Find My drops an idle session after minutes, so pyicloud's monitor keeps it alive.
+    assert mock_icloud_service.call_args.kwargs["refresh_interval"] == 300
     # The FindMyiPhoneServiceManager constructor just located every device, so
     # the first update must read that fresh data without a second active locate.
     assert mock_icloud_service.return_value.devices.refresh_calls == []

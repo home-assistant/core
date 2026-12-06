@@ -1,6 +1,7 @@
 """iCloud account."""
 
 from collections.abc import Mapping
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 import logging
 import operator
@@ -83,6 +84,7 @@ from .const import (
     DEVICE_WIPE_IN_PROGRESS,
     DEVICE_WIPED_TIMESTAMP,
     DOMAIN,
+    FIND_MY_KEEP_ALIVE_INTERVAL,
 )
 
 if TYPE_CHECKING:
@@ -285,7 +287,7 @@ class IcloudAccount:
                 self._icloud_dir.path,
                 with_family=self._with_family,
                 authenticate=True,
-                refresh_interval=None,
+                refresh_interval=FIND_MY_KEEP_ALIVE_INTERVAL,
             )
 
         except PyiCloudConnectionException as err:
@@ -351,7 +353,7 @@ class IcloudAccount:
             self._icloud_dir.path,
             with_family=self._with_family,
             authenticate=False,
-            refresh_interval=None,
+            refresh_interval=FIND_MY_KEEP_ALIVE_INTERVAL,
         )
 
     def _recover_setup_rejection(
@@ -862,6 +864,14 @@ class IcloudAccount:
             int(min(intervals.items(), key=operator.itemgetter(1))[1]),
             self._max_interval,
         )
+
+    def stop_find_my_keep_alive(self) -> None:
+        """Stop pyicloud's Find My keep-alive thread, in the executor."""
+        if self.api is None:
+            return
+        # If the Find My service was never built, no thread was started.
+        with suppress(PyiCloudException):
+            self.api.devices.stop_event.set()
 
     def cancel_fetch(self) -> None:
         """Cancel the scheduled fetch timer."""

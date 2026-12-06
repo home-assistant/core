@@ -98,3 +98,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> N
         unsub()
     account.listeners.clear()
     await hass.async_add_executor_job(account.cancel_fetch)
+    await hass.async_add_executor_job(account.stop_find_my_keep_alive)

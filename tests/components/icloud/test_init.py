@@ -196,6 +196,24 @@ async def test_reload_unsubscribes_platform_listeners(
     assert len(dispatchers[signal]) == 4
 
 
+@pytest.mark.usefixtures("mock_icloud_service")
+async def test_unload_stops_find_my_keep_alive(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Test that unloading stops pyicloud's Find My keep-alive thread."""
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(config_entry, pref_disable_polling=True)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    stop_event = config_entry.runtime_data.api.devices.stop_event
+    assert not stop_event.is_set()
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    assert stop_event.is_set()
+
+
 @pytest.mark.usefixtures("service_auth_required")
 async def test_setup_auth_required(hass: HomeAssistant) -> None:
     """Test that an auth-required login failure starts reauth."""
