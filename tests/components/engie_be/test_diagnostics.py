@@ -173,9 +173,11 @@ async def test_diagnostics_peak_with_missing_month_metadata(
     )
     await setup_entry(hass, mock_config_entry)
 
-    assert await get_diagnostics_for_config_entry(
+    result = await get_diagnostics_for_config_entry(
         hass, hass_client, mock_config_entry
-    ) == snapshot(exclude=props("entry_id", "created_at", "modified_at"))
+    )
+    (household,) = result["households"].values()
+    assert household["peaks"] == snapshot()
 
 
 @pytest.mark.usefixtures("frozen_afternoon")

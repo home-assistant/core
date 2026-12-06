@@ -1,6 +1,7 @@
 """Test the ENGIE Belgium binary sensor platform."""
 
-from datetime import date, datetime, time, timedelta
+from collections.abc import Callable
+from datetime import date, datetime, timedelta
 import logging
 from unittest.mock import MagicMock, patch
 
@@ -24,7 +25,6 @@ from homeassistant.components.engie_be.const import (
     BRUSSELS_TIME_ZONE,
     EPEX_SCAN_INTERVAL,
 )
-from homeassistant.components.engie_be.coordinator import epex_slots_cover_day
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
@@ -72,9 +72,11 @@ def build_epex_payload_with_partial_tomorrow(
     return build_epex_payload(start, end, granularity)
 
 
-def _day_slots(day: date, slot_minutes: int) -> tuple[EpexSlot, ...]:
-    """Build slots of a hardcoded length tiling one Brussels calendar day."""
-    start = datetime.combine(day, time(), tzinfo=BRUSSELS_TIME_ZONE)
+def _window_slots(
+    start: datetime, end: datetime, slot_minutes: int
+) -> tuple[EpexSlot, ...]:
+    """Build slots of a hardcoded length tiling the given window."""
+    window_minutes = int((end - start).total_seconds() // 60)
     return tuple(
         EpexSlot(
             start=moment,
@@ -83,30 +85,77 @@ def _day_slots(day: date, slot_minutes: int) -> tuple[EpexSlot, ...]:
         )
         for moment in (
             start + timedelta(minutes=offset)
-            for offset in range(0, 24 * 60, slot_minutes)
+            for offset in range(0, window_minutes, slot_minutes)
         )
     )
 
 
+_REAL_SLOT_MINUTES = {
+    EpexGranularity.HOURLY: 60,
+    EpexGranularity.QUARTER_HOURLY: 15,
+}
+
+
+def _payloads_with_tomorrow_slot_lengths(
+    tomorrow_hourly_minutes: int, tomorrow_quarter_minutes: int
+) -> Callable[..., EpexPayload]:
+    """Return an EPEX side effect tiling today with real slot lengths and tomorrow with the given ones."""
+
+    def _payload(
+        start: datetime,
+        end: datetime,
+        granularity: EpexGranularity = EpexGranularity.HOURLY,
+    ) -> EpexPayload:
+        """Tile the requested window, judging tomorrow by the given slot lengths."""
+        if _after_today(start):
+            slot_minutes = (
+                tomorrow_hourly_minutes
+                if granularity is EpexGranularity.HOURLY
+                else tomorrow_quarter_minutes
+            )
+        else:
+            slot_minutes = _REAL_SLOT_MINUTES[granularity]
+        return EpexPayload(
+            slots=_window_slots(start, end, slot_minutes),
+            slot_duration=timedelta(minutes=slot_minutes),
+        )
+
+    return _payload
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
 @pytest.mark.parametrize(
-    ("granularity", "slot_minutes", "expected"),
+    ("tomorrow_hourly_minutes", "tomorrow_quarter_minutes", "expected"),
     [
-        pytest.param(EpexGranularity.HOURLY, 60, True, id="hourly-slots"),
-        pytest.param(
-            EpexGranularity.QUARTER_HOURLY, 15, True, id="quarter-hourly-slots"
-        ),
-        pytest.param(EpexGranularity.HOURLY, 45, False, id="wrong-slot-length"),
+        pytest.param(60, 15, STATE_ON, id="real-slot-lengths"),
+        pytest.param(45, 15, STATE_OFF, id="wrong-hourly-slot-length"),
+        pytest.param(60, 20, STATE_OFF, id="wrong-quarter-slot-length"),
     ],
 )
-def test_epex_slots_cover_day_with_hardcoded_slot_lengths(
-    granularity: EpexGranularity, slot_minutes: int, expected: bool
+async def test_tomorrow_available_with_hardcoded_slot_lengths(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    tomorrow_hourly_minutes: int,
+    tomorrow_quarter_minutes: int,
+    expected: str,
 ) -> None:
-    """Test day coverage is judged against the real granularity slot lengths."""
-    day = date(2026, 10, 15)
-    assert (
-        epex_slots_cover_day(_day_slots(day, slot_minutes), day, granularity)
-        is expected
+    """Test tomorrow availability is judged against the real granularity slot lengths."""
+    mock_engie_client.return_value.async_get_epex_prices.side_effect = (
+        _payloads_with_tomorrow_slot_lengths(
+            tomorrow_hourly_minutes, tomorrow_quarter_minutes
+        )
     )
+    await setup_dynamic_entry(hass, mock_config_entry, mock_engie_client)
+
+    state = get_state(
+        hass,
+        entity_registry,
+        Platform.BINARY_SENSOR,
+        EPEX_TOMORROW_AVAILABLE_UNIQUE_ID,
+    )
+    assert state.state == expected
 
 
 @pytest.mark.usefixtures("frozen_afternoon")

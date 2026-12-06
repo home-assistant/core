@@ -983,29 +983,18 @@ async def test_failed_daily_coefficient_refresh_is_retried(
     assert _gas_per_m3_state(hass, entity_registry) == str(0.123456 * 12.0)
 
 
-@pytest.mark.parametrize(
-    ("price_value", "price_value_excl_vat"),
-    [
-        pytest.param(None, None, id="both-missing"),
-        pytest.param(None, 0.19, id="incl-vat-missing"),
-    ],
-)
 async def test_slot_without_price_shows_unknown(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     entity_registry: er.EntityRegistry,
-    price_value: float | None,
-    price_value_excl_vat: float | None,
 ) -> None:
-    """Test sensors reading a missing price show unknown instead of raising."""
+    """Test the price sensors show unknown when the slot carries no price."""
     client = mock_engie_client.return_value
     client.async_get_prices.return_value = PricesResponse(
         items=(
             _single_period_prices(
-                OFFTAKE_ONLY_EAN,
-                price_value=price_value,
-                price_value_excl_vat=price_value_excl_vat,
+                OFFTAKE_ONLY_EAN, price_value=None, price_value_excl_vat=None
             ),
         )
     )
@@ -1026,18 +1015,36 @@ async def test_slot_without_price_shows_unknown(
     )
 
 
-async def test_excl_vat_sensor_without_price_shows_unknown(
+@pytest.mark.parametrize(
+    (
+        "price_value",
+        "price_value_excl_vat",
+        "expected_incl_state",
+        "expected_excl_state",
+    ),
+    [
+        pytest.param(0.2, None, str(0.2), STATE_UNKNOWN, id="excl-vat-missing"),
+        pytest.param(None, 0.19, STATE_UNKNOWN, str(0.19), id="incl-vat-missing"),
+    ],
+)
+async def test_sensor_reading_missing_price_shows_unknown(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     entity_registry: er.EntityRegistry,
+    price_value: float | None,
+    price_value_excl_vat: float | None,
+    expected_incl_state: str,
+    expected_excl_state: str,
 ) -> None:
-    """Test the excl VAT sensor shows unknown when only the excl VAT price is missing."""
+    """Test a sensor shows unknown when the price it reads is missing."""
     client = mock_engie_client.return_value
     client.async_get_prices.return_value = PricesResponse(
         items=(
             _single_period_prices(
-                OFFTAKE_ONLY_EAN, price_value=0.2, price_value_excl_vat=None
+                OFFTAKE_ONLY_EAN,
+                price_value=price_value,
+                price_value_excl_vat=price_value_excl_vat,
             ),
         )
     )
@@ -1046,25 +1053,22 @@ async def test_excl_vat_sensor_without_price_shows_unknown(
     )
     await setup_entry(hass, mock_config_entry)
 
-    excl_vat_id = get_entity_id(
-        entity_registry,
-        Platform.SENSOR,
-        f"{OFFTAKE_TOTAL_HOURS_UNIQUE_ID}_excl_vat",
+    excl_vat_unique_id = f"{OFFTAKE_TOTAL_HOURS_UNIQUE_ID}_excl_vat"
+    entity_registry.async_update_entity(
+        get_entity_id(entity_registry, Platform.SENSOR, excl_vat_unique_id),
+        disabled_by=None,
     )
-    entity_registry.async_update_entity(excl_vat_id, disabled_by=None)
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
 
-    assert get_state(
-        hass, entity_registry, Platform.SENSOR, OFFTAKE_TOTAL_HOURS_UNIQUE_ID
-    ).state == str(0.2)
     assert (
         get_state(
-            hass,
-            entity_registry,
-            Platform.SENSOR,
-            f"{OFFTAKE_TOTAL_HOURS_UNIQUE_ID}_excl_vat",
+            hass, entity_registry, Platform.SENSOR, OFFTAKE_TOTAL_HOURS_UNIQUE_ID
         ).state
-        == STATE_UNKNOWN
+        == expected_incl_state
+    )
+    assert (
+        get_state(hass, entity_registry, Platform.SENSOR, excl_vat_unique_id).state
+        == expected_excl_state
     )
 
 
