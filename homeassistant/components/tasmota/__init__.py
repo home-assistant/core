@@ -31,11 +31,16 @@ from .const import (
     DATA_UNSUB,
     PLATFORMS,
 )
+from .coordinator import (
+    TasmotaConfigEntry,
+    TasmotaData,
+    TasmotaLatestReleaseUpdateCoordinator,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: TasmotaConfigEntry) -> None:
     """Set up Tasmota from a config entry."""
     hass.data[DATA_UNSUB] = []
 
@@ -63,6 +68,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     device_registry = dr.async_get(hass)
 
+    entry.runtime_data = TasmotaData(
+        coordinator=TasmotaLatestReleaseUpdateCoordinator(hass, entry),
+        mqtt_client=tasmota_mqtt,
+    )
+
     async def async_discover_device(config: TasmotaDeviceConfig, mac: str) -> None:
         """Discover and add a Tasmota device."""
         await async_setup_device(
@@ -77,7 +87,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     )
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_unload_entry(hass: HomeAssistant, entry: TasmotaConfigEntry) -> None:
     """Unload a config entry."""
 
     # cleanup platforms
