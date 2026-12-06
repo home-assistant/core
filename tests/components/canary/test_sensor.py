@@ -203,6 +203,20 @@ async def test_sensors_unavailable_while_device_is_offline(
     assert state
     assert state.state == STATE_UNAVAILABLE
 
+    instance.get_locations.side_effect = None
+    future += timedelta(seconds=30)
+    async_fire_time_changed(hass, future)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    for sensor, value in zip(
+        ("temperature", "humidity", "air_quality"),
+        ("21.12", "50.46", "0.59"),
+        strict=True,
+    ):
+        state = hass.states.get(f"sensor.den_home_den_{sensor}")
+        assert state
+        assert state.state == value
+
 
 async def test_sensors_flex(
     hass: HomeAssistant,
