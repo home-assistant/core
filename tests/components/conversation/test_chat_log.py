@@ -264,6 +264,49 @@ async def test_llm_api_cleared(
     assert chat_log.llm_api is None
 
 
+async def test_llm_data_static_without_api(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+) -> None:
+    """Test the system prompt stays static between turns without an LLM API.
+
+    Regression test for https://github.com/home-assistant/core/issues/196733:
+    with no LLM API selected, the system prompt was re-rendered on every
+    turn, so the appended current time changed between turns and Anthropic
+    rejected the earlier thinking block ("bound to a different conversation").
+    """
+    with chat_session.async_get_chat_session(hass, context=None) as session:
+        with async_get_chat_log(hass, session, mock_conversation_input) as chat_log:
+            with freeze_time("2026-12-05 10:00:00"):
+                await chat_log.async_provide_llm_data(
+                    mock_conversation_input.as_llm_context("test"),
+                    user_llm_hass_api=None,
+                    user_llm_prompt=(
+                        "You are a test assistant. "
+                        "Time: {{ now().strftime('%H:%M:%S') }}"
+                    ),
+                )
+            chat_log.async_add_assistant_content_without_tools(
+                AssistantContent(agent_id="mock-agent-id", content="Hi")
+            )
+            system_prompt = chat_log.content[0]
+
+        with freeze_time("2026-12-05 10:01:00"):
+            with async_get_chat_log(hass, session, mock_conversation_input) as chat_log:
+                await chat_log.async_provide_llm_data(
+                    mock_conversation_input.as_llm_context("test"),
+                    user_llm_hass_api=None,
+                    user_llm_prompt=(
+                        "You are a test assistant. "
+                        "Time: {{ now().strftime('%H:%M:%S') }}"
+                    ),
+                )
+
+    # The system prompt is kept static between turns, so providers can
+    # cache it and Anthropic keeps the thinking block binding.
+    assert chat_log.content[0] is system_prompt
+
+
 async def test_unknown_llm_api(
     hass: HomeAssistant,
     mock_conversation_input: ConversationInput,
