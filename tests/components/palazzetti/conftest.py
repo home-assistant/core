@@ -54,8 +54,10 @@ def mock_palazzetti_client() -> Generator[AsyncMock]:
         mock_client.to_dict.return_value = {
             "host": "XXXXXXXXXX",
             "connected": True,
-            "properties": {},
-            "attributes": {},
+            "state": {
+                "device_info": {},
+                "telemetry": {},
+            },
         }
         mock_client.fan_speed_min = 1
         mock_client.fan_speed_max = 5

@@ -18,19 +18,14 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
-    SERVICE_SET_PERCENTAGE,
-    SERVICE_SET_PRESET_MODE,
+    FanEntityStateAttribute,
     FanService,
+    FanServiceArgument,
 )
 from homeassistant.components.helty_cloud.const import SCAN_INTERVAL
 from homeassistant.components.helty_cloud.fan import SET_MODE_ATTEMPTS
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -77,27 +72,42 @@ async def test_preset_state(
 
     state = hass.states.get(FAN_ENTITY)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PRESET_MODE] == "night"
-    assert state.attributes[ATTR_PERCENTAGE] is None
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == "night"
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] is None
 
 
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_mode", "expected_state"),
     [
-        (SERVICE_TURN_ON, {}, VmcMode.SPEED_1, STATE_ON),
-        (SERVICE_TURN_OFF, {}, VmcMode.OFF, STATE_OFF),
-        (SERVICE_TURN_ON, {ATTR_PERCENTAGE: 100}, VmcMode.SPEED_4, STATE_ON),
+        (FanService.TURN_ON, {}, VmcMode.SPEED_1, STATE_ON),
+        (FanService.TURN_OFF, {}, VmcMode.OFF, STATE_OFF),
         (
-            SERVICE_TURN_ON,
-            {ATTR_PRESET_MODE: "boost"},
+            FanService.TURN_ON,
+            {FanServiceArgument.PERCENTAGE: 100},
+            VmcMode.SPEED_4,
+            STATE_ON,
+        ),
+        (
+            FanService.TURN_ON,
+            {FanServiceArgument.PRESET_MODE: "boost"},
             VmcMode.HYPERVENTILATION,
             STATE_ON,
         ),
-        (SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 50}, VmcMode.SPEED_2, STATE_ON),
-        (SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 0}, VmcMode.OFF, STATE_OFF),
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: "free_cooling"},
+            FanService.SET_PERCENTAGE,
+            {FanServiceArgument.PERCENTAGE: 50},
+            VmcMode.SPEED_2,
+            STATE_ON,
+        ),
+        (
+            FanService.SET_PERCENTAGE,
+            {FanServiceArgument.PERCENTAGE: 0},
+            VmcMode.OFF,
+            STATE_OFF,
+        ),
+        (
+            FanService.SET_PRESET_MODE,
+            {FanServiceArgument.PRESET_MODE: "free_cooling"},
             VmcMode.FREE_COOLING,
             STATE_ON,
         ),
@@ -118,7 +128,7 @@ async def test_set_mode(
     await hass.services.async_call(
         FAN_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: FAN_ENTITY, **service_data},
+        {TargetKey.ENTITY_ID: FAN_ENTITY, **service_data},
         blocking=True,
     )
 

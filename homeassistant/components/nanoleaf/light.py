@@ -3,14 +3,10 @@
 from typing import Any, override
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -118,11 +114,11 @@ class NanoleafLight(NanoleafEntity, LightEntity):
     @async_handle_nanoleaf_errors
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
-        hs_color = kwargs.get(ATTR_HS_COLOR)
-        color_temp_kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
-        effect = kwargs.get(ATTR_EFFECT)
-        transition = kwargs.get(ATTR_TRANSITION)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
+        color_temp_kelvin = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
+        effect = kwargs.get(LightServiceArgument.EFFECT)
+        transition = kwargs.get(LightServiceArgument.TRANSITION)
 
         if effect:
             if effect not in self.effect_list:
@@ -145,7 +141,8 @@ class NanoleafLight(NanoleafEntity, LightEntity):
         if transition:
             if brightness:  # tune to the required brightness in n seconds
                 await self._nanoleaf.set_brightness(
-                    int(brightness / 2.55), transition=int(kwargs[ATTR_TRANSITION])
+                    int(brightness / 2.55),
+                    transition=int(kwargs[LightServiceArgument.TRANSITION]),
                 )
             else:  # If brightness is not specified, assume full brightness
                 await self._nanoleaf.set_brightness(100, transition=int(transition))
@@ -159,6 +156,6 @@ class NanoleafLight(NanoleafEntity, LightEntity):
     @async_handle_nanoleaf_errors
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Instruct the light to turn off."""
-        transition: float | None = kwargs.get(ATTR_TRANSITION)
+        transition: float | None = kwargs.get(LightServiceArgument.TRANSITION)
         await self._nanoleaf.turn_off(None if transition is None else int(transition))
         await self.coordinator.async_refresh()
