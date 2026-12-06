@@ -1,6 +1,7 @@
 """Support for update entities."""
 
 from asyncio import shield, sleep, timeout
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast, override
@@ -154,6 +155,10 @@ class MikrotikUpdateEntity(MikrotikEntity, UpdateEntity):
         self, version: str | None, backup: bool, **kwargs: Any
     ) -> None:
         """Install an update."""
+        await self.coordinator.async_run_install(self._async_install_update(backup))
+
+    async def _async_install_update(self, backup: bool) -> None:
+        """Complete the device-side installation and confirm activation."""
         target_version = self.latest_version
         if TYPE_CHECKING:
             assert target_version is not None
@@ -168,7 +173,7 @@ class MikrotikUpdateEntity(MikrotikEntity, UpdateEntity):
                 MIKROTIK_SERVICES[self.entity_description.key],
             )
             if self.entity_description.key == ROUTERBOARD_UPDATE:
-                try:
+                with suppress(UpdateFailed):
                     await self.hass.async_add_executor_job(
                         partial(
                             self.coordinator.api.command,
@@ -176,14 +181,13 @@ class MikrotikUpdateEntity(MikrotikEntity, UpdateEntity):
                             retry_on_disconnect=False,
                         ),
                     )
-                except UpdateFailed:
-                    try:
-                        await self._async_confirm_routerboard_update(target_version)
-                    except TimeoutError as err:
-                        raise HomeAssistantError(
-                            translation_domain=DOMAIN,
-                            translation_key="reboot_not_confirmed",
-                        ) from err
+                try:
+                    await self._async_confirm_routerboard_update(target_version)
+                except TimeoutError as err:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="reboot_not_confirmed",
+                    ) from err
 
     async def _async_confirm_routerboard_update(self, target_version: str) -> None:
         """Refresh until the new firmware is confirmed, even without polling."""

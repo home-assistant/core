@@ -1,6 +1,7 @@
 """The Mikrotik router class."""
 
-from asyncio import Future, shield
+from asyncio import CancelledError, Future, Task, shield
+from collections.abc import Coroutine
 from contextlib import suppress
 from datetime import timedelta
 import ssl
@@ -398,6 +399,7 @@ class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
         """Initialize the Mikrotik Client."""
         self._mk_data = mk_data
         self._refresh_worker: Future[None] | None = None
+        self._install_tasks: set[Task[None]] = set()
         # MACs which have a device tracker entity
         self.tracked_macs: set[str] = set()
         super().__init__(
@@ -477,6 +479,30 @@ class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
         worker = self.hass.async_add_executor_job(self._mk_data.update_devices)
         self._refresh_worker = worker
         await shield(worker)
+
+    async def async_run_install(self, install: Coroutine[Any, Any, None]) -> None:
+        """Keep an installation alive until its device operations finish."""
+        task = self.hass.async_create_background_task(install, "MikroTik install")
+        self._install_tasks.add(task)
+        try:
+            await shield(task)
+        except CancelledError:
+            # Repeated cancellation must not release the platform semaphore
+            # while the device-side installation is still running.
+            while not task.done():
+                with suppress(CancelledError, Exception):
+                    await shield(task)
+            if not task.cancelled():
+                task.exception()
+            raise
+        finally:
+            self._install_tasks.discard(task)
+
+    async def async_drain_installs(self) -> None:
+        """Wait for active installations before shutting down the coordinator."""
+        for task in tuple(self._install_tasks):
+            with suppress(Exception):
+                await shield(task)
 
     @override
     async def async_shutdown(self) -> None:
