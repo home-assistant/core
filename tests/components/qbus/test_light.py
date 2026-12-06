@@ -29,8 +29,8 @@ _BRIGHTNESS = 186
 _BRIGHTNESS_PCT = 73
 _EFFECT = "Summer"
 _HS_COLOR = (243.0, 92.0)
-# 3830 K = 50.2% on the Qbus WWCW temperature scale (2700 K - 6500 K, linear in mired)
-_COLOR_TEMP_KELVIN = 3830
+# 3822 K = 50.2% on the Qbus WWCW temperature scale (2700 K - 6500 K, linear in mired)
+_COLOR_TEMP_KELVIN = 3822
 _WWCW_TEMPERATURE = 50.2
 _WWCW_EFFECT = "Sunset"
 
@@ -619,6 +619,55 @@ async def test_wwcw_color_temp_out_of_range(
         {
             TargetKey.ENTITY_ID: _WWCW_ENTITY_ID,
             LightServiceArgument.COLOR_TEMP_KELVIN: color_temp_kelvin,
+        },
+        blocking=True,
+    )
+
+    _assert_set_state(
+        mqtt_mock,
+        _TOPIC_WWCW_SET_STATE,
+        '{"id": "UL102", "type": "state", "properties": {"temperature": '
+        + str(temperature)
+        + "}}",
+    )
+
+
+@pytest.mark.parametrize(
+    ("temperature", "color_temp_kelvin"),
+    [
+        pytest.param(0.0, 2700, id="warm_end"),
+        pytest.param(33.3, 3353, id="third"),
+        pytest.param(50.2, 3822, id="middle"),
+        pytest.param(95.0, 6073, id="near_cold_end"),
+        pytest.param(100.0, 6500, id="cold_end"),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_wwcw_color_temp_round_trip(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    temperature: float,
+    color_temp_kelvin: int,
+) -> None:
+    """Test restoring the reported color temperature keeps the saved mix."""
+    await _async_simulate_qbus_response(hass, _TOPIC_WWCW_STATE, _PAYLOAD_WWCW_STATE_ON)
+    await _async_simulate_qbus_response(
+        hass,
+        _TOPIC_WWCW_STATE,
+        '{"id": "UL102", "properties": {"temperature": ' + str(temperature) + "}}",
+    )
+
+    entity = hass.states.get(_WWCW_ENTITY_ID)
+    reported_kelvin = entity.attributes.get(LightServiceArgument.COLOR_TEMP_KELVIN)
+    assert reported_kelvin == color_temp_kelvin
+
+    mqtt_mock.reset_mock()
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: _WWCW_ENTITY_ID,
+            LightServiceArgument.COLOR_TEMP_KELVIN: reported_kelvin,
         },
         blocking=True,
     )
