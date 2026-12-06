@@ -17,7 +17,7 @@ from homeassistant.const import (
     UnitOfMass,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
@@ -89,39 +89,49 @@ async def async_setup_entry(
     """Set up Palazzetti sensor entities based on a config entry."""
 
     coordinator = entry.runtime_data
+    known_temperatures: set[TemperatureDescriptionKey] = set()
 
-    sensors = []
-    for sensor in coordinator.client.list_temperatures():
-        entity_category, enabled_default = TEMPERATURE_ENTITY_CONFIG.get(
-            sensor.description_key, (None, True)
-        )
-        sensors.append(
-            PalazzettiSensor(
-                coordinator,
-                PropertySensorEntityDescription(
-                    key=sensor.description_key.value,
-                    device_class=SensorDeviceClass.TEMPERATURE,
-                    native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-                    state_class=SensorStateClass.MEASUREMENT,
-                    translation_key=sensor.description_key.value,
-                    client_property=sensor.state_property,
-                    entity_category=entity_category,
-                    entity_registry_enabled_default=enabled_default,
-                ),
+    @callback
+    def _async_add_temperature_sensors() -> None:
+        if not coordinator.last_update_success:
+            return
+        new_sensors: list[PalazzettiSensor] = []
+        for sensor in coordinator.client.list_temperatures():
+            if sensor.description_key in known_temperatures:
+                continue
+            known_temperatures.add(sensor.description_key)
+            entity_category, enabled_default = TEMPERATURE_ENTITY_CONFIG.get(
+                sensor.description_key, (None, True)
             )
-        )
+            new_sensors.append(
+                PalazzettiSensor(
+                    coordinator,
+                    PropertySensorEntityDescription(
+                        key=sensor.description_key.value,
+                        device_class=SensorDeviceClass.TEMPERATURE,
+                        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+                        state_class=SensorStateClass.MEASUREMENT,
+                        translation_key=sensor.description_key.value,
+                        client_property=sensor.state_property,
+                        entity_category=entity_category,
+                        entity_registry_enabled_default=enabled_default,
+                    ),
+                )
+            )
+        if new_sensors:
+            async_add_entities(new_sensors)
 
-    sensors.extend(
-        [
-            PalazzettiSensor(coordinator, description)
-            for description in PROPERTY_SENSOR_DESCRIPTIONS
-            if not description.presence_flag
-            or getattr(coordinator.client, description.presence_flag)
-        ]
+    _async_add_temperature_sensors()
+    entry.async_on_unload(
+        coordinator.async_add_listener(_async_add_temperature_sensors)
     )
 
-    if sensors:
-        async_add_entities(sensors)
+    async_add_entities(
+        PalazzettiSensor(coordinator, description)
+        for description in PROPERTY_SENSOR_DESCRIPTIONS
+        if not description.presence_flag
+        or getattr(coordinator.client, description.presence_flag)
+    )
 
 
 class PalazzettiSensor(PalazzettiEntity, SensorEntity):
