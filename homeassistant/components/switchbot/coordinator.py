@@ -90,7 +90,10 @@ class SwitchbotDataUpdateCoordinator(ActiveBluetoothDataUpdateCoordinator[None])
     def async_update_device_registry_versions(self) -> None:
         """Update the device registry with firmware/hardware versions, if known."""
         parsed_data = self.device.parsed_data
-        sw_version = parsed_data.get("firmware")
+        # soc_version (vacuums only) is the full app-displayed version,
+        # parsed from the advertisement; firmware is the BLE radio's own
+        # version, read over an active connection.
+        sw_version = parsed_data.get("soc_version") or parsed_data.get("firmware")
         hw_version = parsed_data.get("hardware")
         if sw_version is None and hw_version is None:
             return
@@ -149,6 +152,7 @@ class SwitchbotDataUpdateCoordinator(ActiveBluetoothDataUpdateCoordinator[None])
         self._was_unavailable = False
         _LOGGER.info("Device %s is online", self.device_name)
         self.device.update_from_advertisement(adv)
+        self.async_update_device_registry_versions()
         super()._async_handle_bluetooth_event(service_info, change)
 
     async def async_wait_ready(self) -> bool:
