@@ -40,7 +40,7 @@ _LOGGER = logging.getLogger(__name__)
 class IotaWattSensorEntityDescription(SensorEntityDescription):
     """Class describing IotaWatt sensor entities."""
 
-    value: Callable | None = None
+    value: Callable[[float], StateType] | None = None
 
 
 ENTITY_DESCRIPTION_KEY_MAP: dict[str, IotaWattSensorEntityDescription] = {
@@ -225,7 +225,8 @@ class IotaWattSensor(CoordinatorEntity[IotawattUpdater], SensorEntity):
     @override
     def native_value(self) -> StateType:
         """Return the state of the sensor."""
-        if func := self.entity_description.value:
-            return func(self._sensor_data.getValue())
+        value = self._sensor_data.getValue()
+        if value is not None and (func := self.entity_description.value):
+            return func(value)
 
-        return self._sensor_data.getValue()
+        return value

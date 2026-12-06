@@ -18,6 +18,7 @@ from homeassistant.const import (
     ATTR_DEVICE_CLASS,
     ATTR_FRIENDLY_NAME,
     ATTR_UNIT_OF_MEASUREMENT,
+    STATE_UNKNOWN,
     UnitOfEnergy,
     UnitOfPower,
     UnitOfReactivePower,
@@ -203,3 +204,36 @@ async def test_sensor_type_output_reactive_power(
         == UnitOfReactivePower.VOLT_AMPERE_REACTIVE
     )
     assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.REACTIVE_POWER
+
+
+@pytest.mark.parametrize(
+    ("value", "expected_state"),
+    [
+        pytest.param(0.5, "50.0", id="value"),
+        pytest.param(None, STATE_UNKNOWN, id="no_value"),
+    ],
+)
+async def test_sensor_power_factor(
+    hass: HomeAssistant,
+    mock_iotawatt: MagicMock,
+    entry: MockConfigEntry,
+    value: float | None,
+    expected_state: str,
+) -> None:
+    """Test power factor is reported as a percentage, or unknown without a value."""
+    mock_iotawatt.getSensors.return_value["sensors"]["my_pf_sensor_key"] = Sensor(
+        channel="N/A",
+        base_name="My PF Sensor",
+        suffix=None,
+        io_type="Output",
+        unit="PF",
+        value=value,
+        begin="",
+        mac_addr="mock-mac",
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.my_pf_sensor")
+    assert state is not None
+    assert state.state == expected_state
