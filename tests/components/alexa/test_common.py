@@ -21,11 +21,14 @@ class MockConfig(smart_home.AlexaConfig):
     """Mock Alexa config."""
 
     entity_config = {
-        "binary_sensor.test_doorbell": {"display_categories": "DOORBELL"},
-        "binary_sensor.test_contact_forced": {"display_categories": "CONTACT_SENSOR"},
-        "binary_sensor.test_motion_forced": {"display_categories": "MOTION_SENSOR"},
-        "binary_sensor.test_motion_camera_event": {"display_categories": "CAMERA"},
-        "camera.test": {"display_categories": "CAMERA"},
+        "binary_sensor.test_doorbell": {"display_categories": ["DOORBELL"]},
+        "binary_sensor.test_doorbell_camera": {
+            "display_categories": ["CAMERA", "DOORBELL"]
+        },
+        "binary_sensor.test_contact_forced": {"display_categories": ["CONTACT_SENSOR"]},
+        "binary_sensor.test_motion_forced": {"display_categories": ["MOTION_SENSOR"]},
+        "binary_sensor.test_motion_camera_event": {"display_categories": ["CAMERA"]},
+        "camera.test": {"display_categories": ["CAMERA"]},
     }
 
     def __init__(self, hass: HomeAssistant) -> None:

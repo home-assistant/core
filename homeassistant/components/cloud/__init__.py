@@ -116,7 +116,9 @@ STARTUP_REPAIR_DELAY = 1  # 1 hour
 ALEXA_ENTITY_SCHEMA = probatio.Schema(
     {
         probatio.Optional(CONF_DESCRIPTION): cv.string,
-        probatio.Optional(alexa.CONF_DISPLAY_CATEGORIES): cv.string,
+        probatio.Optional(
+            alexa.CONF_DISPLAY_CATEGORIES
+        ): alexa.DISPLAY_CATEGORIES_SCHEMA,
         probatio.Optional(CONF_NAME): cv.string,
     }
 )
