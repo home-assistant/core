@@ -622,7 +622,8 @@ async def test_v1_api_max_device_type_mapped_to_min(
     )
 
     # MOD inverters reclassified under MAX/MID-X/MOD are reported as type 4
-    # (and the same serial number can also appear as type 1)
+    # (and the same serial number can also appear as type 1, which must not
+    # warn since the device is already handled via type 4)
     mock_growatt_v1_api.device_list.return_value = {
         "devices": [
             {"device_sn": "MOD123456", "type": 1},
@@ -636,9 +637,7 @@ async def test_v1_api_max_device_type_mapped_to_min(
     devices = mock_config_entry.runtime_data.devices
     assert list(devices) == ["MOD123456"]
     assert devices["MOD123456"].device_type == "min"
-    assert (
-        "Device MOD123456 with type 4 not supported in Open API V1" not in caplog.text
-    )
+    assert "not supported in Open API V1" not in caplog.text
 
 
 async def test_migrate_version_bump(

@@ -302,8 +302,14 @@ def get_device_list_v1(
         if device.get("type") in V1_DEVICE_TYPES
     ]
 
+    supported_serials = {device["deviceSn"] for device in supported_devices}
+
     for device in devices:
         if device.get("type") not in V1_DEVICE_TYPES:
+            if device.get("device_sn", "") in supported_serials:
+                # Same device also reported with a supported type; it is
+                # already handled, so don't warn about the duplicate entry.
+                continue
             _LOGGER.warning(
                 "Device %s with type %s not supported in Open API V1, skipping",
                 device.get("device_sn", ""),
