@@ -156,8 +156,8 @@ def _single_period_prices(
     ean: str,
     *,
     slot_code: str = "TOTAL_HOURS",
-    price_value: float = 0.2,
-    price_value_excl_vat: float = 0.19,
+    price_value: float | None = 0.2,
+    price_value_excl_vat: float | None = 0.19,
 ) -> EanPrices:
     """Build a single-period, offtake-only EanPrices for the given EAN."""
     return EanPrices(
@@ -981,6 +981,30 @@ async def test_failed_daily_coefficient_refresh_is_retried(
 
     assert client.async_get_service_point.call_count == 3
     assert _gas_per_m3_state(hass, entity_registry) == str(0.123456 * 12.0)
+
+
+async def test_slot_without_price_shows_unknown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a slot without a price shows unknown instead of raising."""
+    client = mock_engie_client.return_value
+    client.async_get_prices.return_value = PricesResponse(
+        items=(
+            _single_period_prices(
+                OFFTAKE_ONLY_EAN, price_value=None, price_value_excl_vat=None
+            ),
+        )
+    )
+    client.async_get_service_point.side_effect = _gas_service_point_side_effect(
+        GAS_CONVERSION_COEFFICIENT
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    state = get_state(hass, entity_registry, Platform.SENSOR, GAS_PER_M3_UNIQUE_ID)
+    assert state.state == STATE_UNKNOWN
 
 
 def _service_points_failing_for(failing_ean: str) -> Callable[[str], ServicePoint]:

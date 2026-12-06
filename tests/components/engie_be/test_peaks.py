@@ -17,6 +17,7 @@ from homeassistant.components.engie_be.const import (
     BRUSSELS_TIME_ZONE,
     PEAKS_SCAN_INTERVAL,
 )
+from homeassistant.components.engie_be.coordinator import EngieBePeaksData
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
@@ -275,3 +276,16 @@ async def test_capacity_tariff_auth_error_triggers_reauth(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     flows = hass.config_entries.flow.async_progress()
     assert any(flow["context"].get("source") == "reauth" for flow in flows)
+
+
+def test_peak_month_is_none_without_reported_year_or_month() -> None:
+    """Test peaks without a reported year or month leave the peak month unknown."""
+    peak = build_peak(datetime(2026, 10, 15, 18, 0, tzinfo=BRUSSELS_TIME_ZONE))
+    data = EngieBePeaksData(
+        monthly=MonthlyPeaks(
+            year=None, month=None, peak_of_the_month=peak, daily_peaks=()
+        ),
+        previous_month=None,
+    )
+    assert data.peak is peak
+    assert data.peak_month is None
