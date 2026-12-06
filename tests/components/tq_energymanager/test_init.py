@@ -64,12 +64,29 @@ async def test_setup_errors(
     assert mock_config_entry.state is state
 
 
+async def test_setup_auth_failed(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test rejected credentials are reported as an authentication failure."""
+    mock_client.fetch_data.side_effect = TqEnergyManagerAuthenticationError
+    mock_config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.reason == "Invalid credentials"
+    # No reauthentication flow is implemented yet, so none is started.
+    assert not hass.config_entries.flow.async_progress()
+
+
 @pytest.mark.parametrize(
     "side_effect",
     [
         TqEnergyManagerConnectionError,
         TqEnergyManagerResponseError,
-        TqEnergyManagerAuthenticationError,
     ],
 )
 async def test_unavailable_on_update_error_and_recovery(
@@ -101,3 +118,31 @@ async def test_unavailable_on_update_error_and_recovery(
 
     assert hass.states.get(POWER_ENTITY).state == "999.0"
     mock_client.login.assert_not_called()
+
+
+async def test_auth_failed_during_update_stops_polling(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test rejected credentials make entities unavailable and stop polling."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_client.fetch_data.side_effect = TqEnergyManagerAuthenticationError
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(POWER_ENTITY).state == STATE_UNAVAILABLE
+    calls = mock_client.fetch_data.call_count
+
+    # The device is not polled again with credentials it rejected.
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_client.fetch_data.call_count == calls
+    assert not hass.config_entries.flow.async_progress()

@@ -81,6 +81,6 @@ rules:
     status: todo
     comment: The library is synchronous and runs in the executor.
   inject-websession:
-    status: exempt
-    comment: The library uses its own requests session.
+    status: todo
+    comment: The library uses requests; it needs an aiohttp or httpx client to accept a websession.
   strict-typing: done

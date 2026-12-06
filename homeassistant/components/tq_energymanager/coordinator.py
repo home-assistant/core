@@ -13,7 +13,7 @@ from tqenergymanager300 import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import CONF_SERIALNUMBER, DOMAIN
@@ -53,6 +53,6 @@ class TqEnergyManagerCoordinator(DataUpdateCoordinator[dict[str, float]]):
         try:
             return await self.hass.async_add_executor_job(self.client.fetch_data)
         except TqEnergyManagerAuthenticationError as err:
-            raise ConfigEntryError("Invalid credentials") from err
+            raise ConfigEntryAuthFailed("Invalid credentials") from err
         except TqEnergyManagerError as err:
             raise UpdateFailed(f"Error fetching data: {err}") from err
