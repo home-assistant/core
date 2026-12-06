@@ -9,6 +9,7 @@ import jwt
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from yoto_api import (
+    Alarm,
     Card,
     CardInsertionState,
     Chapter,
@@ -103,6 +104,22 @@ def _build_player() -> YotoPlayer:
             night_display_brightness=50,
             day_max_volume_limit=16,
             night_max_volume_limit=8,
+            alarms=[
+                Alarm(
+                    days_enabled="1111100",
+                    enabled=True,
+                    time=dt_time(6, 45),
+                    sound_id="sound-a",
+                    volume=10,
+                ),
+                Alarm(
+                    days_enabled="0000011",
+                    enabled=False,
+                    time=dt_time(8, 30),
+                    sound_id="sound-b",
+                    volume=12,
+                ),
+            ],
         ),
     )
     player.status = PlayerStatus(
