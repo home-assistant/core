@@ -5719,7 +5719,7 @@
         },
         "google_wifi": {
           "integration_type": "hub",
-          "config_flow": false,
+          "config_flow": true,
           "iot_class": "local_polling",
           "categories": [
             "computers_network.routers_network"
