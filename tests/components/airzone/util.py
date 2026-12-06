@@ -411,17 +411,19 @@ HVAC_WEBSERVER_MOCK = {
 
 async def async_init_integration(
     hass: HomeAssistant,
+    config_entry: MockConfigEntry | None = None,
 ) -> MockConfigEntry:
     """Set up the Airzone integration in Home Assistant."""
 
-    config_entry = MockConfigEntry(
-        minor_version=2,
-        data=CONFIG,
-        entry_id="6e7a0798c1734ba81d26ced0e690eaec",
-        domain=DOMAIN,
-        unique_id="airzone_unique_id",
-    )
-    config_entry.add_to_hass(hass)
+    if config_entry is None:
+        config_entry = MockConfigEntry(
+            minor_version=2,
+            data=CONFIG,
+            entry_id="6e7a0798c1734ba81d26ced0e690eaec",
+            domain=DOMAIN,
+            unique_id="airzone_unique_id",
+        )
+        config_entry.add_to_hass(hass)
 
     with (
         patch(
