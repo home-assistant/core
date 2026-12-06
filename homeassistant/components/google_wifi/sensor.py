@@ -190,7 +190,7 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
     @property
     @override
     def suggested_object_id(self) -> str:
-        """Return the historical entity id, not the friendly name."""
+        """Return an object id from the config entry title and sensor key."""
         prefix = self.coordinator.config_entry.title
         if namespace := self.coordinator.config_entry.data.get(CONF_ENTITY_NAMESPACE):
             prefix = f"{namespace} {prefix}"
