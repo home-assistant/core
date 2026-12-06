@@ -1,6 +1,7 @@
 """Support for Tuya Climate."""
 
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any, cast, override
 
 from tuya_device_handlers.definition.climate import (
@@ -52,12 +53,16 @@ _HA_TO_TUYA_HVACMODE_MAPPINGS = {v: k for k, v in _TUYA_TO_HA_HVACMODE_MAPPINGS.
 def _normalize_humidity(
     humidity: int, *, min_humidity: float, max_humidity: float, step: float
 ) -> int:
-    """Round humidity to the nearest supported step."""
+    """Round humidity to the nearest supported integer step."""
     min_value = round(min_humidity)
-    if step <= 1:
+    # HA humidity is an int, so use the smallest integer multiple of the step.
+    step_value = round(step * Fraction(str(step)).denominator)
+    if step_value <= 1:
         return humidity
-    max_supported = min_value + int((max_humidity - min_value) // step) * step
-    normalized = min_value + round((humidity - min_value) / step) * step
+    max_supported = (
+        min_value + int((max_humidity - min_value) // step_value) * step_value
+    )
+    normalized = min_value + round((humidity - min_value) / step_value) * step_value
     return int(min(max(normalized, min_value), max_supported))
 
 
