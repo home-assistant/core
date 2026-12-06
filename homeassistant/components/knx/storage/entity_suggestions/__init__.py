@@ -76,8 +76,15 @@ def _key_addresses(suggestion: ProviderSuggestion) -> set[str]:
     """Return the addresses identifying the channel a suggestion controls.
 
     These are its write addresses - eg. the switch of a light - or, for
-    suggestions that only read, its state addresses.
+    suggestions that only read, its state addresses. Only matched addresses
+    count: device global ones - eg. a central heating/cooling switchover kept
+    from a configured entity - are shared by distinct channels.
     """
+    matched = {
+        group_address["address"]
+        for platform_suggestion in suggestion["suggestions"].values()
+        for group_address in platform_suggestion["matched_group_addresses"]
+    }
     ga_configs = [
         ga_config
         for platform_suggestion in suggestion["suggestions"].values()
@@ -87,7 +94,7 @@ def _key_addresses(suggestion: ProviderSuggestion) -> set[str]:
         if addresses := {
             address
             for ga_config in ga_configs
-            if (address := _project_address(ga_config.get(slot))) is not None
+            if (address := _project_address(ga_config.get(slot))) in matched
         }:
             return addresses
     return set()

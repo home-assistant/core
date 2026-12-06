@@ -299,6 +299,9 @@ class _OverlappingProvider(SuggestionProvider):
         # another write address isn't the same channel, even if the state is shared
         other_switch = _suggestion("other_switch", Platform.SWITCH, "1/2/9")
         other_switch["suggestions"]["switch"]["knx"]["ga_switch"]["state"] = "1/2/4"
+        # a device global address, not matched, is shared by distinct channels
+        for switch in (same_switch, other_switch):
+            switch["suggestions"]["switch"]["knx"]["ga_central"] = {"write": "1/4/1"}
         sensors = []
         for suggestion_id in ("sensor", "same_sensor"):
             sensor = _suggestion(suggestion_id, Platform.BINARY_SENSOR, "1/3/1")
