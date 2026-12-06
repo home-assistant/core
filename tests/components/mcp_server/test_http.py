@@ -38,8 +38,8 @@ from homeassistant.components.mcp_server.http import (
     SSE_API,
     STREAMABLE_API,
 )
-from homeassistant.components.media_player.browse_media import BrowseMedia
-from homeassistant.components.media_source.models import BrowseMediaSource
+from homeassistant.components.media_player import BrowseMedia
+from homeassistant.components.media_source import BrowseMediaSource
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_LLM_HASS_API,
