@@ -212,13 +212,9 @@ async def async_migrate_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> N
     hass.config_entries.async_update_entry(entry, version=2, minor_version=2)
 
 
-async def _async_resolve_legacy_entry(
-    hass: HomeAssistant, entry: IZoneConfigEntry
-) -> None:
-    """Bind a pre-2026.8 entry to the controller its devices were registered under.
-
-    Entries with no such controller, or several, can't be bound and are removed.
-    """
+@callback
+def _async_legacy_entry_uids(hass: HomeAssistant, entry: IZoneConfigEntry) -> set[str]:
+    """Return a fresh set of registry controller identities not owned by other entries."""
     uids = {
         identifier[1]
         for device in dr.async_entries_for_config_entry(
@@ -238,6 +234,50 @@ async def _async_resolve_legacy_entry(
         for other in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
         if other.entry_id != entry.entry_id
     }
+    return uids
+
+
+@callback
+def async_bind_legacy_entry(hass: HomeAssistant, uid: str) -> IZoneConfigEntry | None:
+    """Bind only a legacy entry whose registry unambiguously matches ``uid``.
+
+    Return matching legacy history even if it cannot be bound so flows can block
+    that controller without deleting or replacing the unresolved entry.
+    """
+    matches: list[tuple[IZoneConfigEntry, set[str]]] = []
+    for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False):
+        if entry.unique_id != DOMAIN:
+            continue
+        uids = _async_legacy_entry_uids(hass, entry)
+        if uid in uids:
+            matches.append((entry, uids))
+    if not matches:
+        return None
+    entry, uids = matches[0]
+    if (
+        len(matches) == 1
+        and uids == {uid}
+        and not hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, uid)
+    ):
+        hass.config_entries.async_update_entry(
+            entry,
+            unique_id=uid,
+            title=f"iZone {uid}" if entry.title == "iZone Aircon" else entry.title,
+            data={key: value for key, value in entry.data.items() if key != CONF_HOST},
+            version=2,
+            minor_version=2,
+        )
+    return entry
+
+
+async def _async_resolve_legacy_entry(
+    hass: HomeAssistant, entry: IZoneConfigEntry
+) -> None:
+    """Bind a pre-2026.8 entry to the controller its devices were registered under.
+
+    Entries with no such controller, or several, can't be bound and are removed.
+    """
+    uids = _async_legacy_entry_uids(hass, entry)
 
     if len(uids) == 1:
         uid = uids.pop()
