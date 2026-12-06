@@ -2300,10 +2300,11 @@ async def test_subentry_change_after_followup_rides_next_tick(
     # waits for the interval tick.
     await hass.async_block_till_done(wait_background_tasks=True)
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 3
-    # The interval tick polls the reconfigured router.
+    # The interval tick polls the reconfigured router; the tick runs as
+    # a background task, so wait for it, not just the loop.
     freezer.tick(timedelta(seconds=31))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 4
     assert subentry_b.data[CONF_USERNAME] == "changed-twice"
 
@@ -5585,9 +5586,10 @@ async def test_late_hub_merge_normalizes_raw_case_tracker_ids(
     }
 
     # Merging the entry into the loaded hub removes it and leaves one
-    # tracker for the client.
+    # tracker for the client; the transfer's follow-up is a background
+    # task, so wait for it to poll the transferred router.
     assert await hass.config_entries.async_setup(legacy.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert not hass.config_entries.async_get_entry(legacy.entry_id)
     assert hub.state is ConfigEntryState.LOADED
 
