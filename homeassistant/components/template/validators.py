@@ -18,7 +18,7 @@ from homeassistant.const import (
 )
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.condition import ConditionsChecker
-from homeassistant.helpers.template import Template
+from homeassistant.helpers.template import Template, is_template_string
 from homeassistant.helpers.trace import trace_get
 from homeassistant.helpers.typing import ConfigType, TemplateVarsType
 
@@ -548,3 +548,39 @@ def requires_option(option: str, required_option: str) -> Callable[[dict], dict]
         )
 
     return verify
+
+
+def _not_a_template(value: Any) -> Any:
+    """Reject a list item that is a template."""
+    if isinstance(value, str) and is_template_string(value):
+        raise probatio.Invalid(
+            "List items can't be templates, use a template for the whole list instead"
+        )
+    return value
+
+
+def list_or_template(
+    item_validator: Callable[[Any], Any] = cv.string,
+    wrap_plain_string: bool = False,
+) -> Callable[[Any], list[Any] | Template]:
+    """Validate a static list or a template that renders a list.
+
+    wrap_plain_string turns a number or a string without a template into a single
+    item list and an empty value into an empty list.
+    """
+    validate_list = probatio.Schema([probatio.All(_not_a_template, item_validator)])
+
+    def validate(value: Any) -> list[Any] | Template:
+        if isinstance(value, list):
+            return validate_list(value)
+        if wrap_plain_string and value is None:
+            return []
+        if (
+            wrap_plain_string
+            and isinstance(value, str | int | float)
+            and not is_template_string(str(value))
+        ):
+            return validate_list([value])
+        return cv.template(value)
+
+    return validate
