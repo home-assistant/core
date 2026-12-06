@@ -32,12 +32,23 @@ from . import initialize_entry
 
 
 def _add_humidity_set_datapoint(
-    device: CustomerDevice, *, step: int, min_value: int = 35, max_value: int = 80
+    device: CustomerDevice,
+    *,
+    step: int,
+    min_value: int = 35,
+    max_value: int = 80,
+    scale: int = 0,
 ) -> None:
     """Add the target humidity datapoint reported by a real Tuya AC."""
     # Values match the step-5 datapoint reported in home-assistant/core#95445.
     values = json.dumps(
-        {"unit": "%", "min": min_value, "max": max_value, "scale": 0, "step": step}
+        {
+            "unit": "%",
+            "min": min_value,
+            "max": max_value,
+            "scale": scale,
+            "step": step,
+        }
     )
     device.function["humidity_set"] = DeviceFunction(
         code="humidity_set", type="Integer", values=values
@@ -185,16 +196,18 @@ async def test_action(
     (
         "min_value",
         "max_value",
+        "scale",
         "step",
         "humidity",
         "expected_value",
         "expected_step",
     ),
     [
-        pytest.param(35, 80, 5, 38, 40, 5, id="round-up"),
-        pytest.param(32, 80, 5, 32, 32, 5, id="offset-minimum"),
-        pytest.param(32, 80, 5, 80, 77, 5, id="above-highest-step"),
-        pytest.param(0, 100, 1, 33, 33, 1, id="step-one"),
+        pytest.param(35, 80, 0, 5, 38, 40, 5, id="round-up"),
+        pytest.param(32, 80, 0, 5, 32, 32, 5, id="offset-minimum"),
+        pytest.param(32, 80, 0, 5, 80, 77, 5, id="above-highest-step"),
+        pytest.param(0, 100, 0, 1, 33, 33, 1, id="step-one"),
+        pytest.param(300, 800, 1, 25, 35, 350, 2, id="scaled-step"),
     ],
 )
 async def test_target_humidity_step(
@@ -204,6 +217,7 @@ async def test_target_humidity_step(
     mock_device: CustomerDevice,
     min_value: int,
     max_value: int,
+    scale: int,
     step: int,
     humidity: int,
     expected_value: int,
@@ -211,7 +225,11 @@ async def test_target_humidity_step(
 ) -> None:
     """Test target humidity step and rounding."""
     _add_humidity_set_datapoint(
-        mock_device, step=step, min_value=min_value, max_value=max_value
+        mock_device,
+        step=step,
+        min_value=min_value,
+        max_value=max_value,
+        scale=scale,
     )
     await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
 

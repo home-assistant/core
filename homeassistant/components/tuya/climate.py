@@ -303,13 +303,16 @@ class TuyaClimateEntity(TuyaEntity, ClimateEntity):
     @override
     async def async_set_humidity(self, humidity: int) -> None:
         """Set new target humidity."""
+        target_humidity_wrapper = self._target_humidity_wrapper
+        if target_humidity_wrapper is None:
+            return
         humidity = _normalize_humidity(
             humidity,
             min_humidity=self.min_humidity,
             max_humidity=self.max_humidity,
-            step=self._attr_target_humidity_step or 1,
+            step=target_humidity_wrapper.value_step,
         )
-        await self._async_send_wrapper_updates(self._target_humidity_wrapper, humidity)
+        await self._async_send_wrapper_updates(target_humidity_wrapper, humidity)
 
     @override
     async def async_set_swing_mode(self, swing_mode: str) -> None:
