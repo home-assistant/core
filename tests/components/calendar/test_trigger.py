@@ -1589,10 +1589,9 @@ async def test_failed_refresh_keeps_pending_refetch(
     ]
 
 
-@pytest.mark.usefixtures("target_calendars")
+@pytest.mark.usefixtures("target_calendars", "fake_schedule")
 async def test_calendar_added_to_target(
     hass: HomeAssistant,
-    fake_schedule: FakeSchedule,
     test_entities: list[MockCalendarEntity],
     entity_registry: er.EntityRegistry,
 ) -> None:
@@ -1611,10 +1610,9 @@ async def test_calendar_added_to_target(
         calendar_2.async_get_events.assert_called_once()
 
 
-@pytest.mark.usefixtures("target_calendars")
+@pytest.mark.usefixtures("target_calendars", "fake_schedule")
 async def test_calendar_removed_from_target_during_read(
     hass: HomeAssistant,
-    fake_schedule: FakeSchedule,
     test_entities: list[MockCalendarEntity],
     entity_registry: er.EntityRegistry,
 ) -> None:
@@ -1634,10 +1632,9 @@ async def test_calendar_removed_from_target_during_read(
             await hass.async_block_till_done()
 
 
-@pytest.mark.usefixtures("target_calendars")
+@pytest.mark.usefixtures("target_calendars", "fake_schedule")
 async def test_calendar_read_again_after_failed_first_read(
     hass: HomeAssistant,
-    fake_schedule: FakeSchedule,
     test_entities: list[MockCalendarEntity],
     entity_registry: er.EntityRegistry,
 ) -> None:
