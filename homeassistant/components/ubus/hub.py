@@ -269,11 +269,12 @@ class HubLifecycleManager:
 
         A disabled entry is never the hub. The hub's polling preference
         acts on every router, so it keeps polling when any entry it
-        absorbs polled on its own entry; a router whose entry had
-        polling disabled starts polling, with a warning per subentry,
-        the hub's own included. An entry which the migration leaves in
-        place keeps its own preference, so it does not move the
-        hub's.
+        absorbs polled on its own entry, a collision-kept entry
+        included for the routers it transferred; a router whose entry
+        had polling disabled starts polling, with a warning per
+        subentry, the hub's own included. An entry which the migration
+        leaves in place with nothing transferred keeps its own
+        preference, so it does not move the hub's.
         """
         entries = [
             entry
@@ -305,11 +306,15 @@ class HubLifecycleManager:
                 # it and removes it; migrating it here would wait on
                 # its setup lock until that merge settles.
                 continue
-            if (created := await self._async_migrate_other(hub, other)) is None:
+            created, kept = await self._async_migrate_other(hub, other)
+            if kept and not created:
                 # The entry stays in place, polling its own routers on
                 # its own entry, so its preference does not move the
                 # hub's.
                 continue
+            # The entry's transferred routers poll on the hub's
+            # preference from now on, so its preference moves the
+            # hub's for them, whether the entry stays or goes.
             absorbed.append(other)
             if other.pref_disable_polling:
                 transferred_off.extend(created)
@@ -506,7 +511,7 @@ class HubLifecycleManager:
         self,
         hub: ConfigEntry,
         entry: ConfigEntry,
-    ) -> list[ConfigSubentry] | None:
+    ) -> tuple[list[ConfigSubentry], bool]:
         """Re-parent a legacy entry into subentries of the hub and remove it.
 
         An entry which cannot be unloaded is left in place, untouched, so
@@ -526,19 +531,23 @@ class HubLifecycleManager:
         The public unload and removal wait on the entry's setup lock, so
         an entry a concurrent removal or setup holds is gone or settled
         by the time the transfer runs. Returns the subentries the
-        transfer added to the hub; a None leaves the entry in place for
-        its own setup to merge it or claim the hub, as does a differing
-        collision keep.
+        transfer added to the hub and whether the entry stayed in place
+        for its own setup to merge what is left or claim the hub: a hub
+        gone or an entry which cannot be unloaded leaves it, as does a
+        collision with differing settings, which keeps its router on
+        the entry; the subentries the transfer added to the hub poll on
+        the hub's preference from now on, so the caller reconciles the
+        hub's polling against the entry's even when the entry stays.
         """
         hass = self._hass
         host = self._async_host_of(entry)
         if hass.config_entries.async_get_entry(hub.entry_id) is not hub:
-            return None
+            return [], False
         try:
             unloaded = await hass.config_entries.async_unload(entry.entry_id)
         except UnknownEntry:
             # A removal which won the entry's lock left nothing to migrate.
-            return []
+            return [], False
         except OperationNotAllowed:
             if entry.state in (
                 ConfigEntryState.SETUP_IN_PROGRESS,
@@ -546,35 +555,36 @@ class HubLifecycleManager:
             ):
                 # A concurrent setup or unload settles the entry; its own
                 # merge, or the next pass, handles it.
-                return None
+                return [], False
             self._async_create_migration_failed_issue(entry, host)
-            return None
+            return [], False
         # A removal which won the entry's lock after the unload looked the
         # entry up is gone by now; nothing is left to migrate or repair.
         if hass.config_entries.async_get_entry(entry.entry_id) is not entry:
-            return []
+            return [], False
         if not unloaded:
             self._async_create_migration_failed_issue(entry, host)
-            return None
+            return [], False
         # A hub removed in the meantime leaves no hub to merge into; the
         # entry is left in place for its own setup.
         if hass.config_entries.async_get_entry(hub.entry_id) is not hub:
-            return None
+            return [], False
         created, collision_subentries = self._async_transfer_to_hub(hub, entry)
         if entry.subentries or entry.data:
             # A collision with differing settings kept its router on the
             # entry: it stays in place to poll on its own entry, and the
             # collision repair points at resolving it; the entry's own
-            # setup merges what is left.
+            # setup merges what is left, and its preference moves the
+            # hub's for the routers the transfer added to it.
             self._async_log_collisions(collision_subentries, entry_kept=True)
-            return None
+            return created, True
         # The entry was unloaded above, so the removal cannot leave live
         # trackers behind. The user may have removed the entry in the
         # meantime, so an UnknownEntry leaves nothing to repair.
         with contextlib.suppress(UnknownEntry):
             await hass.config_entries.async_remove(entry.entry_id)
         self._async_log_collisions(collision_subentries, entry_kept=False)
-        return created
+        return created, False
 
     async def _async_merge_entrant(
         self,
@@ -643,14 +653,25 @@ class HubLifecycleManager:
         # the hub's own routers, which the entrant's transfer does not
         # touch.
         hub_subentries = list(hub.subentries.values())
-        _, collision_subentries = self._async_transfer_to_hub(hub, entry)
+        created, collision_subentries = self._async_transfer_to_hub(hub, entry)
         if entry.subentries or entry.data:
             # A collision with differing settings kept its router on the
             # entrant: it stays in place and polls on its own entry,
             # and the collision repair points at resolving it; its
-            # preference does not move the hub's, as the entrant keeps
-            # its own.
+            # preference does not move the hub's for the kept router,
+            # but the routers the transfer added to the hub poll on the
+            # hub's preference from now on, so the hub keeps polling
+            # when the entrant polled.
             self._async_log_collisions(collision_subentries, entry_kept=True)
+            if created and self._async_reconcile_polling(hub, [entry]):
+                for subentry in hub_subentries:
+                    self._async_create_polling_enabled_issue(hub, subentry)
+                # A collision-only merge adds no subentry, so nothing
+                # else schedules a refresh; the loaded hub needs one to
+                # arm the periodic tick, which an unloaded hub re-arms
+                # on setup.
+                if hub.state is ConfigEntryState.LOADED:
+                    hub.runtime_data.async_schedule_subentry_refresh(hass, hub)
             return None
         # The entrant is a shell now; its removal needs the setup lock
         # core holds for the rest of the setup, so it runs in a

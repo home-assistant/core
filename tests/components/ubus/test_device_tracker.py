@@ -5895,6 +5895,76 @@ async def test_late_collision_kept_entrant_does_not_enable_hub_polling(
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count > 1
 
 
+async def test_late_merge_kept_entrant_transfer_enables_hub_polling(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a collision-kept entrant's transfer moves the hub's polling.
+
+    The entrant's colliding router stays on its own entry, but its
+    novel router transfers to the hub, where it polls on the hub's
+    preference: the entrant's own preference must move the hub's for
+    it, or the transferred router would poll off and stand stale. The
+    loaded hub's follow-up refresh arms the periodic tick the flip
+    enables, as the hub's interval tick stood disarmed on its off
+    preference.
+    """
+    _mock, ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+        pref_disable_polling=True,
+    )
+    hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(hub.entry_id)
+    await hass.async_block_till_done()
+    hub_subentry = next(iter(hub.subentries.values()))
+
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=MOCK_HOST,
+        entry_id="00000000000000000000000000B",
+        subentries_data=[
+            router_subentry_data({**MOCK_CONFIG, CONF_USERNAME: "other"}),
+            router_subentry_data(MOCK_HOST_CONFIG_C),
+        ],
+    )
+    legacy.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(legacy.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The colliding router kept the entrant, but its novel router
+    # transferred to the hub, where the entrant's polling keeps it
+    # fresh: the hub polls, and its untouched router gets the
+    # warning.
+    assert hub.pref_disable_polling is False
+    assert {sub.unique_id for sub in hub.subentries.values()} == {
+        MOCK_HOST,
+        MOCK_HOST_C,
+    }
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"migration_polling_enabled_{hub_subentry.subentry_id}"
+    )
+    assert issue is not None
+    assert issue.translation_key == "migration_polling_enabled"
+    assert legacy.state is ConfigEntryState.LOADED
+    assert {sub.unique_id for sub in legacy.subentries.values()} == {MOCK_HOST}
+    # The follow-up refresh polled the transferred router and armed
+    # the periodic tick the flip enabled, so the interval keeps
+    # polling it without a restart.
+    assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count > 0
+    polls = ubus[MOCK_HOST_C].get_hostapd_clients.call_count
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count > polls
+
+
 async def test_migration_collision_kept_entry_does_not_enable_hub_polling(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
@@ -8450,6 +8520,65 @@ async def test_migration_host_collision_keeps_remaining_routers(
         f"Host {MOCK_HOST_B} already exists on the hub" in record.message
         for record in caplog.records
     )
+
+
+async def test_migration_kept_entrant_transfer_enables_hub_polling(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a collision-kept entrant's transfer moves the hub's polling.
+
+    The entrant's colliding router stays on its own entry, but its
+    novel router transfers to the hub, where it polls on the hub's
+    preference: the entrant's own preference must move the hub's for
+    the router it gained, or that router would poll off and stand
+    stale.
+    """
+    _mock, ubus = mock_ubus_by_host
+    hub_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_HOST_CONFIG_B)],
+        pref_disable_polling=True,
+    )
+    legacy_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+        subentries_data=[
+            router_subentry_data(MOCK_HOST_CONFIG_B),
+            router_subentry_data(MOCK_HOST_CONFIG_C),
+        ],
+    )
+    hub_entry.add_to_hass(hass)
+    legacy_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(hub_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # The colliding router kept the hub's copy, and the entrant's
+    # novel router transferred before the entry was removed: the hub
+    # kept the entrant's polling for the router it gained, and its
+    # own untouched router gets the warning.
+    assert hub_entry.pref_disable_polling is False
+    assert hass.config_entries.async_entries(DOMAIN) == [hub_entry]
+    assert {sub.unique_id for sub in hub_entry.subentries.values()} == {
+        MOCK_HOST_B,
+        MOCK_HOST_C,
+    }
+    subentry = next(
+        sub for sub in hub_entry.subentries.values() if sub.unique_id == MOCK_HOST_B
+    )
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"migration_polling_enabled_{subentry.subentry_id}"
+    )
+    assert issue is not None
+    assert issue.translation_key == "migration_polling_enabled"
+    # The transferred router polls on the hub now.
+    assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count >= 1
 
 
 async def test_migration_completes_before_entry_startup(
