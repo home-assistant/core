@@ -47,6 +47,8 @@ FLOW_ENTRY_REMOVED_CONTEXT = "zwave_js_flow_entry_removed"
 # The form links the network backup, so removing the entry keeps the flow
 FLOW_STEP_RESTORE_FAILED = "restore_failed"
 
+# Config entries being removed
+DATA_ENTRY_REMOVALS: HassKey[set[str]] = HassKey(f"{DOMAIN}_entry_removals")
 # Add-on config restores of aborted config flows
 DATA_ADDON_CONFIG_RESTORES: HassKey[set[asyncio.Task[None]]] = HassKey(
     f"{DOMAIN}_addon_config_restores"

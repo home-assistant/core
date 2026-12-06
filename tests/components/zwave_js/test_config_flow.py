@@ -44,7 +44,7 @@ from homeassistant.components.zwave_js.helpers import SERVER_VERSION_TIMEOUT
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, discovery_flow
 from homeassistant.helpers.redact import REDACTED
 from homeassistant.helpers.service_info.esphome import ESPHomeServiceInfo
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
@@ -8098,6 +8098,23 @@ async def test_usb_rediscovery_after_migration_restoring_when_entry_removed(
     assert "UnknownEntry" not in caplog.text
 
 
+async def _async_migrate_until_restore_failed(
+    hass: HomeAssistant, entry: MockConfigEntry, restore_nvm: AsyncMock
+) -> str:
+    """Run a USB migration of the entry until its network restore fails."""
+    flow_id = await _async_migrate_until_unplug(hass, entry)
+    await hass.config_entries.flow.async_configure(flow_id, {})
+    await hass.async_block_till_done()
+    restore_nvm.side_effect = FailedCommand("test_error", "unknown_error")
+    await hass.config_entries.flow.async_configure(flow_id)
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(flow_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "restore_failed"
+    return flow_id
+
+
 async def _async_close_flow(hass: HomeAssistant, flow_id: str) -> None:
     """Close the flow, like the user closing its dialog."""
     hass.config_entries.flow.async_abort(flow_id)
@@ -8115,6 +8132,7 @@ async def _async_retry_restore(hass: HomeAssistant, flow_id: str) -> None:
     "supervisor",
     "addon_running",
     "backup_nvm",
+    "set_addon_options",
     "force_usb_polling_watcher",
     "zwa2_connected",
 )
@@ -8135,16 +8153,7 @@ async def test_remove_entry_keeps_migration_restore_failed_form(
 ) -> None:
     """Test removing the entry keeps the form linking the backup of a failed restore."""
     addon_options["device"] = "/dev/ttyUSB0"
-    flow_id = await _async_migrate_until_unplug(hass, integration)
-    await hass.config_entries.flow.async_configure(flow_id, {})
-    await hass.async_block_till_done()
-    restore_nvm.side_effect = FailedCommand("test_error", "unknown_error")
-    await hass.config_entries.flow.async_configure(flow_id)
-    await hass.async_block_till_done()
-    result = await hass.config_entries.flow.async_configure(flow_id)
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "restore_failed"
+    flow_id = await _async_migrate_until_restore_failed(hass, integration, restore_nvm)
 
     await hass.config_entries.async_remove(integration.entry_id)
     await _async_wait_for_discovery_flows(hass)
@@ -8154,9 +8163,59 @@ async def test_remove_entry_keeps_migration_restore_failed_form(
     await end_flow(hass, flow_id)
     await _async_wait_for_discovery_flows(hass)
 
-    # The kept flow blocked the rediscovery at the removal, so it rediscovers now
-    _assert_rediscovered(hass, flow_id)
+    # The migration committed the app to the new adapter before the restore,
+    # so the rediscovery treats the adapter as configured
+    assert addon_options["device"] == ZWA2_USB_DEVICE.device
+    assert hass.config_entries.flow.async_progress_by_handler(DOMAIN) == []
     assert "UnknownEntry" not in caplog.text
+
+
+@pytest.mark.usefixtures(
+    "supervisor",
+    "addon_running",
+    "backup_nvm",
+    "create_backup",
+    "set_addon_options",
+    "force_usb_polling_watcher",
+    "zwa2_connected",
+)
+async def test_usb_rediscovery_after_app_removal_when_kept_flow_closed(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    addon_options: dict[str, Any],
+    restore_nvm: AsyncMock,
+    stop_addon: AsyncMock,
+    uninstall_addon: AsyncMock,
+) -> None:
+    """Test a kept flow closed during the app removal leaves the rediscovery to the removal."""
+    addon_options["device"] = "/dev/ttyUSB0"
+    flow_id = await _async_migrate_until_restore_failed(hass, integration, restore_nvm)
+    hass.config_entries.async_update_entry(
+        integration, data={**integration.data, "integration_created_addon": True}
+    )
+    discoveries_after_close: list[int] = []
+
+    async def uninstall(addon_slug: str) -> None:
+        addon_options.clear()
+
+    uninstall_addon.side_effect = uninstall
+    with patch(
+        "homeassistant.components.usb.discovery_flow.async_create_flow",
+        wraps=discovery_flow.async_create_flow,
+    ) as create_discovery_flow:
+
+        async def close_flow_during_stop(addon_slug: str) -> None:
+            hass.config_entries.flow.async_abort(flow_id)
+            discoveries_after_close.append(create_discovery_flow.call_count)
+
+        stop_addon.side_effect = close_flow_during_stop
+        await hass.config_entries.async_remove(integration.entry_id)
+        await _async_wait_for_discovery_flows(hass)
+
+    # No discovery reads the options of the app being removed
+    assert discoveries_after_close == [0]
+    # The app is uninstalled, so the adapter is offered again
+    _assert_rediscovered(hass, flow_id)
 
 
 async def _async_start_addon_reconfigure(
@@ -8260,6 +8319,58 @@ async def test_usb_rediscovery_after_reconfigure_looking_up_app_info_when_entry_
     assert set_addon_options.call_count == 0
     assert addon_options["device"] == "/test"
     _assert_rediscovered(hass, flow_id)
+
+
+@pytest.mark.usefixtures(
+    "supervisor", "addon_installed", "force_usb_polling_watcher", "zwa2_connected"
+)
+async def test_usb_rediscovery_after_reconfigure_looking_up_rf_region_when_entry_removed(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    addon_info: AsyncMock,
+    addon_options: dict[str, Any],
+    set_addon_options: AsyncMock,
+    start_addon: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a reconfigure aborted before the app start doesn't start the app."""
+    hass.config.country = None
+    addon_options.update(
+        {"device": "/test", "s0_legacy_key": "old123", "rf_region": "Europe"}
+    )
+    hass.config_entries.async_update_entry(
+        integration,
+        unique_id="1234",
+        data={**integration.data, "use_addon": True},
+    )
+    await _async_usb_discovery(hass)
+    flow_id = await _async_start_addon_reconfigure(hass, integration)
+    info = addon_info.return_value
+
+    async def remove_entry_during_rf_region_lookup(
+        addon: str,
+    ) -> InstalledAddonComplete:
+        # The start step looks up the RF region after the app config write
+        if set_addon_options.called:
+            addon_info.side_effect = None
+            await hass.config_entries.async_remove(integration.entry_id)
+        return info
+
+    addon_info.side_effect = remove_entry_during_rf_region_lookup
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"usb_path": "/new", "s0_legacy_key": "old123"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_removed"
+
+    await _async_wait_for_discovery_flows(hass)
+
+    assert start_addon.call_count == 0
+    # The abort restores the app config the flow wrote
+    assert addon_options["device"] == "/test"
+    _assert_rediscovered(hass, flow_id)
+    assert "never awaited" not in caplog.text
 
 
 @pytest.mark.usefixtures(

@@ -54,6 +54,7 @@ from .const import (
     CONF_USB_PATH,
     CONF_USE_ADDON,
     DATA_ADDON_CONFIG_RESTORES,
+    DATA_ENTRY_REMOVALS,
     DOMAIN,
     FLOW_BUSY_CONTEXT,
     FLOW_ENTRY_REMOVED_CONTEXT,
@@ -475,6 +476,9 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             if rf_region is None or rf_region == "Automatic":
                 # If the RF region is not set, we need to ask the user to select it.
                 return await self.async_step_rf_region()
+        if not self.start_task and self._async_entry_removed():
+            # The removal aborted the flow during an await before the add-on start
+            return self.async_abort(reason="entry_removed")
         if config_updates := self._addon_config_updates:
             if not self._async_acquire_addon_ownership():
                 return self.async_abort(
@@ -1215,9 +1219,6 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
     @contextmanager
     def _busy(self) -> Iterator[None]:
         """Keep the flow from being aborted when its entry is removed."""
-        if self._async_entry_removed():
-            # The removal aborted the flow during an await of its running step
-            raise AbortFlow("entry_removed")
         context = cast(dict[str, Any], self.context)
         # Count, since concurrent submits of a step can overlap busy sections
         context[FLOW_BUSY_CONTEXT] = context.get(FLOW_BUSY_CONTEXT, 0) + 1
@@ -1241,12 +1242,19 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             return
         # The entry removal kept this flow, which blocked the rediscovery
         if restore_task is None:
-            usb.async_rediscover(self.hass, DOMAIN)
+            self._async_rediscover_after_removal()
         else:
             # Don't compare the adapter with the add-on config before it's restored
             restore_task.add_done_callback(
-                lambda _: usb.async_rediscover(self.hass, DOMAIN)
+                lambda _: self._async_rediscover_after_removal()
             )
+
+    @callback
+    def _async_rediscover_after_removal(self) -> None:
+        """Rediscover the adapters, unless an entry removal still runs."""
+        if not self.hass.data.get(DATA_ENTRY_REMOVALS):
+            # A running removal may still change the add-on, and rediscovers when done
+            usb.async_rediscover(self.hass, DOMAIN)
 
     @callback
     def _async_recover_entry(self) -> asyncio.Task[None] | None:

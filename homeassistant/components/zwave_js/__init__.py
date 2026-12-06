@@ -112,6 +112,7 @@ from .const import (
     CONF_USB_PATH,
     CONF_USE_ADDON,
     DATA_ADDON_CONFIG_RESTORES,
+    DATA_ENTRY_REMOVALS,
     DOMAIN,
     ESPHOME_ADDON_VERSION,
     EVENT_DEVICE_ADDED_TO_REGISTRY,
@@ -1299,6 +1300,20 @@ async def async_unload_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
     """Remove a config entry."""
+    # Kept flows removed meanwhile leave the rediscovery to the end of the removal
+    removals = hass.data.setdefault(DATA_ENTRY_REMOVALS, set())
+    removals.add(entry.entry_id)
+    try:
+        await _async_remove_entry(hass, entry)
+    finally:
+        removals.discard(entry.entry_id)
+
+    # The removed entry may have consumed the discovery of a connected adapter
+    usb.async_rediscover(hass, DOMAIN)
+
+
+async def _async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
+    """Abort the flows of the removed entry and remove its add-on."""
     # Abort first, so the flows can't take over the add-on config while it's removed
     for flow in hass.config_entries.flow.async_progress_by_handler(
         DOMAIN, match_context={"entry_id": entry.entry_id}, include_uninitialized=True
@@ -1321,9 +1336,6 @@ async def async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> 
 
     if entry.data.get(CONF_INTEGRATION_CREATED_ADDON):
         await _async_remove_addon(hass)
-
-    # The removed entry may have consumed the discovery of a connected adapter
-    usb.async_rediscover(hass, DOMAIN)
 
 
 async def _async_remove_addon(hass: HomeAssistant) -> None:
