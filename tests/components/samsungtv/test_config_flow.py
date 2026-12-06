@@ -53,7 +53,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import BaseServiceInfo, FlowResultType
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.ssdp import (
     ATTR_UPNP_FRIENDLY_NAME,
@@ -2452,7 +2452,10 @@ async def test_update_incorrect_udn_matching_mac_unique_id_added_from_ssdp(
 
 @pytest.mark.usefixtures("remote_websocket")
 async def test_update_incorrect_udn_matching_mac_from_dhcp(
-    hass: HomeAssistant, rest_api: Mock, mock_setup_entry: AsyncMock
+    hass: HomeAssistant,
+    rest_api: Mock,
+    mock_setup_entry: AsyncMock,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test that DHCP updates the wrong udn from ssdp via mac match."""
     entry = MockConfigEntry(
@@ -2460,6 +2463,8 @@ async def test_update_incorrect_udn_matching_mac_from_dhcp(
         data={**ENTRYDATA_WEBSOCKET, CONF_MAC: "aa:bb:aa:aa:aa:aa"},
         source=config_entries.SOURCE_SSDP,
         unique_id="0d1cef00-00dc-1000-9c80-4844f7b172de",
+        version=2,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -2468,6 +2473,12 @@ async def test_update_incorrect_udn_matching_mac_from_dhcp(
         rest_api.rest_device_info.return_value["device"]["wifiMac"]
     )
     assert entry.unique_id != _strip_uuid(rest_api.rest_device_info.return_value["id"])
+    media_player = entity_registry.async_get_or_create(
+        "media_player", DOMAIN, entry.unique_id, config_entry=entry
+    )
+    remote = entity_registry.async_get_or_create(
+        "remote", DOMAIN, entry.unique_id, config_entry=entry
+    )
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
@@ -2482,6 +2493,81 @@ async def test_update_incorrect_udn_matching_mac_from_dhcp(
 
     # Same IP + same MAC => unique id updated
     assert entry.unique_id == "be9554b9-c9fb-41f4-8920-22da015376a4"
+    # The entities follow the new unique id and keep their entity id
+    for entity in (media_player, remote):
+        assert (
+            entity_registry.async_get(entity.entity_id).unique_id
+            == "be9554b9-c9fb-41f4-8920-22da015376a4"
+        )
+
+
+@pytest.mark.usefixtures("remote_websocket")
+async def test_update_incorrect_udn_with_conflicting_entities(
+    hass: HomeAssistant,
+    rest_api: Mock,
+    mock_setup_entry: AsyncMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the migration when the new unique id is already in the registry."""
+    new_unique_id = "be9554b9-c9fb-41f4-8920-22da015376a4"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={**ENTRYDATA_WEBSOCKET, CONF_MAC: "aa:bb:aa:aa:aa:aa"},
+        source=config_entries.SOURCE_SSDP,
+        unique_id="0d1cef00-00dc-1000-9c80-4844f7b172de",
+        version=2,
+        minor_version=2,
+    )
+    entry.add_to_hass(hass)
+    other_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            **ENTRYDATA_WEBSOCKET,
+            CONF_HOST: "10.10.12.99",
+            CONF_MAC: "11:22:33:44:55:66",
+        },
+        unique_id="other",
+        version=2,
+        minor_version=2,
+    )
+    other_entry.add_to_hass(hass)
+
+    media_player = entity_registry.async_get_or_create(
+        "media_player", DOMAIN, entry.unique_id, config_entry=entry
+    )
+    remote = entity_registry.async_get_or_create(
+        "remote", DOMAIN, entry.unique_id, config_entry=entry
+    )
+    # A duplicate of this entry already created under the new id
+    duplicate = entity_registry.async_get_or_create(
+        "media_player", DOMAIN, new_unique_id, config_entry=entry
+    )
+    # The new id is held by another config entry for the remote
+    foreign = entity_registry.async_get_or_create(
+        "remote", DOMAIN, new_unique_id, config_entry=other_entry
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_DHCP},
+        data=MOCK_DHCP_DATA,
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.unique_id == new_unique_id
+    # The duplicate is dropped and the original entity takes over the new id
+    assert entity_registry.async_get(duplicate.entity_id) is None
+    assert entity_registry.async_get(media_player.entity_id).unique_id == new_unique_id
+    # The entity held by another entry is left alone
+    assert (
+        entity_registry.async_get(remote.entity_id).unique_id
+        == "0d1cef00-00dc-1000-9c80-4844f7b172de"
+    )
+    assert entity_registry.async_get(foreign.entity_id).config_entry_id == (
+        other_entry.entry_id
+    )
 
 
 @pytest.mark.usefixtures("remote_websocket")
