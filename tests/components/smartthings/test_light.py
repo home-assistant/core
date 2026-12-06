@@ -740,3 +740,18 @@ async def test_lamp_switch_not_used_when_off_in_supported_levels(
         "lamp",
         argument=argument,
     )
+
+
+@pytest.mark.parametrize("device_fixture", ["zwave_rgbw_controller"])
+async def test_color_light_with_level_on_other_component(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a color light whose switchLevel lives on another component."""
+    await setup_integration(hass, mock_config_entry)
+
+    states = hass.states.async_all(Platform.LIGHT)
+    assert [state.state for state in states] == [STATE_ON]
+    assert states[0].attributes[LightEntityStateAttribute.HS_COLOR] == (90.0, 50.0)
+    assert states[0].attributes[LightEntityStateAttribute.BRIGHTNESS] is None
