@@ -14,7 +14,6 @@ from homeassistant.config_entries import (
     SOURCE_REAUTH,
     SOURCE_RECONFIGURE,
     SOURCE_USER,
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryFlow,
@@ -56,6 +55,7 @@ from .const import (
     SUBENTRY_TYPE_DEVICE_TRACKER,
     USM_WRONG_DIGEST_INDICATIONS,
 )
+from .coordinator import SnmpConfigEntry
 from .util import async_normalize_oid, is_unknown_context
 
 _LOGGER = logging.getLogger(__name__)
@@ -208,7 +208,7 @@ class SnmpConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_supported_subentry_types(
-        cls, config_entry: ConfigEntry
+        cls, config_entry: SnmpConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return subentries supported by this handler."""
         return {SUBENTRY_TYPE_DEVICE_TRACKER: SnmpDeviceTrackerSubentryFlow}

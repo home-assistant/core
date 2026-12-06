@@ -18,10 +18,10 @@ rules:
   docs-high-level-description: done
   docs-installation-instructions:
     status: todo
-    comment: The installation instructions for the user interface are in review in https://github.com/home-assistant/home-assistant.io/pull/44383.
+    comment: The documentation does not describe how to add the integration through the user interface yet.
   docs-removal-instructions:
     status: todo
-    comment: The removal instructions for the user interface are in review in https://github.com/home-assistant/home-assistant.io/pull/44383.
+    comment: The documentation does not describe how to remove the integration through the user interface yet.
   docs-triggers:
     status: exempt
     comment: This integration does not provide triggers.
