@@ -1,9 +1,15 @@
 """Test Music Assistant media browser implementation."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from music_assistant_models.enums import MediaType as MASSMediaType
-from music_assistant_models.media_items import SearchResults
+from music_assistant_models.media_items import (
+    AudioSource,
+    BrowseFolder,
+    ProviderMapping,
+    SearchResults,
+    Track,
+)
 import pytest
 from pytest_homeassistant.typing import WebSocketGenerator
 
@@ -26,6 +32,7 @@ from homeassistant.components.music_assistant.media_browser import (
     LIBRARY_RADIO,
     LIBRARY_TRACKS,
     MEDIA_TYPE_AUDIOBOOK,
+    MEDIA_TYPE_FOLDER,
     MEDIA_TYPE_RADIO,
     async_browse_media,
     async_search_media,
@@ -817,3 +824,172 @@ async def test_search_media_error(
         # Verify that the error is caught and a SearchError is raised
         with pytest.raises(SearchError, match="Error searching for error test"):
             await async_search_media(music_assistant_client, query)
+
+
+def _mapping(item_id: str, provider: str, available: bool = True) -> set:
+    """Return the provider mappings of an item the server sends."""
+    return {
+        ProviderMapping(
+            item_id=item_id,
+            provider_domain=provider,
+            provider_instance=provider,
+            available=available,
+        )
+    }
+
+
+SPOTIFY_ROOT = BrowseFolder(
+    item_id="root",
+    provider="spotify",
+    path="spotify://",
+    uri="spotify://",
+    name="Spotify",
+)
+LIVE_SOURCES_ROOT = BrowseFolder(
+    item_id="root",
+    provider="live_sources",
+    path="live_sources://",
+    uri="live_sources://",
+    name="Live sources",
+)
+
+
+async def test_browse_root_lists_the_browse_tree(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """The root lists the browse tree of the server after the library folders."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.music.browse = AsyncMock(
+        return_value=[SPOTIFY_ROOT, LIVE_SOURCES_ROOT]
+    )
+    client = await hass_ws_client()
+    await client.send_json_auto_id(
+        {
+            "type": "media_player/browse_media",
+            "entity_id": "media_player.test_player_1",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+
+    children = response["result"]["children"]
+    assert [child["title"] for child in children][7:9] == ["Spotify", "Live sources"]
+    assert children[8] == {
+        "title": "Live sources",
+        "media_class": MediaClass.DIRECTORY,
+        "media_content_type": MEDIA_TYPE_FOLDER,
+        "media_content_id": '["live_sources://","Live sources"]',
+        "children_media_class": None,
+        "can_play": False,
+        "can_expand": True,
+        "can_search": False,
+        "search_media_classes": None,
+        "thumbnail": None,
+    }
+    # the live sources are the ones this player can play
+    music_assistant_client.music.browse.assert_awaited_once_with(
+        player_id="00:00:00:00:00:01"
+    )
+
+
+async def test_browse_folder(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """A folder lists its subfolders and its playable items."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.music.browse = AsyncMock(
+        return_value=[
+            BrowseFolder(item_id="back", provider="spotify", path="root", name=".."),
+            BrowseFolder(
+                item_id="new-releases",
+                provider="spotify",
+                path="spotify://new-releases",
+                name="New Releases",
+            ),
+            AudioSource(
+                item_id="line_in",
+                provider="sendspin",
+                name="Record player",
+                provider_mappings=_mapping("line_in", "sendspin"),
+            ),
+            Track(
+                item_id="1",
+                provider="spotify",
+                name="Track 1",
+                provider_mappings=_mapping("1", "spotify"),
+            ),
+            Track(
+                item_id="2",
+                provider="spotify",
+                name="Track 2",
+                provider_mappings=_mapping("2", "spotify", available=False),
+            ),
+        ]
+    )
+
+    result = await async_browse_media(
+        hass,
+        music_assistant_client,
+        '["spotify://","Spotify"]',
+        MEDIA_TYPE_FOLDER,
+        "00:00:00:00:00:01",
+    )
+
+    music_assistant_client.music.browse.assert_awaited_once_with(
+        "spotify://", player_id="00:00:00:00:00:01"
+    )
+    assert result.title == "Spotify"
+    assert result.media_content_id == '["spotify://","Spotify"]'
+    assert [
+        (
+            child.title,
+            child.media_class,
+            child.media_content_type,
+            child.media_content_id,
+            child.can_play,
+            child.can_expand,
+        )
+        for child in result.children
+    ] == [
+        (
+            "New Releases",
+            MediaClass.DIRECTORY,
+            MEDIA_TYPE_FOLDER,
+            '["spotify://new-releases","New Releases"]',
+            False,
+            True,
+        ),
+        (
+            "Record player",
+            MediaClass.MUSIC,
+            MediaType.MUSIC,
+            "sendspin://audio_source/line_in",
+            True,
+            False,
+        ),
+        (
+            "Track 1",
+            MediaClass.TRACK,
+            MediaType.MUSIC,
+            "spotify://track/1",
+            True,
+            False,
+        ),
+    ]
+
+
+@pytest.mark.parametrize("media_content_id", ["spotify://", '["spotify://"]'])
+async def test_browse_folder_with_an_invalid_id(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    media_content_id: str,
+) -> None:
+    """A folder id that does not hold a path and a name is not found."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    with pytest.raises(BrowseError, match="Media not found"):
+        await async_browse_media(
+            hass, music_assistant_client, media_content_id, MEDIA_TYPE_FOLDER
+        )

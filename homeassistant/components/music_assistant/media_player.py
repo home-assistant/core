@@ -801,6 +801,7 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             self.mass,
             media_content_id,
             media_content_type,
+            self.player_id,
         )
 
     @override
