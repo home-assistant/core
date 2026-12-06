@@ -515,6 +515,16 @@ def test_repeated_function_names() -> None:
                                 },
                             )
                             | {"type": "Room"},
+                            # makes the segment "East" of "Hall" ambiguous
+                            "P-14": _space(
+                                "P-14",
+                                "Office",
+                                {
+                                    "P-15": _space("P-15", "East", {})
+                                    | {"type": "Segment"}
+                                },
+                            )
+                            | {"type": "Room"},
                         },
                     ),
                 },
@@ -555,7 +565,8 @@ def test_repeated_function_names() -> None:
         "F-5": ("Bath", "Mirror"),
         "F-6": ("Ground floor", "Ground floor Socket"),
         "F-7": ("First floor", "First floor Socket"),
-        "F-8": ("East", "East Light"),
+        # the prefix is the segment's own name, not its unique name
+        "F-8": ("Hall / East", "East Light"),
         "F-9": ("West", "West Light"),
         "F-10": ("First floor", "First floor Mirror"),
         "F-11": ("Hall", "Light"),

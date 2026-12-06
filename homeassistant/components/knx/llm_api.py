@@ -467,9 +467,10 @@ async def _entity_store_data(
 ) -> tuple[dict[str, Any], EntityRegistryOptions]:
     """Assemble entity store data and registry options from tool arguments.
 
-    A suggestion provides the platform, the `knx` options and the area of an
-    entity without a device; arguments given next to it take precedence, so a
-    suggestion can be adjusted on the way.
+    A suggestion provides the platform and the `knx` options; arguments given
+    next to it take precedence, so a suggestion can be adjusted on the way. An
+    entity without a device is put in the suggested area, which is created if
+    missing - its name leaves out what the area tells apart.
     """
     platform: str | None = args.get(CONF_PLATFORM)
     entity: dict[str, Any] = dict(args.get("entity", {}))
@@ -494,7 +495,6 @@ async def _entity_store_data(
         if entity.get("device_info") is None:
             if not entity.get("name"):
                 entity["name"] = suggestion["suggested_name"]
-            # suggested names leave out what the area tells apart, like the panel
             if suggestion["suggested_area"] is not None and suggestion["space_id"]:
                 registry["area_from_space"] = suggestion["space_id"]
     elif platform is None:
@@ -516,13 +516,14 @@ def _entity_func(*, create: bool) -> _ToolFunc:
         data, registry = await _entity_store_data(knx, args)
         try:
             validated = validate_entity_data(data)
-            await knx.config_store.validate_registry_options(
-                registry, validated[CONF_DATA]
-            )
             entity_id: str | None = None
             if create:
                 entity_id = await knx.config_store.create_entity(
                     validated[CONF_PLATFORM], validated[CONF_DATA], registry
+                )
+            else:
+                await knx.config_store.validate_registry_options(
+                    registry, validated[CONF_DATA]
                 )
         except EntityStoreValidationException as err:
             return err.validation_error
@@ -968,7 +969,7 @@ def _tool_specs() -> list[_ToolSpec]:
             "Create a KNX entity in Home Assistant from a suggestion, from a "
             "configuration, or from a suggestion adjusted by a configuration. "
             "An entity from a suggestion without a device is put in the "
-            "suggested area. Returns the entity id, or the invalid options if "
+            "suggested area, which is created if missing. Returns the entity id, or the invalid options if "
             "the configuration is not valid.",
             probatio.Schema(dict(_ENTITY_MARKERS)),
             _entity_func(create=True),

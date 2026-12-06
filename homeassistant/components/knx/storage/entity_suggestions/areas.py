@@ -151,6 +151,11 @@ def _space_areas(
     return found
 
 
+def space_own_names(locations: dict[str, Space]) -> dict[str, str]:
+    """The name of each space as given in the project, by its identifier."""
+    return {space["identifier"]: space["name"] for space, _ in _iter_spaces(locations)}
+
+
 def space_area_ids(locations: dict[str, Space]) -> dict[str, str]:
     """The space of the suggested area of each space within a room, by its identifier."""
     return {

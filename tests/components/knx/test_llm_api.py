@@ -1354,10 +1354,26 @@ async def test_create_entity_in_suggested_area(
         result = await _call_api(
             hass, hass_admin_user, "create_entity", {"suggestion_id": "stub_d"}
         )
+        assert result == {"success": True, "entity_id": "switch.kitchen_suggested_d"}
+        entity = entity_registry.async_get("switch.kitchen_suggested_d")
+        # the area is created if missing
+        assert area_registry.async_get_area(entity.area_id).name == "Kitchen"
 
-    assert result == {"success": True, "entity_id": "switch.kitchen_suggested_d"}
-    entity = entity_registry.async_get("switch.kitchen_suggested_d")
-    assert area_registry.async_get_area(entity.area_id).name == "Kitchen"
+        # an entity of a device takes the area of its device
+        device = await _call_api(
+            hass, hass_admin_user, "create_device", {"name": "Actuator"}
+        )
+        result = await _call_api(
+            hass,
+            hass_admin_user,
+            "create_entity",
+            {
+                "suggestion_id": "stub_d",
+                "entity": {"name": "Socket", "device_info": device["device_info"]},
+            },
+        )
+    assert result == {"success": True, "entity_id": "switch.actuator_socket"}
+    assert entity_registry.async_get("switch.actuator_socket").area_id is None
 
 
 @pytest.mark.usefixtures("stub_suggestions")
