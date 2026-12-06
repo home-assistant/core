@@ -50,13 +50,18 @@ _TUYA_TO_HA_HVACMODE_MAPPINGS = {
 _HA_TO_TUYA_HVACMODE_MAPPINGS = {v: k for k, v in _TUYA_TO_HA_HVACMODE_MAPPINGS.items()}
 
 
+def _integer_step(step: float) -> int:
+    """Return the smallest integer step supported by the datapoint."""
+    return round(step * Fraction(str(step)).denominator)
+
+
 def _normalize_humidity(
     humidity: int, *, min_humidity: float, max_humidity: float, step: float
 ) -> int:
     """Round humidity to the nearest supported integer step."""
     min_value = round(min_humidity)
     # HA humidity is an int, so use the smallest integer multiple of the step.
-    step_value = round(step * Fraction(str(step)).denominator)
+    step_value = _integer_step(step)
     if step_value <= 1:
         return humidity
     max_supported = (
@@ -238,7 +243,7 @@ class TuyaClimateEntity(TuyaEntity, ClimateEntity):
             self._attr_max_humidity = round(
                 definition.target_humidity_wrapper.max_value
             )
-            self._attr_target_humidity_step = round(
+            self._attr_target_humidity_step = _integer_step(
                 definition.target_humidity_wrapper.value_step
             )
 

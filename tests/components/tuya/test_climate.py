@@ -207,9 +207,9 @@ async def test_action(
         pytest.param(32, 80, 0, 5, 32, 32, 5, id="offset-minimum"),
         pytest.param(32, 80, 0, 5, 80, 77, 5, id="above-highest-step"),
         pytest.param(0, 100, 0, 1, 33, 33, 1, id="step-one"),
-        pytest.param(300, 800, 1, 25, 35, 350, 2, id="scaled-step"),
-        pytest.param(300, 800, 1, 25, 38, 400, 2, id="scaled-step-non-aligned"),
-        pytest.param(300, 800, 1, 6, 32, 330, 1, id="scaled-step-below-one"),
+        pytest.param(300, 800, 1, 25, 35, 350, 5, id="scaled-step"),
+        pytest.param(300, 800, 1, 25, 38, 400, 5, id="scaled-step-non-aligned"),
+        pytest.param(300, 800, 1, 6, 32, 330, 3, id="scaled-step-below-one"),
     ],
 )
 async def test_target_humidity_step(
