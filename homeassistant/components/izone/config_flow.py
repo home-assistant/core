@@ -388,24 +388,32 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         placeholders = {"controller_uid": str(entry.unique_id)}
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
+            # Discovery can bind legacy entries and clear their hosts during the probe.
+            saved_hosts = {
+                saved.entry_id: saved.data.get(CONF_HOST)
+                for saved in self.hass.config_entries.async_entries(DOMAIN)
+            }
             endpoint, errors = await self._async_probe_host(host)
             if endpoint is not None and endpoint.uid == entry.unique_id:
                 return await self._async_update_entry_host(
                     entry, host, reason="reconfigure_successful"
                 )
             if endpoint is not None:
-                # Legacy binding can clear its host; compare the pre-binding address.
-                saved_hosts = {
-                    saved.entry_id: saved.data.get(CONF_HOST)
-                    for saved in self.hass.config_entries.async_entries(DOMAIN)
-                }
                 found = await self._async_route_found(endpoint, host)
                 if found is _FoundController.CONFIGURED:
                     other = self.hass.config_entries.async_entry_for_domain_unique_id(
                         DOMAIN, endpoint.uid
                     )
                     assert other is not None
-                    if saved_hosts.get(other.entry_id) != host:
+                    if other.entry_id == entry.entry_id:
+                        return await self._async_update_entry_host(
+                            other, host, reason="reconfigure_successful"
+                        )
+                    captured_host = saved_hosts.get(other.entry_id)
+                    old_host = other.data.get(CONF_HOST)
+                    if old_host is None:
+                        old_host = captured_host
+                    if old_host == captured_host and old_host != host:
                         return await self._async_update_entry_host(other, host)
                 errors = {"base": f"wrong_controller_{found}"}
                 placeholders |= {"host": host, "found_uid": endpoint.uid}

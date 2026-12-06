@@ -5763,3 +5763,225 @@ async def test_reconfigure_other_saved_host_retries_after_legacy_binding(
     remove.assert_not_called()
     reload.assert_not_called()
     assert DOMAIN not in hass.config.components
+
+
+@pytest.fixture
+def reconfigure_legacy_pair(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> tuple[MockConfigEntry, MockConfigEntry, dr.DeviceEntry, er.RegistryEntry]:
+    """Create disabled reconfigure and legacy entries with retained registry identity."""
+    original = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="000000001",
+        title="Original AC",
+        data={CONF_HOST: "192.0.2.1", "original": True},
+        options={"original_option": True},
+        disabled_by=ConfigEntryDisabler.USER,
+        version=2,
+        minor_version=2,
+    )
+    original.add_to_hass(hass)
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        title="Other AC",
+        data={CONF_HOST: "other-izone.example", "retained": True},
+        options={"retained_option": True},
+        disabled_by=ConfigEntryDisabler.USER,
+        version=2,
+        minor_version=2,
+    )
+    legacy.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=legacy.entry_id, identifiers={(DOMAIN, "000000002")}
+    )
+    zone = entity_registry.async_get_or_create(
+        "climate", DOMAIN, "000000002_z1", config_entry=legacy, device_id=device.id
+    )
+    return original, legacy, device, zone
+
+
+async def _async_reconfigure_with_discovery_during_probe(
+    hass: HomeAssistant,
+    original: MockConfigEntry,
+    legacy: MockConfigEntry,
+    current_data: dict,
+) -> config_entries.ConfigFlowResult:
+    """Bind through an actual discovery flow while the real reconfigure step awaits."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def probe_host(_hass: HomeAssistant, _host: str) -> ControllerEndpoint:
+        started.set()
+        await release.wait()
+        return ControllerEndpoint(uid="000000002", host="192.0.2.2")
+
+    result = await original.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    with patch.object(
+        izone_discovery, "async_discover_by_host", new=AsyncMock(side_effect=probe_host)
+    ) as probe:
+        task = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_HOST: "other-izone.example"}
+            )
+        )
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            discovery = await hass.config_entries.flow.async_init(
+                DOMAIN,
+                context={
+                    "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+                    "unique_id": "000000002",
+                },
+                data={CONF_HOST: "192.0.2.2"},
+            )
+            assert discovery["type"] is FlowResultType.ABORT
+            assert discovery["reason"] == "already_configured"
+            assert legacy.unique_id == "000000002"
+            assert legacy.data == {"retained": True}
+            hass.config_entries.async_update_entry(legacy, data=current_data)
+        finally:
+            release.set()
+            result = await task
+    probe.assert_awaited_once_with(hass, "other-izone.example")
+    return result
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    ("saved_host", "current_data"),
+    [
+        pytest.param(
+            "other-izone.example", {"retained": True}, id="binding-clears-host"
+        ),
+        pytest.param(
+            "other-izone.example",
+            {"retained": True, CONF_HOST: None},
+            id="current-none-falls-back-to-captured-host",
+        ),
+        pytest.param(
+            "previous-izone.example",
+            {"retained": True, CONF_HOST: "other-izone.example"},
+            id="newer-current-host-wins-over-captured-address",
+        ),
+        pytest.param(
+            "other-izone.example",
+            {"retained": True, CONF_HOST: "newer-izone.example"},
+            id="newer-different-host-is-preserved-for-retry",
+        ),
+    ],
+)
+async def test_reconfigure_saved_host_survives_binding_while_probe_awaits(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    reconfigure_legacy_pair: tuple[
+        MockConfigEntry, MockConfigEntry, dr.DeviceEntry, er.RegistryEntry
+    ],
+    saved_host: str,
+    current_data: dict,
+) -> None:
+    """Concurrent binding keeps wrong-controller retry without restoring stale data."""
+    original, legacy, device, zone = reconfigure_legacy_pair
+    hass.config_entries.async_update_entry(
+        legacy, data={CONF_HOST: saved_host, "retained": True}
+    )
+    devices_before = {entry.id: entry for entry in device_registry.devices}
+    with (
+        patch.object(hass.config_entries, "async_remove") as remove,
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await _async_reconfigure_with_discovery_during_probe(
+            hass, original, legacy, current_data
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "reconfigure"
+        assert result["errors"] == {"base": "wrong_controller_configured"}
+        assert legacy.data == current_data
+        assert original.data == {CONF_HOST: "192.0.2.1", "original": True}
+        with patch.object(
+            izone_discovery,
+            "async_discover_by_host",
+            new=AsyncMock(
+                return_value=ControllerEndpoint(uid="000000001", host="192.0.2.3")
+            ),
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_HOST: "correct-izone.example"}
+            )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert original.data == {CONF_HOST: "correct-izone.example", "original": True}
+    assert original.options == {"original_option": True}
+    assert original.disabled_by is ConfigEntryDisabler.USER
+    assert legacy.data == current_data
+    assert legacy.unique_id == "000000002"
+    assert legacy.options == {"retained_option": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert legacy.state is ConfigEntryState.NOT_LOADED
+    assert {entry.id: entry for entry in device_registry.devices} == devices_before
+    assert entity_registry.async_get(zone.entity_id) == zone
+    assert zone.device_id == device.id
+    remove.assert_not_called()
+    reload.assert_not_called()
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize("host", ["other-izone.example", "new-izone.example"])
+async def test_reconfigure_disabled_legacy_target_recognises_its_bound_entry_id(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    reconfigure_legacy_pair: tuple[
+        MockConfigEntry, MockConfigEntry, dr.DeviceEntry, er.RegistryEntry
+    ],
+    host: str,
+) -> None:
+    """Binding the target's own controller completes that entry's reconfigure."""
+    original, legacy, device, zone = reconfigure_legacy_pair
+    devices_before = {entry.id: entry for entry in device_registry.devices}
+    result = await legacy.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    with (
+        patch.object(
+            izone_discovery,
+            "async_discover_by_host",
+            new=AsyncMock(
+                return_value=ControllerEndpoint(uid="000000002", host="192.0.2.2")
+            ),
+        ) as probe,
+        patch.object(hass.config_entries, "async_remove") as remove,
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: host}
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert result["description_placeholders"] == {"title": "Other AC"}
+    assert legacy.unique_id == "000000002"
+    assert legacy.data == {"retained": True, CONF_HOST: host}
+    assert legacy.title == "Other AC"
+    assert legacy.options == {"retained_option": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert legacy.state is ConfigEntryState.NOT_LOADED
+    assert original.data == {CONF_HOST: "192.0.2.1", "original": True}
+    assert original.options == {"original_option": True}
+    assert {entry.id: entry for entry in device_registry.devices} == devices_before
+    assert entity_registry.async_get(zone.entity_id) == zone
+    assert zone.config_entry_id == legacy.entry_id
+    assert zone.device_id == device.id
+    assert {entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)} == {
+        original.entry_id,
+        legacy.entry_id,
+    }
+    probe.assert_awaited_once_with(hass, host)
+    remove.assert_not_called()
+    reload.assert_not_called()
+    assert DOMAIN not in hass.config.components
