@@ -1364,8 +1364,13 @@ async def _async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) ->
             continue
         hass.config_entries.flow.async_abort(flow["flow_id"])
 
-    if restores := hass.data.get(DATA_ADDON_CONFIG_RESTORES):
-        # The rediscovery must not compare the adapter with an unconfirmed add-on config
+    # The rediscovery must not compare the adapter with an unconfirmed add-on config.
+    # Wait again for restores that flows closed during the wait started.
+    while restores := {
+        task
+        for task in hass.data.get(DATA_ADDON_CONFIG_RESTORES, ())
+        if not task.done()
+    }:
         await asyncio.wait(restores)
 
     if entry.data.get(CONF_INTEGRATION_CREATED_ADDON):

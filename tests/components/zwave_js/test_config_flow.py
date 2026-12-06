@@ -8289,6 +8289,47 @@ async def test_usb_rediscovery_after_reconfigure_writing_app_config_when_entry_r
     assert "UnknownEntry" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "validation_error",
+    [
+        pytest.param(None, id="valid"),
+        pytest.param(TimeoutError(), id="invalid"),
+    ],
+)
+async def test_manual_reconfigure_aborted_when_entry_removed(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    get_server_version: AsyncMock,
+    validation_error: Exception | None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a manual reconfigure validated after its entry is removed aborts."""
+    hass.config_entries.async_update_entry(integration, unique_id="1234")
+    result = await integration.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "intent_reconfigure"}
+    )
+
+    assert result["step_id"] == "manual_reconfigure"
+
+    validate = AsyncMock(
+        side_effect=validation_error, return_value=get_server_version.return_value
+    )
+
+    async def remove_entry_during_validation(*args: Any) -> VersionInfo:
+        await hass.config_entries.async_remove(integration.entry_id)
+        return await validate()
+
+    get_server_version.side_effect = remove_entry_during_validation
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"url": "ws://1.1.1.1:3001"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_removed"
+    assert "UnknownEntry" not in caplog.text
+
+
 @pytest.mark.usefixtures(
     "supervisor", "addon_running", "force_usb_polling_watcher", "zwa2_connected"
 )

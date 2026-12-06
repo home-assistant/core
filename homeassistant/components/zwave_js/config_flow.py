@@ -1471,6 +1471,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             )
 
         errors = {}
+        version_info: VersionInfo | None = None
 
         try:
             version_info = await validate_input(self.hass, user_input)
@@ -1479,7 +1480,12 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         except Exception:
             _LOGGER.exception("Unexpected exception")
             errors["base"] = "unknown"
-        else:
+
+        if self._async_entry_removed():
+            # The removal aborted the flow during the validation
+            return self.async_abort(reason="entry_removed")
+
+        if version_info is not None:
             if config_entry.unique_id != str(version_info.home_id):
                 return self.async_abort(reason="different_device")
 
