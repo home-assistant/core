@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 from aionanoleaf2 import TouchEvent
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 
 from homeassistant.components.event import (
     ATTR_EVENT_TYPE,
@@ -17,6 +17,7 @@ from homeassistant.components.event import (
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
     ATTR_FRIENDLY_NAME,
+    EVENT_STATE_CHANGED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
@@ -129,8 +130,19 @@ async def test_panel_tap_creates_panel_entity(
 ) -> None:
     """Test the first tap on a panel creates its entity and fires a single press."""
     assert hass.states.get(PANEL_ENTITY_ID) is None
+    state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
 
     await touch(hass, mock_nanoleaf, SINGLE_TAP)
+
+    # The tap comes after the entity's first state, so triggers on it see a change.
+    panel_changes = [
+        change.data
+        for change in state_changes
+        if change.data["entity_id"] == PANEL_ENTITY_ID
+    ]
+    assert len(panel_changes) == 2
+    assert panel_changes[0]["old_state"] is None
+    assert panel_changes[1]["old_state"] is not None
 
     state = hass.states.get(PANEL_ENTITY_ID)
     assert state is not None
