@@ -6647,3 +6647,318 @@ async def test_initial_setup_keeps_address_saved_during_uid_lookup(
     mock_discovery_service.set_host_name.assert_not_called()
     remove.assert_not_called()
     reload.assert_not_called()
+
+
+async def _async_reconfigure_with_pending_action(
+    hass: HomeAssistant,
+    target: MockConfigEntry,
+    action: Callable[[], Awaitable[None]],
+    requested_host: str,
+) -> config_entries.ConfigFlowResult:
+    """Execute a genuine concurrent action during a public target host probe."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def pending_probe(_hass: HomeAssistant, _host: str) -> ControllerEndpoint:
+        started.set()
+        await release.wait()
+        return ControllerEndpoint(uid="000000002", host="192.0.2.99")
+
+    result = await target.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    with patch.object(
+        izone_discovery,
+        "async_discover_by_host",
+        new=AsyncMock(side_effect=pending_probe),
+    ):
+        task = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_HOST: requested_host}
+            )
+        )
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            await action()
+        finally:
+            release.set()
+            result = await task
+    return result
+
+
+async def _async_bind_then_setup_other(
+    hass: HomeAssistant, other: MockConfigEntry, expected_bound_data: dict
+) -> None:
+    """Bind through real discovery, then run real entry setup and UID host save."""
+    discovery = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            "unique_id": "000000002",
+        },
+        data={CONF_HOST: "192.0.2.99"},
+    )
+    assert discovery["type"] is FlowResultType.ABORT
+    assert discovery["reason"] == "already_configured"
+    assert other.unique_id == "000000002"
+    assert other.data == expected_bound_data
+    assert await hass.config_entries.async_setup(other.entry_id)
+    assert other.state is ConfigEntryState.LOADED
+
+
+async def test_reconfigure_tracks_passive_binding_then_real_initial_host_save(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_discovery_service: Mock,
+    hostless_setup_reconfigure_entries: tuple[MockConfigEntry, MockConfigEntry],
+) -> None:
+    """Passive binding may bridge the genuine initial host-update provenance chain."""
+    original, other = hostless_setup_reconfigure_entries
+    hass.config_entries.async_update_entry(
+        other, unique_id=DOMAIN, data={"retained": True, CONF_HOST: "192.0.2.2"}
+    )
+    device = device_registry.async_get_or_create(
+        config_entry_id=other.entry_id, identifiers={(DOMAIN, "000000002")}
+    )
+    zone = entity_registry.async_get_or_create(
+        "climate", DOMAIN, "000000002_z1", config_entry=other, device_id=device.id
+    )
+    mock_discovery_service.discover_by_uid.return_value = ControllerEndpoint(
+        uid="000000002", host="192.0.2.99"
+    )
+
+    async def bind_and_setup() -> None:
+        await _async_bind_then_setup_other(hass, other, {"retained": True})
+
+    with (
+        patch.object(hass.config_entries, "async_remove") as remove,
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await _async_reconfigure_with_pending_action(
+            hass, original, bind_and_setup, "other-izone.example"
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    assert other.data == {"retained": True, CONF_HOST: "other-izone.example"}
+    assert other.options == {"retained_option": True}
+    assert other.unique_id == "000000002"
+    assert other.state is ConfigEntryState.LOADED
+    assert other.disabled_by is None
+    assert original.data == {CONF_HOST: "192.0.2.1", "original": True}
+    assert original.disabled_by is ConfigEntryDisabler.USER
+    assert entity_registry.async_get(zone.entity_id) == zone
+    assert device_registry.async_get(device.id).identifiers == {(DOMAIN, "000000002")}
+    mock_discovery_service.discover_by_uid.assert_awaited_once_with("000000002")
+    mock_discovery_service.set_host_name.assert_called_once_with(
+        "000000002", "other-izone.example"
+    )
+    remove.assert_not_called()
+    reload.assert_not_called()
+
+
+async def test_passive_binding_does_not_attribute_reentrant_manual_host_to_auto(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_discovery_service: Mock,
+    hostless_setup_reconfigure_entries: tuple[MockConfigEntry, MockConfigEntry],
+) -> None:
+    """A real Core subscriber's explicit data replacement breaks passive provenance."""
+    original, other = hostless_setup_reconfigure_entries
+    hass.config_entries.async_update_entry(
+        other, unique_id=DOMAIN, data={"retained": True, CONF_HOST: "192.0.2.2"}
+    )
+    device = device_registry.async_get_or_create(
+        config_entry_id=other.entry_id, identifiers={(DOMAIN, "000000002")}
+    )
+    saved = []
+
+    async def bind_and_setup() -> None:
+        unsubscribe = _subscribe_explicit_address_during_binding(hass, other, saved)
+        try:
+            await _async_bind_then_setup_other(
+                hass,
+                other,
+                {"retained": True, CONF_HOST: "chosen-during-binding.example"},
+            )
+        finally:
+            unsubscribe()
+
+    with (
+        patch.object(hass.config_entries, "async_remove") as remove,
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await _async_reconfigure_with_pending_action(
+            hass, original, bind_and_setup, "other-izone.example"
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "wrong_controller_configured"}
+        assert other.data == {
+            "retained": True,
+            CONF_HOST: "chosen-during-binding.example",
+        }
+        with patch.object(
+            izone_discovery,
+            "async_discover_by_host",
+            new=AsyncMock(
+                return_value=ControllerEndpoint(uid="000000001", host="192.0.2.3")
+            ),
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_HOST: "correct-izone.example"}
+            )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert saved == [other.entry_id]
+    assert other.data == {"retained": True, CONF_HOST: "chosen-during-binding.example"}
+    assert other.options == {"retained_option": True}
+    assert other.state is ConfigEntryState.LOADED
+    assert device_registry.async_get(device.id).identifiers == {(DOMAIN, "000000002")}
+    mock_discovery_service.discover_by_uid.assert_not_awaited()
+    mock_discovery_service.set_host_name.assert_not_called()
+    remove.assert_not_called()
+    reload.assert_not_called()
+
+
+def _subscribe_explicit_address_during_binding(
+    hass: HomeAssistant, other: MockConfigEntry, saved: list[str]
+) -> Callable[[], None]:
+    """Replace a binding write using the real synchronous Core entry notification."""
+
+    @callback
+    def on_entry_change(
+        change: config_entries.ConfigEntryChange, changed: config_entries.ConfigEntry
+    ) -> None:
+        if (
+            not saved
+            and change is config_entries.ConfigEntryChange.UPDATED
+            and changed is other
+            and changed.unique_id == "000000002"
+            and CONF_HOST not in changed.data
+        ):
+            saved.append(other.entry_id)
+            hass.config_entries.async_update_entry(
+                other,
+                data={**other.data, CONF_HOST: "chosen-during-binding.example"},
+            )
+
+    return async_dispatcher_connect(
+        hass, config_entries.SIGNAL_CONFIG_ENTRY_CHANGED, on_entry_change
+    )
+
+
+async def _async_save_newer_manual_target(
+    hass: HomeAssistant, host: str
+) -> config_entries.ConfigFlowResult:
+    """Reach the accepted manual-host updater through the real public flow."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await async_choose_manual_host(hass, result)
+    with patch.object(
+        izone_discovery,
+        "async_discover_by_host",
+        new=AsyncMock(
+            return_value=ControllerEndpoint(uid="000000002", host="192.0.2.99")
+        ),
+    ):
+        return await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: host}
+        )
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_reconfigure_keeps_newer_manual_save_after_target_binds_during_probe(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    reconfigure_legacy_pair: tuple[
+        MockConfigEntry, MockConfigEntry, dr.DeviceEntry, er.RegistryEntry
+    ],
+) -> None:
+    """A newer public manual save wins when it binds the pending legacy target."""
+    original, target, device, zone = reconfigure_legacy_pair
+    devices_before = {entry.id: entry for entry in device_registry.devices}
+
+    async def save_newer_target() -> None:
+        result = await _async_save_newer_manual_target(hass, "newer-target.example")
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "host_updated"
+        assert target.unique_id == "000000002"
+        assert target.data == {"retained": True, CONF_HOST: "newer-target.example"}
+
+    with (
+        patch.object(hass.config_entries, "async_remove") as remove,
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await _async_reconfigure_with_pending_action(
+            hass, target, save_newer_target, "older-target.example"
+        )
+        await hass.async_block_till_done()
+    assert target.data == {"retained": True, CONF_HOST: "newer-target.example"}
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert target.unique_id == "000000002"
+    assert target.options == {"retained_option": True}
+    assert target.disabled_by is ConfigEntryDisabler.USER
+    assert target.state is ConfigEntryState.NOT_LOADED
+    assert original.data == {CONF_HOST: "192.0.2.1", "original": True}
+    assert {entry.id: entry for entry in device_registry.devices} == devices_before
+    assert entity_registry.async_get(zone.entity_id) == zone
+    assert zone.device_id == device.id
+    remove.assert_not_called()
+    reload.assert_not_called()
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_reconfigure_keeps_confirmed_address_on_restored_legacy_target(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    reconfigure_legacy_pair: tuple[
+        MockConfigEntry, MockConfigEntry, dr.DeviceEntry, er.RegistryEntry
+    ],
+) -> None:
+    """A restored identity fixture preserves a pending public confirmation before binding."""
+    original, target, device, zone = reconfigure_legacy_pair
+    hass.config_entries.async_update_entry(target, unique_id="000000002")
+    confirmation = await _async_save_newer_manual_target(hass, "newer-target.example")
+    assert confirmation["type"] is FlowResultType.FORM
+    assert confirmation["step_id"] == "confirm_update_host"
+    devices_before = {entry.id: entry for entry in device_registry.devices}
+
+    async def restore_identity_and_confirm() -> None:
+        hass.config_entries.async_update_entry(target, unique_id=DOMAIN)
+        saved = await hass.config_entries.flow.async_configure(
+            confirmation["flow_id"], {}
+        )
+        assert saved["type"] is FlowResultType.ABORT
+        assert saved["reason"] == "host_updated"
+        assert target.unique_id == DOMAIN
+        assert target.data == {"retained": True, CONF_HOST: "newer-target.example"}
+
+    with (
+        patch.object(hass.config_entries, "async_remove") as remove,
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await _async_reconfigure_with_pending_action(
+            hass, target, restore_identity_and_confirm, "older-target.example"
+        )
+        await hass.async_block_till_done()
+    assert target.data == {"retained": True, CONF_HOST: "newer-target.example"}
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert target.unique_id == DOMAIN
+    assert target.title == "Other AC"
+    assert target.options == {"retained_option": True}
+    assert target.disabled_by is ConfigEntryDisabler.USER
+    assert target.state is ConfigEntryState.NOT_LOADED
+    assert original.data == {CONF_HOST: "192.0.2.1", "original": True}
+    assert {entry.id: entry for entry in device_registry.devices} == devices_before
+    assert entity_registry.async_get(zone.entity_id) == zone
+    assert zone.device_id == device.id
+    remove.assert_not_called()
+    reload.assert_not_called()
+    assert DOMAIN not in hass.config.components

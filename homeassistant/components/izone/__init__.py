@@ -19,7 +19,12 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.network import is_ip_address
 
-from .const import DOMAIN, SIGNAL_AUTOMATIC_HOST_UPDATE, VERIFY_FAILURE_KEYS
+from .const import (
+    DOMAIN,
+    SIGNAL_AUTOMATIC_HOST_UPDATE,
+    SIGNAL_LEGACY_ENTRY_BOUND,
+    VERIFY_FAILURE_KEYS,
+)
 from .coordinator import IZoneConfigEntry, IZoneCoordinator
 from .discovery import (
     async_discover_endpoint,
@@ -276,14 +281,22 @@ def async_bind_legacy_entry(hass: HomeAssistant, uid: str) -> IZoneConfigEntry |
         and uids == {uid}
         and not hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, uid)
     ):
+        before_data = entry.data
+        bound_data = {
+            key: value for key, value in before_data.items() if key != CONF_HOST
+        }
         hass.config_entries.async_update_entry(
             entry,
             unique_id=uid,
             title=f"iZone {uid}" if entry.title == "iZone Aircon" else entry.title,
-            data={key: value for key, value in entry.data.items() if key != CONF_HOST},
+            data=bound_data,
             version=2,
             minor_version=2,
         )
+        if entry.unique_id == uid and entry.data == bound_data:
+            async_dispatcher_send(
+                hass, SIGNAL_LEGACY_ENTRY_BOUND, entry.entry_id, before_data, entry.data
+            )
     return entry
 
 

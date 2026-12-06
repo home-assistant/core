@@ -20,6 +20,10 @@ SIGNAL_AUTOMATIC_HOST_UPDATE = SignalType[
 
 SIGNAL_EXPLICIT_HOST_SAVE = SignalType[str]("izone_explicit_host_save")
 
+SIGNAL_LEGACY_ENTRY_BOUND = SignalType[str, Mapping[str, object], Mapping[str, object]](
+    "izone_legacy_entry_bound"
+)
+
 SIGNAL_ENDPOINT_DISCOVERED = SignalType[ControllerEndpoint]("izone_endpoint_discovered")
 
 VERIFY_FAILURE_KEYS = {

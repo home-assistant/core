@@ -46,6 +46,7 @@ from .const import (
     SIGNAL_AUTOMATIC_HOST_UPDATE,
     SIGNAL_ENDPOINT_DISCOVERED,
     SIGNAL_EXPLICIT_HOST_SAVE,
+    SIGNAL_LEGACY_ENTRY_BOUND,
     VERIFY_FAILURE_KEYS,
 )
 from .coordinator import IZoneConfigEntry
@@ -424,6 +425,9 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             unsubscribe = async_dispatcher_connect(
                 self.hass, SIGNAL_AUTOMATIC_HOST_UPDATE, note_automatic_update
             )
+            unsubscribe_binding = async_dispatcher_connect(
+                self.hass, SIGNAL_LEGACY_ENTRY_BOUND, note_automatic_update
+            )
             unsubscribe_explicit = async_dispatcher_connect(
                 self.hass, SIGNAL_EXPLICIT_HOST_SAVE, note_explicit_save
             )
@@ -431,7 +435,22 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                 endpoint, errors = await self._async_probe_host(host)
             finally:
                 unsubscribe_explicit()
+                unsubscribe_binding()
                 unsubscribe()
+            if (
+                endpoint is not None
+                and entry.entry_id in explicit_saves
+                and (
+                    endpoint.uid == entry.unique_id
+                    or (
+                        entry.unique_id == DOMAIN
+                        and endpoint.uid in _async_legacy_entry_uids(self.hass, entry)
+                        and self._async_unresolved_legacy_entry(endpoint.uid) is None
+                    )
+                )
+            ):
+                # Protect the newer target address before either update or binding.
+                return self.async_abort(reason="already_configured")
             if endpoint is not None and endpoint.uid == entry.unique_id:
                 return await self._async_update_entry_host(
                     entry, host, reason="reconfigure_successful"
