@@ -131,11 +131,11 @@ VALID_CHANNELS: Final[list[str]] = [
 ]
 
 
-def current_release_channel() -> HaVersionChannel:
+def current_release_channel() -> str:
     """Select the update channel for the running Home Assistant release."""
     version = AwesomeVersion(HA_VERSION)
     if version.dev:
-        return HaVersionChannel.DEV
+        return HaVersionChannel.DEV.value
     if version.beta:
-        return HaVersionChannel.BETA
-    return HaVersionChannel.STABLE
+        return HaVersionChannel.BETA.value
+    return HaVersionChannel.STABLE.value

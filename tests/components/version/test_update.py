@@ -37,10 +37,7 @@ async def test_container_core_update(hass: HomeAssistant) -> None:
     latest = "2027.1.0"
 
     with (
-        patch(
-            "homeassistant.components.version.current_release_channel",
-            return_value="beta",
-        ),
+        patch("homeassistant.components.version.const.HA_VERSION", "2026.12.0b1"),
         patch(
             "homeassistant.components.version.HaVersion", wraps=HaVersion
         ) as create_api,
@@ -53,6 +50,7 @@ async def test_container_core_update(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     assert create_api.call_args.kwargs["channel"] == "beta"
+    assert type(create_api.call_args.kwargs["channel"]) is str
     assert entry.state is ConfigEntryState.LOADED
     updates = [
         state
