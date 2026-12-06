@@ -133,7 +133,12 @@ class NanoleafPanelEvent(NanoleafEntity, EventEntity):
             )
         )
         if self._first_gesture is not None:
-            self._async_handle_tap(self._first_gesture)
+            # State writes are discarded until the entity is fully added
+            self.async_on_remove(
+                self.hass.loop.call_soon(
+                    self._async_handle_tap, self._first_gesture
+                ).cancel
+            )
             self._first_gesture = None
 
     @callback
