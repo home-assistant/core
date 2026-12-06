@@ -3,6 +3,7 @@
 from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from pypalazzetti.fan import FanType
 from pypalazzetti.temperature import TemperatureDefinition, TemperatureDescriptionKey
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -87,7 +88,12 @@ def mock_palazzetti_client() -> Generator[AsyncMock]:
         mock_client.has_second_fan = True
         mock_client.has_second_fan = False
         mock_client.current_fan_speed.return_value = 3
-        mock_client.min_fan_speed.return_value = 1
+        # The main fan's minimum is 1 (climate fan modes start at "1");
+        # the left/right fans can be 0. Return per fan type so both the
+        # climate and number snapshots stay as they were.
+        mock_client.min_fan_speed.side_effect = lambda fan=FanType.MAIN: (
+            1 if fan is FanType.MAIN else 0
+        )
         mock_client.max_fan_speed.return_value = 5
         mock_client.connect.return_value = True
         mock_client.update_telemetry.return_value = True
