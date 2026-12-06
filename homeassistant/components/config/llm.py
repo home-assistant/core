@@ -600,6 +600,7 @@ async def _async_finalize_flow_step(
 
     flow_id = f"{domain}:{result['flow_id'][-SHORT_ID_MIN_LENGTH:]}"
     formatted = llm_flow.format_result(
+        hass,
         result,
         trans,
         base_prefix,
