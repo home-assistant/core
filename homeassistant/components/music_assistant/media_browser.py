@@ -189,11 +189,11 @@ async def async_browse_media(
         return await build_podcasts_listing(mass)
     if media_content_id == LIBRARY_AUDIOBOOKS:
         return await build_audiobooks_listing(mass)
-    if "artist" in media_content_id:
+    if "://artist/" in media_content_id:
         return await build_artist_items_listing(mass, media_content_id, user)
-    if "album" in media_content_id:
+    if "://album/" in media_content_id:
         return await build_album_items_listing(mass, media_content_id, user)
-    if "playlist" in media_content_id:
+    if "://playlist/" in media_content_id:
         return await build_playlist_items_listing(mass, media_content_id, user)
     raise BrowseError(f"Media not found: {media_content_type} / {media_content_id}")
 
@@ -688,7 +688,7 @@ def _get_media_types_from_query(query: SearchMediaQuery) -> list[MASSMediaType]:
     # albums and tracks, whatever the rest of the query asks for
     allowed = (
         ARTIST_MASS_MEDIA_TYPES
-        if "artist/" in (query.media_content_id or "")
+        if "://artist/" in (query.media_content_id or "")
         else SEARCHABLE_MASS_MEDIA_TYPES
     )
 
@@ -828,15 +828,15 @@ async def async_search_media(
 
         # Handle media_content_id if provided (for contextual searches)
         if query.media_content_id:
-            if "album/" in query.media_content_id:
+            if "://album/" in query.media_content_id:
                 return await _search_within_album(
                     mass, query.media_content_id, search_query, limit, user
                 )
-            if "playlist/" in query.media_content_id:
+            if "://playlist/" in query.media_content_id:
                 return await _search_within_playlist(
                     mass, query.media_content_id, search_query, limit, user
                 )
-            if "artist/" in query.media_content_id:
+            if "://artist/" in query.media_content_id:
                 # For artists, we already run a search, so save the results
                 search_results = await _search_within_artist(
                     mass, query.media_content_id, search_query, limit, media_types, user

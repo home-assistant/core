@@ -8,6 +8,7 @@ from music_assistant_models.enums import MediaType as MASSMediaType
 from music_assistant_models.media_items import (
     AudioSource,
     BrowseFolder,
+    Playlist,
     ProviderMapping,
     SearchResults,
     Track,
@@ -60,9 +61,9 @@ from .common import setup_integration_from_fixtures
         (LIBRARY_RADIO, DOMAIN, "library://radio/1"),
         (LIBRARY_PODCASTS, MediaType.PODCAST, "library://podcast/6"),
         (LIBRARY_AUDIOBOOKS, DOMAIN, "library://audiobook/1"),
-        ("artist", MediaType.ARTIST, "library://album/115"),
-        ("album", MediaType.ALBUM, "library://track/247"),
-        ("playlist", DOMAIN, "tidal--Ah76MuMg://track/77616130"),
+        ("library://artist/127", MediaType.ARTIST, "library://album/115"),
+        ("library://album/396", MediaType.ALBUM, "library://track/247"),
+        ("library://playlist/40", DOMAIN, "tidal--Ah76MuMg://track/77616130"),
         (None, None, "artists"),
     ],
 )
@@ -404,9 +405,9 @@ async def test_search_media_scoped_to_library(
         (LIBRARY_RADIO, DOMAIN),
         (LIBRARY_PODCASTS, MediaType.PODCAST),
         (LIBRARY_AUDIOBOOKS, DOMAIN),
-        ("artist", MediaType.ARTIST),
-        ("album", MediaType.ALBUM),
-        ("playlist", DOMAIN),
+        ("library://artist/127", MediaType.ARTIST),
+        ("library://album/396", MediaType.ALBUM),
+        ("library://playlist/40", DOMAIN),
     ],
 )
 async def test_browse_media_can_search(
@@ -483,7 +484,7 @@ async def test_browse_artist_search_media_classes(
     await setup_integration_from_fixtures(hass, music_assistant_client)
 
     browse_item = await async_browse_media(
-        hass, music_assistant_client, "artist", MediaType.ARTIST
+        hass, music_assistant_client, "library://artist/127", MediaType.ARTIST
     )
 
     assert browse_item.search_media_classes == [MediaClass.ALBUM, MediaClass.TRACK]
@@ -1120,3 +1121,28 @@ async def test_search_within_item_acts_as_user(
 
     assert music.get_item_by_uri.call_args.kwargs["user"] == user
     assert getattr(music, listing).call_args.kwargs["user"] == user
+
+
+async def test_playlist_with_album_in_its_path(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """A file playlist whose path holds "album" opens and searches as a playlist."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    uri = "filesystem_local://playlist/Playlists/Best album/mix.m3u"
+    music = music_assistant_client.music
+    music.get_item_by_uri.return_value = Playlist(
+        item_id="Playlists/Best album/mix.m3u",
+        provider="filesystem_local",
+        name="mix",
+        provider_mappings=set(),
+    )
+
+    result = await async_browse_media(hass, music_assistant_client, uri, DOMAIN)
+    await async_search_media(
+        music_assistant_client, SearchMediaQuery(search_query="x", media_content_id=uri)
+    )
+
+    assert result.media_class == MediaClass.PLAYLIST
+    assert music.get_playlist_tracks.await_count == 2
+    music.get_album_tracks.assert_not_awaited()
