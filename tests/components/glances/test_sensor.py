@@ -108,3 +108,37 @@ async def test_sensor_removed(
     assert hass.states.get("sensor.0_0_0_0_ssl_disk_used").state == STATE_UNAVAILABLE
     assert hass.states.get("sensor.0_0_0_0_memory_use").state == STATE_UNAVAILABLE
     assert hass.states.get("sensor.0_0_0_0_uptime").state == STATE_UNAVAILABLE
+
+async def test_gpu_sensors_with_null_values_not_created(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_api: AsyncMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test GPU sensors with null values are not created."""
+    freezer.move_to(MOCK_REFERENCE_DATE)
+
+    mock_data = HA_SENSOR_DATA.copy()
+    mock_data["gpu"] = {
+        "arm0": {
+            "gpu_id": "arm0",
+            "name": "VideoCore (v3d)",
+            "mem": 1,
+            "proc": 0,
+            "temperature": None,
+            "fan_speed": None,
+        }
+    }
+    mock_api.return_value.get_ha_sensor_data = AsyncMock(return_value=mock_data)
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_INPUT, entry_id="test")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_entries = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    unique_ids = {entity_entry.unique_id for entity_entry in entity_entries}
+    assert "test-arm0-temperature" not in unique_ids
+    assert "test-arm0-fan_speed" not in unique_ids
+    assert "test-arm0-mem" in unique_ids
+    assert "test-arm0-proc" in unique_ids

@@ -313,6 +313,10 @@ async def async_setup_entry(
                 for sensor_label, params in sensors.items()
                 for param in params
                 if (sensor_description := SENSOR_TYPES.get((sensor_type, param)))
+                # Skip GPU parameters the hardware does not report: a GPU
+                # without a temperature sensor or fan reports None, and the
+                # entity would be permanently unavailable.
+                and not (sensor_type == "gpu" and params[param] is None)
             )
         else:
             entities.extend(
