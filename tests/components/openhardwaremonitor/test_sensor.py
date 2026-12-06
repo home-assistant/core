@@ -268,6 +268,83 @@ async def test_non_transient_error_during_update_fails(
         assert state.state == "31.0"
 
 
+async def test_sensor_removed_from_data(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that a sensor removed from the data is reset to unknown."""
+    entity_id = "sensor.test_pc_cpu_core_2"
+    initial_payload = {
+        "Text": "root",
+        "Children": [
+            {
+                "Text": "TEST-PC",
+                "Children": [
+                    {
+                        "Text": "CPU Core 1",
+                        "Value": "31.0 °C",
+                        "Min": "0.0 °C",
+                        "Max": "100.0 °C",
+                        "Children": [],
+                    },
+                    {
+                        "Text": "CPU Core 2",
+                        "Value": "30.0 °C",
+                        "Min": "0.0 °C",
+                        "Max": "100.0 °C",
+                        "Children": [],
+                    },
+                ],
+            }
+        ],
+    }
+    reduced_payload = {
+        "Text": "root",
+        "Children": [
+            {
+                "Text": "TEST-PC",
+                "Children": [
+                    {
+                        "Text": "CPU Core 1",
+                        "Value": "32.0 °C",
+                        "Min": "0.0 °C",
+                        "Max": "100.0 °C",
+                        "Children": [],
+                    },
+                ],
+            }
+        ],
+    }
+
+    get_data = AsyncMock(
+        side_effect=[parse_data(initial_payload), parse_data(reduced_payload)]
+    )
+    with patch(
+        "homeassistant.components.openhardwaremonitor.sensor.OHMClient.get_data",
+        new=get_data,
+    ):
+        await async_setup_component(hass, "sensor", CONFIG)
+        await hass.async_block_till_done()
+
+        state = hass.states.get(entity_id)
+
+        assert state is not None
+        assert state.state == "30.0"
+
+        # Advance past the throttle interval so the refresh actually runs
+        freezer.tick(timedelta(seconds=16))
+
+        component: entity_component.EntityComponent = hass.data["sensor"]
+        entity = next(e for e in component.entities if e.entity_id == entity_id)
+        await entity.async_update_ha_state(force_refresh=True)
+        await hass.async_block_till_done()
+
+        # The removed sensor is reset to unknown
+        state = hass.states.get(entity_id)
+
+        assert state is not None
+        assert state.state == "unknown"
+
+
 async def test_trailing_zero_dropped(hass: HomeAssistant) -> None:
     """Test that trailing zeros are dropped from sensor values."""
     payload = {
