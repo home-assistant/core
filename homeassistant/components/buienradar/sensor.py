@@ -691,9 +691,24 @@ async def async_setup_entry(
 ) -> None:
     """Create the buienradar sensor."""
     coordinator = entry.runtime_data
+    data = coordinator.data.data
     async_add_entities(
-        BrSensor(coordinator, description) for description in SENSOR_TYPES
+        BrSensor(coordinator, description)
+        for description in SENSOR_TYPES
+        if _sensor_is_reported(description.key, data)
     )
+
+
+def _sensor_is_reported(key: str, data: dict) -> bool:
+    """Return whether a sensor should be created for a quantity.
+
+    The selected station does not measure every quantity: the parsed
+    data holds None for such quantities and their sensor would stay
+    `unknown` forever, so it is not created. Sensor keys that are not
+    in the parsed data (forecast sensors, precipitation forecast and
+    the sensors derived from the condition) are always created.
+    """
+    return key not in data or data[key] is not None
 
 
 class BrSensor(CoordinatorEntity[BuienradarCoordinator], SensorEntity):
