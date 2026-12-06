@@ -5,7 +5,7 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "no_data": "Device did not return any data required to an entry."
+      "no_data": "The device did not return the data required to create a config entry."
     },
     "step": {
       "user": {
