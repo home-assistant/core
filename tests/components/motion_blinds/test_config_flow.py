@@ -417,6 +417,7 @@ async def test_dhcp_flow_abort(
     assert not [
         record for record in caplog.records if record.levelno >= logging.WARNING
     ]
+    assert "No Motion Gateway response" in caplog.text
 
 
 async def test_dhcp_flow_abort_unexpected_error(
