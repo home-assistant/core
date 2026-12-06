@@ -6,6 +6,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 from chip.clusters import Objects as clusters
+from freezegun.api import FrozenDateTimeFactory
 from matter_server.client.exceptions import NotConnected
 import pytest
 from python_otbr_api import tlv_parser
@@ -13,6 +14,7 @@ from python_otbr_api import tlv_parser
 from homeassistant.components.matter.thread_border_router import (
     PENDING_DATASET_WRITE_TIMEOUT,
     MatterBorderRouterManager,
+    network_change_pending,
 )
 from homeassistant.components.thread import (
     BorderRoutersUnread,
@@ -227,10 +229,32 @@ async def test_merge(hass: HomeAssistant, matter_client: MagicMock) -> None:
     stamp = pending[tlv_parser.MeshcopTLVType.ACTIVETIMESTAMP]
     assert isinstance(stamp, tlv_parser.Timestamp)
     assert stamp.seconds == 2
-    # Other writes to either network wait.
+    # Moves of Matter devices wait, and so do other writes to either network.
+    assert network_change_pending(hass)
     windows = await async_get_propagation_windows(hass)
     assert windows.seconds_left(ROUTER_XPAN) == 300
     assert windows.seconds_left(PREFERRED_XPAN) == 300
+
+
+async def test_merge_holds_moves_for_the_delay_written(
+    hass: HomeAssistant, matter_client: MagicMock, freezer: FrozenDateTimeFactory
+) -> None:
+    """Moves of Matter devices wait out the delay the pending dataset carries."""
+    await setup_integration_with_node_fixture(
+        hass, "thread_border_router", matter_client
+    )
+    with (
+        patch("homeassistant.components.thread.network_change.CHANGE_DELAY", 600_000),
+        patch(
+            "homeassistant.components.thread.network_change.KEY_CHANGE_DELAY", 600_000
+        ),
+    ):
+        assert await async_merge_network(hass, ROUTER_XPAN) == 600
+
+    freezer.tick(599)
+    assert network_change_pending(hass)
+    freezer.tick(2)
+    assert not network_change_pending(hass)
 
 
 async def test_merge_checked_right_before_the_write(
@@ -297,6 +321,7 @@ async def test_merge_lost_answer(
         await async_merge_network(hass, ROUTER_XPAN)
 
     assert exc_info.value.translation_key == "change_outcome_unknown"
+    assert network_change_pending(hass)
     windows = await async_get_propagation_windows(hass)
     # The window opened before the write: it may reach the leader late.
     assert (

@@ -1099,3 +1099,18 @@ async def test_no_channel_change_through_a_router_behind_another(
     newest.assert_awaited_once_with(
         hass, "f642646da209b1c0", (otbr.DOMAIN, entry.entry_id)
     )
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_a_channel_change_refused_while_devices_move(
+    hass: HomeAssistant,
+) -> None:
+    """Devices moved onto the network refuse a channel change, as such."""
+    windows = await async_get_propagation_windows(hass)
+    with patch("python_otbr_api.OTBR.set_channel") as set_channel:
+        async with windows.async_hold(("f642646da209b1c0",), 900):
+            with pytest.raises(HomeAssistantError) as exc_info:
+                await _set_channel(hass, 15, delay=5 * 300)
+
+    assert exc_info.value.translation_key == "network_devices_moving"
+    set_channel.assert_not_awaited()

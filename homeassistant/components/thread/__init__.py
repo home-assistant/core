@@ -34,6 +34,7 @@ from .network_change import (
     async_register_border_router_manager,
 )
 from .pending_dataset import (
+    NetworkHold,
     PropagationWindows,
     after,
     async_get_dataset_lock,
@@ -51,6 +52,7 @@ __all__ = [
     "DatasetAddResult",
     "DatasetEntry",
     "ManagedBorderRouter",
+    "NetworkHold",
     "PropagationWindows",
     "active_timestamp",
     "after",
