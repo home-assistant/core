@@ -605,11 +605,15 @@ def build_item(
 
 
 async def _search_within_album(
-    mass: MusicAssistantClient, album_uri: str, search_query: str, limit: int
+    mass: MusicAssistantClient,
+    album_uri: str,
+    search_query: str,
+    limit: int,
+    user: LinkedUser | None = None,
 ) -> SearchMedia:
     """Search for tracks within a specific album."""
-    album = await mass.music.get_item_by_uri(album_uri)
-    tracks = await mass.music.get_album_tracks(album.item_id, album.provider)
+    album = await mass.music.get_item_by_uri(album_uri, user=user)
+    tracks = await mass.music.get_album_tracks(album.item_id, album.provider, user=user)
 
     # Filter tracks by search query
     filtered_tracks = [
@@ -627,11 +631,17 @@ async def _search_within_album(
 
 
 async def _search_within_playlist(
-    mass: MusicAssistantClient, playlist_uri: str, search_query: str, limit: int
+    mass: MusicAssistantClient,
+    playlist_uri: str,
+    search_query: str,
+    limit: int,
+    user: LinkedUser | None = None,
 ) -> SearchMedia:
     """Search for tracks within a specific playlist."""
-    playlist = await mass.music.get_item_by_uri(playlist_uri)
-    tracks = await mass.music.get_playlist_tracks(playlist.item_id, playlist.provider)
+    playlist = await mass.music.get_item_by_uri(playlist_uri, user=user)
+    tracks = await mass.music.get_playlist_tracks(
+        playlist.item_id, playlist.provider, user=user
+    )
 
     # Filter tracks by search query
     filtered_tracks = [
@@ -657,7 +667,7 @@ async def _search_within_artist(
     user: LinkedUser | None = None,
 ) -> SearchResults:
     """Search for content within an artist's catalog."""
-    artist = await mass.music.get_item_by_uri(artist_uri)
+    artist = await mass.music.get_item_by_uri(artist_uri, user=user)
     search_query = f"{artist.name} - {search_query}"
     return await mass.music.search(
         search_query,
@@ -820,11 +830,11 @@ async def async_search_media(
         if query.media_content_id:
             if "album/" in query.media_content_id:
                 return await _search_within_album(
-                    mass, query.media_content_id, search_query, limit
+                    mass, query.media_content_id, search_query, limit, user
                 )
             if "playlist/" in query.media_content_id:
                 return await _search_within_playlist(
-                    mass, query.media_content_id, search_query, limit
+                    mass, query.media_content_id, search_query, limit, user
                 )
             if "artist/" in query.media_content_id:
                 # For artists, we already run a search, so save the results

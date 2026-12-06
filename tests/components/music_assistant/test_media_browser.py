@@ -1086,3 +1086,37 @@ async def test_expand_item_acts_as_calling_user(
     music = music_assistant_client.music
     assert music.get_item_by_uri.call_args.kwargs["user"] == expected_user
     assert getattr(music, listing).call_args.kwargs["user"] == expected_user
+
+
+@pytest.mark.parametrize(
+    ("media_content_id", "listing"),
+    [
+        ("library://album/396", "get_album_tracks"),
+        ("library://playlist/40", "get_playlist_tracks"),
+        ("library://artist/127", "search"),
+    ],
+)
+async def test_search_within_item_acts_as_user(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    media_content_id: str,
+    listing: str,
+) -> None:
+    """A search inside an album, playlist or artist runs as the searching user."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music = music_assistant_client.music
+    music.search = AsyncMock(return_value=SearchResults())
+    user = LinkedUser(
+        provider=AuthProviderType.HOME_ASSISTANT,
+        user_id="c7a700ca85784a458e210da573fab731",
+        required=False,
+    )
+
+    await async_search_media(
+        music_assistant_client,
+        SearchMediaQuery(search_query="track", media_content_id=media_content_id),
+        user,
+    )
+
+    assert music.get_item_by_uri.call_args.kwargs["user"] == user
+    assert getattr(music, listing).call_args.kwargs["user"] == user
