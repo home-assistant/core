@@ -1139,6 +1139,7 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/linkplay/ @Velleman
 /tests/components/linkplay/ @Velleman
 /homeassistant/components/linux_battery/ @fabaff
+/tests/components/linux_battery/ @fabaff
 /homeassistant/components/litejet/ @joncar
 /tests/components/litejet/ @joncar
 /homeassistant/components/litellm/ @luismalves
