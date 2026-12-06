@@ -203,6 +203,8 @@ async def build_main_listing(hass: HomeAssistant) -> BrowseMedia:
         title=DEFAULT_NAME,
         can_play=False,
         can_expand=True,
+        # search only covers Music Assistant, not the media sources listed here
+        can_search=True,
         children=children,
     )
 
