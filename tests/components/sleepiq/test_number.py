@@ -162,6 +162,45 @@ async def test_favorite_firmness(
     assert hass.states.get(FAVORITE_L_ENTITY_ID).state == "60.0"
 
 
+async def test_missing_favorite_firmness_preserves_other_number_entities(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_asyncsleepiq: MagicMock,
+) -> None:
+    """Keep the integration running when one sleeper's favorite is unsupported."""
+    bed = mock_asyncsleepiq.beds[BED_ID]
+    unsupported, supported = bed.sleepers
+    unsupported.fetch_favsleepnumber.side_effect = SleepIQAPIException(
+        HTTPStatus.NOT_FOUND, "Not Found"
+    )
+
+    await setup_platform(hass, NUMBER_DOMAIN)
+
+    assert hass.states.get(FAVORITE_L_ENTITY_ID) is None
+    assert (
+        hass.states.get(
+            f"number.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}"
+            f"_{SLEEPER_L_NAME_LOWER}_firmness"
+        ).state
+        == "40.0"
+    )
+    assert (
+        hass.states.get(
+            f"number.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}"
+            f"_{SLEEPER_R_NAME_LOWER}_favorite_firmness"
+        ).state
+        == "65.0"
+    )
+
+    freezer.tick(LONGER_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    unsupported.fetch_favsleepnumber.assert_awaited_once()
+    assert supported.fetch_favsleepnumber.await_count == 2
+    assert bed.fetch_pause_mode.await_count == 2
+
+
 @pytest.mark.parametrize(
     "error",
     [
