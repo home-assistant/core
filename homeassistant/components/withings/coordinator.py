@@ -4,6 +4,7 @@ from abc import abstractmethod
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, override
 
+from aiohttp import ClientError
 from aiowithings import (
     Activity,
     Device,
@@ -15,6 +16,7 @@ from aiowithings import (
     SleepSummaryDataFields,
     WithingsAuthenticationFailedError,
     WithingsClient,
+    WithingsError,
     WithingsUnauthorizedError,
     Workout,
     aggregate_measurements,
@@ -31,6 +33,8 @@ if TYPE_CHECKING:
     from . import WithingsConfigEntry
 
 UPDATE_INTERVAL = timedelta(minutes=10)
+MEASUREMENT_HISTORY = timedelta(days=14)
+OLDER_MEASUREMENT_HISTORY = timedelta(days=365)
 
 
 class WithingsDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
@@ -127,7 +131,7 @@ class WithingsMeasurementDataUpdateCoordinator(
         """Retrieve measurement data."""
         if self._last_valid_update is None:
             now = dt_util.utcnow()
-            startdate = now - timedelta(days=14)
+            startdate = now - MEASUREMENT_HISTORY
             measurements = await self._client.get_measurement_in_period(startdate, now)
         else:
             measurements = await self._client.get_measurement_since(
@@ -139,6 +143,25 @@ class WithingsMeasurementDataUpdateCoordinator(
             aggregated_measurements = aggregate_measurements(measurements)
             self._previous_data.update(aggregated_measurements)
         return self._previous_data
+
+    async def async_load_older_measurements(
+        self,
+        measurements: set[tuple[MeasurementType, MeasurementPosition | None]],
+    ) -> None:
+        """Load the latest reading of measurements the first refresh did not reach."""
+        enddate = dt_util.utcnow() - MEASUREMENT_HISTORY
+        try:
+            older_measurements = await self._client.get_measurement_in_period(
+                enddate - OLDER_MEASUREMENT_HISTORY,
+                enddate,
+                sorted({measurement_type for measurement_type, _ in measurements}),
+            )
+        except (WithingsError, ClientError) as err:
+            LOGGER.debug("Could not load older Withings measurements: %s", err)
+            return
+        for measurement, value in aggregate_measurements(older_measurements).items():
+            if measurement in measurements:
+                self._previous_data.setdefault(measurement, value)
 
 
 class WithingsSleepDataUpdateCoordinator(

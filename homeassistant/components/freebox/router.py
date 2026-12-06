@@ -22,7 +22,7 @@ from freebox_api.exceptions import HttpRequestError, NotOpenError
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
@@ -209,6 +209,14 @@ class FreeboxRouter:
         self.home_granted = True
         self.home_devices: dict[str, Any] = {}
         self.listeners: list[Callable[[], None]] = []
+        self.available = True
+
+    @callback
+    def async_set_available(self, available: bool) -> None:
+        """Set whether the Freebox answers and refresh the polled entities."""
+        self.available = available
+        async_dispatcher_send(self.hass, self.signal_device_update)
+        async_dispatcher_send(self.hass, self.signal_sensor_update)
 
     async def update_all(self, now: datetime | None = None) -> None:
         """Update all Freebox platforms."""

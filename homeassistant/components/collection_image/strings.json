@@ -3,24 +3,17 @@
     "error": {
       "failed_browse": "Failed to browse media: {error}",
       "invalid_selection": "Invalid media selected: {error}",
-      "selected_media_no_images": "The selected media has no images. Please select a media directory with images."
+      "selected_media_no_images": "The selected media has no images. Please select images or a media directory with images."
     },
     "step": {
-      "reconfigure": {
-        "data": {
-          "media": "[%key:component::collection_image::config::step::user::data::media%]"
-        },
-        "data_description": {
-          "media": "[%key:component::collection_image::config::step::user::data_description::media%]"
-        },
-        "description": "Updates the source media used for the collection."
-      },
       "user": {
         "data": {
-          "media": "Media"
+          "media": "Media",
+          "name": "[%key:common::config_flow::data::name%]"
         },
         "data_description": {
-          "media": "The media where images will be retrieved from."
+          "media": "The images, or the media directories with images, to show.",
+          "name": "The name of the image entity."
         },
         "description": "The Collection Image integration creates an image entity which renders an image from the selected media.",
         "submit": "Create"
@@ -28,6 +21,12 @@
     }
   },
   "exceptions": {
+    "collection_not_found": {
+      "message": "The image collection could not be found."
+    },
+    "collection_not_playable": {
+      "message": "Select an image from the collection to play."
+    },
     "invalid_media_type": {
       "message": "Selected media {id} has type {mime_type}, which is not an image, and cannot be shown by {entity}."
     },
@@ -36,6 +35,24 @@
     },
     "unresolvable": {
       "message": "Selected media id {id} failed to resolve for {entity}."
+    }
+  },
+  "options": {
+    "error": {
+      "failed_browse": "[%key:component::collection_image::config::error::failed_browse%]",
+      "invalid_selection": "[%key:component::collection_image::config::error::invalid_selection%]",
+      "selected_media_no_images": "[%key:component::collection_image::config::error::selected_media_no_images%]"
+    },
+    "step": {
+      "init": {
+        "data": {
+          "media": "[%key:component::collection_image::config::step::user::data::media%]"
+        },
+        "data_description": {
+          "media": "[%key:component::collection_image::config::step::user::data_description::media%]"
+        },
+        "description": "Updates the source media used for the collection."
+      }
     }
   },
   "services": {

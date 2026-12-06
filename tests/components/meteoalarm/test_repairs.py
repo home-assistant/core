@@ -1,0 +1,413 @@
+"""Tests for the MeteoAlarm repair for partial region names."""
+
+from unittest.mock import MagicMock
+
+from freezegun.api import FrozenDateTimeFactory
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.components.repairs import (
+    process_repair_fix_flow,
+    start_repair_fix_flow,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator
+
+from homeassistant.components.meteoalarm.const import (
+    CONF_PREVIOUS_PROVINCES,
+    CONF_PROVINCE,
+    CONF_PROVINCE_CONFIRMED,
+    DOMAIN,
+)
+from homeassistant.components.meteoalarm.coordinator import SCAN_INTERVAL
+from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.const import CONF_COUNTRY, CONF_LANGUAGE, CONF_NAME, STATE_ON
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
+
+ENTITY_ID = "binary_sensor.rogaland"
+AREA = "Coast and fjords in Rogaland"
+OTHER_AREA = "Inner Rogaland"
+
+pytestmark = pytest.mark.freeze_time("2026-01-01T12:00:00+00:00")
+
+
+@pytest.fixture
+def partial_entry() -> MockConfigEntry:
+    """Return an entry whose region name is only part of an area name."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="Rogaland",
+        unique_id="norway_rogaland_en",
+        data={CONF_COUNTRY: "norway", CONF_PROVINCE: "Rogaland", CONF_LANGUAGE: "en"},
+    )
+
+
+@pytest.fixture
+def partial_meteoalert(mock_meteoalert: MagicMock) -> MagicMock:
+    """Mock a client that matches the region only as part of an area name."""
+    api = mock_meteoalert.return_value
+
+    def create(*args: str, partial: bool = False) -> MagicMock:
+        api.partial = partial
+        return api
+
+    mock_meteoalert.side_effect = create
+    api.province_matched = False
+    api.partial_areas = [AREA]
+    return mock_meteoalert
+
+
+def _issue_id(entry: MockConfigEntry) -> str:
+    return f"partial_province_{entry.entry_id}"
+
+
+async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def _start_fix_flow(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    entry: MockConfigEntry,
+) -> tuple[ClientSessionGenerator, dict]:
+    assert await async_setup_component(hass, "repairs", {})
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, _issue_id(entry))
+    return client, data
+
+
+async def test_partial_name_raises_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test a name that is only part of an area name gets warnings and a repair."""
+    await _setup(hass, partial_entry)
+
+    assert partial_meteoalert.call_args.kwargs == {"partial": True}
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+    issue = issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry))
+    assert issue is not None
+    assert issue.is_fixable
+    assert issue.config_entry_id == partial_entry.entry_id
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.translation_placeholders == {"province": "Rogaland"}
+    assert issue.data == {"entry_id": partial_entry.entry_id, "areas": AREA}
+    assert CONF_PROVINCE_CONFIRMED not in partial_entry.data
+
+
+async def test_partial_name_keeps_areas_seen(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test the issue lists every area seen, as the feed only has areas with warnings."""
+    await _setup(hass, partial_entry)
+    api = partial_meteoalert.return_value
+
+    api.partial_areas = [OTHER_AREA, AREA.upper()]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    api.partial_areas = []
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    issue = issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry))
+    assert issue is not None
+    assert issue.data == {
+        "entry_id": partial_entry.entry_id,
+        "areas": f"{AREA}|{OTHER_AREA}",
+    }
+
+
+async def test_partial_name_issue_kept_across_restarts(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test the issue and its areas are saved, as the area's warning may be gone after a restart."""
+    await _setup(hass, partial_entry)
+
+    issue = issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry))
+    assert issue is not None
+    assert issue.is_persistent
+    assert issue.to_json()["data"] == {
+        "entry_id": partial_entry.entry_id,
+        "areas": AREA,
+    }
+
+
+async def test_no_issue_without_partial_areas(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test no issue is raised while no area name contains the region name."""
+    partial_meteoalert.return_value.partial_areas = []
+    await _setup(hass, partial_entry)
+
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
+    assert CONF_PROVINCE_CONFIRMED not in partial_entry.data
+
+
+async def test_whole_name_confirmed(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test a name that matches as a whole is confirmed and drops the repair."""
+    await _setup(hass, partial_entry)
+    api = partial_meteoalert.return_value
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry))
+
+    api.province_matched = True
+    api.get_alert.reset_mock()
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # Fetched again without the areas containing the name
+    assert api.get_alert.call_count == 2
+    assert api.partial is False
+    assert partial_entry.data[CONF_PROVINCE_CONFIRMED] is True
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
+
+
+async def test_fetch_after_confirmed_raises_no_issue(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test a fetch by the old client after the repair confirmed the name raises no issue."""
+    await _setup(hass, partial_entry)
+    issue_registry.async_delete(DOMAIN, _issue_id(partial_entry))
+    hass.config_entries.async_update_entry(
+        partial_entry, data={**partial_entry.data, CONF_PROVINCE_CONFIRMED: True}
+    )
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
+
+
+async def test_confirmed_name_not_partial(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+) -> None:
+    """Test an entry whose name has matched as a whole doesn't match partially."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, CONF_PROVINCE_CONFIRMED: True},
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_meteoalert.call_args.kwargs == {"partial": False}
+
+
+async def test_repair_picks_area(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test picking an area renames the entry and confirms the name."""
+    await _setup(hass, partial_entry)
+    entity_id = hass.states.get(ENTITY_ID).entity_id
+
+    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    assert data["step_id"] == "pick_area"
+    assert data["description_placeholders"] == {
+        "title": "Rogaland",
+        "province": "Rogaland",
+        "version": "2027.7",
+    }
+
+    data = await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
+    await hass.async_block_till_done()
+
+    assert data["type"] == "create_entry"
+    assert partial_entry.data == {
+        CONF_COUNTRY: "norway",
+        CONF_PROVINCE: AREA,
+        CONF_LANGUAGE: "en",
+        CONF_PREVIOUS_PROVINCES: ["Rogaland"],
+        CONF_PROVINCE_CONFIRMED: True,
+    }
+    assert partial_entry.unique_id == "norway_coast and fjords in rogaland_en"
+    assert partial_entry.title == AREA
+    assert partial_meteoalert.call_args.args == ("norway", AREA, "en")
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
+    # The entity keeps its ID
+    assert hass.states.get(entity_id).state == STATE_ON
+
+
+async def test_repair_keeps_name(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test keeping the name confirms it, so it no longer matches partially."""
+    await _setup(hass, partial_entry)
+
+    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], {CONF_PROVINCE: "Rogaland"}
+    )
+    await hass.async_block_till_done()
+
+    assert data["type"] == "create_entry"
+    assert partial_entry.data[CONF_PROVINCE] == "Rogaland"
+    assert partial_entry.data[CONF_PROVINCE_CONFIRMED] is True
+    assert CONF_PREVIOUS_PROVINCES not in partial_entry.data
+    assert partial_meteoalert.call_args.kwargs == {"partial": False}
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
+
+    # The reloaded client doesn't raise the issue again
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
+
+
+async def test_repair_keeps_yaml_title(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test an imported entry keeps its YAML name as its title."""
+    partial_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(partial_entry, title="meteoalarm")
+    await hass.config_entries.async_setup(partial_entry.entry_id)
+    await hass.async_block_till_done()
+
+    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
+    await hass.async_block_till_done()
+
+    assert partial_entry.title == "meteoalarm"
+    assert partial_entry.data[CONF_PROVINCE] == AREA
+
+
+async def test_repair_keeps_yaml_title_of_region(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test an imported entry keeps its YAML name when it is the region's name."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        title="Rogaland",
+        unique_id="norway_rogaland_en",
+        data={CONF_COUNTRY: "norway", CONF_PROVINCE: "Rogaland", CONF_LANGUAGE: "en"},
+    )
+    await _setup(hass, entry)
+
+    client, data = await _start_fix_flow(hass, hass_client, entry)
+    await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
+    await hass.async_block_till_done()
+
+    assert entry.title == "Rogaland"
+    assert entry.data[CONF_PROVINCE] == AREA
+
+
+async def test_repair_area_already_configured(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test the repair aborts when another entry already has the area."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        title=AREA,
+        unique_id="norway_coast and fjords in rogaland_en",
+        data={CONF_COUNTRY: "norway", CONF_PROVINCE: AREA, CONF_LANGUAGE: "en"},
+    ).add_to_hass(hass)
+    await _setup(hass, partial_entry)
+
+    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    data = await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "already_configured"
+    assert partial_entry.data[CONF_PROVINCE] == "Rogaland"
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry))
+
+
+async def test_repair_entry_removed(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test removing the entry drops its repair issue, and an open flow aborts."""
+    await _setup(hass, partial_entry)
+    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+
+    await hass.config_entries.async_remove(partial_entry.entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
+
+    data = await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
+    assert data["type"] == "abort"
+    assert data["reason"] == "entry_removed"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_yaml_import_skips_replaced_name(hass: HomeAssistant) -> None:
+    """Test the YAML import doesn't add a name the repair has replaced."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        title="meteoalarm",
+        unique_id="norway_coast and fjords in rogaland_en",
+        data={
+            CONF_COUNTRY: "norway",
+            CONF_PROVINCE: AREA,
+            CONF_LANGUAGE: "en",
+            CONF_PREVIOUS_PROVINCES: ["Rogaland"],
+            CONF_PROVINCE_CONFIRMED: True,
+        },
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_IMPORT},
+        data={
+            CONF_COUNTRY: "Norway",
+            CONF_PROVINCE: "rogaland ",
+            CONF_LANGUAGE: "EN",
+            CONF_NAME: "meteoalarm",
+        },
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1

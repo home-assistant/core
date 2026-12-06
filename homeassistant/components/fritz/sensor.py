@@ -60,6 +60,17 @@ def _retrieve_connection_uptime_state(
     return utcnow() - timedelta(seconds=status.connection_uptime)
 
 
+def _retrieve_connection_type(
+    status: FritzStatus, last_value: datetime | None
+) -> str | None:
+    """Return connection type."""
+    addon_info = status.fc.call_action("WANCommonIFC1", "GetCommonLinkProperties")
+    if (wan_type := addon_info.get("NewWANAccessType")) is None:
+        return wan_type
+    # values can be prefixed with X_AVM-DE_ eq. X_AVM-DE_Fiber or  X_AVM-DE_Cable
+    return wan_type.replace("X_AVM-DE_", "")  # type: ignore[no-any-return]
+
+
 def _retrieve_external_ip_state(status: FritzStatus, last_value: str) -> str:
     """Return external ip from device."""
     return status.external_ip  # type: ignore[no-any-return]
@@ -216,6 +227,12 @@ CONNECTION_SENSOR_TYPES: tuple[FritzConnectionSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.UPTIME,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=_retrieve_connection_uptime_state,
+    ),
+    FritzConnectionSensorEntityDescription(
+        key="connection_type",
+        translation_key="connection_type",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_retrieve_connection_type,
     ),
     FritzConnectionSensorEntityDescription(
         key="kb_s_sent",
