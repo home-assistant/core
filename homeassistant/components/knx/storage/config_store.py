@@ -341,9 +341,12 @@ class KNXConfigStore:
 
         entity_registry = er.async_get(self.hass)
         entity_id = entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
-        if entity_id is not None and device_class is not None:
-            entity_registry.async_update_entity(entity_id, device_class=device_class)
-        if entity_id is not None and area is not None:
+        if entity_id is None:
+            return None
+        updates: dict[str, Any] = {}
+        if device_class is not None:
+            updates["device_class"] = device_class
+        if area is not None:
             area_id = (
                 area
                 if isinstance(area, str)
@@ -351,12 +354,16 @@ class KNXConfigStore:
             )
             # an area deleted meanwhile is left out, as deleting it clears it anyway
             if ar.async_get(self.hass).async_get_area(area_id):
-                entry = entity_registry.async_update_entity(entity_id, area_id=area_id)
-                # the id was generated without the area, which may be part of it
-                entity_id = entity_registry.async_update_entity(
-                    entity_id,
-                    new_entity_id=entity_registry.async_regenerate_entity_id(entry),
-                ).entity_id
+                updates["area_id"] = area_id
+        if not updates:
+            return entity_id
+        entry = entity_registry.async_update_entity(entity_id, **updates)
+        if "area_id" in updates:
+            # the id was generated without the area, which may be part of it
+            entity_id = entity_registry.async_update_entity(
+                entity_id,
+                new_entity_id=entity_registry.async_regenerate_entity_id(entry),
+            ).entity_id
         return entity_id
 
     @callback
