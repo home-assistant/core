@@ -295,12 +295,12 @@
       "init": {
         "data": {
           "block_client": "Network access controlled clients",
-          "track_clients": "Track network clients",
+          "client_tracking": "Track network clients",
           "track_devices": "Track network devices (Ubiquiti devices)"
         },
         "data_description": {
-          "block_client": "Select clients whose network access you want to control via switches.",
-          "track_clients": "Create device tracker entities for network clients.",
+          "block_client": "Select clients whose network access you want to control. Only these clients get a switch to block network access. This doesn't track them.",
+          "client_tracking": "Select which network clients get a device tracker for presence detection. The next step selects the filters or the clients.",
           "track_devices": "Create device tracker entities for Ubiquiti network devices."
         },
         "sections": {
@@ -308,28 +308,55 @@
             "data": {
               "allow_bandwidth_sensors": "Bandwidth usage sensors for network clients",
               "allow_uptime_sensors": "Uptime sensors for network clients",
-              "client_source": "Create entities from network clients",
               "detection_time": "Time in seconds from last seen until considered away",
               "dpi_restrictions": "Allow control of DPI restriction groups",
-              "ignore_local_mac": "Ignore Wi-Fi clients with private (e.g. randomized) MAC addresses",
               "ignore_wired_bug": "Disable UniFi Network wired bug logic",
-              "ssid_filter": "Select SSIDs to track wireless clients on",
-              "track_wired_clients": "Include wired network clients"
+              "ssid_filter": "Select SSIDs to track wireless clients on"
             },
             "data_description": {
-              "allow_bandwidth_sensors": "Create bandwidth usage sensors for network clients.",
-              "allow_uptime_sensors": "Create uptime sensors for network clients.",
-              "client_source": "Select which network clients to create entities from.",
+              "allow_bandwidth_sensors": "Create bandwidth usage sensors for the tracked clients and the clients selected in \"Network access controlled clients\".",
+              "allow_uptime_sensors": "Create uptime sensors for the tracked clients and the clients selected in \"Network access controlled clients\".",
               "detection_time": "Number of seconds since last seen before a client is considered away.",
               "dpi_restrictions": "Enable switches to control DPI restriction groups.",
-              "ignore_local_mac": "Don't create entities for Wi-Fi clients whose MAC is locally administered (e.g. private/randomized Wi-Fi addresses). Wired clients are unaffected. Clients in \"Create entities from network clients\" are still included.",
               "ignore_wired_bug": "Disable workaround for a UniFi Network bug that sometimes reports wired clients as wireless.",
-              "ssid_filter": "Only track wireless clients connected to selected SSIDs.",
-              "track_wired_clients": "Include wired clients in device tracking."
+              "ssid_filter": "Only track wireless clients connected to the selected SSIDs, and only create bandwidth and uptime sensors for those. Leave empty to include all SSIDs. Network access switches are not affected."
             },
             "name": "More options"
           }
         }
+      },
+      "track_all": {
+        "data": {
+          "client_source": "Always track these clients",
+          "ignore_local_mac": "Ignore Wi-Fi clients with private (e.g. randomized) MAC addresses",
+          "track_wired_clients": "Include wired network clients"
+        },
+        "data_description": {
+          "client_source": "Track these clients even when the wired or private MAC address filter above leaves them out. The SSID filter still applies.",
+          "ignore_local_mac": "Don't track Wi-Fi clients whose MAC address is locally administered (e.g. private/randomized Wi-Fi addresses). Wired clients are unaffected.",
+          "track_wired_clients": "Include wired clients in device tracking."
+        },
+        "description": "Track every network client that passes the filters below. Clients in \"Always track these clients\" bypass the wired and private MAC address filters. The SSID filter still applies to every wireless client.",
+        "title": "Track all network clients"
+      },
+      "track_selected": {
+        "data": {
+          "client_source": "Clients to track"
+        },
+        "data_description": {
+          "client_source": "Only these clients are tracked, wired clients and clients with a private MAC address included. The SSID filter still applies. If none are selected, no clients are tracked."
+        },
+        "description": "Only the selected clients are tracked, including wired clients and clients with a private MAC address. The SSID filter still applies. An empty list tracks no clients.",
+        "title": "Track selected network clients"
+      }
+    }
+  },
+  "selector": {
+    "client_tracking": {
+      "options": {
+        "all": "All clients that pass the filters",
+        "none": "None",
+        "selected": "Only selected clients"
       }
     }
   },

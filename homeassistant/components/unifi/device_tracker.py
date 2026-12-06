@@ -17,6 +17,7 @@ from aiounifi.models.event import Event, EventKey
 from propcache.api import cached_property
 
 from homeassistant.components.device_tracker import (
+    DOMAIN as DEVICE_TRACKER_DOMAIN,
     ScannerEntity,
     ScannerEntityDescription,
 )
@@ -31,10 +32,11 @@ from .entity import (
     UnifiEntityDescription,
     async_client_device_info_fn,
     async_client_ssid_allowed_fn,
+    async_client_tracking_options_allowed_fn,
     async_device_available_fn,
     async_device_device_info_fn,
     async_device_supported_fn,
-    is_locally_administered_mac,
+    async_setup_entity_removal_by_options,
 )
 from .hub import UnifiHub
 
@@ -86,30 +88,14 @@ WIRELESS_DISCONNECTION = (
 
 @callback
 def async_client_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
-    """Check if client is allowed."""
-    if not async_client_ssid_allowed_fn(hub, obj_id):
-        return False
+    """Check if a client is tracked.
 
-    if obj_id in hub.config.option_supported_clients:
-        return True
-
-    if not hub.config.option_track_clients:
-        return False
-
-    client = hub.api.clients[obj_id]
-
-    if (
-        hub.config.option_ignore_local_mac
-        and not client.is_wired
-        and is_locally_administered_mac(client.mac)
-    ):
-        return False
-
-    if client.mac not in hub.entity_loader.wireless_clients:
-        if not hub.config.option_track_wired_clients:
-            return False
-
-    return True
+    The tracking options select the clients, and the SSID filter leaves out
+    the wireless clients currently connected to other SSIDs.
+    """
+    return async_client_ssid_allowed_fn(
+        hub, obj_id
+    ) and async_client_tracking_options_allowed_fn(hub, obj_id)
 
 
 @callback
@@ -179,6 +165,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiTrackerEntityDescription, ...] = (
         heartbeat_timedelta_fn=lambda hub, _: hub.config.option_detection_time,
         is_connected_fn=async_client_is_connected_fn,
         object_fn=lambda api, obj_id: api.clients[obj_id],
+        options_allowed_fn=async_client_tracking_options_allowed_fn,
         unique_id_fn=lambda hub, obj_id: f"{hub.site}-{obj_id}",
         ip_address_fn=lambda api, obj_id: api.clients[obj_id].ip,
         hostname_fn=lambda api, obj_id: api.clients[obj_id].hostname,
@@ -206,6 +193,9 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up device tracker for UniFi Network integration."""
+    async_setup_entity_removal_by_options(
+        config_entry.runtime_data, DEVICE_TRACKER_DOMAIN, ENTITY_DESCRIPTIONS
+    )
     config_entry.runtime_data.entity_loader.register_platform(
         async_add_entities, UnifiScannerEntity, ENTITY_DESCRIPTIONS
     )

@@ -37,14 +37,23 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import AbortFlow, SectionConfig, section
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import format_mac
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 from homeassistant.helpers.typing import DiscoveryInfoType
 
 from . import UnifiConfigEntry
 from .const import (
+    CLIENT_TRACKING_ALL,
+    CLIENT_TRACKING_NONE,
+    CLIENT_TRACKING_SELECTED,
     CONF_ALLOW_BANDWIDTH_SENSORS,
     CONF_ALLOW_UPTIME_SENSORS,
     CONF_BLOCK_CLIENT,
     CONF_CLIENT_SOURCE,
+    CONF_CLIENT_TRACKING,
     CONF_DETECTION_TIME,
     CONF_DPI_RESTRICTIONS,
     CONF_IGNORE_LOCAL_MAC,
@@ -52,7 +61,6 @@ from .const import (
     CONF_MORE_OPTIONS,
     CONF_SITE_ID,
     CONF_SSID_FILTER,
-    CONF_TRACK_CLIENTS,
     CONF_TRACK_DEVICES,
     CONF_TRACK_WIRED_CLIENTS,
     DEFAULT_DPI_RESTRICTIONS,
@@ -73,6 +81,7 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
     """Handle a UniFi Network config flow."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     sites: Sites
 
@@ -358,29 +367,16 @@ class UnifiOptionsFlowHandler(OptionsFlow):
             more_options = user_input.pop(CONF_MORE_OPTIONS, {})
             user_input.update(more_options)
             self.options.update(user_input)
+            if self.options[CONF_CLIENT_TRACKING] == CLIENT_TRACKING_ALL:
+                return await self.async_step_track_all()
+            if self.options[CONF_CLIENT_TRACKING] == CLIENT_TRACKING_SELECTED:
+                return await self.async_step_track_selected()
+            self.options[CONF_CLIENT_SOURCE] = []
             return self.async_create_entry(title="", data=self.options)
 
-        clients_to_block = {}
-        for client in self.hub.api.clients.values():
-            clients_to_block[client.mac] = (
-                f"{client.name or client.hostname} ({client.mac})"
-            )
-
-        selected_clients_to_block = [
-            client
-            for client in self.options.get(CONF_BLOCK_CLIENT, [])
-            if client in clients_to_block
-        ]
-
-        clients = {
-            client.mac: f"{client.name or client.hostname} ({client.mac})"
-            for client in self.hub.api.clients.values()
-        }
-        clients |= {
-            mac: f"Unknown ({mac})"
-            for mac in self.options.get(CONF_CLIENT_SOURCE, [])
-            if mac not in clients
-        }
+        clients = self._clients(
+            [*self.options.get(CONF_BLOCK_CLIENT, []), *self._selected_clients()]
+        )
 
         ssids = (
             {wlan.name for wlan in self.hub.api.wlans.values()}
@@ -407,35 +403,31 @@ class UnifiOptionsFlowHandler(OptionsFlow):
             step_id="init",
             data_schema=probatio.Schema(
                 {
-                    probatio.Optional(
-                        CONF_TRACK_CLIENTS,
-                        default=self.hub.config.option_track_clients,
-                    ): bool,
+                    probatio.Required(
+                        CONF_CLIENT_TRACKING,
+                        default=self.hub.config.option_client_tracking,
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                CLIENT_TRACKING_NONE,
+                                CLIENT_TRACKING_ALL,
+                                CLIENT_TRACKING_SELECTED,
+                            ],
+                            mode=SelectSelectorMode.LIST,
+                            translation_key=CONF_CLIENT_TRACKING,
+                        )
+                    ),
                     probatio.Optional(
                         CONF_TRACK_DEVICES,
                         default=self.hub.config.option_track_devices,
                     ): bool,
                     probatio.Optional(
-                        CONF_BLOCK_CLIENT, default=selected_clients_to_block
-                    ): cv.multi_select(clients_to_block),
+                        CONF_BLOCK_CLIENT,
+                        default=self.options.get(CONF_BLOCK_CLIENT, []),
+                    ): cv.multi_select(clients),
                     probatio.Required(CONF_MORE_OPTIONS): section(
                         probatio.Schema(
                             {
-                                probatio.Optional(
-                                    CONF_CLIENT_SOURCE,
-                                    default=self.options.get(CONF_CLIENT_SOURCE, []),
-                                ): cv.multi_select(
-                                    dict(
-                                        sorted(
-                                            clients.items(),
-                                            key=operator.itemgetter(1),
-                                        )
-                                    )
-                                ),
-                                probatio.Optional(
-                                    CONF_TRACK_WIRED_CLIENTS,
-                                    default=self.hub.config.option_track_wired_clients,
-                                ): bool,
                                 probatio.Optional(
                                     CONF_SSID_FILTER,
                                     default=selected_ssids_to_filter,
@@ -449,10 +441,6 @@ class UnifiOptionsFlowHandler(OptionsFlow):
                                 probatio.Optional(
                                     CONF_IGNORE_WIRED_BUG,
                                     default=self.hub.config.option_ignore_wired_bug,
-                                ): bool,
-                                probatio.Optional(
-                                    CONF_IGNORE_LOCAL_MAC,
-                                    default=self.hub.config.option_ignore_local_mac,
                                 ): bool,
                                 probatio.Optional(
                                     CONF_DPI_RESTRICTIONS,
@@ -475,8 +463,74 @@ class UnifiOptionsFlowHandler(OptionsFlow):
                     ),
                 }
             ),
+        )
+
+    async def async_step_track_all(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Select the filters used when tracking all clients."""
+        if user_input is not None:
+            self.options.update(user_input)
+            return self.async_create_entry(title="", data=self.options)
+
+        return self.async_show_form(
+            step_id="track_all",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Optional(
+                        CONF_TRACK_WIRED_CLIENTS,
+                        default=self.hub.config.option_track_wired_clients,
+                    ): bool,
+                    probatio.Optional(
+                        CONF_IGNORE_LOCAL_MAC,
+                        default=self.hub.config.option_ignore_local_mac,
+                    ): bool,
+                    probatio.Optional(
+                        CONF_CLIENT_SOURCE, default=self._selected_clients()
+                    ): cv.multi_select(self._clients(self._selected_clients())),
+                }
+            ),
             last_step=True,
         )
+
+    async def async_step_track_selected(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Select the clients to track."""
+        if user_input is not None:
+            self.options.update(user_input)
+            return self.async_create_entry(title="", data=self.options)
+
+        return self.async_show_form(
+            step_id="track_selected",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Optional(
+                        CONF_CLIENT_SOURCE, default=self._selected_clients()
+                    ): cv.multi_select(self._clients(self._selected_clients())),
+                }
+            ),
+            last_step=True,
+        )
+
+    @callback
+    def _selected_clients(self) -> list[str]:
+        """Return the clients currently selected to track."""
+        return list(self.options.get(CONF_CLIENT_SOURCE, []))
+
+    @callback
+    def _clients(self, selected: list[str]) -> dict[str, str]:
+        """Return the clients to choose from, sorted by label.
+
+        Selected clients the controller doesn't list are kept as unknown, so
+        saving the options doesn't drop them.
+        """
+        clients = {
+            client.mac: f"{client.name or client.hostname} ({client.mac})"
+            for client in self.hub.api.clients.values()
+        }
+        clients |= {mac: f"Unknown ({mac})" for mac in selected if mac not in clients}
+        return dict(sorted(clients.items(), key=operator.itemgetter(1)))
 
 
 async def _async_discover_unifi(hass: HomeAssistant) -> str | None:

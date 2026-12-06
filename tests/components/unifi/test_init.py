@@ -12,9 +12,11 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from homeassistant.components import unifi
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.unifi.const import (
+    CLIENT_TRACKING_ALL,
+    CLIENT_TRACKING_NONE,
     CONF_ALLOW_BANDWIDTH_SENSORS,
     CONF_ALLOW_UPTIME_SENSORS,
-    CONF_TRACK_CLIENTS,
+    CONF_CLIENT_TRACKING,
     CONF_TRACK_DEVICES,
     DOMAIN,
 )
@@ -169,7 +171,7 @@ async def test_wireless_clients(
         {
             CONF_ALLOW_BANDWIDTH_SENSORS: True,
             CONF_ALLOW_UPTIME_SENSORS: True,
-            CONF_TRACK_CLIENTS: True,
+            CONF_CLIENT_TRACKING: CLIENT_TRACKING_ALL,
             CONF_TRACK_DEVICES: True,
         }
     ],
@@ -947,7 +949,7 @@ async def test_disabled_entity_removed_from_registry(
     # Any scan for entities recreates it, here the one for updated options,
     # under the ID the registry restores for a deleted entity
     hass.config_entries.async_update_entry(
-        config_entry_setup, options={CONF_TRACK_CLIENTS: False}
+        config_entry_setup, options={CONF_CLIENT_TRACKING: CLIENT_TRACKING_NONE}
     )
     await hass.async_block_till_done()
 
@@ -979,7 +981,7 @@ async def test_entity_not_added_retried(
 
     hass.states.async_remove(entity_id)
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_TRACK_CLIENTS: False}
+        config_entry, options={CONF_CLIENT_TRACKING: CLIENT_TRACKING_NONE}
     )
     await hass.async_block_till_done()
 

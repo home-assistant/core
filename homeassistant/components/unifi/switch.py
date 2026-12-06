@@ -75,6 +75,7 @@ from .entity import (
     async_port_device_info_fn,
     async_port_poe_supported_fn,
     async_save_firewall_policy_schedule,
+    async_setup_entity_removal_by_options,
     async_unifi_network_device_info_fn,
     async_wlan_device_info_fn,
 )
@@ -88,9 +89,7 @@ CLIENT_UNBLOCKED = (EventKey.WIRED_CLIENT_UNBLOCKED, EventKey.WIRELESS_CLIENT_UN
 
 @callback
 def async_block_client_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
-    """Check if client is allowed."""
-    if obj_id in hub.config.option_supported_clients:
-        return True
+    """Check if the client is selected for network access control."""
     return obj_id in hub.config.option_block_clients
 
 
@@ -308,6 +307,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSwitchEntityDescription, ...] = (
         is_on_fn=lambda hub, client: not client.blocked,
         object_fn=lambda api, obj_id: api.clients[obj_id],
         only_event_for_state_change=True,
+        options_allowed_fn=async_block_client_allowed_fn,
         unique_id_fn=lambda hub, obj_id: f"block-{obj_id}",
     ),
     UnifiSwitchEntityDescription[DPIRestrictionGroups, DPIRestrictionGroup](
@@ -465,6 +465,9 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up switches for UniFi Network integration."""
+    async_setup_entity_removal_by_options(
+        config_entry.runtime_data, SWITCH_DOMAIN, ENTITY_DESCRIPTIONS
+    )
     config_entry.runtime_data.entity_loader.register_platform(
         async_add_entities,
         UnifiSwitchEntity,

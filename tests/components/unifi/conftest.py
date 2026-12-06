@@ -16,6 +16,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.unifi import STORAGE_KEY, STORAGE_VERSION
+from homeassistant.components.unifi.config_flow import UnifiFlowHandler
 from homeassistant.components.unifi.const import CONF_SITE_ID, DOMAIN
 from homeassistant.components.unifi.hub.connection import RETRY_DELAYS, RETRY_JITTER
 from homeassistant.const import (
@@ -119,6 +120,7 @@ def fixture_config_entry(
         domain=DOMAIN,
         entry_id="1",
         unique_id="1",
+        minor_version=UnifiFlowHandler.MINOR_VERSION,
         data=config_entry_data,
         options=config_entry_options,
     )

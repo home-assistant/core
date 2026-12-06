@@ -1,7 +1,7 @@
 """UniFi entity representation."""
 
 from abc import abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, time
 from functools import partial
@@ -36,7 +36,12 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity, EntityDescription
 from homeassistant.util import dt as dt_util
 
-from .const import ATTR_MANUFACTURER, DOMAIN
+from .const import (
+    ATTR_MANUFACTURER,
+    CLIENT_TRACKING_NONE,
+    CLIENT_TRACKING_SELECTED,
+    DOMAIN,
+)
 from .coordinator import UnifiDataUpdateCoordinator
 
 if TYPE_CHECKING:
@@ -61,6 +66,33 @@ def async_client_ssid_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
         and hub.config.option_ssid_filter
         and client.essid not in hub.config.option_ssid_filter
     )
+
+
+@callback
+def async_client_tracking_options_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
+    """Check if the tracking options can allow a tracker for a client.
+
+    This doesn't depend on the current connection of the client, such as its
+    SSID, so False means the options leave the client out for certain. A
+    client counts as wireless once it has been seen on Wi-Fi, which is
+    stored, and as wired when the controller lists it but it was never seen
+    on Wi-Fi. The wired and private MAC filters don't leave out a client that
+    is neither.
+    """
+    config = hub.config
+    if config.option_client_tracking == CLIENT_TRACKING_NONE:
+        return False
+    if obj_id in config.option_supported_clients:
+        return True
+    if config.option_client_tracking == CLIENT_TRACKING_SELECTED:
+        return False
+    if obj_id in hub.entity_loader.wireless_clients:
+        return not (
+            config.option_ignore_local_mac and is_locally_administered_mac(obj_id)
+        )
+    if obj_id in hub.api.clients or obj_id in hub.api.clients_all:
+        return config.option_track_wired_clients
+    return True
 
 
 @callback
@@ -334,6 +366,74 @@ class UnifiEntityDescription[HandlerT: APIHandler, ItemT: ApiItem](EntityDescrip
     """Which UniFi events to listen on."""
     should_poll: bool = False
     """If entity needs to do regular checks on state."""
+    options_allowed_fn: Callable[[UnifiHub, str], bool] | None = None
+    """Determine if the options can allow the entity of a client MAC.
+
+    Unlike allowed_fn, this doesn't depend on the current connection of the
+    client, such as its SSID, so False means the options leave the client
+    out for certain. Registry entries it rejects are removed, disabled ones
+    too, including those of clients the controller doesn't list. The unique
+    ID has to end with the MAC after its last dash.
+    """
+
+
+@callback
+def async_remove_entities_not_allowed_by_options(
+    hub: UnifiHub, domain: str, descriptions: Iterable[UnifiEntityDescription]
+) -> None:
+    """Remove the registry entries of client entities the options leave out.
+
+    A loaded entity removes itself when the options change, but a disabled
+    entity is never loaded, and neither is the entity of a client that is no
+    longer allowed after a restart or that is disconnected. Their registry
+    entries are removed here, so they don't keep a client device around. A
+    client device left without entities is removed.
+    """
+    options_allowed_fns = [
+        (description.unique_id_fn, description.options_allowed_fn)
+        for description in descriptions
+        if description.options_allowed_fn is not None
+    ]
+    entity_registry = er.async_get(hub.hass)
+    device_ids: set[str] = set()
+    for entry in er.async_entries_for_config_entry(
+        entity_registry, hub.config.entry.entry_id
+    ):
+        if entry.domain != domain:
+            continue
+        mac = entry.unique_id.rpartition("-")[2]
+        if not any(
+            unique_id_fn(hub, mac) == entry.unique_id
+            and not options_allowed_fn(hub, mac)
+            for unique_id_fn, options_allowed_fn in options_allowed_fns
+        ):
+            continue
+        entity_registry.async_remove(entry.entity_id)
+        if entry.device_id is not None:
+            device_ids.add(entry.device_id)
+
+    device_registry = dr.async_get(hub.hass)
+    for device_id in device_ids:
+        if not er.async_entries_for_device(
+            entity_registry, device_id, include_disabled_entities=True
+        ):
+            device_registry.async_remove_device(device_id)
+
+
+@callback
+def async_setup_entity_removal_by_options(
+    hub: UnifiHub, domain: str, descriptions: Iterable[UnifiEntityDescription]
+) -> None:
+    """Remove client entities the options leave out, at setup and on changes."""
+
+    @callback
+    def remove_entities() -> None:
+        async_remove_entities_not_allowed_by_options(hub, domain, descriptions)
+
+    remove_entities()
+    hub.config.entry.async_on_unload(
+        async_dispatcher_connect(hub.hass, hub.signal_options_update, remove_entities)
+    )
 
 
 class UnifiEntity[HandlerT: APIHandler, ItemT: ApiItem](Entity):
@@ -502,8 +602,15 @@ class UnifiEntity[HandlerT: APIHandler, ItemT: ApiItem](Entity):
         self.async_signalling_callback(ItemEvent.ADDED, self._obj_id)
 
     async def async_signal_options_updated(self) -> None:
-        """Config entry options are updated, remove entity if option is disabled."""
-        if not self.entity_description.allowed_fn(self.hub, self._obj_id):
+        """Config entry options are updated, remove entity if option is disabled.
+
+        A client entity is only removed when the options leave the client out,
+        not when its current connection does, such as roaming to an SSID
+        outside the filter.
+        """
+        description = self.entity_description
+        allowed_fn = description.options_allowed_fn or description.allowed_fn
+        if not allowed_fn(self.hub, self._obj_id):
             await self.remove_item({self._obj_id})
 
     async def remove_item(self, keys: set) -> None:

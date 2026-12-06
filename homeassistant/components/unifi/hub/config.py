@@ -14,26 +14,27 @@ from homeassistant.const import (
 )
 
 from ..const import (
+    CLIENT_TRACKING_NONE,
     CONF_ALLOW_BANDWIDTH_SENSORS,
     CONF_ALLOW_UPTIME_SENSORS,
     CONF_BLOCK_CLIENT,
     CONF_CLIENT_SOURCE,
+    CONF_CLIENT_TRACKING,
     CONF_DETECTION_TIME,
     CONF_DPI_RESTRICTIONS,
     CONF_IGNORE_LOCAL_MAC,
     CONF_IGNORE_WIRED_BUG,
     CONF_SITE_ID,
     CONF_SSID_FILTER,
-    CONF_TRACK_CLIENTS,
     CONF_TRACK_DEVICES,
     CONF_TRACK_WIRED_CLIENTS,
     DEFAULT_ALLOW_BANDWIDTH_SENSORS,
     DEFAULT_ALLOW_UPTIME_SENSORS,
+    DEFAULT_CLIENT_TRACKING,
     DEFAULT_DETECTION_TIME,
     DEFAULT_DPI_RESTRICTIONS,
     DEFAULT_IGNORE_LOCAL_MAC,
     DEFAULT_IGNORE_WIRED_BUG,
-    DEFAULT_TRACK_CLIENTS,
     DEFAULT_TRACK_DEVICES,
     DEFAULT_TRACK_WIRED_CLIENTS,
 )
@@ -55,15 +56,18 @@ class UnifiConfig:
     site: str
     ssl_context: ssl.SSLContext | Literal[False]
 
-    option_supported_clients: list[str]
-    """Allow creating entities from clients."""
-
     # Device tracker options
 
-    option_track_clients: list[str]
-    """Config entry option to not track clients."""
-    option_track_wired_clients: list[str]
-    """Config entry option to not track wired clients."""
+    option_client_tracking: str
+    """Which clients to track: none, all clients that pass the filters, or the selected ones."""
+    option_supported_clients: list[str]
+    """Selected clients to track.
+
+    With "all" these are tracked even when the wired or private MAC filter
+    would leave them out. Empty when no clients are tracked.
+    """
+    option_track_wired_clients: bool
+    """Config entry option to track wired clients, when tracking all clients."""
     option_track_devices: bool
     """Config entry option to not track devices."""
     option_ssid_filter: set[str]
@@ -94,6 +98,7 @@ class UnifiConfig:
         """Create object from config entry."""
         config = config_entry.data
         options = config_entry.options
+        client_tracking = options.get(CONF_CLIENT_TRACKING, DEFAULT_CLIENT_TRACKING)
         return cls(
             entry=config_entry,
             host=config[CONF_HOST],
@@ -102,8 +107,12 @@ class UnifiConfig:
             port=config[CONF_PORT],
             site=config[CONF_SITE_ID],
             ssl_context=config.get(CONF_VERIFY_SSL, False),
-            option_supported_clients=options.get(CONF_CLIENT_SOURCE, []),
-            option_track_clients=options.get(CONF_TRACK_CLIENTS, DEFAULT_TRACK_CLIENTS),
+            option_client_tracking=client_tracking,
+            option_supported_clients=(
+                []
+                if client_tracking == CLIENT_TRACKING_NONE
+                else options.get(CONF_CLIENT_SOURCE, [])
+            ),
             option_track_wired_clients=options.get(
                 CONF_TRACK_WIRED_CLIENTS, DEFAULT_TRACK_WIRED_CLIENTS
             ),
