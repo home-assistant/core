@@ -206,6 +206,13 @@ def _cannot_connect(err: PyiCloudConnectionException) -> ConfigEntryNotReady:
     )
 
 
+def _stop_find_my_keep_alive(api: PyiCloudService) -> None:
+    """Stop the Find My keep-alive thread pyicloud started for a service."""
+    # If the Find My service was never built, no thread was started.
+    with suppress(PyiCloudException):
+        api.devices.stop_event.set()
+
+
 class IcloudAccount:
     """Representation of an iCloud account."""
 
@@ -375,6 +382,10 @@ class IcloudAccount:
         with self._setup_recovery_lock:
             if rejected is not None and self.api is not rejected:
                 return False
+            if rejected is not None:
+                # Its keep-alive thread would otherwise keep polling with the
+                # session iCloud just rejected, next to the replacement's.
+                _stop_find_my_keep_alive(rejected)
 
             try:
                 replacement = self._create_setup_recovery_service()
@@ -867,11 +878,8 @@ class IcloudAccount:
 
     def stop_find_my_keep_alive(self) -> None:
         """Stop pyicloud's Find My keep-alive thread, in the executor."""
-        if self.api is None:
-            return
-        # If the Find My service was never built, no thread was started.
-        with suppress(PyiCloudException):
-            self.api.devices.stop_event.set()
+        if self.api is not None:
+            _stop_find_my_keep_alive(self.api)
 
     def cancel_fetch(self) -> None:
         """Cancel the scheduled fetch timer."""

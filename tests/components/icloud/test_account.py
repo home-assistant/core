@@ -1772,7 +1772,11 @@ async def test_setup_recovers_a_rejection_at_service_construction(
 async def test_setup_recovers_a_rejection_at_device_read(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """A session turned down while reading device info is replaced in setup."""
+    """A session turned down while reading device info is replaced in setup.
+
+    The rejected service's Find My keep-alive thread is stopped, so it does not
+    keep polling with the dead session next to the replacement's.
+    """
     device = MockAppleDeviceWithFeatures(dict(DEVICE))
     fresh_api = _setup_service(device)
     first_api = _RejectFirstDeviceRead(_setup_service(device), device)
@@ -1798,6 +1802,9 @@ async def test_setup_recovers_a_rejection_at_device_read(
             "homeassistant.components.icloud.account.track_point_in_utc_time",
             wraps=track_point_in_utc_time,
         ) as schedule,
+        patch(
+            "homeassistant.components.icloud.account._stop_find_my_keep_alive"
+        ) as stop_keep_alive,
     ):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -1805,6 +1812,7 @@ async def test_setup_recovers_a_rejection_at_device_read(
 
     assert attempts == 2
     assert first_api.reads == 1
+    stop_keep_alive.assert_called_once_with(first_api)
     await _assert_setup_recovered(hass, freezer, config_entry, device)
 
 
