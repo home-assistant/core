@@ -52,6 +52,12 @@
     "dataset_unconfirmed": {
       "message": "A change to this Thread network is not confirmed yet: Home Assistant is still reading back its border routers, so the stored dataset may be out of date. Try again once it is confirmed."
     },
+    "devices_moving": {
+      "message": "Devices are being moved onto or off this border router's Thread network, and may need it to get back. Try again once they have moved."
+    },
+    "network_devices_moving": {
+      "message": "Devices are being moved onto this Thread network. Try again once that is done."
+    },
     "pending_dataset_in_place": {
       "message": "Another change to the Thread network is still in progress. Wait for it to complete, then try again."
     },

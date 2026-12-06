@@ -41,6 +41,7 @@ from .network_change import (
 )
 from .pending_dataset import (
     DatasetChangeRefused,
+    NetworkHold,
     PropagationWindows,
     after,
     async_check_not_stopping,
@@ -63,6 +64,7 @@ __all__ = [
     "DatasetEntry",
     "ManagedBorderRouter",
     "NetworkDatasetConflict",
+    "NetworkHold",
     "PropagationWindows",
     "active_timestamp",
     "after",

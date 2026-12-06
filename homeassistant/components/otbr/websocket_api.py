@@ -242,8 +242,11 @@ async def _async_check_not_mid_change(hass: HomeAssistant, data: OTBRData) -> No
         # No network to check a window for.
         raise _WriteRefused("router_dataset_invalid")
     windows = await async_get_propagation_windows(hass)
-    if remaining := windows.seconds_left(str(xpan).lower()):
+    extended_pan_id = str(xpan).lower()
+    if remaining := windows.pending_seconds_left(extended_pan_id):
         raise _WriteRefused("dataset_propagating", remaining=str(remaining))
+    if windows.seconds_left(extended_pan_id):
+        raise _WriteRefused("network_devices_moving")
 
 
 async def _async_write[_R](
@@ -288,13 +291,28 @@ async def websocket_create_network(
     """Create a new Thread network.
 
     Also mid-change: the router leaves its mesh, and a reset is the way out of
-    a pending dataset that never completes.
+    a pending dataset that never completes. Not while devices are moved onto or
+    off the router's network, which may need it to get back.
     """
 
     async def change() -> None:
         # The channel picked here must not race another writer's change.
         async with async_dataset_change_lock(hass):
             _check_loaded(hass, data)
+            windows = await async_get_propagation_windows(hass)
+            if held := windows.held_networks():
+                try:
+                    tlvs = await data.get_active_dataset_tlvs()
+                    xpan = (
+                        None
+                        if tlvs is None
+                        else parse_dataset(tlvs).get(MeshcopTLVType.EXTPANID)
+                    )
+                except HomeAssistantError as exc:
+                    raise _WriteRefused("get_dataset_failed", exc) from exc
+                if xpan is not None and str(xpan).lower() in held:
+                    raise _WriteRefused("devices_moving")
+
             channel = await get_allowed_channel(hass, data.url) or DEFAULT_CHANNEL
             _check_before_write(hass, data)
 
@@ -377,7 +395,7 @@ async def websocket_set_network(
             # until the store follows the change, the stored dataset may be the old.
             if xpan := dataset.get(MeshcopTLVType.EXTPANID):
                 windows = await async_get_propagation_windows(hass)
-                if remaining := windows.seconds_left(str(xpan).lower()):
+                if remaining := windows.pending_seconds_left(str(xpan).lower()):
                     raise _WriteRefused("dataset_propagating", remaining=str(remaining))
                 changes = await async_get_unconfirmed_changes(hass)
                 if changes.is_unconfirmed(str(xpan), await async_get_store(hass)):
