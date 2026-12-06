@@ -95,6 +95,43 @@ async def test_fire_risk_forecast(
 
 
 @pytest.mark.parametrize(
+    "load_platforms",
+    [[Platform.WEATHER]],
+)
+@pytest.mark.parametrize(
+    ("mock_method", "data_field"),
+    [
+        ("async_get_daily_forecast", "fire_daily"),
+        ("async_get_hourly_forecast", "fire_hourly"),
+    ],
+)
+async def test_weather_available_when_fire_data_missing(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+    mock_fire_client: SMHIFirePointForecast,
+    mock_method: str,
+    data_field: str,
+) -> None:
+    """Test normal weather remains available when fire forecast data is missing."""
+    getattr(mock_fire_client, mock_method).return_value = []
+
+    # Refresh the fire coordinator with the empty API response.
+    await load_int.runtime_data[1].async_refresh()
+    await hass.async_block_till_done()
+
+    # Verify the requested fire data is empty.
+    assert getattr(load_int.runtime_data[1].data, data_field) == []
+
+    # Verify the normal weather entity is unaffected.
+    state = hass.states.get(ENTITY_ID)
+
+    assert state
+    assert state.state == "cloudy"
+    assert state.attributes["temperature"] == 10.4
+    assert state.attributes["humidity"] == 80
+
+
+@pytest.mark.parametrize(
     "to_load",
     [1],
 )
