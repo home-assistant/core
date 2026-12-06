@@ -1,5 +1,6 @@
 """Support for 1-Wire entities."""
 
+import asyncio
 import logging
 from typing import Any, override
 
@@ -30,11 +31,18 @@ class OneWireEntity(Entity):
     ) -> None:
         """Initialize the entity."""
         self.entity_description = description
+        self._device_id = device_id
         self._attr_unique_id = f"/{device_id}/{description.key}"
         self._attr_device_info = device_info
         self._device_file = device_file
         self._state: str | None = None
         self._owproxy = owproxy
+        self._read_lock = asyncio.Lock()
+
+    @property
+    def device_id(self) -> str:
+        """Return the 1-Wire device ID."""
+        return self._device_id
 
     @property
     @override
@@ -55,17 +63,30 @@ class OneWireEntity(Entity):
                 translation_placeholders={"device_file": self._device_file},
             ) from exc
 
+    def _set_unavailable(
+        self, err: OWServerError | None = None, *, log_level: int = logging.ERROR
+    ) -> None:
+        """Mark the entity unavailable and log once on the transition."""
+        if self._attr_available:
+            _LOGGER.log(log_level, "Error fetching %s data: %s", self.name, err)
+            self._attr_available = False
+        self._state = None
+
+    async def _async_read_device_file(self, device_file: str) -> bool:
+        """Read a value from owserver and update entity availability/state."""
+        try:
+            state = await self._owproxy.read(device_file)
+        except OWServerError as exc:
+            self._set_unavailable(exc)
+            return False
+
+        if not self._attr_available:
+            self._attr_available = True
+            _LOGGER.info("Fetching %s data recovered", self.name)
+        self._state = state.decode("ascii").strip()
+        return True
+
     async def async_update(self) -> None:
         """Get the latest data from the device."""
-        try:
-            state = await self._owproxy.read(self._device_file)
-        except OWServerError as exc:
-            if self._attr_available:
-                _LOGGER.error("Error fetching %s data: %s", self.name, exc)
-                self._attr_available = False
-            self._state = None
-        else:
-            if not self._attr_available:
-                self._attr_available = True
-                _LOGGER.info("Fetching %s data recovered", self.name)
-            self._state = state.decode("ascii").strip()
+        async with self._read_lock:
+            await self._async_read_device_file(self._device_file)
