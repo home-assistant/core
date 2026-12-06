@@ -44,6 +44,8 @@ DOMAIN = "zwave_js"
 # race, so removing its entry flags it instead of aborting it.
 FLOW_BUSY_CONTEXT = "zwave_js_flow_busy"
 FLOW_ENTRY_REMOVED_CONTEXT = "zwave_js_flow_entry_removed"
+# The form links the network backup, so removing the entry keeps the flow
+FLOW_STEP_RESTORE_FAILED = "restore_failed"
 
 # Add-on config restores of aborted config flows
 DATA_ADDON_CONFIG_RESTORES: HassKey[set[asyncio.Task[None]]] = HassKey(

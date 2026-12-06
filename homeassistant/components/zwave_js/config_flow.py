@@ -57,6 +57,7 @@ from .const import (
     DOMAIN,
     FLOW_BUSY_CONTEXT,
     FLOW_ENTRY_REMOVED_CONTEXT,
+    FLOW_STEP_RESTORE_FAILED,
 )
 from .helpers import CannotConnect, async_get_version_info, format_home_id_for_display
 from .models import ZwaveJSConfigEntry
@@ -1407,7 +1408,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.restore_backup_task
         except AbortFlow as err:
             _LOGGER.error(err)
-            return self.async_show_progress_done(next_step_id="restore_failed")
+            return self.async_show_progress_done(next_step_id=FLOW_STEP_RESTORE_FAILED)
         finally:
             self.restore_backup_task = None
 
@@ -1681,7 +1682,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         assert self.backup_data is not None
 
         return self.async_show_form(
-            step_id="restore_failed",
+            step_id=FLOW_STEP_RESTORE_FAILED,
             description_placeholders={
                 "file_path": str(self.backup_filepath),
                 "file_url": (
