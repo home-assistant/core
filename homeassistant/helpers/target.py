@@ -14,6 +14,7 @@ from homeassistant.const import (
     CONF_EXCLUDE,
     ENTITY_MATCH_ALL,
     ENTITY_MATCH_NONE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import (
@@ -22,6 +23,7 @@ from homeassistant.core import (
     EventStateChangedData,
     HomeAssistant,
     State,
+    async_noop,
     callback,
 )
 from homeassistant.exceptions import HomeAssistantError
@@ -711,6 +713,105 @@ class TargetStateChangeTracker(TargetEntityChangeTracker):
         for task in self._update_tasks:
             task.cancel()
         self._update_tasks.clear()
+
+
+@callback
+def async_track_target_mismatch(
+    hass: HomeAssistant,
+    target_selection: TargetSelection,
+    entity_filter: Callable[[set[str]], set[str]],
+    action: Callable[[set[str]], None],
+) -> CALLBACK_TYPE:
+    """Track directly targeted entities which exist but are dropped by the filter.
+
+    `action` is called with the mismatched entity ids once when tracking starts,
+    and again whenever they change. Entities reached through a device, area,
+    floor or label are not reported: those targets are expected to contain
+    entities the filter drops. Entities which don't exist are not reported either.
+
+    The filter is rechecked on entity registry updates of the targeted
+    entities, and when one of them appears, disappears or changes its device
+    class or supported features. Device, area and label registry updates are
+    not tracked, so an exclude which works through them is only reevaluated
+    when one of the targeted entities changes.
+    """
+    candidates = target_selection.entity_ids - {ENTITY_MATCH_ALL}
+    if target_selection.exclude is not None:
+        candidates -= target_selection.exclude.entity_ids
+    if not candidates:
+        action(set())
+        return async_noop
+
+    ent_reg = er.async_get(hass)
+    mismatched: set[str] = set()
+
+    @callback
+    def _mismatched_entities() -> set[str]:
+        """Return the direct entity ids which exist but are dropped by the filter."""
+        targeted = candidates - async_extract_excluded_entity_ids(
+            hass, target_selection, expand_group=False
+        )
+        existing = {
+            entity_id
+            for entity_id in targeted
+            if hass.states.get(entity_id) is not None
+            or ent_reg.async_get(entity_id) is not None
+        }
+        return existing - entity_filter(existing)
+
+    @callback
+    def _update(_: Event[Any] | None = None) -> None:
+        """Report the mismatched entities if they changed."""
+        nonlocal mismatched
+        if (new_mismatched := _mismatched_entities()) == mismatched:
+            return
+        mismatched = new_mismatched
+        action(set(mismatched))
+
+    @callback
+    def _registry_event_filter(event_data: er.EventEntityRegistryUpdatedData) -> bool:
+        """Return if the registry update is about a candidate entity."""
+        return (
+            event_data["entity_id"] in candidates
+            or event_data.get("old_entity_id") in candidates
+        )
+
+    @callback
+    def _state_changed(event: Event[EventStateChangedData]) -> None:
+        """Recheck when an entity appears, disappears or changes what filters use."""
+        old_state = event.data["old_state"]
+        new_state = event.data["new_state"]
+        if (
+            old_state is None
+            or new_state is None
+            or any(
+                old_state.attributes.get(attr) != new_state.attributes.get(attr)
+                for attr in (
+                    EntityStateAttribute.DEVICE_CLASS,
+                    EntityStateAttribute.SUPPORTED_FEATURES,
+                )
+            )
+        ):
+            _update()
+
+    mismatched = _mismatched_entities()
+    action(set(mismatched))
+    unsubs = [
+        hass.bus.async_listen(
+            er.EVENT_ENTITY_REGISTRY_UPDATED,
+            _update,
+            event_filter=_registry_event_filter,
+        ),
+        async_track_state_change_event(hass, candidates, _state_changed),
+    ]
+
+    @callback
+    def _unsubscribe() -> None:
+        """Stop tracking."""
+        for unsub in unsubs:
+            unsub()
+
+    return _unsubscribe
 
 
 async def async_track_target_selector_state_change_event(

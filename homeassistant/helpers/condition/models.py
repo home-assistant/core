@@ -4,6 +4,7 @@ import abc
 from collections.abc import Callable
 from contextvars import copy_context
 from dataclasses import dataclass
+import functools
 import logging
 from typing import Any, Never, TypedDict, Unpack, final
 
@@ -154,6 +155,17 @@ class ConditionChecker(abc.ABC):
         """
         return async_noop
 
+    @callback
+    def async_track_target_mismatch(
+        self, action: Callable[[set[str]], None]
+    ) -> CALLBACK_TYPE:
+        """Track directly targeted entities which exist but the condition ignores.
+
+        `action` is called with the entity ids when tracking starts and whenever
+        they change. Conditions which don't filter their targets don't report.
+        """
+        return async_noop
+
     @final
     def async_check(
         self, *, variables: TemplateVarsType = None, **kwargs: Never
@@ -209,6 +221,24 @@ class ConditionsChecker:
         self._unloaded = True
         for condition in self._conditions:
             condition.async_unload()
+
+    @callback
+    def async_track_target_mismatch(
+        self, action: Callable[[int, set[str]], None]
+    ) -> CALLBACK_TYPE:
+        """Track target mismatches of each condition, reported by its index."""
+        unsubs = [
+            condition.async_track_target_mismatch(functools.partial(action, index))
+            for index, condition in enumerate(self._conditions)
+        ]
+
+        @callback
+        def unsubscribe() -> None:
+            """Stop tracking."""
+            for unsub in unsubs:
+                unsub()
+
+        return unsubscribe
 
     def async_check(
         self, *, variables: TemplateVarsType = None, **kwargs: Never

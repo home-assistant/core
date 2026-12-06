@@ -1,6 +1,6 @@
 """Entity state trigger helpers."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Protocol, cast, override
 
@@ -38,7 +38,9 @@ from homeassistant.helpers.selector import (
     NumericThresholdType,
 )
 from homeassistant.helpers.target import (
+    TargetSelection,
     TargetStateChangedData,
+    async_track_target_mismatch,
     async_track_target_selector_state_change_event,
 )
 from homeassistant.helpers.typing import ConfigType, Undefined
@@ -161,6 +163,16 @@ class EntityTriggerBase(Trigger):
     def entity_filter(self, entities: set[str]) -> set[str]:
         """Filter entities matching any of the domain specs."""
         return filter_by_domain_specs(self._hass, self._domain_specs, entities)
+
+    @callback
+    @override
+    def async_track_target_mismatch(
+        self, action: Callable[[set[str]], None]
+    ) -> CALLBACK_TYPE:
+        """Track directly targeted entities which exist but the trigger ignores."""
+        return async_track_target_mismatch(
+            self._hass, TargetSelection(self._target), self.entity_filter, action
+        )
 
     def _get_tracked_value(self, state: State) -> Any:
         """Get the tracked value from a state based on the DomainSpec."""
