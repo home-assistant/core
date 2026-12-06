@@ -34,6 +34,10 @@ def api_data():
         yield data
 
 
+def _pet(api_data: dict) -> dict:
+    return next(p for p in api_data["pets"] if p["id"] == MOCK_PET["id"])
+
+
 def _cat_flap_tags(api_data: dict) -> list[dict]:
     return next(d for d in api_data["devices"] if d["id"] == MOCK_CAT_FLAP["id"])[
         "tags"
@@ -131,4 +135,35 @@ async def test_unavailable_when_tag_removed(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+
+async def test_follows_new_pet_tag(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    api_data: dict,
+    surepetcare,
+    mock_config_entry_setup: MockConfigEntry,
+) -> None:
+    """The switch follows the pet to a new tag, and goes unavailable without one."""
+    new_tag_id = PET_TAG_ID + 1
+    _pet(api_data)["tag_id"] = new_tag_id
+    _cat_flap_tags(api_data).append({"id": new_tag_id, "index": 2, "profile": 3})
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+    )
+    surepetcare.set_device_tag_profile.assert_awaited_once_with(
+        MOCK_CAT_FLAP["id"], new_tag_id, 2
+    )
+
+    del _pet(api_data)["tag_id"]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE

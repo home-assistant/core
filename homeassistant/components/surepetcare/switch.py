@@ -86,11 +86,13 @@ class SurePetcareIndoorModeSwitch(SurePetcareEntity, SwitchEntity):
     @callback
     @override
     def _update_attr(self, surepy_entity: SurepyEntity) -> None:
-        """Update the state from the flap's tag list."""
+        """Update the state from the pet's tag and the flap's tag list."""
+        tag_id = surepy_entity.raw_data().get("tag_id")
         flap = self.coordinator.data.get(self._flap_id)
-        if flap is None:
+        if not tag_id or flap is None:
             self._available = False
             return
+        self._tag_id = int(tag_id)
         profile = _flap_tag_profiles(flap).get(self._tag_id)
         self._available = profile is not None and bool(
             flap.raw_data()["status"].get("online")
