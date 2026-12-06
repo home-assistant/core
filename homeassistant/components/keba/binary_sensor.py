@@ -7,24 +7,19 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import KebaHandler
-from .const import DOMAIN
+from . import KebaConfigEntry, KebaHandler
+from .entity import KebaEntity
 
 
-async def async_setup_platform(
+async def async_setup_entry(
     hass: HomeAssistant,
-    config: ConfigType,
-    async_add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
+    entry: KebaConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the KEBA charging station platform."""
-    if discovery_info is None:
-        return
-
-    keba: KebaHandler = hass.data[DOMAIN]
+    """Set up the entities of a KEBA charging station."""
+    keba = entry.runtime_data
 
     sensors = [
         KebaBinarySensor(
@@ -59,10 +54,8 @@ async def async_setup_platform(
     async_add_entities(sensors)
 
 
-class KebaBinarySensor(BinarySensorEntity):
+class KebaBinarySensor(KebaEntity, BinarySensorEntity):
     """Representation of a binary sensor of a KEBA charging station."""
-
-    _attr_should_poll = False
 
     def __init__(
         self,
@@ -73,13 +66,12 @@ class KebaBinarySensor(BinarySensorEntity):
         device_class: BinarySensorDeviceClass,
     ) -> None:
         """Initialize the KEBA Sensor."""
+        super().__init__(keba, entity_type)
         self._key = key
-        self._keba = keba
         self._attributes: dict[str, Any] = {}
 
         self._attr_device_class = device_class
-        self._attr_name = f"{keba.device_name} {name}"
-        self._attr_unique_id = f"{keba.device_id}_{entity_type}"
+        self._attr_name = name
 
     @property
     @override
@@ -113,12 +105,3 @@ class KebaBinarySensor(BinarySensorEntity):
             self._attributes["fallback_current"] = str(self._keba.get_value("Curr FS"))
         elif self._key == "Authreq":
             self._attr_is_on = self._keba.get_value(self._key) == 0
-
-    def update_callback(self) -> None:
-        """Schedule a state update."""
-        self.async_schedule_update_ha_state(True)
-
-    @override
-    async def async_added_to_hass(self) -> None:
-        """Add update callback after being added to hass."""
-        self._keba.add_update_listener(self.update_callback)
