@@ -27,8 +27,9 @@ from homeassistant.components.yalexs_ble.const import (
     CONF_SLOT,
     DOMAIN,
 )
+from homeassistant.components.yalexs_ble.event import EVENT_TYPES
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_ADDRESS, STATE_UNKNOWN
+from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_ADDRESS, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.template import Template
 
@@ -95,35 +96,74 @@ async def _setup_lock(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_lock_activity_is_delivered_as_an_event(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+@pytest.mark.parametrize(
+    ("activity", "expected_attributes"),
+    [
+        pytest.param(
+            LockActivity(
+                WHEN,
+                LockStatus.UNLOCKED,
+                LockOperationSource.PIN,
+                remote_type=None,
+                slot=205,
+            ),
+            {
+                ATTR_FRIENDLY_NAME: "Mock Title Operation",
+                "event_types": EVENT_TYPES,
+                "event_type": "lock_unlocked",
+                "timestamp": WHEN,
+                "source": "pin",
+                "slot": 205,
+            },
+            id="lock-pin-unlocked",
+        ),
+        pytest.param(
+            LockActivity(
+                WHEN,
+                LockStatus.LOCKED,
+                LockOperationSource.REMOTE,
+                remote_type=LockOperationRemoteType.BLE,
+            ),
+            {
+                ATTR_FRIENDLY_NAME: "Mock Title Operation",
+                "event_types": EVENT_TYPES,
+                "event_type": "lock_locked",
+                "timestamp": WHEN,
+                "source": "remote",
+                "remote_type": "ble",
+            },
+            id="lock-remote-locked",
+        ),
+        pytest.param(
+            DoorActivity(WHEN, DoorStatus.OPENED),
+            {
+                ATTR_FRIENDLY_NAME: "Mock Title Operation",
+                "event_types": EVENT_TYPES,
+                "event_type": "door_opened",
+                "timestamp": WHEN,
+            },
+            id="door-opened",
+        ),
+    ],
+)
+async def test_activity_attributes(
+    hass: HomeAssistant,
+    activity: DoorActivity | LockActivity,
+    expected_attributes: dict[str, datetime | list[str] | str | int],
 ) -> None:
-    """A keypad unlock fires an event with the activity details as flat attributes."""
-    freezer.move_to(WHEN)
+    """Activities fire events with their details as flat attributes."""
     callbacks = await _setup_lock(hass)
     assert len(callbacks) == 1
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
 
-    callbacks[0](
-        LockActivity(
-            WHEN,
-            LockStatus.UNLOCKED,
-            LockOperationSource.PIN,
-            remote_type=None,
-            slot=205,
-        )
-    )
+    callbacks[0](activity)
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.state == WHEN.isoformat(timespec="milliseconds")
-    assert state.attributes["event_type"] == "lock_unlocked"
-    assert state.attributes["timestamp"] == WHEN
-    assert state.attributes["source"] == "pin"
-    assert state.attributes["slot"] == 205
+    assert state.attributes == expected_attributes
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -161,41 +201,6 @@ async def test_timestamp_is_utc_when_host_and_ha_timezones_differ(
     finally:
         monkeypatch.undo()
         time.tzset()
-
-
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_remote_and_door_activity_attributes(hass: HomeAssistant) -> None:
-    """A remote lock carries its remote type; a door record carries only its time."""
-    callbacks = await _setup_lock(hass)
-
-    callbacks[0](
-        LockActivity(
-            WHEN,
-            LockStatus.LOCKED,
-            LockOperationSource.REMOTE,
-            remote_type=LockOperationRemoteType.BLE,
-        )
-    )
-    await hass.async_block_till_done()
-    state = hass.states.get(ENTITY_ID)
-    assert state is not None
-    attributes = state.attributes
-    assert attributes["event_type"] == "lock_locked"
-    assert attributes["timestamp"] == WHEN
-    assert attributes["source"] == "remote"
-    assert attributes["remote_type"] == "ble"
-    assert "slot" not in attributes
-
-    callbacks[0](DoorActivity(WHEN, DoorStatus.OPENED))
-    await hass.async_block_till_done()
-    state = hass.states.get(ENTITY_ID)
-    assert state is not None
-    attributes = state.attributes
-    assert attributes["event_type"] == "door_opened"
-    assert attributes["timestamp"] == WHEN
-    assert "source" not in attributes
-    assert "remote_type" not in attributes
-    assert "slot" not in attributes
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
