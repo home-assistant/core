@@ -34,7 +34,6 @@ STANDARD_SUPPORTED_FEATURES = (
     | MediaPlayerEntityFeature.VOLUME_STEP
     | MediaPlayerEntityFeature.VOLUME_MUTE
     | MediaPlayerEntityFeature.STOP
-    | MediaPlayerEntityFeature.PLAY_MEDIA
 )
 
 
@@ -105,6 +104,9 @@ class AlexaDevicesMediaPlayer(AmazonEntity, MediaPlayerEntity):
         """Return dynamically supported features based on current media."""
         features = STANDARD_SUPPORTED_FEATURES
 
+        if self.device.voice_control_supported:
+            features |= MediaPlayerEntityFeature.PLAY_MEDIA
+
         if self.media_state is None:
             return features
 
@@ -116,6 +118,9 @@ class AlexaDevicesMediaPlayer(AmazonEntity, MediaPlayerEntity):
 
         if self.media_state.previous_enabled:
             features |= MediaPlayerEntityFeature.PREVIOUS_TRACK
+
+        if self.media_state.shuffle_enabled:
+            features |= MediaPlayerEntityFeature.SHUFFLE_SET
 
         return features
 
@@ -214,6 +219,14 @@ class AlexaDevicesMediaPlayer(AmazonEntity, MediaPlayerEntity):
             return MediaType.MUSIC
         return None
 
+    @property
+    @override
+    def shuffle(self) -> bool | None:
+        """Return True if shuffle is enabled."""
+        if not self.media_state:
+            return None
+        return self.media_state.shuffle_on
+
     @override
     async def async_play_media(
         self,
@@ -283,12 +296,14 @@ class AlexaDevicesMediaPlayer(AmazonEntity, MediaPlayerEntity):
         await self.async_set_volume_level(target_volume / 100)
         self._prev_volume = None
 
-    async def _send_media_command(self, command: AmazonMediaControls) -> None:
+    async def _send_media_command(
+        self, command: AmazonMediaControls, *, setting: bool | None = None
+    ) -> None:
         LOGGER.debug(
             "Sending media command '%s' to %s", command, self.device.serial_number
         )
         async with alexa_api_call(self.coordinator):
-            await self.coordinator.api.send_media_command(self.device, command)
+            await self.coordinator.api.send_media_command(self.device, command, setting)
 
     @override
     async def async_media_stop(self) -> None:
@@ -314,3 +329,8 @@ class AlexaDevicesMediaPlayer(AmazonEntity, MediaPlayerEntity):
     async def async_media_previous_track(self) -> None:
         """Send previous track command."""
         await self._send_media_command(AmazonMediaControls.Previous)
+
+    @override
+    async def async_set_shuffle(self, shuffle: bool) -> None:
+        """Send shuffle command."""
+        await self._send_media_command(AmazonMediaControls.Shuffle, setting=shuffle)
