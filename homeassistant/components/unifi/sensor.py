@@ -276,6 +276,14 @@ def async_device_uplink_mac_value_fn(hub: UnifiHub, device: Device) -> str | Non
     return uplink.get("uplink_mac") if uplink is not None else None
 
 
+@callback
+def async_device_uplink_mlo_links_value_fn(hub: UnifiHub, device: Device) -> int | None:
+    """Return the number of active Wi-Fi 7 MLO links on the uplink."""
+    if (links := device.uplink_mlo_links) is None:
+        return None
+    return len(links)
+
+
 def device_system_stats_discovery_fn(
     stat_index: int, hub: UnifiHub, obj_id: str
 ) -> bool:
@@ -925,6 +933,65 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         supported_fn=async_device_supported_fn,
         value_fn=async_device_uplink_mac_value_fn,
         is_connected_fn=lambda hub, obj_id: hub.api.devices[obj_id].state == 1,
+    ),
+    UnifiSensorEntityDescription[Devices, Device](
+        key="Device uplink RX rate",
+        translation_key="device_uplink_rx_rate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=0,
+        entity_registry_enabled_default=False,
+        api_handler_fn=lambda api: api.devices,
+        available_fn=async_device_available_fn,
+        device_info_fn=async_device_device_info_fn,
+        object_fn=lambda api, obj_id: api.devices[obj_id],
+        discovery_fn=lambda hub, obj_id: (
+            hub.api.devices[obj_id].uplink_rx_rate is not None
+        ),
+        supported_fn=async_device_supported_fn,
+        unique_id_fn=lambda hub, obj_id: f"device_uplink_rx_rate-{obj_id}",
+        value_fn=lambda hub, device: device.uplink_rx_rate,
+        min_update_interval=TELEMETRY_UPDATE_INTERVAL,
+        immediate_change=TELEMETRY_IMMEDIATE_CHANGE,
+    ),
+    UnifiSensorEntityDescription[Devices, Device](
+        key="Device uplink TX rate",
+        translation_key="device_uplink_tx_rate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=0,
+        entity_registry_enabled_default=False,
+        api_handler_fn=lambda api: api.devices,
+        available_fn=async_device_available_fn,
+        device_info_fn=async_device_device_info_fn,
+        object_fn=lambda api, obj_id: api.devices[obj_id],
+        discovery_fn=lambda hub, obj_id: (
+            hub.api.devices[obj_id].uplink_tx_rate is not None
+        ),
+        supported_fn=async_device_supported_fn,
+        unique_id_fn=lambda hub, obj_id: f"device_uplink_tx_rate-{obj_id}",
+        value_fn=lambda hub, device: device.uplink_tx_rate,
+        min_update_interval=TELEMETRY_UPDATE_INTERVAL,
+        immediate_change=TELEMETRY_IMMEDIATE_CHANGE,
+    ),
+    UnifiSensorEntityDescription[Devices, Device](
+        key="Device uplink MLO links",
+        translation_key="device_uplink_mlo_links",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        api_handler_fn=lambda api: api.devices,
+        available_fn=async_device_available_fn,
+        device_info_fn=async_device_device_info_fn,
+        object_fn=lambda api, obj_id: api.devices[obj_id],
+        discovery_fn=lambda hub, obj_id: (
+            hub.api.devices[obj_id].uplink_mlo_links is not None
+        ),
+        supported_fn=async_device_supported_fn,
+        unique_id_fn=lambda hub, obj_id: f"device_uplink_mlo_links-{obj_id}",
+        value_fn=async_device_uplink_mlo_links_value_fn,
     ),
     UnifiSensorEntityDescription[Devices, Device](
         key="Device State",
