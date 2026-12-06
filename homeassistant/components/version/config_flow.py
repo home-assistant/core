@@ -27,6 +27,8 @@ from .const import (
     VALID_IMAGES,
     VERSION_SOURCE_LOCAL,
     VERSION_SOURCE_MAP,
+    VERSION_SOURCE_VERSIONS,
+    current_release_channel,
 )
 
 
@@ -34,6 +36,23 @@ class VersionConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Version."""
 
     VERSION = 1
+
+    async def async_step_system(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set up Container update notifications."""
+        await self.async_set_unique_id("home_assistant_core_container")
+        self._abort_if_unique_id_configured()
+
+        return self.async_create_entry(
+            title="Home Assistant Core",
+            data={
+                **DEFAULT_CONFIGURATION,
+                CONF_SOURCE: VERSION_SOURCE_MAP[VERSION_SOURCE_VERSIONS],
+                CONF_VERSION_SOURCE: VERSION_SOURCE_VERSIONS,
+                CONF_CHANNEL: current_release_channel(),
+            },
+        )
 
     def __init__(self) -> None:
         """Initialize the Version config flow."""

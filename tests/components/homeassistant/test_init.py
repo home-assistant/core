@@ -3,6 +3,7 @@
 from typing import Any
 from unittest.mock import Mock, patch
 
+from awesomeversion import AwesomeVersion
 import probatio
 import pytest
 from pytest_homeassistant.common import (
@@ -1078,3 +1079,38 @@ async def test_no_legacy_almond_store(
     await hass.async_block_till_done()
 
     assert await hass.auth.async_get_user(other_user.id) is not None
+
+
+async def test_container_version_notifications(hass: HomeAssistant) -> None:
+    """Automatically provision a read-only Core update check on Container."""
+    with (
+        patch(
+            "homeassistant.components.homeassistant.async_get_system_info",
+            return_value={
+                "installation_type": "Home Assistant Container",
+                "arch": "x86_64",
+                "docker": True,
+                "virtualenv": False,
+            },
+        ),
+        patch(
+            "homeassistant.components.homeassistant._is_32_bit",
+            return_value=False,
+        ),
+        patch(
+            "pyhaversion.HaVersion.get_version",
+            return_value=(AwesomeVersion("2027.1.0"), {}),
+        ),
+    ):
+        assert await async_setup_component(hass, DOMAIN, {})
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    version_entries = hass.config_entries.async_entries("version")
+    assert len(version_entries) == 1
+    assert version_entries[0].source == "system"
+    state = hass.states.get("update.home_assistant_core_update")
+    assert state is not None
+    assert state.state == "on"
+    assert state.attributes["latest_version"] == "2027.1.0"
+    assert state.attributes["supported_features"] == 0
