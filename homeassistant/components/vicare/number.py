@@ -74,6 +74,21 @@ DEVICE_ENTITY_DESCRIPTIONS: tuple[ViCareNumberEntityDescription, ...] = (
         native_step=1,
     ),
     ViCareNumberEntityDescription(
+        key="dhw_hygiene_temperature",
+        translation_key="dhw_hygiene_temperature",
+        entity_category=EntityCategory.CONFIG,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        mode=NumberMode.BOX,
+        value_getter=lambda api: api.getDomesticHotWaterHygieneTemperature(),
+        value_setter=lambda api, value: api.setDomesticHotWaterHygieneTemperature(
+            value
+        ),
+        min_value_getter=lambda api: api.getDomesticHotWaterHygieneTemperatureMin(),
+        max_value_getter=lambda api: api.getDomesticHotWaterHygieneTemperatureMax(),
+        stepping_getter=lambda api: api.getDomesticHotWaterHygieneTemperatureStepping(),
+    ),
+    ViCareNumberEntityDescription(
         key="dhw_hysteresis_switch_on",
         translation_key="dhw_hysteresis_switch_on",
         entity_category=EntityCategory.CONFIG,
