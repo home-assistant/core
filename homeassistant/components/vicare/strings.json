@@ -479,6 +479,15 @@
       "filter_remaining_hours": {
         "name": "Filter remaining hours"
       },
+      "fuel_capacity": {
+        "name": "Fuel capacity"
+      },
+      "fuel_level": {
+        "name": "Fuel level"
+      },
+      "fuel_minimum": {
+        "name": "Fuel minimum"
+      },
       "fuel_need": {
         "name": "Fuel need"
       },
