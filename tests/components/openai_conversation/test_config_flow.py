@@ -128,7 +128,7 @@ async def test_form(hass: HomeAssistant) -> None:
         },
     ]
     assert result2["version"] == 2
-    assert result2["minor_version"] == 8
+    assert result2["minor_version"] == 9
     assert len(mock_setup_entry.mock_calls) == 1
 
 
@@ -1654,10 +1654,10 @@ async def test_stt_reconfigure(
     assert subentry.data["chat_model"] == "gpt-4o-mini-transcribe-2025-12-15"
 
 
+@pytest.mark.usefixtures("mock_init_component")
 async def test_creating_tts_subentry(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_init_component,
 ) -> None:
     """Test creating a TTS subentry."""
     old_subentries = set(mock_config_entry.subentries)
@@ -1687,7 +1687,6 @@ async def test_creating_tts_subentry(
     assert result.get("data") == {
         CONF_PROMPT: "Speak like a drunk pirate",
         CONF_TTS_SPEED: 0.85,
-        CONF_CHAT_MODEL: "gpt-4o-mini-tts",
     }
 
     assert (
@@ -1715,10 +1714,11 @@ async def test_tts_subentry_not_loaded(
     assert result.get("reason") == "entry_not_loaded"
 
 
+@pytest.mark.usefixtures("mock_init_component")
 async def test_tts_reconfigure(
-    hass: HomeAssistant, mock_config_entry, mock_init_component
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test the tts subentry reconfigure flow."""
+    """Test selecting a custom TTS model and returning to the default."""
     subentry = [
         s for s in mock_config_entry.subentries.values() if s.subentry_type == "tts"
     ][0]
@@ -1730,6 +1730,7 @@ async def test_tts_reconfigure(
         {
             "prompt": "Speak like a pirate",
             "tts_speed": 0.5,
+            CONF_CHAT_MODEL: "custom-realtime-model",
         },
     )
     await hass.async_block_till_done()
@@ -1737,6 +1738,19 @@ async def test_tts_reconfigure(
     assert options["reason"] == "reconfigure_successful"
     assert subentry.data["prompt"] == "Speak like a pirate"
     assert subentry.data["tts_speed"] == 0.5
+    assert subentry.data[CONF_CHAT_MODEL] == "custom-realtime-model"
+
+    subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    options = await hass.config_entries.subentries.async_configure(
+        subentry_flow["flow_id"],
+        {CONF_PROMPT: "Speak like a pirate", CONF_TTS_SPEED: 0.5},
+    )
+    await hass.async_block_till_done()
+    assert options["type"] is FlowResultType.ABORT
+    assert options["reason"] == "reconfigure_successful"
+    assert subentry.data == {CONF_PROMPT: "Speak like a pirate", CONF_TTS_SPEED: 0.5}
 
 
 async def test_reauth(hass: HomeAssistant) -> None:
