@@ -17,7 +17,10 @@ from songpal import (
 from songpal.notification import SettingChange
 
 from homeassistant.components import media_player, songpal
-from homeassistant.components.media_player import MediaPlayerEntityFeature
+from homeassistant.components.media_player import (
+    MediaPlayerEntityFeature,
+    MediaPlayerService,
+)
 from homeassistant.components.songpal.const import ERROR_REQUEST_RETRY
 from homeassistant.components.songpal.services import SongpalService
 from homeassistant.const import (
@@ -295,24 +298,24 @@ async def test_services(hass: HomeAssistant) -> None:
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    await _call(hass, media_player.SERVICE_TURN_ON)
-    await _call(hass, media_player.SERVICE_TURN_OFF)
-    await _call(hass, media_player.SERVICE_TOGGLE)
+    await _call(hass, MediaPlayerService.TURN_ON)
+    await _call(hass, MediaPlayerService.TURN_OFF)
+    await _call(hass, MediaPlayerService.TOGGLE)
     assert mocked_device.set_power.call_count == 3
     mocked_device.set_power.assert_has_calls([call(True), call(False), call(False)])
 
-    await _call(hass, media_player.SERVICE_VOLUME_SET, volume_level=0.6)
-    await _call(hass, media_player.SERVICE_VOLUME_UP)
-    await _call(hass, media_player.SERVICE_VOLUME_DOWN)
+    await _call(hass, MediaPlayerService.VOLUME_SET, volume_level=0.6)
+    await _call(hass, MediaPlayerService.VOLUME_UP)
+    await _call(hass, MediaPlayerService.VOLUME_DOWN)
     assert mocked_device.volume1.set_volume.call_count == 3
     mocked_device.volume1.set_volume.assert_has_calls([call(60), call(51), call(49)])
 
-    await _call(hass, media_player.SERVICE_VOLUME_MUTE, is_volume_muted=True)
+    await _call(hass, MediaPlayerService.VOLUME_MUTE, is_volume_muted=True)
     mocked_device.volume1.set_mute.assert_called_once_with(True)
 
-    await _call(hass, media_player.SERVICE_SELECT_SOURCE, source="none")
+    await _call(hass, MediaPlayerService.SELECT_SOURCE, source="none")
     mocked_device.input1.activate.assert_not_called()
-    await _call(hass, media_player.SERVICE_SELECT_SOURCE, source="title1")
+    await _call(hass, MediaPlayerService.SELECT_SOURCE, source="title1")
     mocked_device.input1.activate.assert_called_once()
 
     await hass.services.async_call(
@@ -363,7 +366,7 @@ async def test_services(hass: HomeAssistant) -> None:
     mocked_device2.set_sound_settings.assert_called_once_with("name", "value")
     mocked_device3.set_sound_settings.assert_called_once_with("name", "value")
 
-    await _call(hass, media_player.SERVICE_SELECT_SOUND_MODE, sound_mode="Sound Mode 1")
+    await _call(hass, MediaPlayerService.SELECT_SOUND_MODE, sound_mode="Sound Mode 1")
     mocked_device.set_sound_settings.assert_called_with("soundField", "sound_mode1")
 
 
@@ -463,7 +466,7 @@ async def test_disconnected(
 
 
 @pytest.mark.parametrize(
-    "service", [media_player.SERVICE_TURN_ON, media_player.SERVICE_TURN_OFF]
+    "service", [MediaPlayerService.TURN_ON, MediaPlayerService.TURN_OFF]
 )
 @pytest.mark.parametrize(
     ("error_code", "swallow"), [(ERROR_REQUEST_RETRY, True), (1234, False)]
@@ -497,9 +500,9 @@ async def test_error_swallowing(
 @pytest.mark.parametrize(
     ("max_volume", "volume", "service", "expected_volume"),
     [
-        pytest.param(95, 28, media_player.SERVICE_VOLUME_UP, 29, id="up_max_95"),
-        pytest.param(14, 4, media_player.SERVICE_VOLUME_UP, 5, id="up_max_14"),
-        pytest.param(95, 30, media_player.SERVICE_VOLUME_DOWN, 29, id="down_max_95"),
+        pytest.param(95, 28, MediaPlayerService.VOLUME_UP, 29, id="up_max_95"),
+        pytest.param(14, 4, MediaPlayerService.VOLUME_UP, 5, id="up_max_14"),
+        pytest.param(95, 30, MediaPlayerService.VOLUME_DOWN, 29, id="down_max_95"),
     ],
 )
 async def test_volume_step(

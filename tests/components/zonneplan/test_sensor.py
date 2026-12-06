@@ -14,7 +14,7 @@ from pytest_homeassistant.common import (
 from pyzonneplan import ChargePointInstallation
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.sensor import ATTR_LAST_RESET
+from homeassistant.components.sensor import SensorEntityStateAttribute
 from homeassistant.components.zonneplan import Platform
 from homeassistant.components.zonneplan.const import DOMAIN
 from homeassistant.components.zonneplan.coordinator import CHARGE_POINT_UPDATE_INTERVAL
@@ -212,7 +212,7 @@ async def test_battery_earned_today_without_measurement_groups(
 
     assert (state := hass.states.get(EARNED_TODAY_ENTITY_ID))
     assert state.state == "0.5000000"
-    assert ATTR_LAST_RESET not in state.attributes
+    assert SensorEntityStateAttribute.LAST_RESET not in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -302,7 +302,7 @@ async def test_charge_point_without_session_or_schedules(
         assert (state := hass.states.get(entity_id))
         assert state.state == STATE_UNKNOWN
     assert (state := hass.states.get(SESSION_COST_ENTITY_ID))
-    assert ATTR_LAST_RESET not in state.attributes
+    assert SensorEntityStateAttribute.LAST_RESET not in state.attributes
 
 
 async def test_charge_point_sensor_update(
