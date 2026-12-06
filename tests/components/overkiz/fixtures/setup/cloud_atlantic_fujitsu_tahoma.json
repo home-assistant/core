@@ -1,0 +1,183 @@
+{
+  "creationTime": 1764800000000,
+  "devices": [
+    {
+      "creationTime": 1764800000000,
+      "lastUpdateTime": 1764800000000,
+      "label": "Fujitsu Air Conditioner",
+      "deviceURL": "zigbee://1234-5678-1698/12345678#1",
+      "shortcut": false,
+      "controllableName": "zigbee:ThermostatAndFanComponent",
+      "definition": {
+        "commands": [
+          {
+            "commandName": "setCoolingTargetTemperature",
+            "nparams": 1
+          },
+          {
+            "commandName": "setHeatingTargetTemperature",
+            "nparams": 1
+          },
+          {
+            "commandName": "setFanMode",
+            "nparams": 1
+          },
+          {
+            "commandName": "setThermostatMode",
+            "nparams": 1
+          },
+          {
+            "commandName": "setACLouverPosition",
+            "nparams": 1
+          },
+          {
+            "commandName": "refreshThermostatMode",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshCoolingTargetTemperature",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshHeatingTargetTemperature",
+            "nparams": 0
+          }
+        ],
+        "states": [
+          {
+            "type": "DataState",
+            "qualifiedName": "core:TemperatureState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "core:CoolingTargetTemperatureState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "core:HeatingTargetTemperatureState"
+          },
+          {
+            "type": "DiscreteState",
+            "values": ["off", "auto", "cool", "heat", "fanOnly", "dry"],
+            "qualifiedName": "zigbee:ThermostatModeState"
+          },
+          {
+            "type": "DiscreteState",
+            "values": ["auto", "low", "medium", "high", "silent"],
+            "qualifiedName": "zigbee:FanSpeedModeState"
+          },
+          {
+            "type": "DiscreteState",
+            "values": [
+              "fully open",
+              "quarter open",
+              "half open",
+              "three quarters open"
+            ],
+            "qualifiedName": "zigbee:ACLouverPositionState"
+          }
+        ],
+        "dataProperties": [],
+        "widgetName": "ThermostatDualModeAndFan",
+        "uiProfiles": ["Specific"],
+        "uiClass": "HeatingSystem",
+        "qualifiedName": "zigbee:ThermostatAndFanComponent",
+        "type": "ACTUATOR"
+      },
+      "states": [
+        {
+          "name": "core:TemperatureState",
+          "type": 2,
+          "value": 23.5
+        },
+        {
+          "name": "core:CoolingTargetTemperatureState",
+          "type": 2,
+          "value": 24.0
+        },
+        {
+          "name": "core:HeatingTargetTemperatureState",
+          "type": 2,
+          "value": 22.0
+        },
+        {
+          "name": "zigbee:ThermostatModeState",
+          "type": 3,
+          "value": "cool"
+        },
+        {
+          "name": "zigbee:FanSpeedModeState",
+          "type": 3,
+          "value": "auto"
+        },
+        {
+          "name": "zigbee:ACLouverPositionState",
+          "type": 3,
+          "value": "fully open"
+        }
+      ],
+      "available": true,
+      "enabled": true,
+      "placeOID": "39502b85-28fa-4bab-9535-7dccae4589ac",
+      "widget": "ThermostatDualModeAndFan",
+      "type": 1,
+      "oid": "a1b2c3d4-1111-2222-3333-444455556666",
+      "uiClass": "HeatingSystem"
+    }
+  ],
+  "features": [],
+  "gateways": [
+    {
+      "gatewayId": "1234-5678-1698",
+      "type": 44,
+      "subType": 0,
+      "placeOID": "39502b85-28fa-4bab-9535-7dccae4589ac",
+      "autoUpdateEnabled": false,
+      "alive": true,
+      "timeReliable": true,
+      "connectivity": {
+        "status": "OK",
+        "protocolVersion": "2024.4.3"
+      },
+      "upToDate": true,
+      "updateStatus": "UP_TO_DATE",
+      "syncInProgress": false,
+      "mode": "ACTIVE",
+      "functions": "INTERNET_AUTHORIZATION,SCENARIO_DOWNLOAD,SCENARIO_AUTO_LAUNCHING,SCENARIO_TELECO_LAUNCHING,INTERNET_UPLOAD,INTERNET_UPDATE,TRIGGERS_SENSORS"
+    }
+  ],
+  "id": "SETUP-1234-5678-1698",
+  "lastUpdateTime": 1764800000000,
+  "location": {
+    "creationTime": 1764800000000,
+    "lastUpdateTime": 1764800000000,
+    "city": "**",
+    "country": "**",
+    "postalCode": "**",
+    "addressLine1": "**",
+    "addressLine2": "**",
+    "timezone": "Europe/Paris",
+    "longitude": "**",
+    "latitude": "**",
+    "twilightMode": 2,
+    "twilightAngle": "CIVIL",
+    "twilightCity": "paris",
+    "summerSolsticeDuskMinutes": 1290,
+    "winterSolsticeDuskMinutes": 990,
+    "twilightOffsetEnabled": false,
+    "dawnOffset": 0,
+    "duskOffset": 0,
+    "countryCode": "FR"
+  },
+  "oid": "1680fbe4-2a2f-44f9-a37b-18398e1dc4de",
+  "resellerDelegationType": "NEVER",
+  "rootPlace": {
+    "creationTime": 1764800000000,
+    "lastUpdateTime": 1764800000000,
+    "label": "My House",
+    "type": 0,
+    "oid": "39502b85-28fa-4bab-9535-7dccae4589ac",
+    "subPlaces": []
+  },
+  "zones": []
+}
