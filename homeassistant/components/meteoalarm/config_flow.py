@@ -5,12 +5,7 @@ from typing import Any, override
 from meteoalarmapi import Meteoalert, ServerError, UnexpectedError, WrongCountry
 import probatio
 
-from homeassistant.config_entries import (
-    SOURCE_IMPORT,
-    ConfigEntry,
-    ConfigFlow,
-    ConfigFlowResult,
-)
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_COUNTRY, CONF_LANGUAGE, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
@@ -28,6 +23,7 @@ from .const import (
     DOMAIN,
     ISSUE_PARTIAL_PROVINCE,
 )
+from .coordinator import MeteoAlarmConfigEntry
 
 
 def _check_feed(data: dict[str, Any]) -> None:
@@ -45,7 +41,9 @@ def _same_name(first: str, second: str) -> bool:
     return first.strip().casefold() == second.strip().casefold()
 
 
-def apply_province(hass: HomeAssistant, entry: ConfigEntry, province: str) -> bool:
+def apply_province(
+    hass: HomeAssistant, entry: MeteoAlarmConfigEntry, province: str
+) -> bool:
     """Set the region name picked in the repair, confirm it, and reload the entry.
 
     The old name is kept, so the YAML import doesn't add it again. Returns
