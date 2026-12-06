@@ -20,7 +20,6 @@ from homeassistant.components.knx.const import (
 from homeassistant.components.knx.project import STORAGE_KEY as KNX_PROJECT_STORAGE_KEY
 from homeassistant.components.knx.storage.config_store import (
     STORAGE_KEY as KNX_CONFIG_STORAGE_KEY,
-    KNXConfigStore,
     to_storage_dict,
 )
 from homeassistant.components.knx.storage.const import CONF_DATA
@@ -47,6 +46,7 @@ from homeassistant.components.knx.storage.entity_store_schema import (
 )
 from homeassistant.components.knx.storage.entity_store_validation import (
     EntityStoreValidationException,
+    async_validate_registry_options,
     validate_entity_data,
 )
 from homeassistant.components.knx.storage.expose_controller import validate_expose_data
@@ -714,17 +714,17 @@ async def test_create_entity_area_deleted_meanwhile(
     kitchen = area_registry.async_create("Kitchen")
     await knx.setup_integration()
     client = await hass_ws_client(hass)
-    validate_registry_options = KNXConfigStore.validate_registry_options
 
     async def _delete_area_after_validation(
-        self: KNXConfigStore, *args: Any
-    ) -> str | None:
-        result = await validate_registry_options(self, *args)
+        *args: Any,
+    ) -> tuple[str | None, str | None]:
+        result = await async_validate_registry_options(*args)
         area_registry.async_delete(kitchen.id)
         return result
 
-    with patch.object(
-        KNXConfigStore, "validate_registry_options", _delete_area_after_validation
+    with patch(
+        "homeassistant.components.knx.storage.config_store.async_validate_registry_options",
+        _delete_area_after_validation,
     ):
         await client.send_json_auto_id(
             {

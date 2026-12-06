@@ -47,6 +47,7 @@ from .storage.entity_store_schema import (
 from .storage.entity_store_validation import (
     EntityStoreValidationException,
     EntityStoreValidationSuccess,
+    async_validate_registry_options,
     validate_entity_data,
 )
 from .storage.entity_suggestions import (
@@ -624,7 +625,8 @@ async def ws_validate_entity(
     """Validate entity data and the registry options of a new entity."""
     try:
         validated_data, registry_options = _validate_new_entity_data(msg)
-        await knx.config_store.validate_registry_options(
+        await async_validate_registry_options(
+            hass,
             validated_data[CONF_PLATFORM],
             registry_options,
             validated_data[CONF_DATA],

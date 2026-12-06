@@ -16,12 +16,10 @@ from typing import (
     override,
 )
 
-import probatio
-from probatio import Invalid, Key
-from xknxproject.models import Space
+from probatio import Key
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_DEVICE_CLASS, CONF_PLATFORM, Platform
+from homeassistant.const import CONF_PLATFORM, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import (
     area_registry as ar,
@@ -38,23 +36,14 @@ from ..repairs import (
     async_create_time_server_validation_issue,
 )
 from . import migration
-from .const import (
-    CONF_AREA,
-    CONF_AREA_FROM_SPACE,
-    CONF_AREA_ID,
-    CONF_DATA,
-    CONF_ENTITY,
-    CONF_REGISTRY,
-)
-from .entity_store_schema import REGISTRY_SCHEMA_FOR_PLATFORM, KnxEntityData
+from .const import CONF_DATA, CONF_ENTITY
+from .entity_store_schema import KnxEntityData
 from .entity_store_validation import (
+    EntityRegistryOptions,
     EntityStoreValidationException,
-    validate_config_store_data,
+    async_validate_registry_options,
     validate_entity_data,
 )
-from .entity_suggestions import async_get_project_locations
-from .entity_suggestions.areas import async_suggested_areas, space_names
-from .entity_suggestions.const import SuggestedArea
 from .expose_controller import (
     ExposeConfig,
     KNXExposeStoreConfigModel,
@@ -92,21 +81,6 @@ class KNXConfigStoreModel(TypedDict):
     entities: KNXEntityStoreModel
     expose: KNXExposeStoreModel
     time_server: KNXTimeServerStoreModel
-
-
-class RegistryAreaOption(TypedDict, total=False):
-    """Area of a new entity - one of both keys."""
-
-    area_id: str
-    # identifier of a space of the project; its area is created if missing
-    area_from_space: str
-
-
-class EntityRegistryOptions(TypedDict, total=False):
-    """Applied once to the registry entry of a new entity, not kept in the store."""
-
-    area: RegistryAreaOption
-    device_class: str
 
 
 @callback
@@ -342,77 +316,6 @@ class KNXConfigStore:
             )
         return validated
 
-    async def validate_registry_options(
-        self,
-        platform: Platform,
-        options: EntityRegistryOptions | None,
-        data: KnxEntityData[Any],
-    ) -> tuple[str | SuggestedArea | None, str | None]:
-        """Return the area and the device class to apply to a new entity.
-
-        The area is an area id, or a suggested area to get or create.
-        Raise EntityStoreValidationException if the options can't be applied.
-        """
-        # wrapped for the error paths - the options are sent in the data of the entity
-        validated: dict[str, Any] = validate_config_store_data(
-            probatio.Schema(
-                {CONF_DATA: {CONF_REGISTRY: REGISTRY_SCHEMA_FOR_PLATFORM[platform]}}
-            ),
-            {CONF_DATA: {CONF_REGISTRY: {} if options is None else options}},
-        )[CONF_DATA][CONF_REGISTRY]
-        area_option: RegistryAreaOption = validated.get(CONF_AREA, {})
-        locations: dict[str, Space] = {}
-        if CONF_AREA_FROM_SPACE in area_option:
-            locations = await async_get_project_locations(
-                self.hass.data[KNX_MODULE_KEY]
-            )
-        area = validate_config_store_data(
-            partial(self._registry_area, data, locations), dict(area_option)
-        )
-        return area, validated.get(CONF_DEVICE_CLASS)
-
-    def _registry_area(
-        self,
-        data: KnxEntityData[Any],
-        locations: dict[str, Space],
-        area_option: dict[str, str],
-    ) -> str | SuggestedArea | None:
-        """Return the area of the registry options or raise probatio.Invalid."""
-        area: str | SuggestedArea | None = None
-        if (area_id := area_option.get(CONF_AREA_ID)) is not None:
-            if ar.async_get(self.hass).async_get_area(area_id) is None:
-                raise Invalid(
-                    f"Area {area_id} not found",
-                    path=[CONF_DATA, CONF_REGISTRY, CONF_AREA, CONF_AREA_ID],
-                    translation_key="area_not_found",
-                    placeholders={"area_id": area_id},
-                )
-            area = area_id
-        elif (space_id := area_option.get(CONF_AREA_FROM_SPACE)) is not None:
-            if (
-                area := async_suggested_areas(self.hass, locations).get(space_id)
-            ) is None:
-                found = space_id in space_names(locations)
-                raise Invalid(
-                    f"Space {space_id} has no area"
-                    if found
-                    else f"Space {space_id} not found",
-                    path=[CONF_DATA, CONF_REGISTRY, CONF_AREA, CONF_AREA_FROM_SPACE],
-                    translation_key="space_without_area"
-                    if found
-                    else "space_not_found",
-                    placeholders={"space_id": space_id},
-                )
-        entity = data.entity
-        if area is not None and entity.device_info is not None and not entity.name:
-            # the entity registry refuses an own area for the main entity of a device
-            raise Invalid(
-                "An entity without a name of its own takes the area of its device",
-                path=[CONF_DATA, CONF_REGISTRY, CONF_AREA],
-                translation_key="area_of_device_entity",
-            )
-        return area
-
     async def create_entity(
         self,
         platform: Platform,
@@ -424,8 +327,8 @@ class KNXConfigStore:
         Raise EntityStoreValidationException before anything is created if the
         registry options can't be applied.
         """
-        area, device_class = await self.validate_registry_options(
-            platform, registry_options, data
+        area, device_class = await async_validate_registry_options(
+            self.hass, platform, registry_options, data
         )
         platform_controller = self._platform_controllers[platform]
         unique_id = f"knx_es_{ulid_now()}"
