@@ -17,7 +17,13 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailedUnreachable,
 )
 
-from .const import CONF_STATION, DOMAIN, SUBENTRY_TYPE_STATION
+from .const import (
+    CATEGORY_FUEL,
+    CONF_STATION,
+    CONF_STATION_CATEGORY,
+    DOMAIN,
+    STATION_SUBENTRY_TYPES,
+)
 
 if TYPE_CHECKING:
     from . import FuelpricesDkConfigEntry
@@ -33,6 +39,8 @@ class FuelPricesDKStation:
 
     name: str
     prices: dict[str, str]
+    price_units: dict[str, str]
+    category: str
 
 
 class FuelPricesDKCoordinator(DataUpdateCoordinator[dict[int, FuelPricesDKStation]]):
@@ -57,7 +65,8 @@ class FuelPricesDKCoordinator(DataUpdateCoordinator[dict[int, FuelPricesDKStatio
         )
         self._station_ids = [
             subentry.data[CONF_STATION]["id"]
-            for subentry in config_entry.get_subentries_of_type(SUBENTRY_TYPE_STATION)
+            for subentry in config_entry.subentries.values()
+            if subentry.subentry_type in STATION_SUBENTRY_TYPES
         ]
 
     @override
@@ -95,7 +104,10 @@ class FuelPricesDKCoordinator(DataUpdateCoordinator[dict[int, FuelPricesDKStatio
 
         return {
             item["station"]["id"]: FuelPricesDKStation(
-                name=item["station"]["name"], prices=item["prices"]
+                name=item["station"]["name"],
+                prices=item["prices"],
+                price_units=item["price_units"],
+                category=item["station"].get(CONF_STATION_CATEGORY, CATEGORY_FUEL),
             )
             for item in data
         }
