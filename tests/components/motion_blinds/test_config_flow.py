@@ -1,5 +1,6 @@
 """Test the Motionblinds config flow."""
 
+import logging
 import socket
 from unittest.mock import Mock, patch
 
@@ -393,8 +394,10 @@ async def test_dhcp_flow(hass: HomeAssistant) -> None:
     }
 
 
-async def test_dhcp_flow_abort(hass: HomeAssistant) -> None:
-    """Test that DHCP discovery aborts if not Motionblinds."""
+async def test_dhcp_flow_abort(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test that DHCP discovery aborts without an error log if not Motionblinds."""
     dhcp_data = DhcpServiceInfo(
         ip=TEST_HOST,
         hostname="MOTION_abcdef",
@@ -411,6 +414,32 @@ async def test_dhcp_flow_abort(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "not_motionblinds"
+    assert not [
+        record for record in caplog.records if record.levelno >= logging.WARNING
+    ]
+
+
+async def test_dhcp_flow_abort_unexpected_error(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test that DHCP discovery logs an unexpected error and aborts."""
+    dhcp_data = DhcpServiceInfo(
+        ip=TEST_HOST,
+        hostname="MOTION_abcdef",
+        macaddress=DHCP_FORMATTED_MAC,
+    )
+
+    with patch(
+        "homeassistant.components.motion_blinds.config_flow.MotionGateway.GetDeviceList",
+        side_effect=Exception,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            const.DOMAIN, context={"source": config_entries.SOURCE_DHCP}, data=dhcp_data
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_motionblinds"
+    assert "Failed to connect to Motion Gateway" in caplog.text
 
 
 async def test_dhcp_flow_abort_invalid_response(hass: HomeAssistant) -> None:
