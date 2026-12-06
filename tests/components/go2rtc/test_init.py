@@ -1112,6 +1112,88 @@ async def test_stream_with_credentials_not_added_again(
     assert rest_client.streams.add.call_count == 3
 
 
+@pytest.mark.usefixtures("init_integration", "ws_client")
+async def test_provider_uses_webrtc_provider_stream_source(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test the provider adds the camera's WebRTC provider stream source."""
+    camera = init_test_integration
+    rest_client.streams.list.return_value = {}
+    with patch.object(
+        camera,
+        "async_webrtc_provider_stream_source",
+        return_value="rtsp://provider.source/stream",
+    ):
+        await camera.webrtc_provider.async_get_image(camera)
+    rest_client.streams.add.assert_called_once_with(
+        get_camera_identifier(camera),
+        [
+            "rtsp://provider.source/stream",
+            f"ffmpeg:{get_camera_identifier(camera)}#audio=opus#query=log_level=debug",
+        ],
+    )
+
+
+@pytest.mark.usefixtures("init_integration", "ws_client")
+async def test_orientation_not_applied_to_other_provider_stream_source(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test orientation isn't applied to a provider source FFmpeg may not open."""
+    camera = init_test_integration
+    rest_client.streams.list.return_value = {}
+    await _setup_camera_prefs(
+        hass,
+        camera.entity_id,
+        DynamicStreamSettings(orientation=Orientation.ROTATE_180, preload_stream=False),
+    )
+    # The orientation depends on the camera overriding the method
+    with patch.object(
+        type(camera),
+        "async_webrtc_provider_stream_source",
+        AsyncMock(return_value="webrtc://camera/stream"),
+    ):
+        await camera.webrtc_provider.async_get_image(camera)
+    rest_client.streams.add.assert_called_once_with(
+        get_camera_identifier(camera),
+        [
+            "webrtc://camera/stream",
+            f"ffmpeg:{get_camera_identifier(camera)}#audio=opus#query=log_level=debug",
+        ],
+    )
+
+
+@pytest.mark.usefixtures("init_integration", "ws_client")
+async def test_orientation_stream_source_fetched_once(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test applying the orientation doesn't fetch the stream source again."""
+    camera = init_test_integration
+    rest_client.streams.list.return_value = {}
+    await _setup_camera_prefs(
+        hass,
+        camera.entity_id,
+        DynamicStreamSettings(orientation=Orientation.ROTATE_180, preload_stream=False),
+    )
+    with patch.object(
+        camera, "stream_source", AsyncMock(return_value="rtsp://stream")
+    ) as stream_source:
+        await camera.webrtc_provider.async_get_image(camera)
+    stream_source.assert_awaited_once()
+    rest_client.streams.add.assert_called_once_with(
+        get_camera_identifier(camera),
+        [
+            "ffmpeg:rtsp://stream#video=h264#audio=copy#rotate=180",
+            f"ffmpeg:{get_camera_identifier(camera)}#audio=opus#query=log_level=debug",
+        ],
+    )
+
+
 @pytest.mark.usefixtures("init_integration")
 async def test_async_get_image_go2rtc_error(
     hass: HomeAssistant,

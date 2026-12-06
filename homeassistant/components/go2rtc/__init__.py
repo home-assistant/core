@@ -417,7 +417,7 @@ class WebRTCProvider(CameraWebRTCProvider):
 
     async def _update_stream_source(self, camera: Camera) -> None:
         """Update the stream source in go2rtc config if needed."""
-        if not (stream_source := await camera.stream_source()):
+        if not (stream_source := await camera.async_webrtc_provider_stream_source()):
             await self._close_camera_sessions(camera)
             raise HomeAssistantError("Camera has no stream source")
 
@@ -434,7 +434,13 @@ class WebRTCProvider(CameraWebRTCProvider):
         camera_prefs = await get_dynamic_camera_stream_settings(
             self._hass, camera.entity_id
         )
-        if camera_prefs.orientation is not Orientation.NO_TRANSFORM:
+        if (
+            camera_prefs.orientation is not Orientation.NO_TRANSFORM
+            # A camera with its own provider stream source may use one that
+            # only go2rtc can open, like nest://, so it's left as is for FFmpeg
+            and type(camera).async_webrtc_provider_stream_source
+            is Camera.async_webrtc_provider_stream_source
+        ):
             # Camera orientation manually set by user
             if not stream_source.startswith(_FFMPEG):
                 stream_source = _FFMPEG + ":" + stream_source
