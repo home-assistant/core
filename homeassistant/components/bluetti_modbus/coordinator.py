@@ -33,9 +33,17 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         *,
         name: str,
         update_interval: timedelta,
+        pack_summary: Balco260 | None = None,
+        packs: dict[int, Balco260] | None = None,
     ) -> None:
         """Initialize the coordinator."""
         self.device = device
+        self._pack_summary = pack_summary
+        self._packs = packs or {}
+        # Each expansion pack's values, by unit ID, for the packs that answered
+        # the last poll.
+        self.pack_values: dict[int, dict[str, Any]] = {}
+        self._unavailable_packs: set[int] = set()
         super().__init__(
             hass,
             _LOGGER,
@@ -51,6 +59,8 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # busy after its retry, or a failed teardown of the link, through unwrapped.
         try:
             await self.device.async_update_with_retry()
+            if self._pack_summary is not None:
+                await self._pack_summary.async_update_with_retry()
         except ModbusError as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
@@ -65,7 +75,35 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_domain=DOMAIN,
                 translation_key="wrong_device",
             )
-        return values
+        if self._pack_summary is None:
+            return values
+        summary = self._pack_summary.values
+        await self._async_update_packs(summary["d_num_battery_packs"])
+        return values | summary
+
+    async def _async_update_packs(self, count: int) -> None:
+        """Read the expansion packs the pack summary counts.
+
+        The count includes the built-in pack. A pack that fails to answer
+        only leaves its own entities unavailable.
+        """
+        pack_values: dict[int, dict[str, Any]] = {}
+        # Unit IDs in order, so the first count - 1 are the packs counted.
+        for unit_id, pack in list(self._packs.items())[: max(count - 1, 0)]:
+            try:
+                await pack.async_update_with_single_retry()
+            except ModbusError as err:
+                if unit_id not in self._unavailable_packs:
+                    _LOGGER.info(
+                        "Battery pack at unit %s is unavailable: %s", unit_id, err
+                    )
+                    self._unavailable_packs.add(unit_id)
+                continue
+            if unit_id in self._unavailable_packs:
+                _LOGGER.info("Battery pack at unit %s is back online", unit_id)
+                self._unavailable_packs.discard(unit_id)
+            pack_values[unit_id] = pack.values
+        self.pack_values = pack_values
 
 
 @dataclass(kw_only=True)
