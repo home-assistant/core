@@ -18,7 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.percentage import percentage_to_ranged_value
 
-from . import async_init_integration
+from . import NEO_FIXTURES, async_init_integration
 
 FAN_TEST_CASES = [
     ("supply", False, "supply"),
@@ -264,3 +264,17 @@ async def test_fan_percentage_clamped_above_max_speed(
 
     supply_fan = hass.states.get("fan.prana_recuperator_supply_fan")
     assert supply_fan.attributes["percentage"] == 100
+
+
+@NEO_FIXTURES
+async def test_fan_neo_has_no_boost_preset(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_prana_api: AsyncMock,
+) -> None:
+    """Test Prana Neo fans only offer the night preset (no boost)."""
+    with patch("homeassistant.components.prana.PLATFORMS", [Platform.FAN]):
+        await async_init_integration(hass, mock_config_entry)
+
+    for entity_id in ("fan.prana_neo_supply_fan", "fan.prana_neo_extract_fan"):
+        assert hass.states.get(entity_id).attributes["preset_modes"] == ["night"]
