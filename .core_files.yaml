@@ -36,6 +36,7 @@ base_platforms: &base_platforms
   - homeassistant/components/diagnostics/**
   - homeassistant/components/event/**
   - homeassistant/components/fan/**
+  - homeassistant/components/forecast/**
   - homeassistant/components/geo_location/**
   - homeassistant/components/humidifier/**
   - homeassistant/components/image/**
