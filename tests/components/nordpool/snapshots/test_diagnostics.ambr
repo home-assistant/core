@@ -1,6 +1,7 @@
 # serializer version: 1
 # name: test_diagnostics
   dict({
+    'cheapest_window_request': None,
     'raw': dict({
       '2025-09-30': dict({
         'areaAverages': list([
