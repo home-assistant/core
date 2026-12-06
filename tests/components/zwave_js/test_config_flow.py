@@ -8347,17 +8347,22 @@ async def test_usb_rediscovery_after_reconfigure_looking_up_rf_region_when_entry
     await _async_usb_discovery(hass)
     flow_id = await _async_start_addon_reconfigure(hass, integration)
     info = addon_info.return_value
+    mock_set_addon_options = set_addon_options.side_effect
 
     async def remove_entry_during_rf_region_lookup(
         addon: str,
     ) -> InstalledAddonComplete:
-        # The start step looks up the RF region after the app config write
-        if set_addon_options.called:
-            addon_info.side_effect = None
-            await hass.config_entries.async_remove(integration.entry_id)
+        addon_info.side_effect = None
+        await hass.config_entries.async_remove(integration.entry_id)
         return info
 
-    addon_info.side_effect = remove_entry_during_rf_region_lookup
+    async def write_options(addon_slug: str, options: AddonsOptions) -> None:
+        set_addon_options.side_effect = mock_set_addon_options
+        await mock_set_addon_options(addon_slug, options)
+        # The start step looks up the RF region after the app config write
+        addon_info.side_effect = remove_entry_during_rf_region_lookup
+
+    set_addon_options.side_effect = write_options
     result = await hass.config_entries.flow.async_configure(
         flow_id, {"usb_path": "/new", "s0_legacy_key": "old123"}
     )

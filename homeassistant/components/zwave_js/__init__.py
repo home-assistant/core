@@ -1300,7 +1300,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
     """Remove a config entry."""
-    # Kept flows removed meanwhile leave the rediscovery to the end of the removal
+    # Kept flows closed during the removal leave the rediscovery to it
     removals = hass.data.setdefault(DATA_ENTRY_REMOVALS, set())
     removals.add(entry.entry_id)
     try:
