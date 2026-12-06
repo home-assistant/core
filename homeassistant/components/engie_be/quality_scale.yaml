@@ -59,7 +59,7 @@ rules:
   docs-known-limitations: done
   docs-supported-devices:
     status: exempt
-    comment: Cloud account-bound integration; models contracts, not physical devices.
+    comment: The integration models contracts, not physical devices.
   docs-supported-functions: done
   docs-troubleshooting: done
   docs-use-cases: done
