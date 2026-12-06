@@ -394,7 +394,7 @@ class IcloudAccount:
                 # caller decide whether setup should be retried.
                 return False
             except PyiCloudException as login_err:
-                self.api = None
+                self._discard_api()
                 self._handle_auth_required(
                     two_factor=_is_setup_mfa_challenge(login_err), keep_session=False
                 )
@@ -411,7 +411,7 @@ class IcloudAccount:
                     self.api = replacement
                     self._handle_auth_required(two_factor=True, keep_session=True)
                 else:
-                    self.api = None
+                    self._discard_api()
                     self._handle_auth_required(two_factor=False, keep_session=False)
                 return True
 
@@ -534,7 +534,7 @@ class IcloudAccount:
         if not keep_session:
             # Without a session the reauth flow goes to the password form,
             # which starts a fresh login and re-issues any challenge.
-            self.api = None
+            self._discard_api()
 
         if two_factor and keep_session:
             _LOGGER.warning(
@@ -788,7 +788,7 @@ class IcloudAccount:
                 self._config_entry.data[CONF_USERNAME],
             )
         else:
-            self.api = None
+            self._discard_api()
             _LOGGER.error(
                 (
                     "Your iCloud account for '%s' is no longer working; Go to the "
@@ -881,6 +881,12 @@ class IcloudAccount:
         if self.api is not None:
             _stop_find_my_keep_alive(self.api)
 
+    def _discard_api(self) -> None:
+        """Drop the current service and stop its Find My keep-alive thread."""
+        if self.api is not None:
+            _stop_find_my_keep_alive(self.api)
+            self.api = None
+
     def cancel_fetch(self) -> None:
         """Cancel the scheduled fetch timer."""
         if self._unsub_fetch is not None:
@@ -933,7 +939,7 @@ class IcloudAccount:
                 # after logging in but before reading the account's owner and
                 # family names, and those are only filled in by a full setup.
                 _LOGGER.exception("Error setting up iCloud account, will retry")
-                self.api = None
+                self._discard_api()
 
         if self.api is None:
             # Still no session. Try again at the longest interval rather than

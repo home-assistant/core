@@ -61,6 +61,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
 
     entry.runtime_data = account
 
+    async def _async_stop_find_my_keep_alive() -> None:
+        await hass.async_add_executor_job(account.stop_find_my_keep_alive)
+
+    # Registered before setup so a setup that fails after pyicloud started its
+    # keep-alive thread stops it too: only unload callbacks run for that.
+    entry.async_on_unload(_async_stop_find_my_keep_alive)
+
     await hass.async_add_executor_job(account.setup)
 
     account.calendar_coordinator = IcloudCalendarCoordinator(hass, entry)
@@ -98,4 +105,3 @@ async def async_unload_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> N
         unsub()
     account.listeners.clear()
     await hass.async_add_executor_job(account.cancel_fetch)
-    await hass.async_add_executor_job(account.stop_find_my_keep_alive)

@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from datetime import timedelta
+import threading
 from typing import Any
 from unittest.mock import MagicMock, Mock, PropertyMock, patch
 
@@ -231,6 +232,7 @@ class LiveDevicesContainer:
         """Keep the payloads the container reports."""
         self.user_info = user_info
         self._payloads = payloads
+        self.stop_event = threading.Event()
 
     def refresh(self, locate: bool = False) -> None:
         """Match the FindMyiPhone service interface."""
