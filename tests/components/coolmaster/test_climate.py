@@ -4,29 +4,20 @@ from pycoolmasternet_async import SWING_MODES
 import pytest
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_FAN_MODES,
-    ATTR_HVAC_MODES,
-    ATTR_SWING_MODE,
-    ATTR_SWING_MODES,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.coolmaster.climate import FAN_MODES
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
-    TargetKey,
-)
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -48,11 +39,26 @@ async def test_climate_friendly_name(
     load_int: ConfigEntry,
 ) -> None:
     """Test the Coolmaster climate friendly name."""
-    assert hass.states.get("climate.l1_100").attributes[ATTR_FRIENDLY_NAME] == "L1.100"
-    assert hass.states.get("climate.l1_101").attributes[ATTR_FRIENDLY_NAME] == "L1.101"
-    assert hass.states.get("climate.l1_102").attributes[ATTR_FRIENDLY_NAME] == "L1.102"
-    assert hass.states.get("climate.l1_103").attributes[ATTR_FRIENDLY_NAME] == "L1.103"
-    assert hass.states.get("climate.l1_104").attributes[ATTR_FRIENDLY_NAME] == "L1.104"
+    assert (
+        hass.states.get("climate.l1_100").attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "L1.100"
+    )
+    assert (
+        hass.states.get("climate.l1_101").attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "L1.101"
+    )
+    assert (
+        hass.states.get("climate.l1_102").attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "L1.102"
+    )
+    assert (
+        hass.states.get("climate.l1_103").attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "L1.103"
+    )
+    assert (
+        hass.states.get("climate.l1_104").attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "L1.104"
+    )
 
 
 async def test_climate_supported_features(
@@ -60,13 +66,17 @@ async def test_climate_supported_features(
     load_int: ConfigEntry,
 ) -> None:
     """Test the Coolmaster climate supported features."""
-    assert hass.states.get("climate.l1_100").attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert hass.states.get("climate.l1_100").attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ] == (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.FAN_MODE
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.TURN_ON
     )
-    assert hass.states.get("climate.l1_101").attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert hass.states.get("climate.l1_101").attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ] == (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.FAN_MODE
         | ClimateEntityFeature.SWING_MODE
@@ -80,11 +90,36 @@ async def test_climate_temperature(
     load_int: ConfigEntry,
 ) -> None:
     """Test the Coolmaster climate current temperature."""
-    assert hass.states.get("climate.l1_100").attributes[ATTR_CURRENT_TEMPERATURE] == 25
-    assert hass.states.get("climate.l1_101").attributes[ATTR_CURRENT_TEMPERATURE] == 10
-    assert hass.states.get("climate.l1_102").attributes[ATTR_CURRENT_TEMPERATURE] == 25
-    assert hass.states.get("climate.l1_103").attributes[ATTR_CURRENT_TEMPERATURE] == 25
-    assert hass.states.get("climate.l1_104").attributes[ATTR_CURRENT_TEMPERATURE] == 25
+    assert (
+        hass.states.get("climate.l1_100").attributes[
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE
+        ]
+        == 25
+    )
+    assert (
+        hass.states.get("climate.l1_101").attributes[
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE
+        ]
+        == 10
+    )
+    assert (
+        hass.states.get("climate.l1_102").attributes[
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE
+        ]
+        == 25
+    )
+    assert (
+        hass.states.get("climate.l1_103").attributes[
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE
+        ]
+        == 25
+    )
+    assert (
+        hass.states.get("climate.l1_104").attributes[
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE
+        ]
+        == 25
+    )
 
 
 async def test_climate_thermostat(
@@ -92,11 +127,36 @@ async def test_climate_thermostat(
     load_int: ConfigEntry,
 ) -> None:
     """Test the Coolmaster climate thermostat."""
-    assert hass.states.get("climate.l1_100").attributes[ATTR_TEMPERATURE] == 20
-    assert hass.states.get("climate.l1_101").attributes[ATTR_TEMPERATURE] == 20
-    assert hass.states.get("climate.l1_102").attributes[ATTR_TEMPERATURE] == 20
-    assert hass.states.get("climate.l1_103").attributes[ATTR_TEMPERATURE] == 25
-    assert hass.states.get("climate.l1_104").attributes[ATTR_TEMPERATURE] == 25
+    assert (
+        hass.states.get("climate.l1_100").attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 20
+    )
+    assert (
+        hass.states.get("climate.l1_101").attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 20
+    )
+    assert (
+        hass.states.get("climate.l1_102").attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 20
+    )
+    assert (
+        hass.states.get("climate.l1_103").attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 25
+    )
+    assert (
+        hass.states.get("climate.l1_104").attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 25
+    )
 
 
 async def test_climate_hvac_modes(
@@ -104,7 +164,9 @@ async def test_climate_hvac_modes(
     load_int: ConfigEntry,
 ) -> None:
     """Test the Coolmaster climate hvac modes."""
-    assert hass.states.get("climate.l1_100").attributes[ATTR_HVAC_MODES] == [
+    assert hass.states.get("climate.l1_100").attributes[
+        ClimateEntityCapabilityAttribute.HVAC_MODES
+    ] == [
         HVACMode.OFF,
         HVACMode.COOL,
         HVACMode.HEAT,
@@ -116,8 +178,12 @@ async def test_climate_hvac_modes(
         "climate.l1_104",
     ):
         assert (
-            hass.states.get(unit).attributes[ATTR_HVAC_MODES]
-            == hass.states.get("climate.l1_100").attributes[ATTR_HVAC_MODES]
+            hass.states.get(unit).attributes[
+                ClimateEntityCapabilityAttribute.HVAC_MODES
+            ]
+            == hass.states.get("climate.l1_100").attributes[
+                ClimateEntityCapabilityAttribute.HVAC_MODES
+            ]
         )
 
 
@@ -126,11 +192,36 @@ async def test_climate_fan_mode(
     load_int: ConfigEntry,
 ) -> None:
     """Test the Coolmaster climate fan mode."""
-    assert hass.states.get("climate.l1_100").attributes[ATTR_FAN_MODE] == FAN_LOW
-    assert hass.states.get("climate.l1_101").attributes[ATTR_FAN_MODE] == FAN_HIGH
-    assert hass.states.get("climate.l1_102").attributes[ATTR_FAN_MODE] == "vlow"
-    assert hass.states.get("climate.l1_103").attributes[ATTR_FAN_MODE] == FAN_MEDIUM
-    assert hass.states.get("climate.l1_104").attributes[ATTR_FAN_MODE] == "ultra"
+    assert (
+        hass.states.get("climate.l1_100").attributes[
+            ClimateEntityStateAttribute.FAN_MODE
+        ]
+        == FAN_LOW
+    )
+    assert (
+        hass.states.get("climate.l1_101").attributes[
+            ClimateEntityStateAttribute.FAN_MODE
+        ]
+        == FAN_HIGH
+    )
+    assert (
+        hass.states.get("climate.l1_102").attributes[
+            ClimateEntityStateAttribute.FAN_MODE
+        ]
+        == "vlow"
+    )
+    assert (
+        hass.states.get("climate.l1_103").attributes[
+            ClimateEntityStateAttribute.FAN_MODE
+        ]
+        == FAN_MEDIUM
+    )
+    assert (
+        hass.states.get("climate.l1_104").attributes[
+            ClimateEntityStateAttribute.FAN_MODE
+        ]
+        == "ultra"
+    )
 
 
 async def test_climate_unknown_fan_mode_warning(
@@ -181,7 +272,12 @@ async def test_climate_fan_modes(
     load_int: ConfigEntry,
 ) -> None:
     """Test the Coolmaster climate fan modes."""
-    assert hass.states.get("climate.l1_100").attributes[ATTR_FAN_MODES] == FAN_MODES
+    assert (
+        hass.states.get("climate.l1_100").attributes[
+            ClimateEntityCapabilityAttribute.FAN_MODES
+        ]
+        == FAN_MODES
+    )
     for unit in (
         "climate.l1_101",
         "climate.l1_102",
@@ -189,8 +285,10 @@ async def test_climate_fan_modes(
         "climate.l1_104",
     ):
         assert (
-            hass.states.get(unit).attributes[ATTR_FAN_MODES]
-            == hass.states.get("climate.l1_100").attributes[ATTR_FAN_MODES]
+            hass.states.get(unit).attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
+            == hass.states.get("climate.l1_100").attributes[
+                ClimateEntityCapabilityAttribute.FAN_MODES
+            ]
         )
 
 
@@ -199,8 +297,16 @@ async def test_climate_swing_mode(
     load_int: ConfigEntry,
 ) -> None:
     """Test the Coolmaster climate swing mode."""
-    assert ATTR_SWING_MODE not in hass.states.get("climate.l1_100").attributes
-    assert hass.states.get("climate.l1_101").attributes[ATTR_SWING_MODE] == "horizontal"
+    assert (
+        ClimateEntityStateAttribute.SWING_MODE
+        not in hass.states.get("climate.l1_100").attributes
+    )
+    assert (
+        hass.states.get("climate.l1_101").attributes[
+            ClimateEntityStateAttribute.SWING_MODE
+        ]
+        == "horizontal"
+    )
 
 
 async def test_climate_swing_modes(
@@ -208,8 +314,16 @@ async def test_climate_swing_modes(
     load_int: ConfigEntry,
 ) -> None:
     """Test the Coolmaster climate swing modes."""
-    assert ATTR_SWING_MODES not in hass.states.get("climate.l1_100").attributes
-    assert hass.states.get("climate.l1_101").attributes[ATTR_SWING_MODES] == SWING_MODES
+    assert (
+        ClimateEntityCapabilityAttribute.SWING_MODES
+        not in hass.states.get("climate.l1_100").attributes
+    )
+    assert (
+        hass.states.get("climate.l1_101").attributes[
+            ClimateEntityCapabilityAttribute.SWING_MODES
+        ]
+        == SWING_MODES
+    )
 
 
 async def test_set_temperature(
@@ -217,7 +331,12 @@ async def test_set_temperature(
     load_int: ConfigEntry,
 ) -> None:
     """Test the Coolmaster climate set temperature."""
-    assert hass.states.get("climate.l1_100").attributes[ATTR_TEMPERATURE] == 20
+    assert (
+        hass.states.get("climate.l1_100").attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 20
+    )
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         ClimateService.SET_TEMPERATURE,
@@ -228,7 +347,12 @@ async def test_set_temperature(
         blocking=True,
     )
     await hass.async_block_till_done()
-    assert hass.states.get("climate.l1_100").attributes[ATTR_TEMPERATURE] == 30
+    assert (
+        hass.states.get("climate.l1_100").attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 30
+    )
 
 
 @pytest.mark.parametrize("target_fan_mode", FAN_MODES)
@@ -238,7 +362,12 @@ async def test_set_fan_mode(
     target_fan_mode: str,
 ) -> None:
     """Test the Coolmaster climate set fan mode."""
-    assert hass.states.get("climate.l1_100").attributes[ATTR_FAN_MODE] == FAN_LOW
+    assert (
+        hass.states.get("climate.l1_100").attributes[
+            ClimateEntityStateAttribute.FAN_MODE
+        ]
+        == FAN_LOW
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -251,7 +380,10 @@ async def test_set_fan_mode(
     )
     await hass.async_block_till_done()
     assert (
-        hass.states.get("climate.l1_100").attributes[ATTR_FAN_MODE] == target_fan_mode
+        hass.states.get("climate.l1_100").attributes[
+            ClimateEntityStateAttribute.FAN_MODE
+        ]
+        == target_fan_mode
     )
 
 
@@ -260,7 +392,12 @@ async def test_set_swing_mode(
     load_int: ConfigEntry,
 ) -> None:
     """Test the Coolmaster climate set swing mode."""
-    assert hass.states.get("climate.l1_101").attributes[ATTR_SWING_MODE] == "horizontal"
+    assert (
+        hass.states.get("climate.l1_101").attributes[
+            ClimateEntityStateAttribute.SWING_MODE
+        ]
+        == "horizontal"
+    )
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         ClimateService.SET_SWING_MODE,
@@ -271,7 +408,12 @@ async def test_set_swing_mode(
         blocking=True,
     )
     await hass.async_block_till_done()
-    assert hass.states.get("climate.l1_101").attributes[ATTR_SWING_MODE] == "vertical"
+    assert (
+        hass.states.get("climate.l1_101").attributes[
+            ClimateEntityStateAttribute.SWING_MODE
+        ]
+        == "vertical"
+    )
 
 
 async def test_set_swing_mode_error(

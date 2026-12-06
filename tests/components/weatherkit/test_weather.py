@@ -10,7 +10,7 @@ from homeassistant.components.weather import (
     WeatherService,
 )
 from homeassistant.components.weatherkit.const import ATTRIBUTION
-from homeassistant.const import ATTR_ATTRIBUTION, ATTR_SUPPORTED_FEATURES
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 from . import init_integration, mock_weather_response
@@ -35,7 +35,7 @@ async def test_current_weather(hass: HomeAssistant) -> None:
     assert state.attributes[WeatherEntityStateAttribute.CLOUD_COVERAGE] == 62
     assert state.attributes[WeatherEntityStateAttribute.WIND_GUST_SPEED] == 10.53
     assert state.attributes[WeatherEntityStateAttribute.UV_INDEX] == 1
-    assert state.attributes[ATTR_ATTRIBUTION] == ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == ATTRIBUTION
 
 
 async def test_current_weather_nighttime(hass: HomeAssistant) -> None:
@@ -56,7 +56,8 @@ async def test_daily_forecast_missing(hass: HomeAssistant) -> None:
     state = hass.states.get("weather.home")
     assert state
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES] & WeatherEntityFeature.FORECAST_DAILY
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & WeatherEntityFeature.FORECAST_DAILY
     ) == 0
 
 
@@ -68,7 +69,8 @@ async def test_hourly_forecast_missing(hass: HomeAssistant) -> None:
     state = hass.states.get("weather.home")
     assert state
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES] & WeatherEntityFeature.FORECAST_HOURLY
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & WeatherEntityFeature.FORECAST_HOURLY
     ) == 0
 
 

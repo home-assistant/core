@@ -33,12 +33,10 @@ async def test_power_sensor_detected(
         # Act
         await init_integration(hass, mock_config_entry)
         # Assert
-        entry = entity_registry.async_get(
-            "sensor.my_fibaro_home_center_room_1_test_sensor_power"
-        )
+        entry = entity_registry.async_get("sensor.my_fibaro_home_center_power")
         assert entry
         assert entry.unique_id == "hc2_111111.1_power"
-        assert entry.original_name == "Room 1 Test sensor Power"
+        assert entry.original_name == "Power"
         assert entry.original_device_class == SensorDeviceClass.POWER
 
 
@@ -59,9 +57,7 @@ async def test_voltage_sensor_detected(
         # Act
         await init_integration(hass, mock_config_entry)
         # Assert
-        entry = entity_registry.async_get(
-            "sensor.test_multilevel_sensor_room_1_test_multilevel_sensor"
-        )
+        entry = entity_registry.async_get("sensor.test_multilevel_sensor_voltage")
         assert entry
         assert entry.unique_id == "hc2_111111.12"
         assert entry.original_name == "Room 1 Test multilevel sensor"
@@ -130,3 +126,5 @@ async def test_battery_sensor_value_updates(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "50"
+        assert entry.original_name == "Voltage"
+        assert entry.original_device_class == SensorDeviceClass.VOLTAGE

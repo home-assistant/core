@@ -1745,7 +1745,7 @@ async def test_default_options_not_persisted(
     hass.config_entries.async_update_subentry(
         mock_config_entry, subentry, data=subentry_data
     )
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert mock_config_entry.subentries[subentry.subentry_id].data == subentry_data
     mock_create_stream.return_value = [create_content_block(0, ["Hello"])]
@@ -1780,7 +1780,7 @@ async def test_missing_capabilities_preserve_saved_options(
     )
     mock_model_list.side_effect = None
     mock_model_list.return_value = AsyncPage(data=[], has_more=False)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert mock_config_entry.subentries[subentry.subentry_id].data == subentry_data
     mock_create_stream.return_value = [create_content_block(0, ["Hello"])]
@@ -1818,7 +1818,7 @@ async def test_unsupported_server_tools_preserve_saved_options(
     hass.config_entries.async_update_subentry(
         mock_config_entry, subentry, data=subentry_data
     )
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     mock_create_stream.return_value = [create_content_block(0, ["Hello"])]
 
