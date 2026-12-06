@@ -3,19 +3,34 @@
 from aiounifi.models.client import Client
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
     ConfigEntryNotReady,
 )
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, PLATFORMS, UNIFI_WIRELESS_CLIENTS
+from .const import (
+    CLIENT_TRACKING_ALL,
+    CLIENT_TRACKING_NONE,
+    CLIENT_TRACKING_SELECTED,
+    CONF_BLOCK_CLIENT,
+    CONF_CLIENT_SOURCE,
+    CONF_CLIENT_TRACKING,
+    CONF_TRACK_CLIENTS,
+    DOMAIN,
+    PLATFORMS,
+    UNIFI_WIRELESS_CLIENTS,
+)
 from .entity import async_device_supported_fn, async_firewall_policy_id_of_device
 from .errors import AuthenticationRequired, CannotConnect
 from .hub import UnifiHub, get_unifi_api
@@ -38,6 +53,48 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await wireless_clients.async_load()
 
     return True
+
+
+async def async_migrate_entry(
+    hass: HomeAssistant, config_entry: UnifiConfigEntry
+) -> None:
+    """Migrate an old config entry."""
+    if config_entry.version == 1 and config_entry.minor_version < 2:
+        options = dict(config_entry.options)
+        client_source: list[str] = options.get(CONF_CLIENT_SOURCE, [])
+
+        # Clients selected to create entities from used to get a network access
+        # switch as well. Keep the existing switches by selecting their clients
+        # for network access control.
+        block_clients = list(options.get(CONF_BLOCK_CLIENT, []))
+        for entry in er.async_entries_for_config_entry(
+            er.async_get(hass), config_entry.entry_id
+        ):
+            mac = entry.unique_id.removeprefix("block-")
+            if (
+                entry.domain == Platform.SWITCH
+                and entry.unique_id.startswith("block-")
+                and mac in client_source
+                and mac not in block_clients
+            ):
+                block_clients.append(mac)
+        if block_clients:
+            options[CONF_BLOCK_CLIENT] = block_clients
+
+        # "Track network clients" was on by default. Clients selected to create
+        # entities from were tracked either way, and are kept as exceptions to
+        # the wired and private MAC filters when all clients are tracked.
+        if options.pop(CONF_TRACK_CLIENTS, True):
+            client_tracking = CLIENT_TRACKING_ALL
+        elif client_source:
+            client_tracking = CLIENT_TRACKING_SELECTED
+        else:
+            client_tracking = CLIENT_TRACKING_NONE
+        options.setdefault(CONF_CLIENT_TRACKING, client_tracking)
+
+        hass.config_entries.async_update_entry(
+            config_entry, options=options, minor_version=2
+        )
 
 
 async def async_setup_entry(

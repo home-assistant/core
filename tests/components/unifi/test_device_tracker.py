@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from datetime import timedelta
-from types import MappingProxyType
 from typing import Any
 from unittest.mock import patch
 
@@ -22,12 +21,15 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.device_tracker import DOMAIN as TRACKER_DOMAIN
 from homeassistant.components.unifi.const import (
+    CLIENT_TRACKING_ALL,
+    CLIENT_TRACKING_NONE,
+    CLIENT_TRACKING_SELECTED,
     CONF_BLOCK_CLIENT,
     CONF_CLIENT_SOURCE,
+    CONF_CLIENT_TRACKING,
     CONF_IGNORE_LOCAL_MAC,
     CONF_IGNORE_WIRED_BUG,
     CONF_SSID_FILTER,
-    CONF_TRACK_CLIENTS,
     CONF_TRACK_DEVICES,
     CONF_TRACK_WIRED_CLIENTS,
     DEFAULT_DETECTION_TIME,
@@ -537,7 +539,7 @@ async def test_option_ssid_filter(
     """Test the SSID filter works.
 
     Client will travel from a supported SSID to an unsupported ssid.
-    Client on SSID2 will be removed on change of options.
+    A client outside of the filter is marked away, its tracker is kept.
     """
     client_payload += [
         WIRELESS_CLIENT_1 | {"last_seen": dt_util.as_timestamp(dt_util.utcnow())},
@@ -556,7 +558,7 @@ async def test_option_ssid_filter(
     assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
     assert hass.states.get("device_tracker.client_on_ssid2").state == STATE_NOT_HOME
 
-    # Setting SSID filter will remove clients outside of filter
+    # Setting SSID filter keeps the trackers of clients outside of filter
     hass.config_entries.async_update_entry(
         config_entry, options={CONF_SSID_FILTER: ["ssid"]}
     )
@@ -565,14 +567,14 @@ async def test_option_ssid_filter(
     # Not affected by SSID filter
     assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
 
-    # Removed due to SSID filter
-    assert not hass.states.get("device_tracker.client_on_ssid2")
+    # Away due to SSID filter
+    assert hass.states.get("device_tracker.client_on_ssid2").state == STATE_NOT_HOME
 
     # Roams to SSID outside of filter
     ws_client_1 = client_payload[0] | {"essid": "other_ssid"}
     mock_websocket_message(message=MessageKey.CLIENT, data=ws_client_1)
 
-    # Data update while SSID filter is in effect shouldn't create the client
+    # Data update while SSID filter is in effect doesn't mark the client home
     client_on_ssid2 = client_payload[1] | {
         "last_seen": dt_util.as_timestamp(dt_util.utcnow())
     }
@@ -588,7 +590,7 @@ async def test_option_ssid_filter(
     assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
 
     # SSID still outside of filter
-    assert not hass.states.get("device_tracker.client_on_ssid2")
+    assert hass.states.get("device_tracker.client_on_ssid2").state == STATE_NOT_HOME
 
     # Remove SSID filter
     hass.config_entries.async_update_entry(config_entry, options={CONF_SSID_FILTER: []})
@@ -1126,40 +1128,56 @@ async def test_pruning_unlisted_device_registry_entries(
 
 
 @pytest.mark.parametrize(
-    ("config_entry_options", "counts", "expected"),
+    ("config_entry_options", "updated_options", "counts", "expected"),
     [
         (
-            {CONF_TRACK_CLIENTS: True},
+            {CONF_CLIENT_TRACKING: CLIENT_TRACKING_ALL},
+            {CONF_CLIENT_TRACKING: CLIENT_TRACKING_NONE},
             (3, 1),
             ((True, True, True), (None, None, True)),
         ),
         (
-            {CONF_TRACK_CLIENTS: True, CONF_SSID_FILTER: ["ssid"]},
+            {CONF_CLIENT_TRACKING: CLIENT_TRACKING_ALL, CONF_SSID_FILTER: ["ssid"]},
+            {CONF_CLIENT_TRACKING: CLIENT_TRACKING_NONE},
             (3, 1),
             ((True, True, True), (None, None, True)),
         ),
         (
-            {CONF_TRACK_CLIENTS: True, CONF_SSID_FILTER: ["ssid-2"]},
+            {CONF_CLIENT_TRACKING: CLIENT_TRACKING_ALL, CONF_SSID_FILTER: ["ssid-2"]},
+            {CONF_CLIENT_TRACKING: CLIENT_TRACKING_NONE},
             (2, 1),
             ((None, True, True), (None, None, True)),
         ),
         (
-            {CONF_TRACK_CLIENTS: False, CONF_CLIENT_SOURCE: ["00:00:00:00:00:01"]},
+            {
+                CONF_CLIENT_TRACKING: CLIENT_TRACKING_SELECTED,
+                CONF_CLIENT_SOURCE: ["00:00:00:00:00:01"],
+            },
+            {CONF_CLIENT_TRACKING: CLIENT_TRACKING_NONE},
             (2, 1),
             ((True, None, True), (None, None, True)),
         ),
         (
-            {CONF_TRACK_CLIENTS: False, CONF_CLIENT_SOURCE: ["00:00:00:00:00:02"]},
+            {
+                CONF_CLIENT_TRACKING: CLIENT_TRACKING_SELECTED,
+                CONF_CLIENT_SOURCE: ["00:00:00:00:00:02"],
+            },
+            {
+                CONF_CLIENT_TRACKING: CLIENT_TRACKING_SELECTED,
+                CONF_CLIENT_SOURCE: [],
+            },
             (2, 1),
             ((None, True, True), (None, None, True)),
         ),
         (
             {CONF_TRACK_WIRED_CLIENTS: True},
+            {CONF_TRACK_WIRED_CLIENTS: False},
             (3, 2),
             ((True, True, True), (True, None, True)),
         ),
         (
             {CONF_TRACK_DEVICES: True},
+            {CONF_TRACK_DEVICES: False},
             (3, 2),
             ((True, True, True), (True, True, None)),
         ),
@@ -1171,7 +1189,7 @@ async def test_pruning_unlisted_device_registry_entries(
 async def test_config_entry_options_track(
     hass: HomeAssistant,
     config_entry_setup: MockConfigEntry,
-    config_entry_options: MappingProxyType[str, Any],
+    updated_options: dict[str, Any],
     counts: tuple[int],
     expected: tuple[tuple[bool | None, ...], ...],
 ) -> None:
@@ -1180,7 +1198,6 @@ async def test_config_entry_options_track(
     Validates how many entities are created
     and that the specific ones exist as expected.
     """
-    option = next(iter(config_entry_options))
 
     def assert_state(state: State | None, expected: bool | None):
         """Assert if state expected."""
@@ -1191,8 +1208,8 @@ async def test_config_entry_options_track(
     assert_state(hass.states.get("device_tracker.wd_client_1"), expected[0][1])
     assert_state(hass.states.get("device_tracker.switch_1"), expected[0][2])
 
-    # Keep only the primary option and turn it off, everything else uses default
-    hass.config_entries.async_update_entry(config_entry_setup, options={option: False})
+    # Replace the options, everything else uses default
+    hass.config_entries.async_update_entry(config_entry_setup, options=updated_options)
     await hass.async_block_till_done()
 
     assert len(hass.states.async_entity_ids(TRACKER_DOMAIN)) == counts[1]
@@ -1200,8 +1217,8 @@ async def test_config_entry_options_track(
     assert_state(hass.states.get("device_tracker.wd_client_1"), expected[1][1])
     assert_state(hass.states.get("device_tracker.switch_1"), expected[1][2])
 
-    # Turn on the primary option, everything else uses default
-    hass.config_entries.async_update_entry(config_entry_setup, options={option: True})
+    # Return to the default options, which track everything
+    hass.config_entries.async_update_entry(config_entry_setup, options={})
     await hass.async_block_till_done()
 
     assert len(hass.states.async_entity_ids(TRACKER_DOMAIN)) == 3

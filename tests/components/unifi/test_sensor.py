@@ -26,13 +26,16 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
 )
 from homeassistant.components.unifi.const import (
+    CLIENT_TRACKING_NONE,
+    CLIENT_TRACKING_SELECTED,
     CONF_ALLOW_BANDWIDTH_SENSORS,
     CONF_ALLOW_UPTIME_SENSORS,
+    CONF_BLOCK_CLIENT,
     CONF_CLIENT_SOURCE,
+    CONF_CLIENT_TRACKING,
     CONF_DETECTION_TIME,
     CONF_IGNORE_LOCAL_MAC,
     CONF_SSID_FILTER,
-    CONF_TRACK_CLIENTS,
     CONF_TRACK_DEVICES,
     CONF_TRACK_WIRED_CLIENTS,
     DEFAULT_DETECTION_TIME,
@@ -660,7 +663,9 @@ async def test_no_clients(hass: HomeAssistant) -> None:
         {
             CONF_ALLOW_BANDWIDTH_SENSORS: True,
             CONF_ALLOW_UPTIME_SENSORS: False,
-            CONF_TRACK_CLIENTS: False,
+            CONF_BLOCK_CLIENT: [WIRED_CLIENT["mac"]],
+            CONF_CLIENT_SOURCE: [WIRELESS_CLIENT["mac"]],
+            CONF_CLIENT_TRACKING: CLIENT_TRACKING_SELECTED,
             CONF_TRACK_DEVICES: False,
         }
     ],
@@ -720,7 +725,8 @@ async def test_bandwidth_sensors(
     hass.config_entries.async_update_entry(config_entry_setup, options=options)
     await hass.async_block_till_done()
 
-    assert len(hass.states.async_all()) == 1
+    # The network access switch of the wired client remains
+    assert len(hass.states.async_all()) == 2
     assert len(hass.states.async_entity_ids(SENSOR_DOMAIN)) == 0
     assert hass.states.get("sensor.wireless_client_rx") is None
     assert hass.states.get("sensor.wireless_client_tx") is None
@@ -733,7 +739,7 @@ async def test_bandwidth_sensors(
     hass.config_entries.async_update_entry(config_entry_setup, options=options)
     await hass.async_block_till_done()
 
-    assert len(hass.states.async_all()) == 5
+    assert len(hass.states.async_all()) == 6
     assert len(hass.states.async_entity_ids(SENSOR_DOMAIN)) == 4
     assert hass.states.get("sensor.wireless_client_rx")
     assert hass.states.get("sensor.wireless_client_tx")
@@ -1003,7 +1009,7 @@ async def test_ignore_local_mac_client_sensors(
     "config_entry_options",
     [
         {
-            CONF_TRACK_CLIENTS: False,
+            CONF_CLIENT_TRACKING: CLIENT_TRACKING_NONE,
             CONF_TRACK_WIRED_CLIENTS: False,
             CONF_TRACK_DEVICES: False,
         }
@@ -1782,7 +1788,7 @@ async def test_device_system_stats_update_interval(
         {
             CONF_ALLOW_BANDWIDTH_SENSORS: True,
             CONF_ALLOW_UPTIME_SENSORS: False,
-            CONF_TRACK_CLIENTS: False,
+            CONF_CLIENT_TRACKING: CLIENT_TRACKING_NONE,
             CONF_TRACK_DEVICES: False,
         }
     ],
@@ -1922,7 +1928,7 @@ async def test_bandwidth_port_sensors(
         {
             CONF_ALLOW_BANDWIDTH_SENSORS: False,
             CONF_ALLOW_UPTIME_SENSORS: False,
-            CONF_TRACK_CLIENTS: False,
+            CONF_CLIENT_TRACKING: CLIENT_TRACKING_NONE,
             CONF_TRACK_DEVICES: False,
         }
     ],

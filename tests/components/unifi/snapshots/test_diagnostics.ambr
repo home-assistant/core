@@ -31,7 +31,7 @@
       }),
       'domain': 'unifi',
       'entry_id': '1',
-      'minor_version': 1,
+      'minor_version': 2,
       'options': dict({
         'allow_bandwidth_sensors': True,
         'allow_uptime_sensors': True,

@@ -64,6 +64,7 @@ from .entity import (
     UnifiEntityDescription,
     async_client_device_info_fn,
     async_client_ssid_allowed_fn,
+    async_client_tracking_options_allowed_fn,
     async_device_available_fn,
     async_device_device_info_fn,
     async_device_supported_fn,
@@ -71,9 +72,9 @@ from .entity import (
     async_firewall_policy_supported_fn,
     async_outlet_device_info_fn,
     async_port_device_info_fn,
+    async_setup_entity_removal_by_options,
     async_wlan_available_fn,
     async_wlan_device_info_fn,
-    is_locally_administered_mac,
 )
 from .hub import UnifiHub
 
@@ -97,37 +98,47 @@ class FirewallPolicyScheduleStatus(StrEnum):
 
 
 @callback
+def async_client_statistics_options_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
+    """Check if the client options can allow statistics sensors for a client.
+
+    Statistics cover the clients selected for network access control and the
+    clients the tracking options select. Doesn't check the SSID filter.
+    """
+    return obj_id in hub.config.option_block_clients or (
+        async_client_tracking_options_allowed_fn(hub, obj_id)
+    )
+
+
+@callback
+def async_bandwidth_sensor_options_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
+    """Check if the options can allow bandwidth sensors for a client."""
+    return hub.config.option_allow_bandwidth_sensors and (
+        async_client_statistics_options_allowed_fn(hub, obj_id)
+    )
+
+
+@callback
 def async_bandwidth_sensor_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
-    """Check if client is allowed."""
-    if not async_client_ssid_allowed_fn(hub, obj_id):
-        return False
-    if obj_id in hub.config.option_supported_clients:
-        return True
-    client = hub.api.clients[obj_id]
-    if (
-        hub.config.option_ignore_local_mac
-        and not client.is_wired
-        and is_locally_administered_mac(client.mac)
-    ):
-        return False
-    return hub.config.option_allow_bandwidth_sensors
+    """Check if bandwidth sensors are allowed for a client."""
+    return async_client_ssid_allowed_fn(
+        hub, obj_id
+    ) and async_bandwidth_sensor_options_allowed_fn(hub, obj_id)
+
+
+@callback
+def async_uptime_sensor_options_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
+    """Check if the options can allow an uptime sensor for a client."""
+    return hub.config.option_allow_uptime_sensors and (
+        async_client_statistics_options_allowed_fn(hub, obj_id)
+    )
 
 
 @callback
 def async_uptime_sensor_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
-    """Check if client is allowed."""
-    if not async_client_ssid_allowed_fn(hub, obj_id):
-        return False
-    if obj_id in hub.config.option_supported_clients:
-        return True
-    client = hub.api.clients[obj_id]
-    if (
-        hub.config.option_ignore_local_mac
-        and not client.is_wired
-        and is_locally_administered_mac(client.mac)
-    ):
-        return False
-    return hub.config.option_allow_uptime_sensors
+    """Check if an uptime sensor is allowed for a client."""
+    return async_client_ssid_allowed_fn(
+        hub, obj_id
+    ) and async_uptime_sensor_options_allowed_fn(hub, obj_id)
 
 
 @callback
@@ -527,7 +538,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         device_info_fn=async_client_device_info_fn,
         is_connected_fn=async_client_is_connected_fn,
         object_fn=lambda api, obj_id: api.clients[obj_id],
-        supported_fn=lambda hub, _: hub.config.option_allow_bandwidth_sensors,
+        options_allowed_fn=async_bandwidth_sensor_options_allowed_fn,
         unique_id_fn=lambda hub, obj_id: f"rx-{obj_id}",
         value_fn=async_client_rx_value_fn,
     ),
@@ -543,7 +554,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         device_info_fn=async_client_device_info_fn,
         is_connected_fn=async_client_is_connected_fn,
         object_fn=lambda api, obj_id: api.clients[obj_id],
-        supported_fn=lambda hub, _: hub.config.option_allow_bandwidth_sensors,
+        options_allowed_fn=async_bandwidth_sensor_options_allowed_fn,
         unique_id_fn=lambda hub, obj_id: f"tx-{obj_id}",
         value_fn=async_client_tx_value_fn,
     ),
@@ -560,6 +571,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         device_info_fn=async_client_device_info_fn,
         is_connected_fn=async_client_is_connected_fn,
         object_fn=lambda api, obj_id: api.clients[obj_id],
+        options_allowed_fn=async_client_tracking_options_allowed_fn,
         unique_id_fn=lambda hub, obj_id: f"wired_speed-{obj_id}",
         value_fn=lambda hub, client: client.wired_rate_mbps,
     ),
@@ -647,7 +659,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         api_handler_fn=lambda api: api.clients,
         device_info_fn=async_client_device_info_fn,
         object_fn=lambda api, obj_id: api.clients[obj_id],
-        supported_fn=lambda hub, _: hub.config.option_allow_uptime_sensors,
+        options_allowed_fn=async_uptime_sensor_options_allowed_fn,
         unique_id_fn=lambda hub, obj_id: f"uptime-{obj_id}",
         value_fn=async_client_uptime_value_fn,
         value_changed_fn=async_uptime_value_changed_fn,
@@ -1029,6 +1041,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up sensors for UniFi Network integration."""
     hub = config_entry.runtime_data
+    async_setup_entity_removal_by_options(hub, Platform.SENSOR, ENTITY_DESCRIPTIONS)
 
     @callback
     def add_sensors() -> None:

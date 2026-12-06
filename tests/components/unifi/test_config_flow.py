@@ -14,10 +14,14 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant import config_entries
 from homeassistant.components.unifi.config_flow import _async_discover_unifi
 from homeassistant.components.unifi.const import (
+    CLIENT_TRACKING_ALL,
+    CLIENT_TRACKING_NONE,
+    CLIENT_TRACKING_SELECTED,
     CONF_ALLOW_BANDWIDTH_SENSORS,
     CONF_ALLOW_UPTIME_SENSORS,
     CONF_BLOCK_CLIENT,
     CONF_CLIENT_SOURCE,
+    CONF_CLIENT_TRACKING,
     CONF_DETECTION_TIME,
     CONF_DPI_RESTRICTIONS,
     CONF_IGNORE_LOCAL_MAC,
@@ -25,7 +29,6 @@ from homeassistant.components.unifi.const import (
     CONF_MORE_OPTIONS,
     CONF_SITE_ID,
     CONF_SSID_FILTER,
-    CONF_TRACK_CLIENTS,
     CONF_TRACK_DEVICES,
     CONF_TRACK_WIRED_CLIENTS,
     DOMAIN,
@@ -815,55 +818,154 @@ async def test_reconfigure_flow_recovers_changed_site_id_loaded_entry(
     mock_reload.assert_called_once_with(config_entry.entry_id)
 
 
+INIT_INPUT = {
+    CONF_TRACK_DEVICES: False,
+    CONF_BLOCK_CLIENT: [CLIENTS[0]["mac"]],
+    CONF_MORE_OPTIONS: {
+        CONF_SSID_FILTER: ["SSID 1", "SSID 2_IOT", "SSID 3", "SSID 4"],
+        CONF_DETECTION_TIME: 100,
+        CONF_DPI_RESTRICTIONS: False,
+        CONF_ALLOW_BANDWIDTH_SENSORS: True,
+        CONF_ALLOW_UPTIME_SENSORS: True,
+    },
+}
+INIT_OPTIONS = {
+    CONF_TRACK_DEVICES: False,
+    CONF_BLOCK_CLIENT: [CLIENTS[0]["mac"]],
+    CONF_SSID_FILTER: ["SSID 1", "SSID 2_IOT", "SSID 3", "SSID 4"],
+    CONF_DETECTION_TIME: 100,
+    CONF_IGNORE_WIRED_BUG: False,
+    CONF_DPI_RESTRICTIONS: False,
+    CONF_ALLOW_BANDWIDTH_SENSORS: True,
+    CONF_ALLOW_UPTIME_SENSORS: True,
+}
+
+
 @pytest.mark.parametrize("client_payload", [CLIENTS])
 @pytest.mark.parametrize("device_payload", [DEVICES])
 @pytest.mark.parametrize("wlan_payload", [WLANS])
 @pytest.mark.parametrize("dpi_group_payload", [DPI_GROUPS])
-async def test_option_flow(
+async def test_option_flow_track_all(
     hass: HomeAssistant, config_entry_setup: MockConfigEntry
 ) -> None:
-    """Test config flow options."""
-    config_entry = config_entry_setup
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    """Test the options when tracking all clients that pass the filters."""
+    result = await hass.config_entries.options.async_init(config_entry_setup.entry_id)
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_CLIENT_TRACKING: CLIENT_TRACKING_ALL, **INIT_INPUT},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "track_all"
     assert result["last_step"]
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         user_input={
-            CONF_TRACK_CLIENTS: False,
-            CONF_TRACK_DEVICES: False,
-            CONF_BLOCK_CLIENT: [CLIENTS[0]["mac"]],
-            CONF_MORE_OPTIONS: {
-                CONF_CLIENT_SOURCE: ["00:00:00:00:00:01"],
-                CONF_TRACK_WIRED_CLIENTS: False,
-                CONF_SSID_FILTER: ["SSID 1", "SSID 2_IOT", "SSID 3", "SSID 4"],
-                CONF_DETECTION_TIME: 100,
-                CONF_IGNORE_LOCAL_MAC: True,
-                CONF_DPI_RESTRICTIONS: False,
-                CONF_ALLOW_BANDWIDTH_SENSORS: True,
-                CONF_ALLOW_UPTIME_SENSORS: True,
-            },
+            CONF_TRACK_WIRED_CLIENTS: False,
+            CONF_IGNORE_LOCAL_MAC: True,
+            CONF_CLIENT_SOURCE: ["00:00:00:00:00:01"],
         },
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {
-        CONF_CLIENT_SOURCE: ["00:00:00:00:00:01"],
-        CONF_TRACK_CLIENTS: False,
+        CONF_CLIENT_TRACKING: CLIENT_TRACKING_ALL,
         CONF_TRACK_WIRED_CLIENTS: False,
-        CONF_TRACK_DEVICES: False,
-        CONF_SSID_FILTER: ["SSID 1", "SSID 2_IOT", "SSID 3", "SSID 4"],
-        CONF_DETECTION_TIME: 100,
         CONF_IGNORE_LOCAL_MAC: True,
-        CONF_IGNORE_WIRED_BUG: False,
-        CONF_DPI_RESTRICTIONS: False,
-        CONF_BLOCK_CLIENT: [CLIENTS[0]["mac"]],
-        CONF_ALLOW_BANDWIDTH_SENSORS: True,
-        CONF_ALLOW_UPTIME_SENSORS: True,
+        CONF_CLIENT_SOURCE: ["00:00:00:00:00:01"],
+        **INIT_OPTIONS,
+    }
+
+
+@pytest.mark.parametrize(
+    ("config_entry_options", "selected"),
+    [
+        # Selected clients the controller doesn't list stay selectable
+        (
+            {
+                CONF_CLIENT_TRACKING: CLIENT_TRACKING_SELECTED,
+                CONF_CLIENT_SOURCE: ["00:00:00:00:00:99"],
+            },
+            ["00:00:00:00:00:01", "00:00:00:00:00:99"],
+        ),
+        # An empty selection tracks no clients
+        ({}, []),
+    ],
+    ids=["clients", "empty"],
+)
+@pytest.mark.parametrize("client_payload", [CLIENTS])
+@pytest.mark.parametrize("device_payload", [DEVICES])
+@pytest.mark.parametrize("wlan_payload", [WLANS])
+@pytest.mark.parametrize("dpi_group_payload", [DPI_GROUPS])
+async def test_option_flow_track_selected(
+    hass: HomeAssistant, config_entry_setup: MockConfigEntry, selected: list[str]
+) -> None:
+    """Test the options when tracking selected clients."""
+    result = await hass.config_entries.options.async_init(config_entry_setup.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_CLIENT_TRACKING: CLIENT_TRACKING_SELECTED, **INIT_INPUT},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "track_selected"
+    assert result["last_step"]
+    choices = result["data_schema"].schema[CONF_CLIENT_SOURCE].options
+    assert "00:00:00:00:00:01" in choices
+    for mac in config_entry_setup.options.get(CONF_CLIENT_SOURCE, []):
+        assert choices[mac] == f"Unknown ({mac})"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={CONF_CLIENT_SOURCE: selected}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        CONF_CLIENT_TRACKING: CLIENT_TRACKING_SELECTED,
+        CONF_CLIENT_SOURCE: selected,
+        **INIT_OPTIONS,
+    }
+
+
+@pytest.mark.parametrize(
+    "config_entry_options",
+    [
+        {
+            CONF_CLIENT_TRACKING: CLIENT_TRACKING_SELECTED,
+            CONF_CLIENT_SOURCE: ["00:00:00:00:00:01"],
+        }
+    ],
+)
+@pytest.mark.parametrize("client_payload", [CLIENTS])
+@pytest.mark.parametrize("device_payload", [DEVICES])
+@pytest.mark.parametrize("wlan_payload", [WLANS])
+@pytest.mark.parametrize("dpi_group_payload", [DPI_GROUPS])
+async def test_option_flow_track_none(
+    hass: HomeAssistant, config_entry_setup: MockConfigEntry
+) -> None:
+    """Test the options when tracking no clients, which clears the selection."""
+    result = await hass.config_entries.options.async_init(config_entry_setup.entry_id)
+
+    tracking = next(
+        key for key in result["data_schema"].schema if key == CONF_CLIENT_TRACKING
+    )
+    assert tracking.default() == CLIENT_TRACKING_SELECTED
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_CLIENT_TRACKING: CLIENT_TRACKING_NONE, **INIT_INPUT},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        CONF_CLIENT_TRACKING: CLIENT_TRACKING_NONE,
+        CONF_CLIENT_SOURCE: [],
+        **INIT_OPTIONS,
     }
 
 
