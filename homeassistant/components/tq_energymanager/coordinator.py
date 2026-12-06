@@ -6,6 +6,7 @@ from typing import override
 
 from tqenergymanager300 import (
     TqEnergyManagerAuthenticationError,
+    TqEnergyManagerConnectionError,
     TqEnergyManagerError,
     TqEnergyManagerJsonClient,
 )
@@ -14,7 +15,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import CONF_SERIALNUMBER, DOMAIN
 
@@ -54,5 +59,7 @@ class TqEnergyManagerCoordinator(DataUpdateCoordinator[dict[str, float]]):
             return await self.hass.async_add_executor_job(self.client.fetch_data)
         except TqEnergyManagerAuthenticationError as err:
             raise ConfigEntryAuthFailed("Invalid credentials") from err
+        except TqEnergyManagerConnectionError as err:
+            raise UpdateFailedUnreachable(f"Device is unreachable: {err}") from err
         except TqEnergyManagerError as err:
             raise UpdateFailed(f"Error fetching data: {err}") from err

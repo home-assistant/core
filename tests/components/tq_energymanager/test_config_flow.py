@@ -121,11 +121,23 @@ async def test_ssdp_flow(hass: HomeAssistant, mock_client: MagicMock) -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        (TqEnergyManagerConnectionError, "cannot_connect"),
+        (TqEnergyManagerResponseError, "cannot_connect"),
+        (TqEnergyManagerAuthenticationError, "invalid_auth"),
+        (RuntimeError, "unknown"),
+    ],
+)
 async def test_ssdp_flow_error_and_recovery(
-    hass: HomeAssistant, mock_client: MagicMock
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    side_effect: type[Exception],
+    error: str,
 ) -> None:
-    """Test an error in the discovery flow and recovery afterwards."""
-    mock_client.login.side_effect = TqEnergyManagerAuthenticationError
+    """Test errors in the discovery flow and recovery afterwards."""
+    mock_client.login.side_effect = side_effect
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_SSDP}, data=SSDP_INFO
@@ -135,7 +147,8 @@ async def test_ssdp_flow_error_and_recovery(
         {CONF_PASSWORD: "wrong"},
     )
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "invalid_auth"}
+    assert result["step_id"] == "ssdp_user"
+    assert result["errors"] == {"base": error}
 
     mock_client.login.side_effect = None
     result = await hass.config_entries.flow.async_configure(

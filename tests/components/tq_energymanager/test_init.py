@@ -1,5 +1,6 @@
 """Test the tq_energymanager integration setup."""
 
+import logging
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -83,30 +84,36 @@ async def test_setup_auth_failed(
 
 
 @pytest.mark.parametrize(
-    "side_effect",
+    ("side_effect", "log_level", "log_message"),
     [
-        TqEnergyManagerConnectionError,
-        TqEnergyManagerResponseError,
+        (TqEnergyManagerConnectionError, logging.INFO, "is unavailable"),
+        (TqEnergyManagerResponseError, logging.ERROR, "Error fetching"),
     ],
 )
 async def test_unavailable_on_update_error_and_recovery(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     mock_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     side_effect: type[Exception],
+    log_level: int,
+    log_message: str,
 ) -> None:
     """Test entities become unavailable on errors and recover afterwards."""
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
+    caplog.clear()
     mock_client.fetch_data.side_effect = side_effect
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert hass.states.get(POWER_ENTITY).state == STATE_UNAVAILABLE
+    records = [r for r in caplog.records if log_message in r.getMessage()]
+    assert [r.levelno for r in records] == [log_level]
 
     mock_client.fetch_data.side_effect = None
     mock_client.fetch_data.return_value = dict(
