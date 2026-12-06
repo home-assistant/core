@@ -6713,22 +6713,23 @@ async def test_drain_times_out_on_deadline_overrun(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_same_host_reconfigure_does_not_adopt_inflight_poll(
+async def test_same_host_reconfigure_serializes_behind_inflight_poll(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a same-host reconfigure does not adopt the older settings' poll.
+    """Test a same-host reconfigure serializes behind the older poll.
 
     The router's settings change while its poll is running, so the
     in-flight view was produced under settings the subentry no longer
     polls: the follow-up refresh must not adopt the poll, as its view
     is not fresh for the new settings, and must not open a concurrent
-    session either, as poll() is not reentrant per host. The host
-    polls fresh once the running poll settles, and the older
-    settings' view is discarded with it.
+    session either, as poll() is not reentrant per host. It serializes
+    behind the running poll and polls fresh once it settles, within
+    the follow-up's own deadline; the older settings' view is
+    discarded with the poll, unstamping the phone.
     """
     _mock, ubus = mock_ubus_by_host
     mock_config_entry.add_to_hass(hass)
@@ -6765,23 +6766,27 @@ async def test_same_host_reconfigure_does_not_adopt_inflight_poll(
         freezer.tick(timedelta(seconds=30))
         async_fire_time_changed(hass)
         # The older settings' poll settles, still seeing the phone:
-        # it must not stamp the phone fresh, as its view stands only
-        # for the settings the subentry no longer polls.
+        # its view stands only for the settings the subentry no
+        # longer polls, so it stamps nothing. The follow-up's tick,
+        # serialized behind it, polls the host fresh under the new
+        # settings within its own deadline; the interval tick which
+        # the clock fired polls it too, adopting the same poll.
+        await held.settle(MOCK_HOST)
+        await held.await_started(MOCK_HOST)
         await held.settle(MOCK_HOST)
         await followup
+        await hass.async_block_till_done(wait_background_tasks=True)
 
-        # The follow-up's tick adopted no poll and started none: the
-        # held poll was the round's only poll, and the phone stands on
-        # the retained view, unstamped by the in-flight poll.
-        assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
+        # The fresh poll stamped the phone, the older settings' view
+        # stamped nothing, and the phone stands home on the fresh
+        # view.
         assert hass.states.get(phone_id).state == STATE_HOME
-        assert coordinator.data[MAC_PHONE][subentry.subentry_id].last_seen == stamp
+        assert coordinator.data[MAC_PHONE][subentry.subentry_id].last_seen > stamp
 
         # The next tick polls the host fresh under the new settings.
         freezer.tick(timedelta(seconds=31))
         async_fire_time_changed(hass)
         await held.await_started(MOCK_HOST)
-        assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 3
         await held.settle(MOCK_HOST)
         await hass.async_block_till_done(wait_background_tasks=True)
 
@@ -6790,27 +6795,27 @@ async def test_same_host_reconfigure_does_not_adopt_inflight_poll(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_followup_chases_a_busy_skipped_reconfigure_with_polling_disabled(
+async def test_followup_serializes_behind_busy_reconfigure_with_polling_disabled(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a busy-skipped same-host reconfigure is chased, polling off.
+    """Test a same-host reconfigure serializes behind a busy poll, polling off.
 
     The router's settings change again while a poll of the same host
     from the first edit is still running: the follow-up's tick cannot
     adopt the poll, as its view stands only for the older settings,
     and cannot open a concurrent session either, as poll() is not
-    reentrant per host — so it busy-skips. The busy-skip must not
-    stand marked polled under the new settings, as with polling
-    disabled no interval tick polls the reconfigured router: the
-    missed-change chase waits for the older poll to settle before
-    re-queueing, as re-queueing on the same busy-skip would re-poll
-    the rest of the fleet on every iteration, and the chase's tick
-    then polls the host fresh under the new settings instead of
-    leaving them unqueried until the next subentry change.
+    reentrant per host — so it serializes behind it. The
+    serialization must not stand marked polled under the new
+    settings, as with polling disabled no interval tick polls the
+    reconfigured router: the older poll settles within the follow-up's
+    deadline, so the follow-up's drain polls the host fresh under the
+    new settings in the same drain, and no missed-change chase is
+    needed to keep the settings unqueried until the next subentry
+    change.
     """
     _mock, ubus = mock_ubus_by_host
     mock_config_entry.add_to_hass(hass)
@@ -6844,9 +6849,11 @@ async def test_followup_chases_a_busy_skipped_reconfigure_with_polling_disabled(
         freezer.tick(timedelta(seconds=30))
         await followup
         # A second edit of the same router lands while the older
-        # settings' poll still runs: the follow-up's tick busy-skips
-        # it, as it cannot adopt a poll produced under different
-        # settings, and cannot open a concurrent session either.
+        # settings' poll still runs: the follow-up's tick cannot
+        # adopt a poll produced under different settings, and cannot
+        # open a concurrent session either, as poll() is not
+        # reentrant per host, so it serializes behind the in-flight
+        # poll.
         hass.config_entries.async_update_subentry(
             mock_config_entry,
             subentry,
@@ -6854,35 +6861,32 @@ async def test_followup_chases_a_busy_skipped_reconfigure_with_polling_disabled(
         )
         followup = coordinator._followup
         assert followup is not None
-        # The busy-skip polled nothing, so the host must not stand
-        # marked polled under the new settings; the follow-up's
-        # completion chases the missed change. The chase cannot
-        # re-queue on the same busy-skip, as the older poll would
-        # skip it again: it waits for the older poll to settle, so
-        # the follow-up is still pending while the poll runs.
+        # The serialized tick polled nothing, so the host must not
+        # stand marked polled under the new settings; the follow-up
+        # is still pending while the older poll runs, as its drain
+        # waits behind it for its own poll.
         await hass.async_block_till_done()
         assert not followup.done()
         # The older settings' poll settles discarded, as its view
-        # stands only for them; the chase's tick then polls the host
-        # fresh under the new settings.
+        # stands only for them; the follow-up's drain then polls the
+        # host fresh under the new settings, within its own deadline.
         ubus[MOCK_HOST].get_hostapd_clients.return_value = {
             "clients": {MAC_LAPTOP: {"authorized": True}}
         }
         await held.settle(MOCK_HOST)
-        await followup
-        # The chase was scheduled on the older poll's settle; its tick
-        # now polls the host fresh under the new settings.
-        assert coordinator._followup is not None
         await held.await_started(MOCK_HOST)
         await held.settle(MOCK_HOST)
+        await followup
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    # The chase polled the new settings without an interval tick or a
-    # manual refresh, and no follow-up is left pending. The chase's
-    # view stood only for the new settings, so the laptop it alone saw
-    # stands home from it; the phone's setup-time sighting predates
-    # the first reconfigure and still stands within the keep-home
-    # window, as the failed and the chase polls feed it nothing newer.
+    # The follow-up polled the new settings without an interval tick
+    # or a manual refresh, and no follow-up is left pending, as the
+    # fresh poll polled under the settings the subentry polls. The
+    # fresh view stood only for the new settings, so the laptop it
+    # alone saw stands home from it; the phone's setup-time sighting
+    # predates the first reconfigure and still stands within the
+    # keep-home window, as the failed and the fresh polls feed it
+    # nothing newer.
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 3
     assert coordinator._followup is None
     laptop_id = entity_registry.async_get_entity_id(
