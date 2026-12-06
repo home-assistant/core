@@ -722,17 +722,51 @@ async def test_device_of_other_integration(
     )
 
 
+@pytest.mark.parametrize(
+    "connected",
+    [
+        pytest.param(True, id="connected"),
+        pytest.param(False, id="disconnected"),
+    ],
+)
 async def test_device_without_node(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    hass_admin_user: MockUser,
+    llm_context: llm.LLMContext,
+    connected: bool,
+) -> None:
+    """Test a SmartStart placeholder device gives an error result."""
+    device = device_registry.async_get_or_create(
+        config_entry_id=integration.entry_id,
+        identifiers={(DOMAIN, "provision_1234")},
+    )
+    api = await _async_get_api(hass, hass_admin_user, llm_context)
+    client.connected = connected
+
+    result = await api.async_call_tool(
+        llm.ToolInput(TOOL_NAME, {"device_id": device.id})
+    )
+
+    assert result == llm.ToolResult(
+        data={"error": f"Device {device.id} has no Z-Wave node"}, error=True
+    )
+
+
+async def test_device_of_removed_node(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
     integration: MockConfigEntry,
     hass_admin_user: MockUser,
     llm_context: llm.LLMContext,
 ) -> None:
-    """Test a Z-Wave device without a node gives an error result."""
+    """Test a device whose node is not in the network gives an error result."""
     device = device_registry.async_get_or_create(
         config_entry_id=integration.entry_id,
-        identifiers={(DOMAIN, "provision_1234")},
+        identifiers={(DOMAIN, f"{client.driver.controller.home_id}-999")},
     )
     api = await _async_get_api(hass, hass_admin_user, llm_context)
 

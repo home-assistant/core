@@ -31,7 +31,11 @@ from homeassistant.helpers.llm import (
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .const import DOMAIN
-from .helpers import async_get_node_from_device_id, get_device_id
+from .helpers import (
+    async_get_node_from_device_id,
+    get_device_id,
+    get_home_and_node_id_from_device_entry,
+)
 from .models import ZwaveJSConfigEntry
 
 LLM_API_NAME = "Z-Wave"
@@ -327,6 +331,9 @@ class GetNetworkStatusTool(Tool):
             return _error_result(f"Device {device_id} not found")
         if entry is None:
             return _error_result(f"Device {device_id} is not a Z-Wave device")
+        # A SmartStart placeholder has no node, whether the server is connected or not.
+        if get_home_and_node_id_from_device_entry(device) is None:
+            return _error_result(f"Device {device_id} has no Z-Wave node")
         if (client := _async_connected_client(entry)) is None:
             return ToolResult(
                 data={"device_id": device_id, "network": _connection_info(entry, None)}
