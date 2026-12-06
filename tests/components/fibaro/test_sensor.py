@@ -8,7 +8,6 @@ from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.entity_component import async_update_entity
 
 from .conftest import init_integration
 
@@ -60,8 +59,8 @@ async def test_voltage_sensor_detected(
         entry = entity_registry.async_get("sensor.test_multilevel_sensor_voltage")
         assert entry
         assert entry.unique_id == "hc2_111111.12"
-        assert entry.original_name == "Room 1 Test multilevel sensor"
-        assert entry.original_device_class is None
+        assert entry.original_name == "Voltage"
+        assert entry.original_device_class == SensorDeviceClass.VOLTAGE
 
 
 async def test_only_one_battery_sensor_detected(
@@ -120,11 +119,13 @@ async def test_battery_sensor_value_updates(
     assert state
     assert state.state == "80"
 
+    update_handler = mock_fibaro_client.register_update_handler.call_args.args[0]
     mock_thermostat_parent.battery_level = 50
-    await async_update_entity(hass, entity_id)
+    update_handler(
+        {"changes": [{"id": mock_thermostat_parent.fibaro_id, "battery_level": 50}]}
+    )
+    await hass.async_block_till_done()
 
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "50"
-        assert entry.original_name == "Voltage"
-        assert entry.original_device_class == SensorDeviceClass.VOLTAGE

@@ -88,7 +88,6 @@ ADDITIONAL_SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
 
 BATTERY_SENSOR_TYPE = SensorEntityDescription(
     key="battery",
-    has_entity_name=True,
     native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
     device_class=SensorDeviceClass.BATTERY,
     state_class=SensorStateClass.MEASUREMENT,
@@ -242,18 +241,13 @@ class FibaroBatterySensor(FibaroEntity, SensorEntity):
         # to get different unique id
         self._attr_unique_id = f"{self._attr_unique_id}_{entity_description.key}"
 
-        # clear values set by FibaroEntity, this code can be removed
-        # after FibaroEntity complies as well to the new standard
-        self.entity_id = None  # type: ignore[assignment]
-        del self._attr_name
-
     @override
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Update the state."""
-        super().update()
+        super()._async_update_data()
         try:
             self._attr_native_value = self.fibaro_device.battery_level
         except (TypeError, ValueError) as ex:
-            _LOGGER.error(
+            _LOGGER.debug(
                 "Value update for battery sensor %s failed: %s", self.entity_id, ex
             )
