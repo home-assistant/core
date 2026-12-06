@@ -2508,6 +2508,63 @@ async def test_wan_monitor_latency(
     [
         [
             {
+                "device_id": "mock-id",
+                "mac": "00:00:00:00:01:01",
+                "model": "US16P150",
+                "name": "Device",
+                "state": 1,
+                "type": "usw",
+                "version": "4.0.42.10433",
+                "temperatures": [{"name": "CPU", "type": "cpu", "value": 54000.0}],
+            }
+        ]
+    ],
+)
+@pytest.mark.parametrize(
+    ("updated_value", "updated_state"),
+    [
+        pytest.param(55500.0, "55.5", id="millidegrees"),
+        pytest.param("55500", "55.5", id="string-millidegrees"),
+        pytest.param(1000.0, "1000.0", id="at-threshold"),
+        pytest.param(1001.0, "1.001", id="above-threshold"),
+    ],
+)
+@pytest.mark.usefixtures("config_entry_setup")
+async def test_device_temperature_conversion(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    mock_websocket_message: WebsocketMessageMock,
+    device_payload: list[dict[str, Any]],
+    updated_value: float | str,
+    updated_state: str,
+) -> None:
+    """Verify large temperature readings are converted to degrees."""
+    device = deepcopy(device_payload[0])
+
+    entity_id = "sensor.device_cpu_temperature"
+    entity_registry.async_update_entity(entity_id=entity_id, disabled_by=None)
+    await hass.async_block_till_done()
+    async_fire_time_changed(
+        hass,
+        dt_util.utcnow() + timedelta(seconds=RELOAD_AFTER_UPDATE_DELAY + 1),
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state == "54.0"
+
+    freezer.tick(TELEMETRY_UPDATE_INTERVAL)
+    device["temperatures"][0]["value"] = updated_value
+    mock_websocket_message(message=MessageKey.DEVICE, data=device)
+
+    assert hass.states.get(entity_id).state == updated_state
+
+
+@pytest.mark.parametrize(
+    "device_payload",
+    [
+        [
+            {
                 "board_rev": 2,
                 "device_id": "mock-id",
                 "ip": "10.0.1.1",
