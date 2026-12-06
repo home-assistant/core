@@ -44,10 +44,12 @@ def _pet(api_data: dict) -> dict:
     return next(p for p in api_data["pets"] if p["id"] == MOCK_PET["id"])
 
 
+def _cat_flap(api_data: dict) -> dict:
+    return next(d for d in api_data["devices"] if d["id"] == MOCK_CAT_FLAP["id"])
+
+
 def _cat_flap_tags(api_data: dict) -> list[dict]:
-    return next(d for d in api_data["devices"] if d["id"] == MOCK_CAT_FLAP["id"])[
-        "tags"
-    ]
+    return _cat_flap(api_data)["tags"]
 
 
 async def test_switch_created_per_pet_and_flap(
@@ -114,17 +116,33 @@ async def test_turn_on_error(hass: HomeAssistant, surepetcare: MagicMock) -> Non
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
 
-async def test_unavailable_when_tag_removed(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, api_data: dict
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"tags": []}, id="tag_removed"),
+        pytest.param(
+            {"status": MOCK_CAT_FLAP["status"] | {"online": False}}, id="flap_offline"
+        ),
+    ],
+)
+async def test_unavailable_until_restored(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, api_data: dict, change: dict
 ) -> None:
-    """The switch goes unavailable when the flap no longer knows the pet."""
-    _cat_flap_tags(api_data).clear()
+    """The switch is unavailable while the flap is offline or does not know the pet."""
+    flap = _cat_flap(api_data)
+    original = deepcopy(flap)
 
+    flap.update(change)
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    flap.update(original)
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
 
 async def test_follows_new_pet_tag(
