@@ -1712,7 +1712,7 @@ class SpeechManager:
             """Load a speech from filesystem."""
             with open(voice_file, "rb") as speech:
                 data = speech.read()
-                _mark_file_used(speech.fileno())
+                _mark_file_used(voice_file)
                 return data
 
         try:
@@ -1765,7 +1765,7 @@ class SpeechManager:
         return data_bytes.getvalue()
 
 
-def _mark_file_used(file: int | str) -> None:
+def _mark_file_used(file: str) -> None:
     """Set the access time of a cache file, independent of the mount's atime setting."""
     with suppress(OSError):
         os.utime(file, ns=(time_ns(), os.stat(file).st_mtime_ns))

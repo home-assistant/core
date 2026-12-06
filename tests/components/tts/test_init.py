@@ -1331,6 +1331,45 @@ async def test_cache_file_use_updates_access_time(
 
 
 @pytest.mark.parametrize("mock_tts_entity", [MockEntityBoom(DEFAULT_LANG)])
+async def test_cache_file_use_updates_access_time_windows_utime(
+    hass: HomeAssistant,
+    mock_tts_cache_dir: Path,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test playing a message from the file cache marks the file as used on Windows.
+
+    Windows' os.utime() does not accept a file descriptor, so the cache file
+    must be marked as used by path (see #196905).
+    """
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
+    cache_file = mock_tts_cache_dir / DOORBELL_CACHE_FILE
+    await hass.async_add_executor_job(_write_cache_file, cache_file, 31)
+    mtime = (await hass.async_add_executor_job(cache_file.stat)).st_mtime_ns
+    await mock_config_entry_setup(hass, mock_tts_entity)
+
+    def _windows_utime(path: str | int, *args: Any, **kwargs: Any) -> None:
+        """Mimic Windows' os.utime(), which rejects file descriptors."""
+        if isinstance(path, int):
+            raise TypeError(
+                "utime: path should be string, bytes or os.PathLike, not int"
+            )
+        os.utime(path, *args, **kwargs)
+
+    # Mounts with noatime or relatime don't update atime on every read
+    with patch(
+        "homeassistant.components.tts.os.utime", side_effect=_windows_utime
+    ) as mock_utime:
+        await _async_speak_from_cache(hass, calls)
+
+    mock_utime.assert_called_once()
+    # The file must be marked as used by path, not by file descriptor
+    assert isinstance(mock_utime.call_args.args[0], str)
+    stat = await hass.async_add_executor_job(cache_file.stat)
+    assert stat.st_atime > time.time() - 60
+    assert stat.st_mtime_ns == mtime
+
+
+@pytest.mark.parametrize("mock_tts_entity", [MockEntityBoom(DEFAULT_LANG)])
 async def test_service_clear_cache_days_keeps_memory_cached(
     hass: HomeAssistant,
     mock_tts_cache_dir: Path,
