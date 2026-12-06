@@ -312,8 +312,10 @@ class HubLifecycleManager:
                 # the hub instead of merging into it.
                 break
             self._merging.add(entry.entry_id)
-            merged = await self._async_merge_entrant(hub, entry)
-            self._merging.discard(entry.entry_id)
+            try:
+                merged = await self._async_merge_entrant(hub, entry)
+            finally:
+                self._merging.discard(entry.entry_id)
             if merged is None:
                 # The entrant keeps its data: the hub failed to set up,
                 # or a collision with differing settings kept its router

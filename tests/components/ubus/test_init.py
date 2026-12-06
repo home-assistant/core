@@ -1247,6 +1247,48 @@ async def test_hub_property_excludes_merging_entries(
     assert hass.data[DATA_UBUS].hub is entrant
 
 
+async def test_entry_setup_clears_the_merging_mark_when_the_merge_fails(
+    hass: HomeAssistant,
+) -> None:
+    """Test a failed merge leaves no merging mark behind.
+
+    The mark is taken before the merge transfers, so a merge which
+    raises must still clear it: a mark left behind would skip the
+    entry from every later consolidation and migration.
+    """
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+        entry_id="00000000000000000000000000A",
+    )
+    hub.add_to_hass(hass)
+    entrant = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    entrant.add_to_hass(hass)
+    manager = hub_manager(hass)
+
+    # The hub's entry setup reserves the hub, so the entrant's setup
+    # merges into it; the merge fails, and the failure propagates out
+    # of the setup.
+    assert await manager.async_entry_setup(hub) is False
+    with (
+        patch.object(
+            manager, "_async_merge_entrant", side_effect=RuntimeError("the merge fails")
+        ),
+        pytest.raises(RuntimeError, match="the merge fails"),
+    ):
+        await manager.async_entry_setup(entrant)
+    # The mark is cleared despite the failure, so the entry stays
+    # eligible for the next consolidation.
+    assert entrant.entry_id not in manager._merging
+
+
 async def test_entry_setup_refuses_newer_schema_entries(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
