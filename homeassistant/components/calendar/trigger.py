@@ -399,7 +399,7 @@ class CalendarEventListener:
     def _async_events_updated(self) -> None:
         """Fetch the events of the calendar again soon, after it reported changes."""
         # Reports during the cooldown, or while a refetch waits, share one fetch
-        if self._unsub_refetch is None:
+        if self._unsub_refetch is None and not self._detached:
             self._unsub_refetch = async_call_later(
                 self._hass, EVENT_LISTENER_DEBOUNCE_COOLDOWN, self._handle_refetch
             )

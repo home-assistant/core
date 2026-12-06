@@ -1589,6 +1589,37 @@ async def test_failed_refresh_keeps_pending_refetch(
     ]
 
 
+async def test_failed_refresh_after_detach(
+    hass: HomeAssistant,
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    trigger_format: TriggerFormat,
+) -> None:
+    """Test a refresh failing after a detach does not fetch the events again."""
+    release = asyncio.Event()
+
+    async def failing_fetch(*args: Any) -> list[calendar.CalendarEvent]:
+        await release.wait()
+        raise HomeAssistantError
+
+    async with create_automation(hass, trigger_format, EVENT_START):
+        await fake_schedule.fire_until(_test_time("10:37:00"))
+
+        fake_schedule.freezer.move_to(_test_time("10:38:01.400000"))
+        test_entity.async_update_event_listeners()
+        # The window starting at 10:38:02 is read while the refetch is pending
+        test_entity.async_get_events.side_effect = failing_fetch
+        await fake_schedule.fire_time(_test_time("10:38:01.500000"))
+
+    release.set()
+    await hass.async_block_till_done()
+    test_entity.async_get_events.side_effect = None
+    test_entity.async_get_events.reset_mock()
+    await fake_schedule.fire_time(_test_time("10:38:05"))
+
+    test_entity.async_get_events.assert_not_called()
+
+
 @pytest.mark.usefixtures("target_calendars", "fake_schedule")
 async def test_calendar_added_to_target(
     hass: HomeAssistant,
