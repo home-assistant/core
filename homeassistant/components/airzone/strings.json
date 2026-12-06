@@ -118,6 +118,12 @@
           "wifi": "Wi-Fi"
         }
       },
+      "outdoor_temperature": {
+        "name": "Outdoor temperature"
+      },
+      "return_temperature": {
+        "name": "Return temperature"
+      },
       "rssi": {
         "name": "RSSI"
       },

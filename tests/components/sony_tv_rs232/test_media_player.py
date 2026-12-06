@@ -32,8 +32,8 @@ from homeassistant.components.media_player import (
     ATTR_SOUND_MODE,
     ATTR_SOUND_MODE_LIST,
     DOMAIN as MP_DOMAIN,
-    SERVICE_SELECT_SOUND_MODE,
-    SERVICE_SELECT_SOURCE,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.components.sony_tv_rs232.const import (
     POWER_ON_REFRESH_DELAY,
@@ -44,17 +44,11 @@ from homeassistant.components.sony_tv_rs232.media_player import (
     SOUND_MODE_SONY_TO_HA,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -500,12 +494,18 @@ async def test_power_controls(
     await setup_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
-        MP_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        MP_DOMAIN,
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     mock_sony_tv.power_on.assert_awaited_once()
 
     await hass.services.async_call(
-        MP_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        MP_DOMAIN,
+        MediaPlayerService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     mock_sony_tv.power_off.assert_awaited_once()
 
@@ -520,19 +520,25 @@ async def test_volume_controls(
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_SET,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+        MediaPlayerService.VOLUME_SET,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
         blocking=True,
     )
     assert mock_sony_tv.set_volume.await_args == call(50)
 
     await hass.services.async_call(
-        MP_DOMAIN, SERVICE_VOLUME_UP, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        MP_DOMAIN,
+        MediaPlayerService.VOLUME_UP,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     mock_sony_tv.volume_up.assert_awaited_once()
 
     await hass.services.async_call(
-        MP_DOMAIN, SERVICE_VOLUME_DOWN, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        MP_DOMAIN,
+        MediaPlayerService.VOLUME_DOWN,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     mock_sony_tv.volume_down.assert_awaited_once()
 
@@ -547,16 +553,22 @@ async def test_mute_controls(
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: True},
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: True,
+        },
         blocking=True,
     )
     mock_sony_tv.mute_on.assert_awaited_once()
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: False},
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: False,
+        },
         blocking=True,
     )
     mock_sony_tv.mute_off.assert_awaited_once()
@@ -576,16 +588,19 @@ async def test_source_and_sound_mode_controls(
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "hdmi3"},
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "hdmi3"},
         blocking=True,
     )
     assert mock_sony_tv.select_input_source.await_args == call(InputSource.HDMI3)
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_SELECT_SOUND_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_SOUND_MODE: "custom"},
+        MediaPlayerService.SELECT_SOUND_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.SOUND_MODE: "custom",
+        },
         blocking=True,
     )
     assert mock_sony_tv.set_sound_mode.await_args == call(SoundMode.CUSTOM)
@@ -594,10 +609,14 @@ async def test_source_and_sound_mode_controls(
 @pytest.mark.parametrize(
     ("service", "data", "translation_key"),
     [
-        (SERVICE_SELECT_SOURCE, {ATTR_INPUT_SOURCE: "hdmi9"}, "invalid_source"),
         (
-            SERVICE_SELECT_SOUND_MODE,
-            {ATTR_SOUND_MODE: "cinema"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "hdmi9"},
+            "invalid_source",
+        ),
+        (
+            MediaPlayerService.SELECT_SOUND_MODE,
+            {MediaPlayerServiceArgument.SOUND_MODE: "cinema"},
             "invalid_sound_mode",
         ),
     ],
@@ -615,7 +634,7 @@ async def test_invalid_source_or_sound_mode_raises(
 
     with pytest.raises(ServiceValidationError) as excinfo:
         await hass.services.async_call(
-            MP_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID, **data}, blocking=True
+            MP_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID, **data}, blocking=True
         )
     assert excinfo.value.translation_key == translation_key
     mock_sony_tv.select_input_source.assert_not_awaited()
@@ -644,7 +663,10 @@ async def test_command_error_raises(
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
-            MP_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            MP_DOMAIN,
+            MediaPlayerService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
         )
 
 
