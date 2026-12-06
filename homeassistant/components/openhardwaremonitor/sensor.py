@@ -114,7 +114,7 @@ class OpenHardwareMonitorData:
 
     @Throttle(MIN_TIME_BETWEEN_UPDATES)
     async def async_refresh(self) -> None:
-        """Download and parse data from OHM, keeping last-good data on error."""
+        """Download and parse data from OHM, keeping last-good data on transient errors."""
         try:
             data = await self._client.get_data()
         except OHMError as err:
@@ -122,9 +122,9 @@ class OpenHardwareMonitorData:
                 _LOGGER.debug("Unable to reach Open Hardware Monitor: %s", err)
             else:
                 _LOGGER.warning("Open Hardware Monitor error: %s", err)
-            if not self._sensors:
-                raise
-            return
+            if err.transient and self._sensors:
+                return
+            raise
         self._sensors = {sensor.path: sensor for sensor in data.sensors}
 
     def get_sensor(self, path: tuple[int, ...]) -> Sensor | None:

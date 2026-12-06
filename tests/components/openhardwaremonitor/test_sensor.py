@@ -2,11 +2,13 @@
 
 from datetime import timedelta
 import json
+import logging
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pyopenhwmon import OHMConnectionError, OHMNotFoundError
 from pyopenhwmon.parsing import parse_data
+import pytest
 from pytest_homeassistant.common import async_load_fixture
 
 from homeassistant.core import HomeAssistant
@@ -211,6 +213,56 @@ async def test_keep_last_good_data_on_error(
         state = hass.states.get(
             "sensor.test_pc_intel_core_i7_7700_temperatures_cpu_core_1"
         )
+
+        assert state is not None
+        assert state.state == "31.0"
+
+
+async def test_non_transient_error_during_update_fails(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a non-transient error during a periodic update fails the update."""
+    entity_id = "sensor.test_pc_intel_core_i7_7700_temperatures_cpu_core_1"
+    fixture = await async_load_fixture(
+        hass, "openhardwaremonitor.json", "openhardwaremonitor"
+    )
+    ohm_data = parse_data(json.loads(fixture))
+
+    get_data = AsyncMock(return_value=ohm_data)
+    with patch(
+        "homeassistant.components.openhardwaremonitor.sensor.OHMClient.get_data",
+        new=get_data,
+    ):
+        await async_setup_component(hass, "sensor", CONFIG)
+        await hass.async_block_till_done()
+
+        state = hass.states.get(entity_id)
+
+        assert state is not None
+        assert state.state == "31.0"
+
+        # Make the next refresh fail with a non-transient error
+        get_data.side_effect = OHMNotFoundError(404, "http://localhost:8085/data.json")
+
+        # Advance past the throttle interval so the refresh actually runs
+        freezer.tick(timedelta(seconds=16))
+
+        component: entity_component.EntityComponent = hass.data["sensor"]
+        entity = next(e for e in component.entities if e.entity_id == entity_id)
+
+        with caplog.at_level(logging.ERROR):
+            await entity.async_update_ha_state(force_refresh=True)
+
+        assert any(
+            record.levelno == logging.ERROR
+            and f"Update for {entity_id} fails" in record.getMessage()
+            for record in caplog.records
+        )
+
+        # The entity keeps its last good state
+        state = hass.states.get(entity_id)
 
         assert state is not None
         assert state.state == "31.0"
