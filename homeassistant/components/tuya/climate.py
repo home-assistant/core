@@ -327,7 +327,6 @@ class TuyaClimateEntity(TuyaEntity, ClimateEntity):
 
         return self._last_current_temperature
 
-
     @property
     @override
     def current_humidity(self) -> int | None:
