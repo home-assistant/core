@@ -23,6 +23,7 @@ from lifx import (
     MirrorLightState,
     MultiZoneLight,
     MultiZoneLightState,
+    TileEffectSkyType,
 )
 from lifx.products import supports_sky_effect
 
@@ -71,11 +72,21 @@ LIFX_MIN_COLOR_RAMP = 0.25
 
 # Matrix firmware effects run on the whole device, and stopping covers every effect
 COMPONENT_FORWARDED_EFFECTS = {
+    LIFXService.EFFECT_CLOUDS,
     LIFXService.EFFECT_COLORSWEEP,
     LIFXService.EFFECT_FLAME,
     LIFXService.EFFECT_MORPH,
     LIFXService.EFFECT_SKY,
     LIFXService.EFFECT_STOP,
+    LIFXService.EFFECT_SUNRISE,
+    LIFXService.EFFECT_SUNSET,
+}
+
+# Each sky type the Sky effect runs is an action of its own
+SKY_TYPE_EFFECTS = {
+    TileEffectSkyType.CLOUDS: LIFXService.EFFECT_CLOUDS,
+    TileEffectSkyType.SUNRISE: LIFXService.EFFECT_SUNRISE,
+    TileEffectSkyType.SUNSET: LIFXService.EFFECT_SUNSET,
 }
 
 
@@ -262,6 +273,12 @@ class LIFXLight(LIFXEntity, LightEntity):
             # UNKNOWN member, which no effect list offers
             and effect.name in FirmwareEffect.__members__
         ):
+            if effect is FirmwareEffect.SKY:
+                # A sky type not read back, or not documented, is reported as no effect
+                tile_effect = cast(MatrixLight, self.device).tile_effect
+                return (
+                    SKY_TYPE_EFFECTS.get(tile_effect.sky_type) if tile_effect else None
+                )
             # Action names drop the underscore, as in effect_colorsweep
             return f"effect_{effect.name.lower().replace('_', '')}"
         return None
@@ -579,7 +596,7 @@ class LIFXMatrix(LIFXColor):
         if supports_sky_effect(
             state.capabilities.has_matrix, state.host_firmware.version_major
         ):
-            effects.append(LIFXService.EFFECT_SKY)
+            effects.extend(SKY_TYPE_EFFECTS.values())
         self._attr_effect_list = [
             *effects,
             *self._model_effects,

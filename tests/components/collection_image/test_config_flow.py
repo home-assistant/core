@@ -18,6 +18,7 @@ from .const import (
     MOCK_MEDIA_DIR_URI_2,
     MOCK_MEDIA_DIR_URI_BROWSE_ERROR,
     MOCK_MEDIA_DIR_URI_EMPTY,
+    MOCK_MEDIA_IMAGE_URI_1,
 )
 from .helpers import data_from_uri
 
@@ -32,6 +33,9 @@ TEST_NAME = "My collection"
         [MOCK_MEDIA_DIR_URI_1],
         [MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_DIR_URI_2],
         [MOCK_MEDIA_DIR_URI_2, MOCK_MEDIA_DIR_URI_1],
+        [MOCK_MEDIA_IMAGE_URI_1],
+        [MOCK_MEDIA_IMAGE_URI_1, MOCK_MEDIA_DIR_URI_2],
+        [MOCK_MEDIA_IMAGE_URI_1, MOCK_MEDIA_DIR_URI_EMPTY],
     ],
 )
 @pytest.mark.usefixtures("mock_media_source")
@@ -244,3 +248,43 @@ async def test_options_flow_migrated_entry(
 
     state = hass.states.get("image.test_collection")
     assert state and state.state == TEST_TIME_NEXT
+
+
+@pytest.mark.usefixtures("mock_media_source")
+async def test_options_flow_rejects_own_image(hass: HomeAssistant) -> None:
+    """Test the options flow rejects the image entity of the collection itself."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Test collection",
+        version=2,
+        options=data_from_uri([MOCK_MEDIA_DIR_URI_1]),
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    own_uri = f"{IMAGE_MEDIA_URI}/image.test_collection"
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_MEDIA: [
+                {
+                    "media_content_id": own_uri,
+                    "media_content_type": "image/jpeg",
+                    "metadata": {},
+                }
+            ]
+        },
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_MEDIA: "invalid_selection"}
+    assert result["description_placeholders"] == {"error": own_uri}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], data_from_uri([MOCK_MEDIA_DIR_URI_2])
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == data_from_uri([MOCK_MEDIA_DIR_URI_2])

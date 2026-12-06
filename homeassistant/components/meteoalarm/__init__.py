@@ -5,14 +5,19 @@ from meteoalarmapi import Meteoalert
 from homeassistant.const import CONF_COUNTRY, CONF_LANGUAGE
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_PROVINCE, PLATFORMS
+from .const import CONF_PROVINCE, CONF_PROVINCE_CONFIRMED, PLATFORMS
 from .coordinator import MeteoAlarmConfigEntry, MeteoAlarmCoordinator
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MeteoAlarmConfigEntry) -> None:
     """Set up MeteoAlarm from a config entry."""
     api = Meteoalert(
-        entry.data[CONF_COUNTRY], entry.data[CONF_PROVINCE], entry.data[CONF_LANGUAGE]
+        entry.data[CONF_COUNTRY],
+        entry.data[CONF_PROVINCE],
+        entry.data[CONF_LANGUAGE],
+        # Until the name has matched as a whole, it may be only part of an
+        # area name, as earlier meteoalarmapi versions allowed
+        partial=not entry.data.get(CONF_PROVINCE_CONFIRMED, False),
     )
     coordinator = MeteoAlarmCoordinator(hass, entry, api)
 

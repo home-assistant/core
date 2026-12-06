@@ -1500,6 +1500,8 @@
       }
     },
     "validation_error": {
+      "area_not_found": "Area {area_id} was not found.",
+      "area_of_device_entity": "An entity without a name of its own takes the area of its device.",
       "cover_control_required": "At least one of 'Open/Close control' or 'Position - Set position' is required.",
       "does_not_match_pattern": "Does not match the expected pattern.",
       "entity_category_not_supported": "Entity category {entity_category} is not supported by the {platform} platform. Valid options are: {options}.",
@@ -1549,6 +1551,8 @@
       "select_option_value_invalid_for_dpt": "Value of option {option} is invalid for DPT {dpt}.",
       "select_option_value_requires_dpt": "A data point type is required for the typed option {option}.",
       "sensor_enum_device_class_unsupported": "Device class 'enum' is not supported for KNX sensors.",
+      "space_not_found": "Space {space_id} was not found in the project.",
+      "space_without_area": "Space {space_id} is not within a room, corridor, stairway or area.",
       "state_class_invalid_for_device_class": "State class {state_class} is not valid for device class {device_class}. Valid options are: {options}.",
       "static_template": "Static templates are not supported. The template should start with {start} and end with {end}.",
       "sync_state_disabled": "Sync state cannot be {value}.",
