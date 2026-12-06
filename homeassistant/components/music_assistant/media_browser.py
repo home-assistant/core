@@ -190,11 +190,11 @@ async def async_browse_media(
     if media_content_id == LIBRARY_AUDIOBOOKS:
         return await build_audiobooks_listing(mass)
     if "artist" in media_content_id:
-        return await build_artist_items_listing(mass, media_content_id)
+        return await build_artist_items_listing(mass, media_content_id, user)
     if "album" in media_content_id:
-        return await build_album_items_listing(mass, media_content_id)
+        return await build_album_items_listing(mass, media_content_id, user)
     if "playlist" in media_content_id:
-        return await build_playlist_items_listing(mass, media_content_id)
+        return await build_playlist_items_listing(mass, media_content_id, user)
     raise BrowseError(f"Media not found: {media_content_type} / {media_content_id}")
 
 
@@ -275,10 +275,10 @@ async def build_playlists_listing(mass: MusicAssistantClient) -> BrowseMedia:
 
 
 async def build_playlist_items_listing(
-    mass: MusicAssistantClient, identifier: str
+    mass: MusicAssistantClient, identifier: str, user: LinkedUser | None
 ) -> BrowseMedia:
     """Build Playlist items browse listing."""
-    playlist = await mass.music.get_item_by_uri(identifier)
+    playlist = await mass.music.get_item_by_uri(identifier, user=user)
     if TYPE_CHECKING:
         assert playlist.uri is not None
 
@@ -296,7 +296,7 @@ async def build_playlist_items_listing(
             # we only grab the first page here because the
             # HA media browser does not support paging
             for item in await mass.music.get_playlist_tracks(
-                playlist.item_id, playlist.provider
+                playlist.item_id, playlist.provider, user=user
             )
             if item.available
         ],
@@ -329,11 +329,13 @@ async def build_artists_listing(mass: MusicAssistantClient) -> BrowseMedia:
 
 
 async def build_artist_items_listing(
-    mass: MusicAssistantClient, identifier: str
+    mass: MusicAssistantClient, identifier: str, user: LinkedUser | None
 ) -> BrowseMedia:
     """Build Artist items browse listing."""
-    artist = await mass.music.get_item_by_uri(identifier)
-    albums = await mass.music.get_artist_albums(artist.item_id, artist.provider)
+    artist = await mass.music.get_item_by_uri(identifier, user=user)
+    albums = await mass.music.get_artist_albums(
+        artist.item_id, artist.provider, user=user
+    )
 
     if TYPE_CHECKING:
         assert artist.uri is not None
@@ -382,11 +384,11 @@ async def build_albums_listing(mass: MusicAssistantClient) -> BrowseMedia:
 
 
 async def build_album_items_listing(
-    mass: MusicAssistantClient, identifier: str
+    mass: MusicAssistantClient, identifier: str, user: LinkedUser | None
 ) -> BrowseMedia:
     """Build Album items browse listing."""
-    album = await mass.music.get_item_by_uri(identifier)
-    tracks = await mass.music.get_album_tracks(album.item_id, album.provider)
+    album = await mass.music.get_item_by_uri(identifier, user=user)
+    tracks = await mass.music.get_album_tracks(album.item_id, album.provider, user=user)
 
     if TYPE_CHECKING:
         assert album.uri is not None
@@ -511,9 +513,14 @@ async def build_folder_listing(
 ) -> BrowseMedia:
     """Build the listing of a folder of the Music Assistant browse tree."""
     try:
-        path, title = cast(list[str], json_loads(media_content_id))
-    except (TypeError, ValueError) as err:
+        folder = json_loads(media_content_id)
+    except ValueError as err:
         raise BrowseError(f"Media not found: {media_content_id}") from err
+    match folder:
+        case [str() as path, str() as title]:
+            pass
+        case _:
+            raise BrowseError(f"Media not found: {media_content_id}")
 
     return BrowseMedia(
         media_class=MediaClass.DIRECTORY,

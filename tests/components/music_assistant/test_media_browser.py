@@ -991,7 +991,10 @@ async def test_browse_folder(
     ]
 
 
-@pytest.mark.parametrize("media_content_id", ["spotify://", '["spotify://"]'])
+@pytest.mark.parametrize(
+    "media_content_id",
+    ["spotify://", '["spotify://"]', '[42,"Spotify"]', '"ab"'],
+)
 async def test_browse_folder_with_an_invalid_id(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
@@ -1043,3 +1046,43 @@ async def test_browse_folder_acts_as_calling_user(
     )
 
     assert music_assistant_client.music.browse.call_args.kwargs["user"] == expected_user
+
+
+@pytest.mark.parametrize(
+    ("media_content_id", "listing"),
+    [
+        ("library://artist/127", "get_artist_albums"),
+        ("library://album/396", "get_album_tracks"),
+        ("library://playlist/40", "get_playlist_tracks"),
+    ],
+)
+async def test_expand_item_acts_as_calling_user(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    media_content_id: str,
+    listing: str,
+) -> None:
+    """An artist, album or playlist opens as the user that browses it."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    MockUser(id="c7a700ca85784a458e210da573fab731", is_owner=True).add_to_hass(hass)
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        SERVICE_BROWSE_MEDIA,
+        {
+            ATTR_ENTITY_ID: "media_player.test_player_1",
+            ATTR_MEDIA_CONTENT_ID: media_content_id,
+            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+        },
+        blocking=True,
+        return_response=True,
+        context=Context(user_id="c7a700ca85784a458e210da573fab731"),
+    )
+
+    expected_user = LinkedUser(
+        provider=AuthProviderType.HOME_ASSISTANT,
+        user_id="c7a700ca85784a458e210da573fab731",
+        required=False,
+    )
+    music = music_assistant_client.music
+    assert music.get_item_by_uri.call_args.kwargs["user"] == expected_user
+    assert getattr(music, listing).call_args.kwargs["user"] == expected_user
