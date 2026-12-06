@@ -1,5 +1,7 @@
 """The tests for the Modbus cover component."""
 
+from unittest import mock
+
 from pymodbus.exceptions import ModbusException
 import pytest
 
@@ -221,7 +223,7 @@ async def test_service_cover_update(hass: HomeAssistant, mock_modbus_ha) -> None
     ],
 )
 async def test_service_cover_update_unknown_value(
-    hass: HomeAssistant, mock_modbus_ha
+    hass: HomeAssistant, mock_modbus_ha: mock.AsyncMock
 ) -> None:
     """Test a status value that matches no configured state keeps the state."""
     await hass.services.async_call(
