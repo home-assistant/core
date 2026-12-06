@@ -1,6 +1,6 @@
 """Test the Fuelprices.dk config flow."""
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 from aiohttp import ClientConnectionError
 from pybraendstofpriser import Flist
@@ -10,6 +10,8 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.fuelprices_dk.const import (
     CATEGORY_CHARGING,
     CATEGORY_FUEL,
+    CONF_COMPANY,
+    CONF_STATION,
     CONF_STATION_CATEGORY,
     DOMAIN,
     SUBENTRY_TYPE_CHARGING_STATION,
@@ -40,6 +42,24 @@ COMPANY_FAILURES = (
     pytest.param(TimeoutError(), "cannot_connect", id="timeout"),
     pytest.param([], "cannot_connect", id="empty"),
 )
+STATION_TYPES = (SUBENTRY_TYPE_STATION, SUBENTRY_TYPE_CHARGING_STATION)
+
+
+@pytest.fixture
+def mock_station_config_entry(subentry_type: str) -> MockConfigEntry:
+    """Create an entry with one station of the parametrized type."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: TEST_API_KEY},
+        subentries_data=[
+            ConfigSubentryData(
+                subentry_type=subentry_type,
+                title=f"{TEST_COMPANY} - {TEST_STATION['name']}",
+                unique_id=f"{TEST_COMPANY}_{TEST_STATION['id']}",
+                data={CONF_COMPANY: TEST_COMPANY, CONF_STATION: TEST_STATION},
+            )
+        ],
+    )
 
 
 @pytest.mark.parametrize(
@@ -401,21 +421,29 @@ async def test_reauth_rejects_api_key_used_by_another_entry(
 
 
 @pytest.mark.parametrize(("response", "error"), COMPANY_FAILURES)
+@pytest.mark.parametrize(
+    ("subentry_type", "category"),
+    [
+        (SUBENTRY_TYPE_STATION, CATEGORY_FUEL),
+        (SUBENTRY_TYPE_CHARGING_STATION, CATEGORY_CHARGING),
+    ],
+)
 async def test_reauth_recovers_from_api_errors(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
+    mock_station_config_entry: MockConfigEntry,
     mock_braendstofpriser: AsyncMock,
     response: Exception | list[dict[str, str]],
     error: str,
+    category: str,
 ) -> None:
     """Test reauth shows an error and then recovers."""
-    mock_config_entry.add_to_hass(hass)
+    mock_station_config_entry.add_to_hass(hass)
     mock_braendstofpriser.list_companies.side_effect = [
         response,
         [{"company": TEST_COMPANY}],
     ]
 
-    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await mock_station_config_entry.start_reauth_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_API_KEY: "bad-key"}
     )
@@ -430,6 +458,10 @@ async def test_reauth_recovers_from_api_errors(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
+    assert mock_braendstofpriser.list_companies.await_args_list == [
+        call(station_category=category),
+        call(station_category=category),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -502,20 +534,22 @@ async def test_subentry_flow_create(
 @pytest.mark.parametrize(
     "entry_index", [pytest.param(0, id="same_entry"), pytest.param(1, id="other_entry")]
 )
+@pytest.mark.parametrize("subentry_type", STATION_TYPES)
+@pytest.mark.usefixtures("mock_braendstofpriser")
 async def test_subentry_flow_duplicate_station(
     hass: HomeAssistant,
-    mock_braendstofpriser: AsyncMock,
-    mock_config_entry: MockConfigEntry,
+    mock_station_config_entry: MockConfigEntry,
     entry_index: int,
+    subentry_type: str,
 ) -> None:
     """Test subentry flow aborts for an already configured station."""
-    await setup_integration(hass, mock_config_entry)
+    await setup_integration(hass, mock_station_config_entry)
     other = MockConfigEntry(domain=DOMAIN, data={CONF_API_KEY: "other-api-key"})
     other.add_to_hass(hass)
-    entry = (mock_config_entry, other)[entry_index]
+    entry = (mock_station_config_entry, other)[entry_index]
 
     result = await hass.config_entries.subentries.async_init(
-        (entry.entry_id, "station"),
+        (entry.entry_id, subentry_type),
         context={"source": SOURCE_USER},
     )
     result = await hass.config_entries.subentries.async_configure(
@@ -536,19 +570,21 @@ async def test_subentry_flow_duplicate_station(
         (429, "rate_limit_exceeded"),
     ],
 )
+@pytest.mark.parametrize("subentry_type", STATION_TYPES)
 async def test_subentry_flow_api_init_error(
     hass: HomeAssistant,
     mock_braendstofpriser: AsyncMock,
     mock_config_entry: MockConfigEntry,
     status: int,
     reason: str,
+    subentry_type: str,
 ) -> None:
     """Test subentry flow aborts for API init errors."""
     await setup_integration(hass, mock_config_entry)
     mock_braendstofpriser.list_companies.side_effect = client_error(status)
 
     result = await hass.config_entries.subentries.async_init(
-        (mock_config_entry.entry_id, "station"),
+        (mock_config_entry.entry_id, subentry_type),
         context={"source": SOURCE_USER},
     )
     assert result["type"] is FlowResultType.ABORT
@@ -559,11 +595,13 @@ async def test_subentry_flow_api_init_error(
     "response",
     [*CONNECTION_FAILURES, pytest.param([], id="empty")],
 )
+@pytest.mark.parametrize("subentry_type", STATION_TYPES)
 async def test_subentry_flow_recovers_from_connection_error(
     hass: HomeAssistant,
     mock_braendstofpriser: AsyncMock,
     mock_config_entry: MockConfigEntry,
     response: Exception | list[dict[str, str]],
+    subentry_type: str,
 ) -> None:
     """Test the user can retry loading companies in the same subentry flow."""
     await setup_integration(hass, mock_config_entry)
@@ -575,7 +613,7 @@ async def test_subentry_flow_recovers_from_connection_error(
     mock_braendstofpriser.list_stations.return_value = Flist([new_station])
 
     result = await hass.config_entries.subentries.async_init(
-        (mock_config_entry.entry_id, "station"),
+        (mock_config_entry.entry_id, subentry_type),
         context={"source": SOURCE_USER},
     )
     assert result["type"] is FlowResultType.FORM
@@ -599,11 +637,13 @@ async def test_subentry_flow_recovers_from_connection_error(
     "response",
     [*CONNECTION_FAILURES, pytest.param(Flist(), id="empty")],
 )
+@pytest.mark.parametrize("subentry_type", STATION_TYPES)
 async def test_subentry_flow_station_error_returns_to_company_selection(
     hass: HomeAssistant,
     mock_braendstofpriser: AsyncMock,
     mock_config_entry: MockConfigEntry,
     response: Exception | Flist[dict[str, int | str]],
+    subentry_type: str,
 ) -> None:
     """Test station loading errors return the user to company selection."""
     await setup_integration(hass, mock_config_entry)
@@ -611,7 +651,7 @@ async def test_subentry_flow_station_error_returns_to_company_selection(
     mock_braendstofpriser.list_stations.side_effect = [response]
 
     result = await hass.config_entries.subentries.async_init(
-        (mock_config_entry.entry_id, "station"),
+        (mock_config_entry.entry_id, subentry_type),
         context={"source": SOURCE_USER},
     )
     result = await hass.config_entries.subentries.async_configure(
