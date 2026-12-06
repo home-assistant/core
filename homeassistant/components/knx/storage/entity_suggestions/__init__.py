@@ -16,7 +16,11 @@ from .const import (
     ProviderSuggestion,
     SuggestionFilter,
 )
-from .existing_config import ExistingConfigSuggestionProvider
+from .existing_config import (
+    ExistingConfigSuggestionProvider,
+    _iter_ga_configs,
+    _project_address,
+)
 from .functional_blocks import FunctionalBlockSuggestionProvider
 from .functions import FunctionSuggestionProvider
 
@@ -68,6 +72,48 @@ def _existing_entity_ids(
     )
 
 
+def _key_addresses(suggestion: ProviderSuggestion) -> set[str]:
+    """Return the addresses identifying the channel a suggestion controls.
+
+    These are its write addresses - eg. the switch of a light - or, for
+    suggestions that only read, its state addresses.
+    """
+    ga_configs = [
+        ga_config
+        for platform_suggestion in suggestion["suggestions"].values()
+        for _, ga_config in _iter_ga_configs(platform_suggestion["knx"])
+    ]
+    for slot in ("write", "state"):
+        if addresses := {
+            address
+            for ga_config in ga_configs
+            if (address := _project_address(ga_config.get(slot))) is not None
+        }:
+            return addresses
+    return set()
+
+
+def _set_overlapping_suggestion_ids(suggestions: list[EntitySuggestion]) -> None:
+    """Relate suggestions that control the same channel."""
+    key_addresses = [_key_addresses(suggestion) for suggestion in suggestions]
+    positions_by_address: dict[str, list[int]] = {}
+    for position, addresses in enumerate(key_addresses):
+        for address in addresses:
+            positions_by_address.setdefault(address, []).append(position)
+    for position, suggestion in enumerate(suggestions):
+        suggestion["overlapping_suggestion_ids"] = [
+            suggestions[other]["id"]
+            for other in sorted(
+                {
+                    other
+                    for address in key_addresses[position]
+                    for other in positions_by_address[address]
+                }
+                - {position}
+            )
+        ]
+
+
 def _matches(suggestion: EntitySuggestion, suggestion_filter: SuggestionFilter) -> bool:
     """Check a suggestion against a filter."""
     if (
@@ -109,6 +155,7 @@ async def async_get_entity_suggestions(
         hass, await async_get_project_locations(knx)
     )
     result = EntitySuggestionsResult(suggestions=[], providers={})
+    suggestions: list[EntitySuggestion] = []
     for provider in SUGGESTION_PROVIDERS:
         provider_result = await provider.async_get_suggestions(hass, knx)
         result["providers"][provider.provider_id] = provider_result["hints"]
@@ -123,7 +170,14 @@ async def async_get_entity_suggestions(
                 "suggested_area": suggested_areas.get(space_id)
                 if (space_id := provider_suggestion["space_id"]) is not None
                 else None,
+                "overlapping_suggestion_ids": [],
             }
-            if _matches(suggestion, suggestion_filter):
-                result["suggestions"].append(suggestion)
+            suggestions.append(suggestion)
+    # related before filtering, so a filter doesn't hide what a suggestion overlaps
+    _set_overlapping_suggestion_ids(suggestions)
+    result["suggestions"] = [
+        suggestion
+        for suggestion in suggestions
+        if _matches(suggestion, suggestion_filter)
+    ]
     return result

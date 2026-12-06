@@ -283,3 +283,58 @@ async def test_ws_get_entity_suggestions_filtered(
         "stub_light",
         "stub_cover",
     ]
+
+
+class _OverlappingProvider(SuggestionProvider):
+    """Provider suggesting channels of `_StubProvider` once more."""
+
+    provider_id = "other"
+
+    @override
+    async def async_get_suggestions(
+        self, hass: HomeAssistant, knx: Any
+    ) -> ProviderResult:
+        """Return suggestions overlapping those of `_StubProvider`."""
+        same_switch = _suggestion("same_switch", Platform.SWITCH, "1/2/3")
+        # another write address isn't the same channel, even if the state is shared
+        other_switch = _suggestion("other_switch", Platform.SWITCH, "1/2/9")
+        other_switch["suggestions"]["switch"]["knx"]["ga_switch"]["state"] = "1/2/4"
+        sensors = []
+        for suggestion_id in ("sensor", "same_sensor"):
+            sensor = _suggestion(suggestion_id, Platform.BINARY_SENSOR, "1/3/1")
+            sensor["suggestions"]["binary_sensor"]["knx"] = {
+                "ga_sensor": {"state": "1/3/1", "passive": []}
+            }
+            sensors.append(sensor)
+        return ProviderResult(
+            suggestions=[same_switch, other_switch, *sensors], hints={}
+        )
+
+
+async def test_ws_get_entity_suggestions_overlapping(
+    knx: KNXTestKit,
+    get_entity_suggestions: KnxSuggestionGetter,
+) -> None:
+    """Test suggestions controlling the same channel are related."""
+    await knx.setup_integration()
+    with patch(
+        "homeassistant.components.knx.storage.entity_suggestions.SUGGESTION_PROVIDERS",
+        [_StubProvider(), _OverlappingProvider()],
+    ):
+        result = await get_entity_suggestions()
+        by_platform = await get_entity_suggestions(platform=Platform.SWITCH)
+
+    assert {
+        s["id"]: s["overlapping_suggestion_ids"] for s in result["suggestions"]
+    } == {
+        "stub_light": ["other_same_switch"],
+        "stub_cover": [],
+        "stub_configured": [],
+        "other_same_switch": ["stub_light"],
+        "other_other_switch": [],
+        # sensors without a write address are related by their state address
+        "other_sensor": ["other_same_sensor"],
+        "other_same_sensor": ["other_sensor"],
+    }
+    # a filter doesn't hide what a suggestion overlaps
+    assert by_platform["suggestions"][0]["overlapping_suggestion_ids"] == ["stub_light"]
