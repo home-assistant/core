@@ -39,6 +39,7 @@ class PanasonicVieraConfigFlow(ConfigFlow, domain=DOMAIN):
     """Config flow for Panasonic Viera."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Initialize the Panasonic Viera config flow."""
@@ -175,7 +176,8 @@ class PanasonicVieraConfigFlow(ConfigFlow, domain=DOMAIN):
 
         self._data[CONF_NAME] = self._data.get(CONF_NAME, DEFAULT_NAME)
         self._data[CONF_PORT] = self._data.get(CONF_PORT, DEFAULT_PORT)
-        self._data[CONF_ON_ACTION] = self._data.get(CONF_ON_ACTION)
+        # The action is read from YAML; older versions read the key from the entry
+        self._data[CONF_ON_ACTION] = None
 
         # The unique ID of an entry is the UDN of the TV, which is only known once
         # the TV has been reached, so look for an existing entry by host first
