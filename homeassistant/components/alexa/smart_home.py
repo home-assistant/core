@@ -1,9 +1,11 @@
 """Support for alexa Smart Home Skill API."""
 
+import asyncio
 import logging
 from typing import Any, override
 
 from aiohttp import web
+import probatio
 from yarl import URL
 
 from homeassistant import core
@@ -13,10 +15,22 @@ from homeassistant.components.http import (
     HomeAssistantRequest,
     HomeAssistantView,
 )
-from homeassistant.const import CONF_CLIENT_ID, CONF_CLIENT_SECRET, CONF_NAME
+from homeassistant.const import (
+    CONF_CLIENT_ID,
+    CONF_CLIENT_SECRET,
+    CONF_DESCRIPTION,
+    CONF_NAME,
+)
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.helpers import entity_registry as er, start
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import (
+    config_validation as cv,
+    entity_registry as er,
+    entityfilter,
+    start,
+)
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.hass_dict import HassKey
 
 from .auth import Auth
 from .config import ENTITY_SETTINGS_VERSION, AbstractConfig
@@ -24,10 +38,13 @@ from .const import (
     API_DIRECTIVE,
     API_ENDPOINT,
     API_HEADER,
+    CONF_DISPLAY_CATEGORIES,
     CONF_ENDPOINT,
     CONF_ENTITY_CONFIG,
     CONF_FILTER,
     CONF_LOCALE,
+    CONF_SUPPORTED_LOCALES,
+    DOMAIN,
     EVENT_ALEXA_SMART_HOME,
 )
 from .diagnostics import async_redact_auth_data
@@ -38,22 +55,104 @@ from .state_report import AlexaDirective
 
 _LOGGER = logging.getLogger(__name__)
 SMART_HOME_HTTP_ENDPOINT = "/api/alexa/smart_home"
+DATA_SMART_HOME_VIEW: HassKey[SmartHomeView] = HassKey("alexa_smart_home_view")
+DEFAULT_LOCALE = "en-US"
+_AUTH_CONFIG_KEYS = (CONF_CLIENT_ID, CONF_CLIENT_SECRET)
+
+# https://developer.amazon.com/en-US/docs/alexa/smarthome/send-events.html#endpoints
+VALID_ENDPOINTS = [
+    "https://api.amazonalexa.com/v3/events",
+    "https://api.eu.amazonalexa.com/v3/events",
+    "https://api.fe.amazonalexa.com/v3/events",
+]
+
+ALEXA_ENTITY_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional(CONF_DESCRIPTION): cv.string,
+        probatio.Optional(CONF_DISPLAY_CATEGORIES): cv.string,
+        probatio.Optional(CONF_NAME): cv.string,
+    }
+)
+
+SMART_HOME_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional(CONF_ENDPOINT): probatio.All(
+            probatio.Lower, probatio.In(VALID_ENDPOINTS)
+        ),
+        probatio.Optional(CONF_CLIENT_ID): cv.string,
+        probatio.Optional(probatio.Secret(CONF_CLIENT_SECRET)): cv.string,
+        probatio.Optional(CONF_LOCALE, default=DEFAULT_LOCALE): probatio.In(
+            CONF_SUPPORTED_LOCALES
+        ),
+        probatio.Optional(CONF_FILTER, default={}): entityfilter.FILTER_SCHEMA,
+        probatio.Optional(CONF_ENTITY_CONFIG): {cv.entity_id: ALEXA_ENTITY_SCHEMA},
+    }
+)
 
 
 class AlexaConfig(AbstractConfig):
     """Alexa config."""
 
     _auth: Auth | None
+    _active = True
 
-    def __init__(self, hass: HomeAssistant, config: ConfigType) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config: ConfigType,
+        *,
+        auth: Auth | None = None,
+    ) -> None:
         """Initialize Alexa config."""
         super().__init__(hass)
+        self._authorization_lock = asyncio.Lock()
         self._config = config
 
-        if config.get(CONF_CLIENT_ID) and config.get(CONF_CLIENT_SECRET):
+        self._startup_credentials = {key: config.get(key) for key in _AUTH_CONFIG_KEYS}
+        if auth is not None:
+            self._auth = auth
+        elif config.get(CONF_CLIENT_ID) and config.get(CONF_CLIENT_SECRET):
             self._auth = Auth(hass, config[CONF_CLIENT_ID], config[CONF_CLIENT_SECRET])
         else:
             self._auth = None
+
+    async def async_replace(self, config: ConfigType | None) -> AlexaConfig:
+        """Prepare a new configuration and retire this one."""
+        async with self._authorization_lock:
+            if config is not None:
+                for key, value in self._startup_credentials.items():
+                    if config.get(key) != value:
+                        raise ServiceValidationError(
+                            translation_domain=DOMAIN,
+                            translation_key="restart_required",
+                            translation_placeholders={"option": key},
+                        )
+
+            replacement = AlexaConfig(self.hass, config or {}, auth=self._auth)
+            replacement._startup_credentials = self._startup_credentials
+            replacement._active = config is not None
+            replacement._store = self._store
+
+            if replacement.should_report_state:
+                await replacement.async_enable_proactive_mode()
+
+            self._active = False
+            await self.async_disable_proactive_mode()
+            return replacement
+
+    @override
+    async def set_authorized(self, authorized: bool) -> None:
+        """Reject directives and ignore late deauthorization after reload."""
+        async with self._authorization_lock:
+            if not authorized and not self._active:
+                return
+            self._check_active()
+            await super().set_authorized(authorized)
+
+    def _check_active(self) -> None:
+        """Reject Alexa requests after this configuration has been retired."""
+        if not self._active:
+            raise AlexaBridgeUnreachableError("Alexa Smart Home configuration changed")
 
     @override
     async def async_initialize(self) -> None:
@@ -75,6 +174,11 @@ class AlexaConfig(AbstractConfig):
                 er.async_preserve_compat_name_as_alias(self.hass, entity_id)
         await self._store.async_set_entity_settings_version(ENTITY_SETTINGS_VERSION)
 
+    @override
+    def is_active(self) -> bool:
+        """Return whether the Smart Home API is enabled."""
+        return self._active
+
     @property
     @override
     def supports_auth(self) -> bool:
@@ -85,7 +189,12 @@ class AlexaConfig(AbstractConfig):
     @override
     def should_report_state(self) -> bool:
         """Return if we should proactively report states."""
-        return self._auth is not None and self.authorized
+        return (
+            self._active
+            and self._auth is not None
+            and self.endpoint is not None
+            and self.authorized
+        )
 
     @property
     @override
@@ -132,6 +241,9 @@ class AlexaConfig(AbstractConfig):
     @override
     def async_invalidate_access_token(self) -> None:
         """Invalidate access token."""
+        if not self._active:
+            return
+
         assert self._auth is not None
         self._auth.async_invalidate_access_token()
 
@@ -145,7 +257,9 @@ class AlexaConfig(AbstractConfig):
     async def async_accept_grant(self, code: str) -> str | None:
         """Accept a grant."""
         assert self._auth is not None
-        return await self._auth.async_do_auth(code)
+        async with self._authorization_lock:
+            self._check_active()
+            return await self._auth.async_do_auth(code)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> None:
@@ -159,10 +273,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> None:
     """
     smart_home_config = AlexaConfig(hass, config)
     await smart_home_config.async_initialize()
-    hass.http.register_view(SmartHomeView(smart_home_config))
+    view = SmartHomeView(smart_home_config)
+    hass.http.register_view(view)
 
     if smart_home_config.should_report_state:
         await smart_home_config.async_enable_proactive_mode()
+
+    hass.data[DATA_SMART_HOME_VIEW] = view
 
 
 class SmartHomeView(HomeAssistantView):
@@ -199,7 +316,11 @@ class SmartHomeView(HomeAssistantView):
             )
 
         response = await async_handle_message(
-            hass, self.smart_home_config, message, context=core.Context(user_id=user.id)
+            hass,
+            self.smart_home_config,
+            message,
+            context=core.Context(user_id=user.id),
+            enabled=self.smart_home_config.is_active(),
         )
         if _LOGGER.isEnabledFor(logging.DEBUG):
             _LOGGER.debug(
@@ -271,8 +392,7 @@ async def async_handle_message(
         "name": directive.name,
     }
 
-    if directive.has_endpoint:
-        assert directive.entity_id is not None
+    if directive.entity_id is not None:
         request_info["entity_id"] = directive.entity_id
 
     hass.bus.async_fire(

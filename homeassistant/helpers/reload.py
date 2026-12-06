@@ -140,7 +140,10 @@ async def _async_reconfig_platform(
 # https://github.com/python/mypy/issues/7333
 @overload
 async def async_integration_yaml_config(
-    hass: HomeAssistant, integration_name: str
+    hass: HomeAssistant,
+    integration_name: str,
+    *,
+    raise_on_package_error: bool = False,
 ) -> ConfigType | None: ...
 
 
@@ -150,6 +153,7 @@ async def async_integration_yaml_config(
     integration_name: str,
     *,
     raise_on_failure: Literal[True],
+    raise_on_package_error: bool = False,
 ) -> ConfigType: ...
 
 
@@ -159,15 +163,22 @@ async def async_integration_yaml_config(
     integration_name: str,
     *,
     raise_on_failure: Literal[False],
+    raise_on_package_error: bool = False,
 ) -> ConfigType | None: ...
 
 
 async def async_integration_yaml_config(
-    hass: HomeAssistant, integration_name: str, *, raise_on_failure: bool = False
+    hass: HomeAssistant,
+    integration_name: str,
+    *,
+    raise_on_failure: bool = False,
+    raise_on_package_error: bool = False,
 ) -> ConfigType | None:
     """Fetch the latest yaml configuration for an integration."""
     integration = await async_get_integration(hass, integration_name)
-    config = await conf_util.async_hass_config_yaml(hass)
+    config = await conf_util.async_hass_config_yaml(
+        hass, raise_on_package_error=raise_on_package_error
+    )
     return await conf_util.async_process_component_and_handle_errors(
         hass, config, integration, raise_on_failure=raise_on_failure
     )
