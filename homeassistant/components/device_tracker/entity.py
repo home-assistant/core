@@ -52,8 +52,8 @@ _LOGGER = logging.getLogger(__name__)
 class ConnectedDeviceData:
     """Data of a connected device registered by a device tracker entity."""
 
-    ip: str | None
-    mac: str | None
+    ip: str
+    mac: str
     host_name: str | None
 
 
@@ -64,7 +64,7 @@ CONNECTED_DEVICE_REGISTERED = SignalType[ConnectedDeviceData](
 
 @callback
 def _async_connected_device_registered(
-    hass: HomeAssistant, mac: str, ip_address: str | None, hostname: str | None
+    hass: HomeAssistant, mac: str, ip_address: str, hostname: str | None
 ) -> None:
     """Register a newly seen connected device.
 

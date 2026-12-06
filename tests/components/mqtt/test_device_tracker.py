@@ -1,7 +1,6 @@
 """The tests for the MQTT device_tracker platform."""
 
 from datetime import UTC, datetime
-import logging
 from typing import Any
 from unittest.mock import patch
 
@@ -888,7 +887,6 @@ async def test_setting_device_tracker_location_via_in_zones_message(
     assert state.state == STATE_UNKNOWN
 
     # Non zone entity IDs are ignored and logged
-    caplog.set_level(logging.DEBUG)
     async_fire_mqtt_message(
         hass,
         "attributes-topic",
