@@ -583,7 +583,8 @@ async def test_update_state_save_and_restore(
             "max_applicable_software_version": 1,
             "release_notes_url": "http://home-assistant.io/non-existing-product",
             "update_source": "local",
-        }
+        },
+        "release_url_version": 2,
     }
 
 
@@ -764,7 +765,7 @@ async def test_release_url_restored_after_install(
                         "release_url": TEST_SOFTWARE_VERSION.release_notes_url,
                     },
                 ),
-                {"software_update": None},
+                {"software_update": None, "release_url_version": 1},
             ),
         ),
     )
@@ -778,3 +779,94 @@ async def test_release_url_restored_after_install(
     assert (
         state.attributes.get("release_url") == TEST_SOFTWARE_VERSION.release_notes_url
     )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_dimmable_light"])
+async def test_release_url_cleared_same_version_string(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    check_node_update: AsyncMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the release URL is cleared when another version has the same string."""
+    entity_id = "update.mock_dimmable_light_firmware"
+    await async_setup_component(hass, HA_DOMAIN, {})
+    check_node_update.return_value = TEST_SOFTWARE_VERSION
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+    set_node_attribute_typed(
+        matter_node, 0, clusters.BasicInformation.Attributes.SoftwareVersion, 2
+    )
+    set_node_attribute_typed(
+        matter_node,
+        0,
+        clusters.BasicInformation.Attributes.SoftwareVersionString,
+        "v2.0",
+    )
+    await trigger_subscription_callback(hass, matter_client)
+    check_node_update.return_value = None
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    assert (
+        hass.states.get(entity_id).attributes.get("release_url")
+        == TEST_SOFTWARE_VERSION.release_notes_url
+    )
+
+    # Another firmware with the same version string
+    set_node_attribute_typed(
+        matter_node, 0, clusters.BasicInformation.Attributes.SoftwareVersion, 3
+    )
+    await trigger_subscription_callback(hass, matter_client)
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes.get("installed_version") == "v2.0"
+    assert state.attributes.get("release_url") is None
+
+
+async def test_release_url_restored_cleared_after_offline_update(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    check_node_update: AsyncMock,
+) -> None:
+    """Test a restored release URL is cleared if the device version changed."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        (
+            (
+                State(
+                    "update.mock_dimmable_light_firmware",
+                    STATE_OFF,
+                    {
+                        "installed_version": "v0.9",
+                        "latest_version": "v0.9",
+                        "release_url": TEST_SOFTWARE_VERSION.release_notes_url,
+                    },
+                ),
+                {"software_update": None, "release_url_version": 0},
+            ),
+        ),
+    )
+    await setup_integration_with_node_fixture(
+        hass, "mock_dimmable_light", matter_client
+    )
+
+    state = hass.states.get("update.mock_dimmable_light_firmware")
+    assert state
+    assert state.attributes.get("installed_version") == "v1.0"
+    assert state.attributes.get("release_url") is None
