@@ -448,6 +448,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SwitchbotConfigEntry) ->
         switchbot_model,
         entry,
     )
+    entry.async_on_unload(
+        device.subscribe(coordinator.async_update_device_registry_versions)
+    )
     entry.async_on_unload(coordinator.async_start())
     if not await coordinator.async_wait_ready():
         raise ConfigEntryNotReady(

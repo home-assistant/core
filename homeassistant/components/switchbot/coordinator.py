@@ -60,7 +60,6 @@ class SwitchbotDataUpdateCoordinator(ActiveBluetoothDataUpdateCoordinator[None])
         self.config_entry = config_entry
         self._ready_event = asyncio.Event()
         self._was_unavailable = True
-        device.subscribe(self.async_update_device_registry_versions)
 
     @callback
     def _needs_poll(
