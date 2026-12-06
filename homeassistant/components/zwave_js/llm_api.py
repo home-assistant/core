@@ -1,4 +1,4 @@
-"""LLM tools for the Z-Wave JS integration."""
+"""LLM API for the Z-Wave JS integration."""
 
 from contextlib import suppress
 from typing import TYPE_CHECKING, override
@@ -15,23 +15,30 @@ from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.statistics import RouteStatistics
 from zwave_js_server.model.value import get_value_id_str
 
-from homeassistant.components.llm import LLMTools
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.llm import (
-    LLM_API_HOME_ASSISTANT,
+    API,
+    APIInstance,
     LLMContext,
     Tool,
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    async_register_api,
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .const import DOMAIN
 from .helpers import async_get_node_from_device_id, get_device_id
 from .models import ZwaveJSConfigEntry
+
+LLM_API_NAME = "Z-Wave"
+API_PROMPT = (
+    "Tools to check the status of the Z-Wave networks and their devices, for "
+    "example when a Z-Wave device is unavailable or does not respond."
+)
 
 _MAINS_STATUS_STATES = {
     PowerManagementNotificationEvent.MAINS_STATUS_AC_MAINS_DISCONNECTED,
@@ -267,7 +274,7 @@ def _async_get_entries(hass: HomeAssistant) -> list[ZwaveJSConfigEntry]:
 class GetNetworkStatusTool(Tool):
     """LLM Tool to get the status of the Z-Wave network or of one node."""
 
-    name = "zwave_js__get_network_status"
+    name = "get_network_status"
     title = "Get Z-Wave network status"
     description = (
         "Get the status of the Z-Wave network, for example when a Z-Wave device "
@@ -277,9 +284,9 @@ class GetNetworkStatusTool(Tool):
         "incomplete interview. With a device_id, return the status of the node of "
         "that device: whether it is alive, dead, asleep or awake, its interview, "
         "when it was last seen, its power source, and its signal and route "
-        "statistics. Use search__search to find the device_id. A node with an "
-        "incomplete interview is not ready and needs to be re-interviewed, unless "
-        "its interview is in progress."
+        "statistics. Use search__search, if available, to find the device_id. A "
+        "node with an incomplete interview is not ready and needs to be "
+        "re-interviewed, unless its interview is in progress."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -331,11 +338,24 @@ class GetNetworkStatusTool(Tool):
         return ToolResult(data=_format_node(hass, entry, client, node))
 
 
+class ZwaveJSLLMAPI(API):
+    """LLM API exposing the Z-Wave JS tools."""
+
+    @override
+    async def async_get_api_instance(self, llm_context: LLMContext) -> APIInstance:
+        """Return the instance of the API."""
+        return APIInstance(
+            api=self,
+            api_prompt=API_PROMPT,
+            llm_context=llm_context,
+            tools=[GetNetworkStatusTool()],
+        )
+
+
 @callback
-def async_get_tools(
-    hass: HomeAssistant, llm_context: LLMContext, api_id: str
-) -> LLMTools | None:
-    """Return the Z-Wave JS LLM tools for the Home Assistant API."""
-    if api_id != LLM_API_HOME_ASSISTANT or not _async_get_entries(hass):
-        return None
-    return LLMTools(tools=[GetNetworkStatusTool()])
+def async_register_llm_api(hass: HomeAssistant) -> CALLBACK_TYPE:
+    """Register the Z-Wave JS LLM API and return a callback to unregister it."""
+    return async_register_api(
+        hass,
+        ZwaveJSLLMAPI(hass=hass, id=DOMAIN, name=LLM_API_NAME, requires_admin=True),
+    )

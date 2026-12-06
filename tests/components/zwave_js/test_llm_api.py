@@ -1,4 +1,4 @@
-"""Tests for the Z-Wave JS LLM tools."""
+"""Tests for the Z-Wave JS LLM API."""
 
 from typing import Any
 from unittest.mock import MagicMock
@@ -11,13 +11,12 @@ from zwave_js_server.model.node import Node
 
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.helpers import get_device_id
-from homeassistant.components.zwave_js.llm import async_get_tools
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import device_registry as dr, entity_registry as er, llm
-from homeassistant.setup import async_setup_component
 
-TOOL_NAME = "zwave_js__get_network_status"
+TOOL_NAME = "get_network_status"
 
 
 @pytest.fixture
@@ -35,10 +34,9 @@ def llm_context() -> llm.LLMContext:
 async def _async_get_api(
     hass: HomeAssistant, admin_user: MockUser, llm_context: llm.LLMContext
 ) -> llm.APIInstance:
-    """Return the Home Assistant API instance for an admin user."""
-    assert await async_setup_component(hass, "llm", {})
+    """Return the Z-Wave JS API instance for an admin user."""
     llm_context.context = Context(user_id=admin_user.id)
-    return await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
+    return await llm.async_get_api(hass, DOMAIN, llm_context)
 
 
 def _device(
@@ -63,34 +61,24 @@ def _node_event(node: Node, event: str, **data: Any) -> None:
 
 
 @pytest.mark.usefixtures("integration")
-async def test_async_get_tools(
-    hass: HomeAssistant, llm_context: llm.LLMContext
+async def test_api_registered(hass: HomeAssistant) -> None:
+    """Test the API is registered when the integration is set up."""
+    api = next(api for api in llm.async_get_apis(hass) if api.id == DOMAIN)
+    assert api.name == "Z-Wave"
+    assert api.requires_admin
+
+
+@pytest.mark.usefixtures("integration")
+async def test_api_requires_admin(
+    hass: HomeAssistant,
+    hass_read_only_user: MockUser,
+    llm_context: llm.LLMContext,
 ) -> None:
-    """Test the tool is only offered on the Home Assistant API."""
-    assert async_get_tools(hass, llm_context, llm.LLM_API_ASSIST) is None
+    """Test the API is not available to a user that is not an admin."""
+    llm_context.context = Context(user_id=hass_read_only_user.id)
 
-    tools = async_get_tools(hass, llm_context, llm.LLM_API_HOME_ASSISTANT)
-    assert tools is not None
-    assert [tool.name for tool in tools.tools] == [TOOL_NAME]
-    assert tools.prompt is None
-
-
-async def test_async_get_tools_without_entry(
-    hass: HomeAssistant, llm_context: llm.LLMContext
-) -> None:
-    """Test the tool is not offered without a Z-Wave JS config entry."""
-    assert async_get_tools(hass, llm_context, llm.LLM_API_HOME_ASSISTANT) is None
-
-
-async def test_async_get_tools_disabled_entry(
-    hass: HomeAssistant, llm_context: llm.LLMContext
-) -> None:
-    """Test the tool is not offered with only a disabled config entry."""
-    MockConfigEntry(domain=DOMAIN, disabled_by=ConfigEntryDisabler.USER).add_to_hass(
-        hass
-    )
-
-    assert async_get_tools(hass, llm_context, llm.LLM_API_HOME_ASSISTANT) is None
+    with pytest.raises(Unauthorized):
+        await llm.async_get_api(hass, DOMAIN, llm_context)
 
 
 @pytest.mark.usefixtures("integration")
@@ -99,10 +87,12 @@ async def test_tool_metadata(
     hass_admin_user: MockUser,
     llm_context: llm.LLMContext,
 ) -> None:
-    """Test the tool is offered to an admin with the right metadata."""
+    """Test the API offers the tool to an admin with the right metadata."""
     api = await _async_get_api(hass, hass_admin_user, llm_context)
 
-    tool = next(tool for tool in api.tools if tool.name == TOOL_NAME)
+    assert api.api_prompt
+    assert [tool.name for tool in api.tools] == [TOOL_NAME]
+    tool = api.tools[0]
     assert tool.integration == DOMAIN
     assert tool.annotations == llm.ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False

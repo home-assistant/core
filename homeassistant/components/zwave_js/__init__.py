@@ -139,6 +139,7 @@ from .helpers import (
     get_unique_id,
     get_valueless_base_unique_id,
 )
+from .llm_api import async_register_llm_api
 from .migrate import async_migrate_discovered_value
 from .models import PlatformZwaveDiscoveryInfo, ZwaveJSConfigEntry, ZwaveJSData
 from .services import async_setup_services
@@ -172,6 +173,7 @@ PLATFORMS = [
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Z-Wave JS component."""
     async_setup_services(hass)
+    async_register_llm_api(hass)
 
     return True
 
