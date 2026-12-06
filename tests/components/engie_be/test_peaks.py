@@ -278,12 +278,22 @@ async def test_capacity_tariff_auth_error_triggers_reauth(
     assert any(flow["context"].get("source") == "reauth" for flow in flows)
 
 
-def test_peak_month_is_none_without_reported_year_or_month() -> None:
+@pytest.mark.parametrize(
+    ("year", "month"),
+    [
+        pytest.param(None, None, id="both-missing"),
+        pytest.param(2026, None, id="month-missing"),
+        pytest.param(None, 10, id="year-missing"),
+    ],
+)
+def test_peak_month_is_none_without_reported_year_or_month(
+    year: int | None, month: int | None
+) -> None:
     """Test peaks without a reported year or month leave the peak month unknown."""
     peak = build_peak(datetime(2026, 10, 15, 18, 0, tzinfo=BRUSSELS_TIME_ZONE))
     data = EngieBePeaksData(
         monthly=MonthlyPeaks(
-            year=None, month=None, peak_of_the_month=peak, daily_peaks=()
+            year=year, month=month, peak_of_the_month=peak, daily_peaks=()
         ),
         previous_month=None,
     )

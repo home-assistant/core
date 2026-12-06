@@ -1,6 +1,6 @@
 """Test the ENGIE Belgium binary sensor platform."""
 
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 import logging
 from unittest.mock import MagicMock, patch
 
@@ -24,6 +24,7 @@ from homeassistant.components.engie_be.const import (
     BRUSSELS_TIME_ZONE,
     EPEX_SCAN_INTERVAL,
 )
+from homeassistant.components.engie_be.coordinator import epex_slots_cover_day
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
@@ -69,6 +70,43 @@ def build_epex_payload_with_partial_tomorrow(
         payload = build_epex_payload(start, end, granularity)
         return EpexPayload(slots=payload.slots[:1], slot_duration=payload.slot_duration)
     return build_epex_payload(start, end, granularity)
+
+
+def _day_slots(day: date, slot_minutes: int) -> tuple[EpexSlot, ...]:
+    """Build slots of a hardcoded length tiling one Brussels calendar day."""
+    start = datetime.combine(day, time(), tzinfo=BRUSSELS_TIME_ZONE)
+    return tuple(
+        EpexSlot(
+            start=moment,
+            end=moment + timedelta(minutes=slot_minutes),
+            value_eur_per_kwh=0.1,
+        )
+        for moment in (
+            start + timedelta(minutes=offset)
+            for offset in range(0, 24 * 60, slot_minutes)
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("granularity", "slot_minutes", "expected"),
+    [
+        pytest.param(EpexGranularity.HOURLY, 60, True, id="hourly-slots"),
+        pytest.param(
+            EpexGranularity.QUARTER_HOURLY, 15, True, id="quarter-hourly-slots"
+        ),
+        pytest.param(EpexGranularity.HOURLY, 45, False, id="wrong-slot-length"),
+    ],
+)
+def test_epex_slots_cover_day_with_hardcoded_slot_lengths(
+    granularity: EpexGranularity, slot_minutes: int, expected: bool
+) -> None:
+    """Test day coverage is judged against the real granularity slot lengths."""
+    day = date(2026, 10, 15)
+    assert (
+        epex_slots_cover_day(_day_slots(day, slot_minutes), day, granularity)
+        is expected
+    )
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
