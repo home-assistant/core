@@ -296,7 +296,7 @@ class IcloudAccount:
                 self._icloud_dir.path,
                 with_family=self._with_family,
                 authenticate=True,
-                refresh_interval=FIND_MY_KEEP_ALIVE_INTERVAL,
+                refresh_interval=self._find_my_refresh_interval(),
             )
 
         except PyiCloudConnectionException as err:
@@ -362,7 +362,7 @@ class IcloudAccount:
             self._icloud_dir.path,
             with_family=self._with_family,
             authenticate=False,
-            refresh_interval=FIND_MY_KEEP_ALIVE_INTERVAL,
+            refresh_interval=self._find_my_refresh_interval(),
         )
 
     def _recover_setup_rejection(
@@ -877,6 +877,17 @@ class IcloudAccount:
             int(min(intervals.items(), key=operator.itemgetter(1))[1]),
             self._max_interval,
         )
+
+    def _find_my_refresh_interval(self) -> float | None:
+        """Return how often pyicloud's Find My keep-alive runs, None for never.
+
+        The keep-alive refreshes Find My on its own thread, which is polling the
+        user turned off. It follows the preference as it was when the service
+        was built, so changing it takes effect on the next reload.
+        """
+        if self._config_entry.pref_disable_polling:
+            return None
+        return FIND_MY_KEEP_ALIVE_INTERVAL
 
     def stop_find_my_keep_alive(self) -> None:
         """Stop pyicloud's Find My keep-alive thread, in the executor."""

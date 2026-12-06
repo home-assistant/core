@@ -222,6 +222,32 @@ async def test_unload_stops_find_my_keep_alive(
     assert stop_event.is_set()
 
 
+@pytest.mark.parametrize(
+    ("polling_disabled", "refresh_interval"), [(True, None), (False, 300)]
+)
+async def test_find_my_keep_alive_follows_the_polling_preference(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_icloud_service: MagicMock,
+    polling_disabled: bool,
+    refresh_interval: int | None,
+) -> None:
+    """Test that the keep-alive thread only runs while polling is enabled.
+
+    pyicloud refreshes Find My from its own thread, which would otherwise keep
+    contacting iCloud for a user who turned polling off.
+    """
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        config_entry, pref_disable_polling=polling_disabled
+    )
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_icloud_service.call_args.kwargs["refresh_interval"] == refresh_interval
+
+
 @pytest.mark.usefixtures("mock_icloud_service")
 async def test_failed_setup_stops_find_my_keep_alive(
     hass: HomeAssistant,
