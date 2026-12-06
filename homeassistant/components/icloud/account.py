@@ -252,6 +252,9 @@ class IcloudAccount:
         self._config_entry = config_entry
 
         self._unsub_fetch: CALLBACK_TYPE | None = None
+        # Set once the entry is unloaded, so a poll still running by then
+        # cannot leave a session or a timer behind.
+        self._closed = False
         self.listeners: list[CALLBACK_TYPE] = []
 
         # Built in async_setup_entry, before the platforms are forwarded.
@@ -889,8 +892,15 @@ class IcloudAccount:
             return None
         return FIND_MY_KEEP_ALIVE_INTERVAL
 
-    def stop_find_my_keep_alive(self) -> None:
-        """Stop pyicloud's Find My keep-alive thread, in the executor."""
+    def close(self) -> None:
+        """Stop polling and pyicloud's Find My keep-alive thread, in the executor.
+
+        A poll already running can still log in after this. It finds the
+        account closed when it schedules its next fetch and stops the session
+        it created then.
+        """
+        self._closed = True
+        self.cancel_fetch()
         if self.api is not None:
             stop_find_my_monitor(self.api)
 
@@ -908,6 +918,12 @@ class IcloudAccount:
 
     def _schedule_next_fetch(self) -> None:
         self.cancel_fetch()
+        if self._closed:
+            # Every poll ends here, so this catches the one that was in flight
+            # when close() ran: it may have created its session after that.
+            if self.api is not None:
+                stop_find_my_monitor(self.api)
+            return
         if not self._config_entry.pref_disable_polling:
             self._unsub_fetch = track_point_in_utc_time(
                 self.hass,

@@ -29,7 +29,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import DATA_DISPATCHER
 
-from .conftest import MockAppleDevice
+from .conftest import MockAppleDevice, MockDevicesContainer
 from .const import DEVICE, DEVICE_2, MOCK_CONFIG, USER_INFO, USERNAME
 
 
@@ -220,6 +220,40 @@ async def test_unload_stops_find_my_keep_alive(
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     assert stop_event.is_set()
+
+
+async def test_poll_in_flight_at_unload_stops_its_keep_alive(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mock_icloud_service: MagicMock
+) -> None:
+    """Test that a poll logging in while the entry unloads leaves nothing running."""
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(config_entry, pref_disable_polling=True)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    account = config_entry.runtime_data
+    account._discard_api()
+
+    late_service = MagicMock()
+    late_service.requires_2fa = False
+    late_service.devices = MockDevicesContainer(USER_INFO, [])
+    late_service._devices = late_service.devices
+
+    def _log_in_after_unload(*args: Any, **kwargs: Any) -> MagicMock:
+        # The entry unloads while the poll is still waiting for Apple.
+        account.close()
+        return late_service
+
+    mock_icloud_service.side_effect = _log_in_after_unload
+    with patch.object(
+        account,
+        "update_devices",
+        side_effect=lambda locate=True: account._schedule_next_fetch(),
+    ):
+        await hass.async_add_executor_job(account.keep_alive)
+
+    assert late_service.devices.stop_event.is_set()
+    assert account._unsub_fetch is None
 
 
 @pytest.mark.parametrize(
