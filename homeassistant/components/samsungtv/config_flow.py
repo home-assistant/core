@@ -25,6 +25,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, callback
 from homeassistant.data_entry_flow import AbortFlow
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig
@@ -467,6 +468,8 @@ class SamsungTVConfigFlow(ConfigFlow, domain=DOMAIN):
         if not entry_kw_args:
             return None
         LOGGER.debug("Updating existing config entry with %s", entry_kw_args)
+        if entry.unique_id and (new_unique_id := entry_kw_args.get("unique_id")):
+            self._async_migrate_entity_unique_ids(entry, new_unique_id)
         self.hass.config_entries.async_update_entry(entry, **entry_kw_args)
         if entry.state is not ConfigEntryState.LOADED:
             # If its loaded it already has a reload listener in place
@@ -475,6 +478,20 @@ class SamsungTVConfigFlow(ConfigFlow, domain=DOMAIN):
                 self.hass.config_entries.async_reload(entry.entry_id)
             )
         return entry
+
+    @callback
+    def _async_migrate_entity_unique_ids(
+        self, entry: SamsungTVConfigEntry, new_unique_id: str
+    ) -> None:
+        """Move the entities to the new unique id so they keep their entity id."""
+        entity_registry = er.async_get(self.hass)
+        for entity_entry in er.async_entries_for_config_entry(
+            entity_registry, entry.entry_id
+        ):
+            if entity_entry.unique_id == entry.unique_id:
+                entity_registry.async_update_entity(
+                    entity_entry.entity_id, new_unique_id=new_unique_id
+                )
 
     @callback
     def _async_start_discovery_with_mac_address(self) -> None:
