@@ -44,7 +44,9 @@ rules:
   integration-owner: done
   log-when-unavailable: todo
   parallel-updates: done
-  reauthentication-flow: todo
+  reauthentication-flow:
+    status: exempt
+    comment: The integration does not require authentication.
   test-coverage: todo
 
   # Gold
