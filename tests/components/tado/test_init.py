@@ -3,6 +3,7 @@
 import asyncio
 import threading
 import time
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from PyTado.http import Http
@@ -119,6 +120,31 @@ async def test_tado_x_rooms_are_rejected_error(
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     mock_tado_api.get_heating_circuits.assert_not_called()
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+@pytest.fixture
+async def zones_overrides(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Return the standard zones with the type key removed from zone 1."""
+    zones = await async_load_json_array_fixture(hass, "zones.json", DOMAIN)
+    del zones[0]["type"]
+    return zones
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_zone_without_type_defaults_to_heating(
+    hass: HomeAssistant,
+) -> None:
+    """Test a zone without a type key is treated as a heating zone."""
+    config_entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    coordinator = config_entry.runtime_data
+    assert coordinator.zones[0]["type"] == "HEATING"
+    assert (
+        hass.states.get("select.baseboard_heater_baseboard_heater_heating_circuit")
+        is not None
+    )
 
 
 async def test_rotated_refresh_token_is_saved(
