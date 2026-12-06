@@ -1059,6 +1059,51 @@ async def test_unreachable_adapter_is_logged_at_info(
     ) in caplog.record_tuples
 
 
+async def test_silent_link_is_reconnected(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_connection: MockModbusConnection,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test three silent polls in a row on one link drop it."""
+    unit = mock_connection.for_unit(1)
+    silent = ModbusTimeoutError("silent")
+    dropped = ModbusConnectionError("dropped")
+    connected = []
+    for error in (
+        silent,
+        silent,
+        None,
+        silent,
+        silent,
+        silent,
+        silent,
+        dropped,
+        silent,
+        silent,
+        silent,
+    ):
+        unit.fail_requests(error)
+        freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        connected.append(unit.connected)
+
+    assert connected == [
+        True,
+        True,
+        True,
+        True,
+        True,
+        False,
+        True,
+        True,
+        True,
+        True,
+        False,
+    ]
+
+
 async def test_component_failure_is_logged_once_until_it_recovers(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

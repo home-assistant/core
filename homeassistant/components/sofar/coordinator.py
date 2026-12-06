@@ -6,11 +6,17 @@ from datetime import timedelta
 import logging
 from typing import override
 
-from modbus_connection import ModbusConnectionError, ModbusError, ModbusTimeoutError
+from modbus_connection import (
+    ModbusConnectionError,
+    ModbusError,
+    ModbusTimeoutError,
+    ModbusUnit,
+)
 from sofar_modbus import (
     BATTERY_PACKS,
     READING_COMPONENTS,
     BatteryTowerSilentError,
+    InverterSilentError,
     SofarInverter,
     UpdateReport,
 )
@@ -25,7 +31,7 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailedUnreachable,
 )
 
-from .const import ATTR_MANUFACTURER, DOMAIN
+from .const import ATTR_MANUFACTURER, DOMAIN, SILENT_POLLS_BEFORE_RECONNECT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,6 +50,8 @@ class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
         device: SofarInverter,
         poll: Callable[[], Awaitable[UpdateReport]],
         interval: timedelta,
+        *,
+        link: ModbusUnit | None,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
@@ -55,6 +63,8 @@ class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
         )
         self.device = device
         self._poll = poll
+        self._link = link
+        self._silent_polls = 0
         self._failing: set[str] = set()
 
     @property
@@ -81,7 +91,22 @@ class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
                 translation_domain=DOMAIN,
                 translation_key="battery_tower_unreachable",
             ) from err
+        except InverterSilentError as err:
+            self._silent_polls += 1
+            if (
+                self._link is not None
+                and self._silent_polls >= SILENT_POLLS_BEFORE_RECONNECT
+            ):
+                _LOGGER.debug("%s: reconnecting a silent link", self.name)
+                self._silent_polls = 0
+                await self._link.disconnect()
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN,
+                translation_key="inverter_unreachable",
+            ) from err
         except (ModbusConnectionError, ModbusTimeoutError) as err:
+            # A dropped link starts the count afresh on the next one.
+            self._silent_polls = 0
             raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="inverter_unreachable",
@@ -91,6 +116,8 @@ class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
                 translation_domain=DOMAIN,
                 translation_key="modbus_error",
             ) from err
+        # Any answer proves the link alive.
+        self._silent_polls = 0
         if self.device.unrecognized:
             raise ConfigEntryError(
                 translation_domain=DOMAIN,
