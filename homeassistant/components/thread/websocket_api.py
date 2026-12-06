@@ -22,6 +22,7 @@ def async_setup(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_list_managed_networks)
     websocket_api.async_register_command(hass, ws_merge_network)
     websocket_api.async_register_command(hass, ws_rotate_network_key)
+    websocket_api.async_register_command(hass, ws_change_channel)
     websocket_api.async_register_command(hass, ws_set_preferred_border_agent)
     websocket_api.async_register_command(hass, ws_set_preferred_dataset)
 
@@ -300,4 +301,23 @@ async def ws_rotate_network_key(
 ) -> None:
     """Give a network a new network key."""
     delay = await network_change.async_rotate_network_key(hass, msg["extended_pan_id"])
+    connection.send_result(msg["id"], {"delay": delay})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "thread/change_channel",
+        probatio.Required("extended_pan_id"): str,
+        probatio.Required("channel"): probatio.All(int, probatio.Range(min=11, max=26)),
+    }
+)
+@websocket_api.async_response
+async def ws_change_channel(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Move a network to another channel."""
+    delay = await network_change.async_change_channel(
+        hass, msg["extended_pan_id"], msg["channel"]
+    )
     connection.send_result(msg["id"], {"delay": delay})
