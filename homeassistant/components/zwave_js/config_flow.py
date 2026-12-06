@@ -466,6 +466,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Start Z-Wave JS add-on."""
+        rf_region_missing = False
         if self.hass.config.country is None and (
             not self._rf_region or self._rf_region == "Automatic"
         ):
@@ -473,12 +474,13 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             addon_info = await self._addon_setup.async_get_addon_info()
             rf_region: str | None = addon_info.options.get(CONF_ADDON_RF_REGION)
             self._rf_region = rf_region
-            if rf_region is None or rf_region == "Automatic":
-                # If the RF region is not set, we need to ask the user to select it.
-                return await self.async_step_rf_region()
+            rf_region_missing = rf_region is None or rf_region == "Automatic"
         if not self.start_task and self._async_entry_removed():
             # The removal aborted the flow during an await before the add-on start
             return self.async_abort(reason="entry_removed")
+        if rf_region_missing:
+            # If the RF region is not set, we need to ask the user to select it.
+            return await self.async_step_rf_region()
         if config_updates := self._addon_config_updates:
             if not self._async_acquire_addon_ownership():
                 return self.async_abort(
@@ -1539,6 +1541,10 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="addon_already_configured")
 
         addon_info = await self._addon_setup.async_get_addon_info()
+
+        if self._async_entry_removed():
+            # The removal aborted the flow during the add-on info lookup
+            return self.async_abort(reason="entry_removed")
 
         if addon_info.state is AddonState.NOT_INSTALLED:
             return await self.async_step_install_addon()

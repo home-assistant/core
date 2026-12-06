@@ -7955,16 +7955,24 @@ async def test_migration_overlapping_app_config_writes(
     "force_usb_polling_watcher",
     "zwa2_connected",
 )
+@pytest.mark.parametrize(
+    "rf_region",
+    [
+        pytest.param("Europe", id="region_set"),
+        pytest.param("Automatic", id="region_missing"),
+    ],
+)
 async def test_usb_rediscovery_after_migration_looking_up_rf_region_when_entry_removed(
     hass: HomeAssistant,
     integration: MockConfigEntry,
     addon_info: AsyncMock,
     addon_options: dict[str, Any],
     set_addon_options: AsyncMock,
+    rf_region: str,
 ) -> None:
     """Test a migration aborted during the RF region lookup doesn't write the app config."""
     hass.config.country = None
-    addon_options.update({"device": "/dev/ttyUSB0", "rf_region": "Europe"})
+    addon_options.update({"device": "/dev/ttyUSB0", "rf_region": rf_region})
     flow_id = await _async_migrate_until_unplug(hass, integration)
     info = addon_info.return_value
 
@@ -8279,6 +8287,104 @@ async def test_usb_rediscovery_after_reconfigure_writing_app_config_when_entry_r
     assert addon_options["device"] == "/new"
     _assert_rediscovered(hass, flow_id)
     assert "UnknownEntry" not in caplog.text
+
+
+@pytest.mark.usefixtures(
+    "supervisor", "addon_running", "force_usb_polling_watcher", "zwa2_connected"
+)
+async def test_usb_rediscovery_after_reconfigure_choosing_app_when_entry_removed(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    addon_info: AsyncMock,
+    install_addon: AsyncMock,
+) -> None:
+    """Test a reconfigure aborted while it looks up the app doesn't install or configure it."""
+    hass.config_entries.async_update_entry(
+        integration,
+        unique_id="1234",
+        data={**integration.data, "use_addon": True},
+    )
+    await _async_usb_discovery(hass)
+    result = await integration.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "intent_reconfigure"}
+    )
+    flow_id = result["flow_id"]
+    info = addon_info.return_value
+
+    async def remove_entry_during_lookup(addon: str) -> InstalledAddonComplete:
+        addon_info.side_effect = None
+        await hass.config_entries.async_remove(integration.entry_id)
+        return info
+
+    addon_info.side_effect = remove_entry_during_lookup
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"use_addon": True}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_removed"
+
+    await _async_wait_for_discovery_flows(hass)
+
+    assert install_addon.call_count == 0
+    _assert_rediscovered(hass, flow_id)
+
+
+@pytest.mark.usefixtures(
+    "supervisor",
+    "addon_running",
+    "create_backup",
+    "force_usb_polling_watcher",
+    "zwa2_connected",
+)
+async def test_usb_rediscovery_after_last_of_concurrent_entry_removals(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    addon_options: dict[str, Any],
+    stop_addon: AsyncMock,
+    uninstall_addon: AsyncMock,
+) -> None:
+    """Test only the last of concurrent entry removals rediscovers the adapters."""
+    addon_options["device"] = ZWA2_USB_DEVICE.device
+    hass.config_entries.async_update_entry(
+        integration,
+        data={
+            **integration.data,
+            "use_addon": True,
+            "integration_created_addon": True,
+        },
+    )
+    other_entry = MockConfigEntry(
+        domain=DOMAIN, data={"url": "ws://localhost:3001"}, unique_id="1111"
+    )
+    other_entry.add_to_hass(hass)
+    await _async_usb_discovery(hass)
+    discoveries_after_other_removal: list[int] = []
+
+    async def uninstall(addon_slug: str) -> None:
+        addon_options.clear()
+
+    uninstall_addon.side_effect = uninstall
+    with patch(
+        "homeassistant.components.usb.discovery_flow.async_create_flow",
+        wraps=discovery_flow.async_create_flow,
+    ) as create_discovery_flow:
+
+        async def remove_other_entry_during_stop(addon_slug: str) -> None:
+            await hass.config_entries.async_remove(other_entry.entry_id)
+            discoveries_after_other_removal.append(create_discovery_flow.call_count)
+
+        stop_addon.side_effect = remove_other_entry_during_stop
+        await hass.config_entries.async_remove(integration.entry_id)
+        await _async_wait_for_discovery_flows(hass)
+
+    # No discovery reads the options of the app being removed
+    assert discoveries_after_other_removal == [0]
+    # The app is uninstalled, so the adapter is offered again
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "installation_type"
 
 
 @pytest.mark.usefixtures(

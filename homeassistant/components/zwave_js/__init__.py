@@ -1334,15 +1334,16 @@ async def async_unload_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
     """Remove a config entry."""
-    # Kept flows closed during the removal leave the rediscovery to it
+    # Only the last running removal rediscovers, also for kept flows closed meanwhile
     removals = hass.data.setdefault(DATA_ENTRY_REMOVALS, set())
     removals.add(entry.entry_id)
     try:
         await _async_remove_entry(hass, entry)
     finally:
         removals.discard(entry.entry_id)
-        # The removed entry may have consumed the discovery of a connected adapter
-        usb.async_rediscover(hass, DOMAIN)
+        if not removals:
+            # The removed entry may have consumed the discovery of a connected adapter
+            usb.async_rediscover(hass, DOMAIN)
 
 
 async def _async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
