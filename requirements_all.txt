@@ -13,7 +13,7 @@ AIOSomecomfort==0.0.38
 Adax-local==0.3.0
 
 # homeassistant.components.doorbird
-DoorBirdPy==3.0.14
+DoorBirdPy==3.1.0
 
 # homeassistant.components.homekit
 HAP-python==5.2.0
