@@ -180,4 +180,4 @@ class AqvifyAggrSensor(AqvifyAggrEntity, SensorEntity):
     @override
     def available(self) -> bool:
         """Return if the sensor is available."""
-        return super().available and self.coordinator.data[self.device_key] is not None
+        return super().available and bool(self.coordinator.data[self.device_key])
