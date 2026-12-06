@@ -134,20 +134,51 @@ async def test_min_max_temp_follow_mode(
     assert attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == max_temp
 
 
-async def test_min_max_temp_heat_only(
-    hass: HomeAssistant, mock_lyric: MagicMock, freezer: FrozenDateTimeFactory
+@pytest.mark.parametrize("mode", ["Heat", "Cool"])
+async def test_min_max_temp_auto_changeover(
+    hass: HomeAssistant,
+    mock_lyric: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    mode: str,
 ) -> None:
-    """Test the range only uses the heat limits when cooling is not allowed."""
-    lyric_device = mock_lyric.locations[0].devices_dict[LCC_MAC_ID]
-    lyric_device.attributes["allowedModes"] = ["Heat", "Off"]
-    set_changeable_values(mock_lyric, LCC_MAC_ID, mode="Off")
+    """Test the range spans heat and cool while auto changeover is active."""
+    set_changeable_values(mock_lyric, LCC_MAC_ID, mode=mode, autoChangeoverActive=True)
     freezer.tick(timedelta(minutes=5))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     attributes = hass.states.get(LCC_ENTITY_ID).attributes
     assert attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 4.5
-    assert attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 32
+    assert attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 37
+
+
+@pytest.mark.parametrize(
+    ("allowed_modes", "min_temp", "max_temp"),
+    [
+        pytest.param(["Heat", "Off"], 4.5, 32, id="heat_only"),
+        pytest.param(["Cool", "Off"], 10, 37, id="cool_only"),
+        pytest.param(["Off"], 4.5, 32, id="no_heat_or_cool"),
+    ],
+)
+async def test_min_max_temp_allowed_modes(
+    hass: HomeAssistant,
+    mock_lyric: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    allowed_modes: list[str],
+    min_temp: float,
+    max_temp: float,
+) -> None:
+    """Test the range only uses the limits of the modes the device allows."""
+    lyric_device = mock_lyric.locations[0].devices_dict[LCC_MAC_ID]
+    lyric_device.attributes["allowedModes"] = allowed_modes
+    set_changeable_values(mock_lyric, LCC_MAC_ID, mode="Off")
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    attributes = hass.states.get(LCC_ENTITY_ID).attributes
+    assert attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == min_temp
+    assert attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == max_temp
 
 
 @pytest.mark.parametrize(

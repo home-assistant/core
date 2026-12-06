@@ -270,10 +270,14 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
 
         Heat mode uses the heat limits and cool mode uses the cool limits.
         In any other mode (heat/cool or off) both a heat and a cool setpoint
-        can be set, so the range spans the limits of every allowed mode.
+        can be set, so the range spans the limits of every allowed mode. This
+        also applies while auto changeover is active, where the device reports
+        a heat or cool mode but both setpoints can be set.
         """
         device = self.device
         mode = self.hvac_mode
+        if device.changeable_values.auto_changeover_active:
+            mode = HVACMode.HEAT_COOL
         limits: list[tuple[float, float]] = []
         if mode != HVACMode.COOL and LYRIC_HVAC_MODE_HEAT in device.allowed_modes:
             limits.append((device.min_heat_setpoint, device.max_heat_setpoint))
