@@ -572,6 +572,7 @@ async def test_ws_get_entity_suggestions(
         "name": "Kitchen",
         "floor": None,
         "area_id": None,
+        "floor_id": None,
     }
     assert ceiling["secondary_info"] == "FT-6"
     assert ceiling["platform_options"] == ["light"]
