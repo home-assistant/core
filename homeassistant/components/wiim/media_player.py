@@ -563,7 +563,7 @@ class WiimMediaPlayerEntity(WiimBaseEntity, MediaPlayerEntity):
         """Return transport capabilities for a device."""
         try:
             return await device.async_get_transport_capabilities()
-        except WiimRequestException as err:
+        except (WiimDeviceException, WiimRequestException) as err:
             LOGGER.warning(
                 "Device %s: Failed to fetch transport capabilities: %s",
                 device.udn,

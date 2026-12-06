@@ -196,6 +196,24 @@ async def test_state_machine_updates_from_device_callbacks(
     )
 
 
+async def test_transport_capabilities_timeout_during_add_keeps_entity_available(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_wiim_device: MagicMock,
+    mock_wiim_controller: MagicMock,
+) -> None:
+    """Test a UPnP timeout fetching transport capabilities does not fail entity add."""
+    mock_wiim_device.async_get_transport_capabilities.side_effect = (
+        WiimDeviceException("UPnP timeout")
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
+    assert state is not None
+    assert state.state != STATE_UNAVAILABLE
+
+
 async def test_general_update_handles_offline_device(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
