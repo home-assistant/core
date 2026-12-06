@@ -187,8 +187,8 @@ def with_default_input_timeout(input_source: str) -> str:
 
         input_url = tokens[index + 1]
         has_timeout = any(
-            option in ("-timeout", "-rw_timeout")
-            or option.startswith(("-timeout=", "-rw_timeout="))
+            option in ("-timeout", "-rw_timeout", "-stimeout")
+            or option.startswith(("-timeout=", "-rw_timeout=", "-stimeout="))
             for option in input_options
         )
 

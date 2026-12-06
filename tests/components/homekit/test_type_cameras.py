@@ -128,6 +128,10 @@ PID_THAT_WILL_NEVER_BE_ALIVE = 2147483647
             "-rw_timeout 5000000 -i rtsp://camera.local",
         ),
         (
+            "-stimeout 5000000 -i rtsp://camera.local",
+            "-stimeout 5000000 -i rtsp://camera.local",
+        ),
+        (
             "-i rtsp://one.local -i rtsps://two.local",
             "-timeout 15000000 -i rtsp://one.local "
             "-timeout 15000000 -i rtsps://two.local",
