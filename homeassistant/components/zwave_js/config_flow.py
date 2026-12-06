@@ -1549,6 +1549,9 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         default_keys = SecurityKeys.from_config(addon_config, self.security_keys)
 
         if user_input is not None:
+            if self._async_entry_removed():
+                # The removal aborted the flow during the add-on info lookup
+                return self.async_abort(reason="entry_removed")
             # Missing keys default to the current add-on config, so
             # existing keys are preserved.
             self.security_keys = default_keys.updated_from_user_input(user_input)

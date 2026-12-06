@@ -8224,6 +8224,47 @@ async def test_usb_rediscovery_after_reconfigure_writing_app_config_when_entry_r
 @pytest.mark.usefixtures(
     "supervisor", "addon_running", "force_usb_polling_watcher", "zwa2_connected"
 )
+async def test_usb_rediscovery_after_reconfigure_looking_up_app_info_when_entry_removed(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    addon_info: AsyncMock,
+    addon_options: dict[str, Any],
+    set_addon_options: AsyncMock,
+) -> None:
+    """Test a reconfigure aborted during its app info lookup doesn't write the app config."""
+    addon_options.update({"device": "/test", "s0_legacy_key": "old123"})
+    hass.config_entries.async_update_entry(
+        integration,
+        unique_id="1234",
+        data={**integration.data, "use_addon": True},
+    )
+    await _async_usb_discovery(hass)
+    flow_id = await _async_start_addon_reconfigure(hass, integration)
+    info = addon_info.return_value
+
+    async def remove_entry_during_lookup(addon: str) -> InstalledAddonComplete:
+        addon_info.side_effect = None
+        await hass.config_entries.async_remove(integration.entry_id)
+        return info
+
+    addon_info.side_effect = remove_entry_during_lookup
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"usb_path": "/new", "s0_legacy_key": "old123"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_removed"
+
+    await _async_wait_for_discovery_flows(hass)
+
+    assert set_addon_options.call_count == 0
+    assert addon_options["device"] == "/test"
+    _assert_rediscovered(hass, flow_id)
+
+
+@pytest.mark.usefixtures(
+    "supervisor", "addon_running", "force_usb_polling_watcher", "zwa2_connected"
+)
 async def test_usb_rediscovery_waits_for_app_config_restore_of_aborted_flow(
     hass: HomeAssistant,
     integration: MockConfigEntry,
