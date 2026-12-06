@@ -1,8 +1,10 @@
 """Tests for the hourly statistics the Sense integration imports."""
 
 from datetime import datetime, timedelta
+from typing import Any
 from unittest.mock import MagicMock
 
+from aiohttp import ClientConnectionError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -10,6 +12,8 @@ from pytest_homeassistant.components.recorder.common import async_wait_recording
 from sense_energy import SenseAPIException
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.db_schema import StatisticsShortTerm
 from homeassistant.components.recorder.models import (
     StatisticData,
     StatisticMeanType,
@@ -218,23 +222,15 @@ async def test_signed_and_percentage_sensors_are_not_imported(
     assert await get_stats(hass, [NET_PRODUCTION]) == {}
 
 
-@pytest.mark.parametrize(
-    "anchor_age",
-    [
-        pytest.param(timedelta(hours=1), id="adjacent_hour"),
-        pytest.param(timedelta(days=120), id="long_outage"),
-    ],
-)
 async def test_continues_existing_sum(
     hass: HomeAssistant,
     mock_sense: MagicMock,
     config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
-    anchor_age: timedelta,
 ) -> None:
     """Test an entity's accumulated history is continued rather than restarted."""
     freezer.move_to(NOW)
-    anchor = window()[0] - anchor_age
+    anchor = window()[0] - timedelta(hours=1)
     async_import_statistics(
         hass, seed_metadata(USAGE), [StatisticData(start=anchor, state=1.0, sum=1000.0)]
     )
@@ -244,6 +240,98 @@ async def test_continues_existing_sum(
 
     rows = (await get_stats(hass, [USAGE], window()[0]))[USAGE]
     assert rows[0]["sum"] == pytest.approx(1000.0 + HOURLY_ENERGY["usage"])
+
+
+async def test_anchor_found_past_a_newer_row(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the anchor is found when the recorder compiled an hour past the window.
+
+    An import running across the top of the hour can see a row newer than its window.
+    """
+    freezer.move_to(NOW)
+    hours = window()
+    newer = hours[-1] + timedelta(hours=1)
+    async_import_statistics(
+        hass,
+        seed_metadata(USAGE),
+        [
+            StatisticData(start=hour, state=1.0, sum=1000.0 + index)
+            for index, hour in enumerate([hours[0] - timedelta(hours=1), *hours, newer])
+        ],
+    )
+    await async_wait_recording_done(hass)
+
+    await setup_and_import(hass, config_entry, freezer)
+
+    rows = (await get_stats(hass, [USAGE], hours[0]))[USAGE]
+    assert rows[0]["sum"] == pytest.approx(1000.0 + HOURLY_ENERGY["usage"])
+
+
+async def test_grid_hours_refetched_once_their_day_ends(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    mock_trends: MockTrends,
+) -> None:
+    """Test hours fetched during their day are rewritten from the completed day.
+
+    Sense scales the hourly grid values to the day's totals so far, so only the
+    values read after the day ends add up to its final totals.
+    """
+    freezer.move_to("2026-01-15 22:01:00+00:00")
+    mock_trends.period_start = dt_util.parse_datetime("2026-01-15 00:00:00+00:00")
+    await setup_and_import(hass, config_entry, freezer)
+    early = window("2026-01-15 22:10:00+00:00")
+
+    final_from_grid = 2.0
+    mock_trends.energy = HOURLY_ENERGY | {"from_grid": final_from_grid}
+    mock_trends.period_start = dt_util.parse_datetime("2026-01-16 00:00:00+00:00")
+    freezer.move_to("2026-01-16 00:05:00+00:00")
+    for hour in ("2026-01-15 22:00:00+00:00", "2026-01-15 23:00:00+00:00"):
+        await seed_compiled_hour(hass, dt_util.parse_datetime(hour))
+    await trigger_trend_refresh(hass, freezer)
+    await async_wait_recording_done(hass)
+
+    rows = (await get_stats(hass, [FROM_GRID], early[0]))[FROM_GRID]
+    assert [row["start"] for row in rows] == [
+        (early[0] + timedelta(hours=offset)).timestamp() for offset in range(8)
+    ]
+    assert [row["sum"] for row in rows] == pytest.approx(
+        [final_from_grid * (offset + 1) for offset in range(8)]
+    )
+
+    # A completed day is only fetched again once.
+    await trigger_trend_refresh(hass, freezer)
+    fetched = [call.args[1] for call in mock_sense.get_trend_data.call_args_list]
+    assert fetched.count(early[0]) == 2
+
+
+async def test_outage_before_window_keeps_recorder_rows(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the window is left alone when the recorder has no rows right before it.
+
+    The recorder's first row after such a gap holds the energy of the whole gap,
+    which rewriting it with a single hour would lose.
+    """
+    freezer.move_to(NOW)
+    anchor = window()[0] - timedelta(days=2)
+    async_import_statistics(
+        hass, seed_metadata(USAGE), [StatisticData(start=anchor, state=1.0, sum=1000.0)]
+    )
+    await async_wait_recording_done(hass)
+
+    await setup_and_import(hass, config_entry, freezer)
+
+    assert await get_sums(hass, USAGE) == [1000.0, SEED_VALUE]
 
 
 @pytest.mark.parametrize(
@@ -477,28 +565,40 @@ async def test_gap_without_compiled_row_skips_import(
     assert await get_sums(hass, USAGE) == [SEED_VALUE]
 
 
-async def test_gap_keeps_the_compiled_change(
+async def test_gap_keeps_the_recorded_change(
     hass: HomeAssistant,
     mock_sense: MagicMock,
     config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
     mock_trends: MockTrends,
 ) -> None:
-    """Test a hole keeps the recorder's own change while the other hours are rewritten."""
+    """Test a hole keeps the recorder's own change while the other hours are rewritten.
+
+    The change comes from the short-term rows, as the hourly rows around the hole
+    may follow either the recorder's sum or a previous import.
+    """
     freezer.move_to(NOW)
     hours = window()
-    compiled_change = 10.0
+    short_term_change = 10.0
     async_import_statistics(
         hass,
         seed_metadata(USAGE),
         [
+            StatisticData(start=hour, state=100.0 * index, sum=100.0 * index)
+            for index, hour in enumerate(hours)
+        ],
+    )
+    get_instance(hass).async_import_statistics(
+        seed_metadata(USAGE),
+        [
             StatisticData(
-                start=hour,
-                state=compiled_change * (index + 1),
-                sum=compiled_change * (index + 1),
+                start=hour + timedelta(minutes=55),
+                state=short_term_change * index,
+                sum=short_term_change * index,
             )
             for index, hour in enumerate(hours)
         ],
+        StatisticsShortTerm,
     )
     await async_wait_recording_done(hass)
     mock_trends.missing = {hours[2]}
@@ -511,13 +611,13 @@ async def test_gap_keeps_the_compiled_change(
         [
             usage,
             2 * usage,
-            2 * usage + compiled_change,
-            3 * usage + compiled_change,
-            4 * usage + compiled_change,
-            5 * usage + compiled_change,
+            2 * usage + short_term_change,
+            3 * usage + short_term_change,
+            4 * usage + short_term_change,
+            5 * usage + short_term_change,
         ]
     )
-    assert rows[2]["state"] == 3 * compiled_change
+    assert rows[2]["state"] == 200.0
 
 
 async def test_ignores_mismatched_trend_start(
@@ -671,15 +771,24 @@ async def test_refreshes_are_phase_locked(
         assert mock_sense.update_trend_data.call_count == calls
 
 
+@pytest.mark.parametrize(
+    "exception",
+    [
+        pytest.param(SenseAPIException("boom"), id="api_error"),
+        # The library does not wrap connection errors.
+        pytest.param(ClientConnectionError("boom"), id="connection_error"),
+    ],
+)
 async def test_statistics_failure_does_not_break_the_sensors(
     hass: HomeAssistant,
     mock_sense: MagicMock,
     config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    exception: Exception,
 ) -> None:
     """Test the trend sensors keep updating when the hourly fetch fails."""
     freezer.move_to(NOW)
-    mock_sense.get_trend_data.side_effect = SenseAPIException("boom")
+    mock_sense.get_trend_data.side_effect = exception
     await setup_and_import(hass, config_entry, freezer)
 
     assert await get_sums(hass, USAGE) == [SEED_VALUE]
@@ -754,3 +863,101 @@ async def test_provisional_import_needs_an_in_progress_reading(
     await fire_provisional_import(hass, freezer, "2026-01-15 10:01:00+00:00")
 
     assert await get_stats(hass, [USAGE]) == before
+
+
+def storage_key(config_entry: MockConfigEntry) -> str:
+    """Return the storage key of the statistics state of the entry."""
+    return f"{DOMAIN}.{config_entry.entry_id}.statistics"
+
+
+def store_last_imported(
+    hass_storage: dict[str, Any], config_entry: MockConfigEntry, hour: datetime
+) -> None:
+    """Store the last hour imported before the restart."""
+    hass_storage[storage_key(config_entry)] = {
+        "version": 1,
+        "key": storage_key(config_entry),
+        "data": {"last_imported": hour.isoformat()},
+    }
+
+
+async def test_saves_last_imported_hour(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test the newest settled hour imported is remembered across restarts."""
+    freezer.move_to(NOW)
+    await setup_and_import(hass, config_entry, freezer)
+
+    assert hass_storage[storage_key(config_entry)]["data"] == {
+        "last_imported": window()[-1].isoformat()
+    }
+
+    await hass.config_entries.async_remove(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert storage_key(config_entry) not in hass_storage
+
+
+async def test_restart_backfills_hours_since_last_import(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test the hours missed while Home Assistant was down are rewritten too.
+
+    The recorder compiles them without any change and books their energy into the
+    hour it came back in, which rewriting only the window would lose.
+    """
+    freezer.move_to(NOW)
+    last_imported = window()[0] - timedelta(hours=4)
+    store_last_imported(hass_storage, config_entry, last_imported)
+    async_import_statistics(
+        hass,
+        seed_metadata(USAGE),
+        [
+            StatisticData(
+                start=last_imported + timedelta(hours=offset), state=1.0, sum=1000.0
+            )
+            for offset in range(10)
+        ],
+    )
+    await async_wait_recording_done(hass)
+
+    await setup_and_import(hass, config_entry, freezer)
+
+    assert await get_sums(hass, USAGE) == pytest.approx(
+        [1000.0, *(1000.0 + HOURLY_ENERGY["usage"] * offset for offset in range(1, 10))]
+    )
+
+
+async def test_long_outage_keeps_hours_until_restart(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    mock_trends: MockTrends,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test an outage too long to backfill is left as the recorder wrote it.
+
+    Only the hours after the one Home Assistant came back in are rewritten.
+    """
+    freezer.move_to(NOW)
+    store_last_imported(hass_storage, config_entry, window()[0] - timedelta(days=3))
+    await setup_and_import(hass, config_entry, freezer)
+    assert await get_sums(hass, USAGE) == [SEED_VALUE]
+
+    freezer.move_to("2026-01-15 12:05:00+00:00")
+    for hour in ("2026-01-15 10:00:00+00:00", "2026-01-15 11:00:00+00:00"):
+        await seed_compiled_hour(hass, dt_util.parse_datetime(hour))
+    await trigger_trend_refresh(hass, freezer)
+    await async_wait_recording_done(hass)
+
+    assert await get_sums(hass, USAGE) == pytest.approx(
+        [SEED_VALUE, SEED_VALUE, SEED_VALUE + HOURLY_ENERGY["usage"]]
+    )

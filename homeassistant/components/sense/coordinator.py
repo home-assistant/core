@@ -4,6 +4,7 @@ from datetime import timedelta
 import logging
 from typing import TYPE_CHECKING, override
 
+from aiohttp import ClientError
 from sense_energy import (
     ASyncSenseable,
     SenseAPIException,
@@ -65,7 +66,7 @@ class SenseTrendCoordinator(SenseCoordinator):
     ) -> None:
         """Initialize."""
         super().__init__(hass, config_entry, gateway, "Trends", None)
-        self._statistics = SenseStatistics(hass, gateway)
+        self._statistics = SenseStatistics(hass, gateway, config_entry.entry_id)
 
     @override
     async def _async_update_data(self) -> None:
@@ -82,7 +83,7 @@ class SenseTrendCoordinator(SenseCoordinator):
         except (SenseAuthenticationException, SenseMFARequiredException) as err:
             _LOGGER.debug("Sense authentication expired during statistics import")
             raise ConfigEntryAuthFailed(err) from err
-        except SENSE_CONNECT_EXCEPTIONS as err:
+        except (*SENSE_CONNECT_EXCEPTIONS, ClientError) as err:
             _LOGGER.debug("Unable to import Sense statistics: %s", err)
 
     async def async_import_provisional_hour(self) -> None:

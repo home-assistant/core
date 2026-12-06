@@ -26,6 +26,7 @@ from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
 
@@ -42,6 +43,8 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 WINDOW_HOURS = 6
 MAX_CACHED_HOURS = 24
+MAX_BACKFILL_HOURS = 24
+STORAGE_VERSION = 1
 
 STATISTIC_VARIANTS = (CONSUMPTION_ID, PRODUCTION_ID, FROM_GRID_ID, TO_GRID_ID)
 
@@ -49,6 +52,19 @@ STATISTIC_VARIANTS = (CONSUMPTION_ID, PRODUCTION_ID, FROM_GRID_ID, TO_GRID_ID)
 def _as_utc_hour(value: datetime) -> datetime:
     """Return the start of the UTC hour containing value."""
     return dt_util.as_utc(value).replace(minute=0, second=0, microsecond=0)
+
+
+def statistics_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, str]]:
+    """Return the store remembering the last hour imported for a config entry."""
+    return Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}.statistics")
+
+
+def _hours_between(first: datetime, end: datetime) -> list[datetime]:
+    """Return every hour from first up to, but not including, end."""
+    return [
+        first + timedelta(hours=offset)
+        for offset in range(round((end - first) / timedelta(hours=1)))
+    ]
 
 
 def _metadata(entity_id: str, unit: str) -> StatisticMetaData:
@@ -73,32 +89,88 @@ class SenseStatistics:
     statistic IDs, which preserves their history and any Energy dashboard setup.
     """
 
-    def __init__(self, hass: HomeAssistant, gateway: ASyncSenseable) -> None:
+    def __init__(
+        self, hass: HomeAssistant, gateway: ASyncSenseable, entry_id: str
+    ) -> None:
         """Initialize."""
         self._hass = hass
         self._gateway = gateway
+        self._store = statistics_store(hass, entry_id)
         self._hourly: dict[datetime, dict[str, float]] = {}
+        self._day_open: set[datetime] = set()
         self._provisional: tuple[datetime, dict[str, float]] | None = None
+        self._loaded = False
+        self._resume: datetime | None = None
+        self._not_before: datetime | None = None
+
+    async def _async_load(self, window_end: datetime) -> None:
+        """Find where the imports before the last restart stopped.
+
+        The recorder books an outage's energy into the hour it came back in, so the
+        hours since the last import are rewritten together. An outage too long for
+        that is left as the recorder wrote it.
+        """
+        self._loaded = True
+        if (data := await self._store.async_load()) is None or (
+            last_imported := dt_util.parse_datetime(data["last_imported"])
+        ) is None:
+            return
+        resume = last_imported + timedelta(hours=1)
+        if window_end - resume > timedelta(hours=WINDOW_HOURS + MAX_BACKFILL_HOURS):
+            self._not_before = window_end + timedelta(hours=1)
+        else:
+            self._resume = resume
 
     async def async_import(self) -> None:
         """Fetch any hours still missing from the window and rewrite it."""
         now = dt_util.utcnow()
         window_end = _as_utc_hour(now)
-        window = [
-            window_end - timedelta(hours=offset)
-            for offset in range(WINDOW_HOURS, 0, -1)
-        ]
+        window = _hours_between(window_end - timedelta(hours=WINDOW_HOURS), window_end)
+        if not self._loaded:
+            await self._async_load(window_end)
 
-        for hour in window:
+        first = window[0]
+        if self._resume is not None:
+            first = min(first, self._resume)
+        day_start = self._gateway.trend_start(Scale.DAY)
+        if day_start is not None:
+            day_start = dt_util.as_utc(day_start)
+        for hour in _hours_between(first, window_end):
             if hour not in self._hourly and (values := await self._async_fetch(hour)):
                 self._hourly[hour] = values
+                if day_start is None or hour >= day_start:
+                    self._day_open.add(hour)
+
+        if (
+            day_start is not None
+            and now >= day_start + timedelta(minutes=TREND_UPDATE_MINUTES[0])
+            and (settled := sorted(hour for hour in self._day_open if hour < day_start))
+        ):
+            for hour in settled:
+                if values := await self._async_fetch(hour):
+                    self._hourly[hour] = values
+                    self._day_open.discard(hour)
+            first = min(first, settled[0])
+
+        if self._not_before is not None:
+            first = max(first, self._not_before)
+        hours = _hours_between(first, window_end)
+        imported = bool(hours) and await self._async_import_hours(hours, self._hourly)
+        if now.minute < TREND_UPDATE_MINUTES[0]:
+            self._hourly.pop(window[-1], None)
+            self._day_open.discard(window[-1])
+        if imported:
+            self._resume = None
+            # An evicted hour is still unsettled, so it is not counted as imported.
+            if settled_hours := [hour for hour in hours if hour in self._hourly]:
+                await self._store.async_save(
+                    {"last_imported": settled_hours[-1].isoformat()}
+                )
+
         cutoff = window[-1] - timedelta(hours=MAX_CACHED_HOURS)
         for hour in [hour for hour in self._hourly if hour < cutoff]:
             del self._hourly[hour]
-
-        await self._async_import_hours(window, self._hourly)
-        if now.minute < TREND_UPDATE_MINUTES[0]:
-            self._hourly.pop(window[-1], None)
+        self._day_open.intersection_update(self._hourly)
         if now.minute >= TREND_UPDATE_MINUTES[-1] and (
             values := await self._async_fetch(window_end)
         ):
@@ -116,6 +188,8 @@ class SenseStatistics:
         hour, values = self._provisional
         if hour != _as_utc_hour(dt_util.utcnow()) - timedelta(hours=1):
             return
+        if self._not_before is not None and hour < self._not_before:
+            return
         await self._async_import_hours([hour], {hour: values})
 
     async def _async_fetch(self, hour: datetime) -> dict[str, float] | None:
@@ -132,19 +206,20 @@ class SenseStatistics:
 
     async def _async_import_hours(
         self, hours: list[datetime], hourly: dict[datetime, dict[str, float]]
-    ) -> None:
-        """Import the given consecutive hours for every target."""
+    ) -> bool:
+        """Import the given consecutive hours for every target, if there are any."""
         if not (targets := self._targets()):
-            return
+            return False
 
         recorder = get_instance(self._hass)
-        units, anchors, existing = await recorder.async_add_executor_job(
+        units, anchors, existing, changes = await recorder.async_add_executor_job(
             self._read_statistics,
             set(targets),
             hours[0],
             hours[-1] + timedelta(hours=1),
         )
-        self._write(targets, hours, hourly, units, anchors, existing)
+        self._write(targets, hours, hourly, units, anchors, existing, changes)
+        return True
 
     def _targets(self) -> dict[str, tuple[Scale, str]]:
         """Return the entity ID of each taken-over sensor and what it reports.
@@ -174,8 +249,17 @@ class SenseStatistics:
 
     def _read_statistics(
         self, entity_ids: set[str], window_start: datetime, window_end: datetime
-    ) -> tuple[dict[str, str], dict[str, float], dict[str, dict[float, StatisticsRow]]]:
-        """Return each entity's unit, anchor sum and the rows already in the window."""
+    ) -> tuple[
+        dict[str, str],
+        dict[str, tuple[float, float]],
+        dict[str, dict[float, StatisticsRow]],
+        dict[str, dict[float, float]],
+    ]:
+        """Return what the recorder holds for the entities around the window.
+
+        That is each entity's unit, the start and sum of its last row before the
+        window, its rows in the window and its short-term change in each hour.
+        """
         units: dict[str, str] = {}
         for entity_id, (_, metadata) in get_metadata(
             self._hass, statistic_ids=entity_ids
@@ -184,9 +268,12 @@ class SenseStatistics:
             if unit is not None and unit in EnergyConverter.VALID_UNITS:
                 units[entity_id] = unit
 
-        anchors: dict[str, float] = {}
+        anchors: dict[str, tuple[float, float]] = {}
         window_start_ts = window_start.timestamp()
-        number_of_stats = round((window_end - window_start) / timedelta(hours=1)) + 1
+        number_of_stats = (
+            round((_as_utc_hour(dt_util.utcnow()) - window_start) / timedelta(hours=1))
+            + 2
+        )
         for entity_id in units:
             rows = get_last_statistics(
                 self._hass, number_of_stats, entity_id, False, {"sum"}
@@ -198,9 +285,11 @@ class SenseStatistics:
                 and (total := row.get("sum")) is not None
             }
             if previous:
-                anchors[entity_id] = previous[max(previous)]
+                anchor_start = max(previous)
+                anchors[entity_id] = (anchor_start, previous[anchor_start])
 
         existing: dict[str, dict[float, StatisticsRow]] = {}
+        changes: dict[str, dict[float, float]] = {}
         for unit in set(units.values()):
             window_rows = statistics_during_period(
                 self._hass,
@@ -217,7 +306,28 @@ class SenseStatistics:
             )
             for entity_id, entity_rows in window_rows.items():
                 existing[entity_id] = {row["start"]: row for row in entity_rows}
-        return units, anchors, existing
+            short_term_rows = statistics_during_period(
+                self._hass,
+                window_start,
+                window_end,
+                {
+                    entity_id
+                    for entity_id, entity_unit in units.items()
+                    if entity_unit == unit
+                },
+                "5minute",
+                {EnergyConverter.UNIT_CLASS: unit},
+                {"change"},
+            )
+            for entity_id, entity_rows in short_term_rows.items():
+                hourly_change = changes.setdefault(entity_id, {})
+                for row in entity_rows:
+                    if (change := row.get("change")) is None:
+                        continue
+                    hour = _as_utc_hour(dt_util.utc_from_timestamp(row["start"]))
+                    hour_ts = hour.timestamp()
+                    hourly_change[hour_ts] = hourly_change.get(hour_ts, 0.0) + change
+        return units, anchors, existing, changes
 
     def _write(
         self,
@@ -225,8 +335,9 @@ class SenseStatistics:
         window: list[datetime],
         hourly: dict[datetime, dict[str, float]],
         units: dict[str, str],
-        anchors: dict[str, float],
+        anchors: dict[str, tuple[float, float]],
         existing: dict[str, dict[float, StatisticsRow]],
+        changes: dict[str, dict[float, float]],
     ) -> None:
         """Import the window for every target, each continuing its own sum."""
         newest = window[-1]
@@ -243,8 +354,12 @@ class SenseStatistics:
             convert = EnergyConverter.converter_factory(
                 UnitOfEnergy.KILO_WATT_HOUR, unit
             )
-            running = anchors.get(entity_id, 0.0)
-            compiled_sum = anchors.get(entity_id)
+            running = 0.0
+            if (anchor := anchors.get(entity_id)) is not None:
+                anchor_start, running = anchor
+                if anchor_start != (window[0] - timedelta(hours=1)).timestamp():
+                    continue
+            recorded_change = changes.get(entity_id, {})
             rows: list[StatisticData] = []
             for hour in window:
                 if hour.timestamp() > compiled_until:
@@ -252,17 +367,13 @@ class SenseStatistics:
                 previous = compiled.get(hour.timestamp(), StatisticsRow())
                 if (values := hourly.get(hour)) is not None:
                     running += convert(values[variant])
-                elif (
-                    compiled_sum is not None
-                    and (previous_sum := previous.get("sum")) is not None
-                ):
+                elif (change := recorded_change.get(hour.timestamp())) is not None:
                     # Keep the recorder's own change for an hour Sense has no data for.
-                    running += previous_sum - compiled_sum
+                    running += change
                 else:
                     # A rewritten prefix would push its correction into the next row.
                     rows = []
                     break
-                compiled_sum = previous.get("sum")
                 row = StatisticData(start=hour, sum=running)
                 if (last_reset := previous.get("last_reset")) is not None:
                     row["last_reset"] = dt_util.utc_from_timestamp(last_reset)

@@ -29,6 +29,7 @@ from .const import (
     TREND_UPDATE_MINUTES,
 )
 from .coordinator import SenseRealtimeCoordinator, SenseTrendCoordinator
+from .statistics import statistics_store
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 type SenseConfigEntry = ConfigEntry[SenseData]
@@ -165,3 +166,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: SenseConfigEntry) -> Non
 async def async_unload_entry(hass: HomeAssistant, entry: SenseConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: SenseConfigEntry) -> None:
+    """Remove the statistics state of a config entry."""
+    await statistics_store(hass, entry.entry_id).async_remove()
