@@ -39,6 +39,9 @@
   },
   "entity": {
     "event": {
+      "panel": {
+        "name": "Panel {panel_id}"
+      },
       "touch": {
         "name": "Touch gesture",
         "state_attributes": {
