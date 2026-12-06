@@ -445,10 +445,19 @@ async def test_temperature_unit_conversion(
 
 @pytest.mark.parametrize("mock_device_code", ["kt_5wnlzekkstwcdsvm"])
 @pytest.mark.parametrize(
-    ("temp_current_native_unit", "initial_temp", "missing_temp", "recovery_temp", "expected_initial", "expected_recovery"),
+    (
+        "temp_current_native_unit",
+        "initial_temp",
+        "missing_temp",
+        "recovery_temp",
+        "expected_initial",
+        "expected_recovery",
+    ),
     [
         pytest.param("℃", 22, None, 0, 22.0, 0.0, id="celsius"),
-        pytest.param("℉", 72, None, 32, 22.2, 0.0, id="fahrenheit-converted-to-celsius"),
+        pytest.param(
+            "℉", 72, None, 32, 22.2, 0.0, id="fahrenheit-converted-to-celsius"
+        ),
     ],
 )
 async def test_current_temperature_retained_when_missing(
