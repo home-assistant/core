@@ -213,7 +213,7 @@ class SenseStatistics:
                 },
                 "hour",
                 {EnergyConverter.UNIT_CLASS: unit},
-                {"last_reset", "state"},
+                {"last_reset", "state", "sum"},
             )
             for entity_id, entity_rows in window_rows.items():
                 existing[entity_id] = {row["start"]: row for row in entity_rows}
@@ -244,20 +244,31 @@ class SenseStatistics:
                 UnitOfEnergy.KILO_WATT_HOUR, unit
             )
             running = anchors.get(entity_id, 0.0)
+            compiled_sum = anchors.get(entity_id)
             rows: list[StatisticData] = []
             for hour in window:
                 if hour.timestamp() > compiled_until:
                     break
-                if (values := hourly.get(hour)) is None:
-                    break
-                running += convert(values[variant])
-                row = StatisticData(start=hour, sum=running)
                 previous = compiled.get(hour.timestamp(), StatisticsRow())
+                if (values := hourly.get(hour)) is not None:
+                    running += convert(values[variant])
+                elif (
+                    compiled_sum is not None
+                    and (previous_sum := previous.get("sum")) is not None
+                ):
+                    # Keep the recorder's own change for an hour Sense has no data for.
+                    running += previous_sum - compiled_sum
+                else:
+                    # A rewritten prefix would push its correction into the next row.
+                    rows = []
+                    break
+                compiled_sum = previous.get("sum")
+                row = StatisticData(start=hour, sum=running)
                 if (last_reset := previous.get("last_reset")) is not None:
                     row["last_reset"] = dt_util.utc_from_timestamp(last_reset)
                 state = (
                     convert(self._gateway.get_stat(scale, variant))
-                    if hour == newest and not period_reset
+                    if hour == newest and values is not None and not period_reset
                     else previous.get("state")
                 )
                 if state is not None:

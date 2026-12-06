@@ -24,8 +24,8 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.components.sense.const import DOMAIN, TREND_UPDATE_MINUTES
 from homeassistant.components.sense.statistics import WINDOW_HOURS
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     DOMAIN as SENSOR_DOMAIN,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.const import CONF_ENTITIES, CONF_EXCLUDE, Platform, UnitOfEnergy
@@ -459,24 +459,65 @@ async def test_recovers_after_missed_refreshes(
     assert [row["start"] for row in rows] == [hour.timestamp() for hour in window()]
 
 
-async def test_does_not_fabricate_across_a_gap(
+async def test_gap_without_compiled_row_skips_import(
     hass: HomeAssistant,
     mock_sense: MagicMock,
     config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
     mock_trends: MockTrends,
 ) -> None:
-    """Test a hole in the window stops the import instead of closing the gap."""
+    """Test a hole the recorder has no row for leaves the window untouched.
+
+    Rewriting only the hours before it would shift the sums of the rows after it.
+    """
+    freezer.move_to(NOW)
+    mock_trends.missing = {window()[2]}
+    await setup_and_import(hass, config_entry, freezer)
+
+    assert await get_sums(hass, USAGE) == [SEED_VALUE]
+
+
+async def test_gap_keeps_the_compiled_change(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    mock_trends: MockTrends,
+) -> None:
+    """Test a hole keeps the recorder's own change while the other hours are rewritten."""
     freezer.move_to(NOW)
     hours = window()
+    compiled_change = 10.0
+    async_import_statistics(
+        hass,
+        seed_metadata(USAGE),
+        [
+            StatisticData(
+                start=hour,
+                state=compiled_change * (index + 1),
+                sum=compiled_change * (index + 1),
+            )
+            for index, hour in enumerate(hours)
+        ],
+    )
+    await async_wait_recording_done(hass)
     mock_trends.missing = {hours[2]}
     await setup_and_import(hass, config_entry, freezer)
 
+    usage = HOURLY_ENERGY["usage"]
     rows = (await get_stats(hass, [USAGE]))[USAGE]
-    assert [row["start"] for row in rows] == [
-        hour.timestamp() for hour in (*hours[:2], hours[-1])
-    ]
-    assert rows[-1]["sum"] == SEED_VALUE
+    assert [row["start"] for row in rows] == [hour.timestamp() for hour in hours]
+    assert [row["sum"] for row in rows] == pytest.approx(
+        [
+            usage,
+            2 * usage,
+            2 * usage + compiled_change,
+            3 * usage + compiled_change,
+            4 * usage + compiled_change,
+            5 * usage + compiled_change,
+        ]
+    )
+    assert rows[2]["state"] == 3 * compiled_change
 
 
 async def test_ignores_mismatched_trend_start(
@@ -590,7 +631,10 @@ async def test_entities_keep_their_state_class(
     await setup_and_import(hass, config_entry, freezer)
 
     state = hass.states.get(USAGE)
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.TOTAL
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        is SensorStateClass.TOTAL
+    )
     assert not [
         issue
         for issue in issue_registry.issues.values()
