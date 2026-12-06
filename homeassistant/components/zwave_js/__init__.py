@@ -1307,7 +1307,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> 
         context = cast(dict[str, Any], flow["context"])
         if (
             context.get(FLOW_BUSY_CONTEXT)
-            or flow["step_id"] == FLOW_STEP_RESTORE_FAILED
+            or flow.get("step_id") == FLOW_STEP_RESTORE_FAILED
         ):
             # Aborting would cancel the flow's task, race its add-on config write
             # or drop its backup link, so the flow is kept and rediscovers when removed

@@ -729,6 +729,9 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
 
         self._adapter_discovered = True
         if current_config_entries:
+            if self._async_entry_removed():
+                # The removal aborted the flow and rediscovers the adapter
+                return self.async_abort(reason="entry_removed")
             return await self.async_step_confirm_usb_migration()
 
         return await self.async_step_installation_type()
@@ -1677,6 +1680,9 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Restore failed."""
         if user_input is not None:
+            if self._async_entry_removed():
+                # The removal only kept the flow for the backup link
+                return self.async_abort(reason="entry_removed")
             return await self.async_step_restore_nvm()
         assert self.backup_filepath is not None
         assert self.backup_data is not None
@@ -1912,11 +1918,11 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         if (original_config := self._addon_setup.original_config) is None:
             self._async_schedule_entry_reload()
         else:
-            # Clear the abandoned-flow recovery state, so async_remove
-            # doesn't restore the add-on config a second time.
-            self._addon_setup.original_config = None
-            self._entry_unloaded_by_flow = False
             with self._busy():
+                # Clear the abandoned-flow recovery state, so async_remove
+                # doesn't restore the add-on config a second time.
+                self._addon_setup.original_config = None
+                self._entry_unloaded_by_flow = False
                 await self._async_restore_addon_config_and_reload(original_config)
         return self.async_abort(reason=reason)
 
