@@ -307,9 +307,7 @@ class _UbusHost:
         ones.
         """
         try:
-            # The interface list is re-read on every poll, as the
-            # router's wireless configuration can change without the
-            # subentry's, and a cached list would miss new interfaces.
+            # The interface list can change without a subentry change.
             if not (hostapd := self.ubus.get_hostapd()):
                 raise UpdateFailed(f"No hostapd data from ubus at {self.host}")
             clients: list[dict] = []
@@ -349,9 +347,7 @@ class _UbusHost:
     def _dnsmasq_mac2name(self) -> dict[str, str] | None:
         """Read the dnsmasq lease file. Returns None to retry if unavailable."""
         try:
-            # The leasefile path is re-read from UCI on every call, as
-            # the router's configuration can change without the
-            # subentry's, and a cached path would read a stale file.
+            # The leasefile path can change without a subentry change.
             if not (result := self.ubus.get_uci_config("dhcp", "dnsmasq")):
                 return None
             leasefile = next(iter(result["values"].values()))["leasefile"]

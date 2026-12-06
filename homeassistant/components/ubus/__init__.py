@@ -43,9 +43,7 @@ async def _async_entry_updated(hass: HomeAssistant, entry: UbusConfigEntry) -> N
         # tick's final reconcile.
         coordinator.async_reconcile_subentry_change()
         coordinator.async_schedule_subentry_refresh(hass, entry)
-    # The signal and the re-arm run even when a refresh was just
-    # scheduled, as the change can touch subentries and options at once,
-    # and both dedupe on the state the refresh will publish.
+    # Subentry and option changes can arrive together.
     coordinator.async_signal_clients_updated()
     # The keep-home window lives in the options, so its expirations move
     # with an options change; the expiry signal re-arms on the new ones.
