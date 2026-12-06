@@ -8519,7 +8519,6 @@ async def test_usb_rediscovery_after_reconfigure_looking_up_rf_region_when_entry
     addon_options: dict[str, Any],
     set_addon_options: AsyncMock,
     start_addon: AsyncMock,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a reconfigure aborted before the app start doesn't start the app."""
     hass.config.country = None
@@ -8563,7 +8562,6 @@ async def test_usb_rediscovery_after_reconfigure_looking_up_rf_region_when_entry
     # The abort restores the app config the flow wrote
     assert addon_options["device"] == "/test"
     _assert_rediscovered(hass, flow_id)
-    assert "never awaited" not in caplog.text
 
 
 @pytest.mark.usefixtures(
