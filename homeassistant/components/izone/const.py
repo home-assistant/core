@@ -1,5 +1,6 @@
 """Constants used by the izone component."""
 
+from collections.abc import Mapping
 from datetime import timedelta
 
 from pizone import ControllerEndpoint, VerifyFailure
@@ -12,6 +13,10 @@ TIMEOUT_DISCOVERY = 5
 DISCOVERY_IDLE_SECONDS = 4 * TIMEOUT_DISCOVERY
 # Match legacy pizone DISCOVERY_SLEEP (~5 min) for new-device hunt cadence.
 DISCOVERY_SCAN_INTERVAL = timedelta(minutes=5)
+
+SIGNAL_AUTOMATIC_HOST_UPDATE = SignalType[
+    str, Mapping[str, object], Mapping[str, object]
+]("izone_automatic_host_update")
 
 SIGNAL_ENDPOINT_DISCOVERED = SignalType[ControllerEndpoint]("izone_endpoint_discovered")
 

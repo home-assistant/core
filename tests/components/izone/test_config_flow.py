@@ -1,7 +1,7 @@
 """Tests for iZone config flow."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, _Call, call, patch
@@ -16,7 +16,7 @@ from homeassistant.components.izone import config_flow, discovery as izone_disco
 from homeassistant.components.izone.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import CONF_HOST
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import (
     device_registry as dr,
@@ -5985,3 +5985,392 @@ async def test_reconfigure_disabled_legacy_target_recognises_its_bound_entry_id(
     remove.assert_not_called()
     reload.assert_not_called()
     assert DOMAIN not in hass.config.components
+
+
+@pytest.fixture
+async def automatic_address_reconfigure_entries(
+    hass: HomeAssistant,
+    mock_create_discovery: AsyncMock,
+    mock_discovery_service: Mock,
+) -> AsyncGenerator[
+    tuple[MockConfigEntry, MockConfigEntry, Callable[[ControllerEndpoint], None]]
+]:
+    """Load a real entry setup and capture its genuine library address callback."""
+    original = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="000000001",
+        title="Original AC",
+        data={CONF_HOST: "192.0.2.1", "original": True},
+        options={"original_option": True},
+        disabled_by=ConfigEntryDisabler.USER,
+        version=2,
+        minor_version=2,
+    )
+    original.add_to_hass(hass)
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="000000002",
+        title="Other AC",
+        data={CONF_HOST: "192.0.2.2", "retained": True},
+        options={"retained_option": True},
+        version=2,
+        minor_version=2,
+    )
+    other.add_to_hass(hass)
+    mock_discovery_service.create_controller.return_value = create_mock_controller(
+        "000000002", "192.0.2.2"
+    )
+    with patch("homeassistant.components.izone.PLATFORMS", []):
+        assert await hass.config_entries.async_setup(other.entry_id)
+        await hass.async_block_till_done()
+        address_changed = mock_discovery_service.create_controller.await_args.kwargs[
+            "on_address_changed"
+        ]
+        assert other.state is ConfigEntryState.LOADED
+        yield original, other, address_changed
+
+
+async def _automatic_address_once(
+    _hass: HomeAssistant,
+    _other: MockConfigEntry,
+    address_changed: Callable[[ControllerEndpoint], None],
+) -> None:
+    """Deliver one real automatic address update."""
+    address_changed(ControllerEndpoint(uid="000000002", host="192.0.2.99"))
+
+
+async def _automatic_address_twice(
+    _hass: HomeAssistant,
+    _other: MockConfigEntry,
+    address_changed: Callable[[ControllerEndpoint], None],
+) -> None:
+    """Deliver a contiguous chain of two real automatic updates."""
+    address_changed(ControllerEndpoint(uid="000000002", host="192.0.2.98"))
+    address_changed(ControllerEndpoint(uid="000000002", host="192.0.2.99"))
+
+
+async def _explicit_endpoint_ip(
+    hass: HomeAssistant,
+    other: MockConfigEntry,
+    _address_changed: Callable[[ControllerEndpoint], None],
+) -> None:
+    """Save the endpoint IP explicitly without an automatic callback."""
+    hass.config_entries.async_update_entry(
+        other, data={**other.data, CONF_HOST: "192.0.2.99"}
+    )
+
+
+async def _explicit_then_automatic_address(
+    hass: HomeAssistant,
+    other: MockConfigEntry,
+    address_changed: Callable[[ControllerEndpoint], None],
+) -> None:
+    """An automatic update must not hide an intervening explicit save."""
+    hass.config_entries.async_update_entry(
+        other, data={**other.data, CONF_HOST: "192.0.2.98"}
+    )
+    address_changed(ControllerEndpoint(uid="000000002", host="192.0.2.99"))
+
+
+async def _automatic_then_explicit_address(
+    hass: HomeAssistant,
+    other: MockConfigEntry,
+    address_changed: Callable[[ControllerEndpoint], None],
+) -> None:
+    """An explicit save after automatic discovery must end its provenance."""
+    address_changed(ControllerEndpoint(uid="000000002", host="192.0.2.98"))
+    hass.config_entries.async_update_entry(
+        other, data={**other.data, CONF_HOST: "192.0.2.99"}
+    )
+
+
+async def _automatic_explicit_automatic_address(
+    hass: HomeAssistant,
+    other: MockConfigEntry,
+    address_changed: Callable[[ControllerEndpoint], None],
+) -> None:
+    """A later automatic callback cannot reconnect a broken provenance chain."""
+    address_changed(ControllerEndpoint(uid="000000002", host="192.0.2.97"))
+    hass.config_entries.async_update_entry(
+        other, data={**other.data, CONF_HOST: "192.0.2.98"}
+    )
+    address_changed(ControllerEndpoint(uid="000000002", host="192.0.2.99"))
+
+
+async def _explicit_then_two_automatic_addresses(
+    hass: HomeAssistant,
+    other: MockConfigEntry,
+    address_changed: Callable[[ControllerEndpoint], None],
+) -> None:
+    """A second automatic callback cannot heal an initially broken chain."""
+    hass.config_entries.async_update_entry(
+        other, data={**other.data, CONF_HOST: "192.0.2.97"}
+    )
+    address_changed(ControllerEndpoint(uid="000000002", host="192.0.2.98"))
+    address_changed(ControllerEndpoint(uid="000000002", host="192.0.2.99"))
+
+
+async def _public_reconfigure_then_automatic_address(
+    hass: HomeAssistant,
+    other: MockConfigEntry,
+    address_changed: Callable[[ControllerEndpoint], None],
+) -> None:
+    """Use the companion entry's supported manual reconfigure before discovery."""
+    result = await other.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    with patch.object(
+        izone_discovery,
+        "async_discover_by_host",
+        new=AsyncMock(
+            return_value=ControllerEndpoint(uid="000000002", host="192.0.2.98")
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.98"}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    address_changed(ControllerEndpoint(uid="000000002", host="192.0.2.99"))
+
+
+async def _explicit_hostname_before_automatic_address(
+    hass: HomeAssistant,
+    other: MockConfigEntry,
+    address_changed: Callable[[ControllerEndpoint], None],
+) -> None:
+    """The existing automatic callback keeps an explicitly selected hostname."""
+    hass.config_entries.async_update_entry(
+        other, data={**other.data, CONF_HOST: "chosen-izone.example"}
+    )
+    address_changed(ControllerEndpoint(uid="000000002", host="192.0.2.99"))
+
+
+async def _reentrant_explicit_address_during_automatic_write(
+    hass: HomeAssistant,
+    other: MockConfigEntry,
+    address_changed: Callable[[ControllerEndpoint], None],
+) -> None:
+    """A real Core subscriber supersedes the automatic write synchronously."""
+    armed = True
+
+    @callback
+    def on_entry_change(
+        change: config_entries.ConfigEntryChange, changed: config_entries.ConfigEntry
+    ) -> None:
+        nonlocal armed
+        if (
+            armed
+            and change is config_entries.ConfigEntryChange.UPDATED
+            and changed is other
+            and changed.data.get(CONF_HOST) == "192.0.2.99"
+        ):
+            armed = False
+            hass.config_entries.async_update_entry(
+                other, data={**other.data, CONF_HOST: "192.0.2.77"}
+            )
+
+    unsubscribe = async_dispatcher_connect(
+        hass, config_entries.SIGNAL_CONFIG_ENTRY_CHANGED, on_entry_change
+    )
+    try:
+        address_changed(ControllerEndpoint(uid="000000002", host="192.0.2.99"))
+    finally:
+        unsubscribe()
+    assert not armed
+
+
+async def _async_reconfigure_during_address_operation(
+    hass: HomeAssistant,
+    original: MockConfigEntry,
+    other: MockConfigEntry,
+    address_changed: Callable[[ControllerEndpoint], None],
+    operation: Callable[
+        [HomeAssistant, MockConfigEntry, Callable[[ControllerEndpoint], None]],
+        Awaitable[None],
+    ],
+    typed_host: str,
+) -> config_entries.ConfigFlowResult:
+    """Perform a real address operation while the public reconfigure awaits its probe."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def probe_host(_hass: HomeAssistant, _host: str) -> ControllerEndpoint:
+        started.set()
+        await release.wait()
+        return ControllerEndpoint(uid="000000002", host="192.0.2.99")
+
+    result = await original.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    with patch.object(
+        izone_discovery, "async_discover_by_host", new=AsyncMock(side_effect=probe_host)
+    ) as probe:
+        task = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_HOST: typed_host}
+            )
+        )
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            await operation(hass, other, address_changed)
+        finally:
+            release.set()
+            result = await task
+    probe.assert_awaited_once_with(hass, typed_host)
+    return result
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        pytest.param(_automatic_address_once, id="one-real-auto-update"),
+        pytest.param(_automatic_address_twice, id="contiguous-real-auto-chain"),
+    ],
+)
+async def test_reconfigure_saves_hostname_after_genuine_automatic_refresh(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    automatic_address_reconfigure_entries: tuple[
+        MockConfigEntry, MockConfigEntry, Callable[[ControllerEndpoint], None]
+    ],
+    mock_discovery_service: Mock,
+    operation: Callable[
+        [HomeAssistant, MockConfigEntry, Callable[[ControllerEndpoint], None]],
+        Awaitable[None],
+    ],
+) -> None:
+    """Only an uninterrupted genuine automatic refresh permits the verified hostname."""
+    original, other, address_changed = automatic_address_reconfigure_entries
+    devices_before = {device.id: device for device in device_registry.devices}
+    with (
+        patch.object(hass.config_entries, "async_remove") as remove,
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await _async_reconfigure_during_address_operation(
+            hass, original, other, address_changed, operation, "other-izone.example"
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    assert other.data == {CONF_HOST: "other-izone.example", "retained": True}
+    assert other.options == {"retained_option": True}
+    assert other.unique_id == "000000002"
+    assert other.disabled_by is None
+    assert other.state is ConfigEntryState.LOADED
+    assert original.data == {CONF_HOST: "192.0.2.1", "original": True}
+    assert original.disabled_by is ConfigEntryDisabler.USER
+    assert {device.id: device for device in device_registry.devices} == devices_before
+    mock_discovery_service.set_host_name.assert_called_once_with(
+        "000000002", "other-izone.example"
+    )
+    remove.assert_not_called()
+    reload.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("operation", "typed_host", "expected_host"),
+    [
+        pytest.param(
+            _explicit_endpoint_ip,
+            "192.0.2.99",
+            "192.0.2.99",
+            id="explicit-ip-equals-typed-and-endpoint-ip",
+        ),
+        pytest.param(
+            _explicit_then_automatic_address,
+            "other-izone.example",
+            "192.0.2.99",
+            id="manual-then-auto-breaks-chain",
+        ),
+        pytest.param(
+            _automatic_then_explicit_address,
+            "other-izone.example",
+            "192.0.2.99",
+            id="auto-then-manual-breaks-chain",
+        ),
+        pytest.param(
+            _automatic_explicit_automatic_address,
+            "other-izone.example",
+            "192.0.2.99",
+            id="auto-manual-auto-cannot-reconnect-chain",
+        ),
+        pytest.param(
+            _explicit_then_two_automatic_addresses,
+            "other-izone.example",
+            "192.0.2.99",
+            id="manual-auto-auto-cannot-heal-chain",
+        ),
+        pytest.param(
+            _public_reconfigure_then_automatic_address,
+            "other-izone.example",
+            "192.0.2.99",
+            id="supported-manual-reconfigure-then-auto",
+        ),
+        pytest.param(
+            _explicit_hostname_before_automatic_address,
+            "other-izone.example",
+            "chosen-izone.example",
+            id="explicit-hostname-kept-by-real-callback",
+        ),
+        pytest.param(
+            _reentrant_explicit_address_during_automatic_write,
+            "other-izone.example",
+            "192.0.2.77",
+            id="core-listener-supersedes-auto-write",
+        ),
+    ],
+)
+async def test_reconfigure_preserves_explicit_saves_during_probe(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    automatic_address_reconfigure_entries: tuple[
+        MockConfigEntry, MockConfigEntry, Callable[[ControllerEndpoint], None]
+    ],
+    operation: Callable[
+        [HomeAssistant, MockConfigEntry, Callable[[ControllerEndpoint], None]],
+        Awaitable[None],
+    ],
+    typed_host: str,
+    expected_host: str,
+) -> None:
+    """Neither IP equality nor auto/manual interleavings establish automatic ownership."""
+    original, other, address_changed = automatic_address_reconfigure_entries
+    devices_before = {device.id: device for device in device_registry.devices}
+    with (
+        patch.object(hass.config_entries, "async_remove") as remove,
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await _async_reconfigure_during_address_operation(
+            hass, original, other, address_changed, operation, typed_host
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "reconfigure"
+        assert result["errors"] == {"base": "wrong_controller_configured"}
+        assert other.data == {CONF_HOST: expected_host, "retained": True}
+        with patch.object(
+            izone_discovery,
+            "async_discover_by_host",
+            new=AsyncMock(
+                return_value=ControllerEndpoint(uid="000000001", host="192.0.2.3")
+            ),
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_HOST: "correct-izone.example"}
+            )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert other.data == {CONF_HOST: expected_host, "retained": True}
+    assert other.options == {"retained_option": True}
+    assert other.unique_id == "000000002"
+    assert other.state is ConfigEntryState.LOADED
+    assert other.disabled_by is None
+    assert original.data == {CONF_HOST: "correct-izone.example", "original": True}
+    assert original.options == {"original_option": True}
+    assert original.disabled_by is ConfigEntryDisabler.USER
+    assert {device.id: device for device in device_registry.devices} == devices_before
+    assert {entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)} == {
+        original.entry_id,
+        other.entry_id,
+    }
+    remove.assert_not_called()
+    reload.assert_not_called()

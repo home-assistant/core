@@ -1,7 +1,7 @@
 """Config flow for izone."""
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 import logging
@@ -41,7 +41,12 @@ from . import (
     async_bind_legacy_entry,
     discovery as izone_discovery,
 )
-from .const import DOMAIN, SIGNAL_ENDPOINT_DISCOVERED, VERIFY_FAILURE_KEYS
+from .const import (
+    DOMAIN,
+    SIGNAL_AUTOMATIC_HOST_UPDATE,
+    SIGNAL_ENDPOINT_DISCOVERED,
+    VERIFY_FAILURE_KEYS,
+)
 from .coordinator import IZoneConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -389,11 +394,33 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
             # Discovery can bind legacy entries and clear their hosts during the probe.
-            saved_hosts = {
-                saved.entry_id: saved.data.get(CONF_HOST)
+            saved_data = {
+                saved.entry_id: saved.data
                 for saved in self.hass.config_entries.async_entries(DOMAIN)
             }
-            endpoint, errors = await self._async_probe_host(host)
+            saved_hosts = {
+                entry_id: data.get(CONF_HOST) for entry_id, data in saved_data.items()
+            }
+            automatic_data: dict[str, Mapping[str, object]] = dict(saved_data)
+
+            @callback
+            def note_automatic_update(
+                entry_id: str,
+                before_data: Mapping[str, object],
+                after_data: Mapping[str, object],
+            ) -> None:
+                if automatic_data.get(entry_id) is before_data:
+                    automatic_data[entry_id] = after_data
+                else:
+                    automatic_data.pop(entry_id, None)
+
+            unsubscribe = async_dispatcher_connect(
+                self.hass, SIGNAL_AUTOMATIC_HOST_UPDATE, note_automatic_update
+            )
+            try:
+                endpoint, errors = await self._async_probe_host(host)
+            finally:
+                unsubscribe()
             if endpoint is not None and endpoint.uid == entry.unique_id:
                 return await self._async_update_entry_host(
                     entry, host, reason="reconfigure_successful"
@@ -413,7 +440,12 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                     old_host = other.data.get(CONF_HOST)
                     if old_host is None:
                         old_host = captured_host
-                    if old_host == captured_host and old_host != host:
+                    automatic_refresh = automatic_data.get(
+                        other.entry_id
+                    ) is other.data and other.data is not saved_data.get(other.entry_id)
+                    if (
+                        old_host == captured_host or automatic_refresh
+                    ) and old_host != host:
                         return await self._async_update_entry_host(other, host)
                 errors = {"base": f"wrong_controller_{found}"}
                 placeholders |= {"host": host, "found_uid": endpoint.uid}

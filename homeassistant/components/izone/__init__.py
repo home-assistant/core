@@ -15,10 +15,11 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.network import is_ip_address
 
-from .const import DOMAIN, VERIFY_FAILURE_KEYS
+from .const import DOMAIN, SIGNAL_AUTOMATIC_HOST_UPDATE, VERIFY_FAILURE_KEYS
 from .coordinator import IZoneConfigEntry, IZoneCoordinator
 from .discovery import (
     async_discover_endpoint,
@@ -141,10 +142,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> Non
         # A hostname is the user's way to follow the bridge where discovery can't.
         if endpoint.host == host or not is_ip_address(host):
             return
-        hass.config_entries.async_update_entry(
-            entry,
-            data={**entry.data, CONF_HOST: endpoint.host},
-        )
+        before_data = entry.data
+        updated_data = {**before_data, CONF_HOST: endpoint.host}
+        hass.config_entries.async_update_entry(entry, data=updated_data)
+        # A synchronous Core listener may have replaced this automatic write.
+        if entry.data == updated_data:
+            async_dispatcher_send(
+                hass,
+                SIGNAL_AUTOMATIC_HOST_UPDATE,
+                entry.entry_id,
+                before_data,
+                entry.data,
+            )
 
     try:
         controller = await discovery.create_controller(
