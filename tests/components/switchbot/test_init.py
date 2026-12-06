@@ -16,6 +16,8 @@ from homeassistant.components.bluetooth import (
 )
 from homeassistant.components.switchbot.const import (
     CONF_CURTAIN_SPEED,
+    CONF_ENCRYPTION_KEY,
+    CONF_KEY_ID,
     CONF_RETRY_COUNT,
     DEFAULT_CURTAIN_SPEED,
     DEFAULT_RETRY_COUNT,
@@ -43,6 +45,7 @@ from . import (
     WOCURTAIN3_SERVICE_INFO,
     WOCURTAIN_SERVICE_INFO,
     WOMETERTHPC_SERVICE_INFO,
+    WORELAY_SWITCH_1PM_SERVICE_INFO,
     WOSENSORTH_SERVICE_INFO,
     patch_async_ble_device_from_address,
     patch_async_setup_entry,
@@ -152,6 +155,44 @@ async def test_coordinator_wait_ready_timeout(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert "aa:bb:cc:dd:ee:ff is not advertising state" in caplog.text
+
+
+async def test_coordinator_updates_device_registry_versions(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the coordinator stores firmware/hardware versions learned via polling."""
+    inject_bluetooth_service_info(hass, WORELAY_SWITCH_1PM_SERVICE_INFO)
+
+    with patch(
+        "homeassistant.components.switchbot.switch.switchbot.SwitchbotRelaySwitch.get_basic_info",
+        new=AsyncMock(return_value={"battery": 50, "firmware": 3.4}),
+    ):
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                CONF_ADDRESS: "aa:bb:cc:dd:ee:ff",
+                CONF_NAME: "test-name",
+                CONF_SENSOR_TYPE: "relay_switch_1pm",
+                CONF_KEY_ID: "ff",
+                CONF_ENCRYPTION_KEY: "ffffffffffffffffffffffffffffffff",
+            },
+            unique_id="aabbccddeeaa",
+        )
+        entry.add_to_hass(hass)
+
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    device_entry = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_BLUETOOTH, "AA:BB:CC:DD:EE:FF"), entry.entry_id
+    )
+    assert device_entry is not None
+    assert device_entry.sw_version == "3.4"
+    assert device_entry.hw_version is None
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
 
 
 @pytest.mark.parametrize(
