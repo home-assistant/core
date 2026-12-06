@@ -1253,9 +1253,21 @@ async def test_parse_result(hass: HomeAssistant) -> None:
         ('{{ "{{}}" }}', "{{}}"),
         ("not-something", "not-something"),
         ("2a", "2a"),
+        # Hex strings must stay strings (see #43147).
         ("123E5", "123E5"),
+        ("1685E6", "1685E6"),
+        ("2342342E34", "2342342E34"),
+        ("01e3", "01e3"),
+        ("1e", "1e"),
+        ("e3", "e3"),
         ("1j", "1j"),
-        ("1e+100", "1e+100"),
+        # Unambiguous scientific notation parses as float.
+        ("1e+100", 1e100),
+        ("1e-05", 1e-05),
+        ("4.2999999999793204e-05", 4.2999999999793204e-05),
+        ("-5.4304399162281994e-14", -5.4304399162281994e-14),
+        ("42.0E2", 4200.0),
+        ("6.125e2", 612.5),
         ("0xface", "0xface"),
         ("123", 123),
         ("10", 10),
@@ -1297,6 +1309,14 @@ async def test_parse_result(hass: HomeAssistant) -> None:
         ("set()", set()),
     ):
         assert render(hass, tpl) == result
+
+
+@pytest.mark.parametrize("value", ["-5.4304399162281994e-14", "1e-05", "42.0E2"])
+async def test_parse_result_scientific_notation_is_float(
+    hass: HomeAssistant, value: str
+) -> None:
+    """Test scientific notation renders as a native float."""
+    assert type(render(hass, "{{ value }}", {"value": value})) is float
 
 
 async def test_parse_result_returns_independent_containers(
