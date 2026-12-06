@@ -204,6 +204,16 @@ async def test_ssdp_with_ignored_entry(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm"
 
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_URL: "http://192.168.1.2/"},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Samsung C430W"
+    assert result["data"] == {CONF_URL: "http://192.168.1.2/"}
+    assert result["result"].unique_id == "uuid:XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
+
 
 async def test_ssdp_already_configured(
     hass: HomeAssistant, mock_syncthru: AsyncMock, mock_config_entry: MockConfigEntry
