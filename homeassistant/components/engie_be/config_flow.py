@@ -231,11 +231,7 @@ class EngieBeConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Create the entry, or update and reload it, after a successful login."""
         if (subject := login.client.subject) is None:
-            return self.async_show_form(
-                step_id="mfa",
-                data_schema=_CODE_SCHEMA,
-                errors={"base": "invalid_auth"},
-            )
+            return await self._async_return_to_credentials({"base": "invalid_auth"})
         await self.async_set_unique_id(subject)
         self._abort_if_unique_id_mismatch()
         token_data = {

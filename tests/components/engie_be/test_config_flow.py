@@ -267,12 +267,12 @@ async def test_two_accounts_get_distinct_entries(
     assert {entry.unique_id for entry in entries} == {SUBJECT, other_subject}
 
 
-async def test_jwt_subject_missing_shows_form_error(
+async def test_jwt_subject_missing_returns_to_credentials(
     hass: HomeAssistant,
     mock_engie_client: MagicMock,
     mock_setup_entry: AsyncMock,
 ) -> None:
-    """Test that a missing JWT subject shows a form error on the MFA step."""
+    """Test a missing JWT subject after a successful login sends the user back to the credentials step."""
     mock_engie_client.return_value.subject = None
 
     result = await hass.config_entries.flow.async_init(
@@ -287,10 +287,16 @@ async def test_jwt_subject_missing_shows_form_error(
         result["flow_id"], {"code": "123456"}
     )
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "mfa"
+    assert result["step_id"] == "user"
     assert result["errors"] == {"base": "invalid_auth"}
 
     mock_engie_client.return_value.subject = SUBJECT
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "mfa"
+
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"code": "123456"}
     )
