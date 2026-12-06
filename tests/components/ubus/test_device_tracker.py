@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from datetime import timedelta
+import threading
 from types import CoroutineType, MappingProxyType
 from typing import Any
 from unittest.mock import MagicMock, call, patch
@@ -2975,18 +2976,20 @@ async def test_slow_interface_does_not_stretch_earlier_sightings(
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    wlan0_read = False
+    # The first interface read wakes the test, so it can advance the
+    # frozen clock past it; the second read blocks on the event until
+    # the test advances it, instead of spinning the executor thread.
+    first_read = asyncio.Event()
+    second_read_release = threading.Event()
 
     def _clients(interface: str) -> dict:
-        nonlocal wlan0_read
         if interface == "hostapd.wlan0":
-            wlan0_read = True
+            hass.loop.call_soon_threadsafe(first_read.set)
             return {"clients": {MAC_PHONE: {"authorized": True}}}
-        # The second interface is read only once the frozen clock has
-        # advanced 20 s past the tick's start, so the test can advance
-        # it between the two reads.
-        while dt_util.utcnow() < tick_started + timedelta(seconds=20):
-            pass
+        # The second interface is read only once the test advances the
+        # frozen clock 20 s past the tick's start, so the two reads'
+        # sightings land in different windows.
+        second_read_release.wait(timeout=30)
         return {"clients": {MAC_LAPTOP: {"authorized": True}}}
 
     router.get_hostapd_clients.side_effect = _clients
@@ -2996,13 +2999,9 @@ async def test_slow_interface_does_not_stretch_earlier_sightings(
     async_fire_time_changed(hass)
     # The first interface read at the tick; the second waits for the
     # frozen clock to advance.
-    for _ in range(1000):
-        if wlan0_read:
-            break
-        await asyncio.sleep(0)
-    else:
-        raise AssertionError("the first interface was never read")
+    await first_read.wait()
     freezer.tick(timedelta(seconds=20))
+    second_read_release.set()
     await hass.async_block_till_done(wait_background_tasks=True)
 
     coordinator: UbusDataUpdateCoordinator = mock_config_entry.runtime_data

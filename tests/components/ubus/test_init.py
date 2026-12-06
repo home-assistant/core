@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime, timedelta
 import logging
+import threading
 from types import MappingProxyType
 from typing import Any
 from unittest.mock import DEFAULT, AsyncMock, MagicMock, patch
@@ -138,9 +139,9 @@ async def test_router_added_during_first_refresh_polls_immediately(
             ),
         )
         await held.settle(MOCK_HOST)
-        # The addition's follow-up refresh polls the new router.
+        # The addition's follow-up refresh polls the new router,
+        # skipping the first one, whose poll is still in flight.
         await held.await_started(MOCK_HOST_B)
-        await held.settle(MOCK_HOST)
         await held.settle(MOCK_HOST_B)
         assert await setup_task
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -2132,20 +2133,24 @@ async def test_lease_reread_does_not_stretch_sighting_time(
     """
     instance = mock_ubus.return_value
     lease_read_at: list[datetime] = []
-    client_table_read_at: list[datetime] = []
     fixture_clients = instance.get_hostapd_clients.side_effect
+    client_read = asyncio.Event()
 
     def stamped_clients(interface: str) -> dict[str, Any]:
-        # Record the client table read, so the lease read can wait for
-        # the frozen clock to advance past it.
-        client_table_read_at.append(dt_util.utcnow())
+        # Wake the test once the client table is read, so it can
+        # advance the frozen clock past it.
+        hass.loop.call_soon_threadsafe(client_read.set)
         return fixture_clients(interface)
 
+    # The lease read blocks until the test advances the frozen clock
+    # past the client table read, instead of spinning the executor
+    # thread.
+    lease_release = threading.Event()
+
     def slow_lease_read(*args: Any, **kwargs: Any) -> dict[str, str]:
-        # Wait for the frozen clock to advance past the client table
-        # read, as a lease read which takes two seconds.
-        while dt_util.utcnow() < client_table_read_at[0] + timedelta(seconds=2):
-            pass
+        # Hold the poll until the test advances the clock past the
+        # client table read, as a lease read which takes two seconds.
+        lease_release.wait(timeout=30)
         lease_read_at.append(dt_util.utcnow())
         return {
             "data": (
@@ -2162,23 +2167,16 @@ async def test_lease_reread_does_not_stretch_sighting_time(
     )
     # The client table is read at the setup's first poll; the lease
     # read holds the poll until the clock advances.
-    for _ in range(1000):
-        if client_table_read_at:
-            break
-        await asyncio.sleep(0)
-    else:
-        raise AssertionError("the client table was never read")
+    await client_read.wait()
+    poll = poll_queue(hass).async_pending_poll(MOCK_HOST)
+    assert poll is not None
     freezer.tick(timedelta(seconds=2))
+    lease_release.set()
     assert await setup_task
+    # Await the in-flight poll, so its settle callback publishes the
+    # stamp before it is read.
+    await poll
     await hass.async_block_till_done()
-    # The setup's poll settles in the background: wait for it to
-    # publish the stamp before reading it.
-    for _ in range(1000):
-        if poll_queue(hass).async_pending_poll(MOCK_HOST) is None:
-            break
-        await asyncio.sleep(0)
-    else:
-        raise AssertionError("the setup poll did not settle")
 
     coordinator: UbusDataUpdateCoordinator = mock_config_entry.runtime_data
     subentry = next(iter(mock_config_entry.subentries.values()))
