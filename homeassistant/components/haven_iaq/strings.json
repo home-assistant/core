@@ -28,6 +28,9 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "relay": { "name": "Relay {relay_id}" }
+    },
     "sensor": {
       "airflow": { "name": "Airflow" },
       "airflow_duration": { "name": "Airflow duration" },

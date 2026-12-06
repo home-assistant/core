@@ -4,15 +4,17 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DEFAULT_MODEL, DOMAIN, MANUFACTURER
-from .coordinator import HavenDataUpdateCoordinator
+from .coordinator import HavenControllerCoordinator, HavenMonitorCoordinator
 
 
-class HavenEntity(CoordinatorEntity[HavenDataUpdateCoordinator]):
+class HavenEntity[CoordinatorT: HavenMonitorCoordinator | HavenControllerCoordinator](
+    CoordinatorEntity[CoordinatorT]
+):
     """Represent a HAVEN device entity."""
 
     _attr_has_entity_name = True
 
-    def __init__(self, coordinator: HavenDataUpdateCoordinator) -> None:
+    def __init__(self, coordinator: CoordinatorT) -> None:
         """Initialize a HAVEN entity."""
         super().__init__(coordinator)
         info = coordinator.info
