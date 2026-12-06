@@ -863,6 +863,8 @@ class DPCode(StrEnum):
     POSITION = "position"
     POWDER_SET = "powder_set"  # Powder
     POWER = "power"
+    POWER_APPARENT = "power_apparent"
+    POWER_FACTOR = "power_factor"
     POWER_GO = "power_go"
     POWER_TOTAL = "power_total"
     PREHEAT = "preheat"
@@ -880,6 +882,7 @@ class DPCode(StrEnum):
     PV_POWER_TOTAL = "pv_power_total"
     RAIN_24H = "rain_24h"  # Total daily rainfall in mm
     RAIN_RATE = "rain_rate"  # Rain intensity in mm/h
+    REACTIVE_POWER = "reactive_power"
     REACTIVE_POWER1 = "reactive_power1"
     REACTIVE_POWER2 = "reactive_power2"
     RECORD_MODE = "record_mode"
