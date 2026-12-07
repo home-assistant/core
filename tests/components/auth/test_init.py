@@ -329,6 +329,29 @@ async def test_ws_current_user(
     assert hass_cred["auth_provider_type"] == "homeassistant"
     assert hass_cred["auth_provider_id"] is None
     assert "data" not in hass_cred
+    assert user_dict["impersonator_user_id"] is None
+
+
+async def test_ws_current_user_impersonated(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
+) -> None:
+    """Test the current user command reports the impersonator."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    user = MockUser().add_to_hass(hass)
+    refresh_token = await hass.auth.async_create_refresh_token(
+        user, CLIENT_ID, impersonator=hass_admin_user
+    )
+    client = await hass_ws_client(
+        hass, hass.auth.async_create_access_token(refresh_token)
+    )
+
+    await client.send_json({"id": 5, "type": "auth/current_user"})
+
+    result = await client.receive_json()
+    assert result["success"], result
+    assert result["result"]["id"] == user.id
+    assert result["result"]["impersonator_user_id"] == hass_admin_user.id
 
 
 async def test_cors_on_token(

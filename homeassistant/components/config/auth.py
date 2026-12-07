@@ -8,6 +8,8 @@ from homeassistant.auth.models import User
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
+EVENT_USER_IMPERSONATED = "user_impersonated"
+
 
 @callback
 def async_setup(hass: HomeAssistant) -> bool:
@@ -16,6 +18,7 @@ def async_setup(hass: HomeAssistant) -> bool:
     websocket_api.async_register_command(hass, websocket_delete)
     websocket_api.async_register_command(hass, websocket_create)
     websocket_api.async_register_command(hass, websocket_update)
+    websocket_api.async_register_command(hass, websocket_impersonate)
     return True
 
 
@@ -163,6 +166,82 @@ async def websocket_update(
 
     connection.send_message(
         websocket_api.result_message(msg_id, {"user": _user_info(user)})
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "config/auth/impersonate",
+        probatio.Required("user_id"): str,
+        probatio.Required("client_id"): str,
+    }
+)
+@websocket_api.async_response
+async def websocket_impersonate(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Create a short-lived refresh token to impersonate a user."""
+    if (
+        connection.refresh_token_id
+        and (current := hass.auth.async_get_refresh_token(connection.refresh_token_id))
+        and current.impersonator_user_id
+    ):
+        connection.send_error(
+            msg["id"],
+            "already_impersonating",
+            "Unable to impersonate while impersonating",
+        )
+        return
+
+    if msg["user_id"] == connection.user.id:
+        connection.send_error(
+            msg["id"], "no_impersonate_self", "Unable to impersonate yourself"
+        )
+        return
+
+    if not (user := await hass.auth.async_get_user(msg["user_id"])):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "User not found")
+        return
+
+    if user.system_generated:
+        connection.send_error(
+            msg["id"],
+            "cannot_impersonate_system_generated",
+            "Unable to impersonate system generated users",
+        )
+        return
+
+    if user.is_owner:
+        connection.send_error(
+            msg["id"], "cannot_impersonate_owner", "Unable to impersonate the owner"
+        )
+        return
+
+    if not user.is_active:
+        connection.send_error(
+            msg["id"], "user_inactive", "Unable to impersonate inactive users"
+        )
+        return
+
+    refresh_token = await hass.auth.async_create_refresh_token(
+        user, msg["client_id"], impersonator=connection.user
+    )
+    hass.bus.async_fire(
+        EVENT_USER_IMPERSONATED,
+        {"user_id": user.id, "impersonator_user_id": connection.user.id},
+        context=connection.context(msg),
+    )
+    connection.send_result(
+        msg["id"],
+        {
+            "access_token": hass.auth.async_create_access_token(refresh_token),
+            "token_type": "Bearer",
+            "refresh_token": refresh_token.token,
+            "expires_in": int(refresh_token.access_token_expiration.total_seconds()),
+        },
     )
 
 

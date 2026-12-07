@@ -802,6 +802,30 @@ async def test_update_expire_at_refresh_token(hass: HomeAssistant) -> None:
         )
 
 
+async def test_impersonation_refresh_token(hass: HomeAssistant) -> None:
+    """Test impersonation refresh tokens expire after one hour without renewal."""
+    manager = await auth.auth_manager_from_config(hass, [], [])
+    admin = MockUser().add_to_auth_manager(manager)
+    user = MockUser().add_to_auth_manager(manager)
+    now = dt_util.utcnow()
+    with freeze_time(now):
+        refresh_token = await manager.async_create_refresh_token(
+            user, CLIENT_ID, impersonator=admin
+        )
+    assert refresh_token.impersonator_user_id == admin.id
+    assert refresh_token.expire_at == now.timestamp() + 3600
+
+    with freeze_time(now + timedelta(minutes=30)):
+        assert manager.async_create_access_token(refresh_token)
+        manager.async_set_expiry(refresh_token, enable_expiry=False)
+    assert refresh_token.expire_at == now.timestamp() + 3600
+
+    with freeze_time(now + timedelta(hours=1, seconds=5)):
+        async_fire_time_changed(hass, now + timedelta(hours=1, seconds=5))
+        await hass.async_block_till_done()
+        assert manager.async_get_refresh_token(refresh_token.id) is None
+
+
 async def test_register_revoke_token_callback(mock_hass) -> None:
     """Test that a registered revoke token callback is called."""
     manager = await auth.auth_manager_from_config(mock_hass, [], [])

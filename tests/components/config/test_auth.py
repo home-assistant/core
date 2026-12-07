@@ -1,7 +1,12 @@
 """Test config entries API."""
 
 import pytest
-from pytest_homeassistant.common import CLIENT_ID, MockGroup, MockUser
+from pytest_homeassistant.common import (
+    CLIENT_ID,
+    MockGroup,
+    MockUser,
+    async_capture_events,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.auth import models as auth_models
@@ -476,3 +481,147 @@ async def test_deactivate_system_generated(
     result = await client.receive_json()
     assert not result["success"], result
     assert result["error"]["code"] == "cannot_modify_system_generated"
+
+
+async def test_impersonate_requires_admin(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+) -> None:
+    """Test impersonate command requires an admin."""
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    user = MockUser().add_to_hass(hass)
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "config/auth/impersonate",
+            "user_id": user.id,
+            "client_id": CLIENT_ID,
+        }
+    )
+
+    result = await client.receive_json()
+    assert not result["success"], result
+    assert result["error"]["code"] == "unauthorized"
+
+
+@pytest.mark.parametrize(
+    ("user_kwargs", "error"),
+    [
+        ({"is_owner": True}, "cannot_impersonate_owner"),
+        ({"system_generated": True}, "cannot_impersonate_system_generated"),
+        ({"is_active": False}, "user_inactive"),
+    ],
+)
+async def test_impersonate_invalid_user(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    user_kwargs: dict[str, bool],
+    error: str,
+) -> None:
+    """Test impersonating users that are not allowed."""
+    user = MockUser(**user_kwargs).add_to_hass(hass)
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "config/auth/impersonate",
+            "user_id": user.id,
+            "client_id": CLIENT_ID,
+        }
+    )
+
+    result = await client.receive_json()
+    assert not result["success"], result
+    assert result["error"]["code"] == error
+    assert not user.refresh_tokens
+
+
+async def test_impersonate_self_or_unknown(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
+) -> None:
+    """Test impersonating yourself or an unknown user."""
+    client = await hass_ws_client(hass)
+
+    for msg_id, user_id, error in (
+        (5, hass_admin_user.id, "no_impersonate_self"),
+        (6, "abcd", "not_found"),
+    ):
+        await client.send_json(
+            {
+                "id": msg_id,
+                "type": "config/auth/impersonate",
+                "user_id": user_id,
+                "client_id": CLIENT_ID,
+            }
+        )
+        result = await client.receive_json()
+        assert not result["success"], result
+        assert result["error"]["code"] == error
+
+
+async def test_impersonate(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
+) -> None:
+    """Test impersonating a user."""
+    user = MockUser(name="Kid").add_to_hass(hass)
+    events = async_capture_events(hass, auth_config.EVENT_USER_IMPERSONATED)
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "config/auth/impersonate",
+            "user_id": user.id,
+            "client_id": CLIENT_ID,
+        }
+    )
+
+    result = await client.receive_json()
+    assert result["success"], result
+    data = result["result"]
+    assert data["token_type"] == "Bearer"
+    assert data["expires_in"] == 1800
+
+    refresh_token = hass.auth.async_validate_access_token(data["access_token"])
+    assert refresh_token.user is user
+    assert refresh_token.token == data["refresh_token"]
+    assert refresh_token.client_id == CLIENT_ID
+    assert refresh_token.impersonator_user_id == hass_admin_user.id
+
+    assert len(events) == 1
+    assert events[0].data == {
+        "user_id": user.id,
+        "impersonator_user_id": hass_admin_user.id,
+    }
+    assert events[0].context.user_id == hass_admin_user.id
+
+
+async def test_impersonate_while_impersonating(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
+) -> None:
+    """Test impersonating is not possible from an impersonated session."""
+    admin = MockUser(name="Other admin").add_to_hass(hass)
+    admin.groups = hass_admin_user.groups
+    other = MockUser().add_to_hass(hass)
+    refresh_token = await hass.auth.async_create_refresh_token(
+        admin, CLIENT_ID, impersonator=hass_admin_user
+    )
+    client = await hass_ws_client(
+        hass, hass.auth.async_create_access_token(refresh_token)
+    )
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "config/auth/impersonate",
+            "user_id": other.id,
+            "client_id": CLIENT_ID,
+        }
+    )
+
+    result = await client.receive_json()
+    assert not result["success"], result
+    assert result["error"]["code"] == "already_impersonating"

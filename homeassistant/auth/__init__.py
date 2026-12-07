@@ -28,7 +28,12 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
 from . import auth_store, jwt_wrapper, models
-from .const import ACCESS_TOKEN_EXPIRATION, GROUP_ID_ADMIN, REFRESH_TOKEN_EXPIRATION
+from .const import (
+    ACCESS_TOKEN_EXPIRATION,
+    GROUP_ID_ADMIN,
+    IMPERSONATION_REFRESH_TOKEN_EXPIRATION,
+    REFRESH_TOKEN_EXPIRATION,
+)
 from .mfa_modules import MultiFactorAuthModule, auth_mfa_module_from_config
 from .models import AuthFlowContext, AuthFlowResult
 from .providers import AuthProvider, LoginFlow, auth_provider_from_config
@@ -486,6 +491,7 @@ class AuthManager:
         token_type: str | None = None,
         access_token_expiration: timedelta = ACCESS_TOKEN_EXPIRATION,
         credential: models.Credentials | None = None,
+        impersonator: models.User | None = None,
     ) -> models.RefreshToken:
         """Create a new refresh token for a user."""
         if not user.is_active:
@@ -503,7 +509,9 @@ class AuthManager:
             else:
                 token_type = models.TOKEN_TYPE_NORMAL
 
-        if token_type is models.TOKEN_TYPE_NORMAL:
+        if impersonator is not None:
+            expire_at = time.time() + IMPERSONATION_REFRESH_TOKEN_EXPIRATION
+        elif token_type is models.TOKEN_TYPE_NORMAL:
             expire_at = time.time() + REFRESH_TOKEN_EXPIRATION
         else:
             expire_at = None
@@ -532,7 +540,7 @@ class AuthManager:
                     # long_lived_access_token type of refresh token
                     raise ValueError(f"{client_name} already exists")
 
-        return await self._store.async_create_refresh_token(
+        refresh_token = await self._store.async_create_refresh_token(
             user,
             client_id,
             client_name,
@@ -541,7 +549,12 @@ class AuthManager:
             access_token_expiration,
             expire_at,
             credential,
+            impersonator.id if impersonator else None,
         )
+        if impersonator is not None:
+            self._async_cancel_expiration_schedule()
+            self._async_track_next_refresh_token_expiration()
+        return refresh_token
 
     @callback
     def async_get_refresh_token(self, token_id: str) -> models.RefreshToken | None:

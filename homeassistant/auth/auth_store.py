@@ -217,6 +217,7 @@ class AuthStore:
         access_token_expiration: timedelta = ACCESS_TOKEN_EXPIRATION,
         expire_at: float | None = None,
         credential: models.Credentials | None = None,
+        impersonator_user_id: str | None = None,
     ) -> models.RefreshToken:
         """Create a new token for a user."""
         kwargs: dict[str, Any] = {
@@ -226,6 +227,7 @@ class AuthStore:
             "access_token_expiration": access_token_expiration,
             "expire_at": expire_at,
             "credential": credential,
+            "impersonator_user_id": impersonator_user_id,
         }
         if client_name:
             kwargs["client_name"] = client_name
@@ -286,7 +288,7 @@ class AuthStore:
         """Update refresh token last used information."""
         refresh_token.last_used_at = dt_util.utcnow()
         refresh_token.last_used_ip = remote_ip
-        if refresh_token.expire_at:
+        if refresh_token.expire_at and refresh_token.impersonator_user_id is None:
             refresh_token.expire_at = (
                 refresh_token.last_used_at.timestamp() + REFRESH_TOKEN_EXPIRATION
             )
@@ -327,6 +329,8 @@ class AuthStore:
         self, refresh_token: models.RefreshToken, *, enable_expiry: bool
     ) -> None:
         """Enable or disable expiry of a refresh token."""
+        if refresh_token.impersonator_user_id is not None:
+            return
         if enable_expiry:
             if refresh_token.expire_at is None:
                 refresh_token.expire_at = (
@@ -532,6 +536,7 @@ class AuthStore:
                 last_used_at=last_used_at,
                 last_used_ip=rt_dict.get("last_used_ip"),
                 expire_at=rt_dict.get("expire_at"),
+                impersonator_user_id=rt_dict.get("impersonator_user_id"),
                 version=rt_dict.get("version"),
             )
             if "credential_id" in rt_dict:
@@ -623,6 +628,7 @@ class AuthStore:
                 "credential_id": refresh_token.credential.id
                 if refresh_token.credential
                 else None,
+                "impersonator_user_id": refresh_token.impersonator_user_id,
                 "version": refresh_token.version,
             }
             for user in self._users.values()

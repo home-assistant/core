@@ -610,6 +610,11 @@ async def websocket_current_user(
     """Return the current user."""
     user = connection.user
     enabled_modules = await hass.auth.async_get_enabled_mfa(user)
+    refresh_token = (
+        hass.auth.async_get_refresh_token(connection.refresh_token_id)
+        if connection.refresh_token_id
+        else None
+    )
 
     connection.send_message(
         websocket_api.result_message(
@@ -634,6 +639,9 @@ async def websocket_current_user(
                     }
                     for module in hass.auth.auth_mfa_modules
                 ],
+                "impersonator_user_id": refresh_token.impersonator_user_id
+                if refresh_token
+                else None,
             },
         )
     )
