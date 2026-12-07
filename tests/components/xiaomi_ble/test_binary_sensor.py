@@ -24,10 +24,10 @@ from homeassistant.components.bluetooth import (
 )
 from homeassistant.components.xiaomi_ble.const import CONF_SLEEPY_DEVICE, DOMAIN
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -143,7 +143,10 @@ async def test_moisture(hass: HomeAssistant) -> None:
     sensor = hass.states.get("binary_sensor.smart_flower_pot_3e7a_moisture")
     sensor_attr = sensor.attributes
     assert sensor.state == STATE_ON
-    assert sensor_attr[ATTR_FRIENDLY_NAME] == "Smart Flower Pot 3E7A Moisture"
+    assert (
+        sensor_attr[EntityStateAttribute.FRIENDLY_NAME]
+        == "Smart Flower Pot 3E7A Moisture"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -177,7 +180,7 @@ async def test_opening(hass: HomeAssistant) -> None:
 
     assert opening_sensor.state == STATE_ON
     assert (
-        opening_sensor_attribtes[ATTR_FRIENDLY_NAME]
+        opening_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
         == "Door/Window Sensor E567 Opening"
     )
     assert await hass.config_entries.async_unload(entry.entry_id)
@@ -205,7 +208,7 @@ async def test_miscale_v2_stabilized_binary_sensor(hass: HomeAssistant) -> None:
     )
     assert stabilized_sensor.state == STATE_ON
     assert (
-        stabilized_sensor.attributes[ATTR_FRIENDLY_NAME]
+        stabilized_sensor.attributes[EntityStateAttribute.FRIENDLY_NAME]
         == "Mi Body Composition Scale (B5DC) Stabilized"
     )
 
@@ -271,7 +274,10 @@ async def test_smoke(hass: HomeAssistant) -> None:
     smoke_sensor = hass.states.get("binary_sensor.smoke_detector_9cbc_smoke")
     smoke_sensor_attribtes = smoke_sensor.attributes
     assert smoke_sensor.state == STATE_ON
-    assert smoke_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Smoke Detector 9CBC Smoke"
+    assert (
+        smoke_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Smoke Detector 9CBC Smoke"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -302,7 +308,10 @@ async def test_power(hass: HomeAssistant) -> None:
     power_sensor = hass.states.get("binary_sensor.remote_control_5074_power")
     power_sensor_attribtes = power_sensor.attributes
     assert power_sensor.state == STATE_OFF
-    assert power_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Remote Control 5074 Power"
+    assert (
+        power_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Remote Control 5074 Power"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -553,7 +562,10 @@ async def test_stabilized_binary_sensor(
 
     stabilized_sensor = hass.states.get(entity_id)
     assert stabilized_sensor.state == expected_state
-    assert stabilized_sensor.attributes[ATTR_FRIENDLY_NAME] == expected_name
+    assert (
+        stabilized_sensor.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == expected_name
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
