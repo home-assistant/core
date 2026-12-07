@@ -626,12 +626,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             if not state.healthy or state.view is None:
                 continue
             for mac, stamp in state.view.items():
-                key = mac.lower()
-                presence.setdefault(key, {})[subentry_id] = stamp
-                seen_by = last_seen_by.setdefault(key, {})
-                last = seen_by.get(subentry_id)
-                if last is None or stamp.last_seen > last:
-                    seen_by[subentry_id] = stamp.last_seen
+                presence.setdefault(mac.lower(), {})[subentry_id] = stamp
         # The per-client established absences: the macs whose
         # reporters all hold healthy views, provided some router
         # monitors at all, as an unmonitored fleet establishes no
@@ -743,6 +738,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             state.view = (state.view or ClientView()).merge(view)
             state.healthy = True
             state.last_failure = None
+            self._record_reporter(subentry_id, view)
             self._async_delete_credentials_issue(subentry_id)
             if not old_healthy:
                 _LOGGER.info("Router %s is reachable", state.host.host)
@@ -755,6 +751,28 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             if isinstance(exc, InvalidCredentialsError):
                 self._async_create_credentials_issue(state.host)
         self._publish()
+
+    @callback
+    def _record_reporter(self, subentry_id: str, view: ClientView) -> None:
+        """Record the settled view as its clients' reporter provenance.
+
+        A sighting which left the keep-home window while its poll was
+        in flight is pruned from the view before the presence is
+        computed, so the provenance is recorded at the settle instead.
+        A lease file keeps entries past the retention, which must not
+        create provenance, and an older settle does not overwrite a
+        newer sighting.
+        """
+        now = dt_util.utcnow()
+        retention = LAST_SEEN_BY_RETENTION_MULTIPLIER * self.consider_home()
+        for mac, stamp in view.items():
+            key = mac.lower()
+            if stamp.last_seen + retention < now:
+                continue
+            seen_by = self._last_seen_by.setdefault(key, {})
+            last = seen_by.get(subentry_id)
+            if last is None or stamp.last_seen > last:
+                seen_by[subentry_id] = stamp.last_seen
 
     def _reconcile_routers(self) -> None:
         """Align the routers with the entry's subentries, in config order.

@@ -4270,6 +4270,99 @@ async def test_reporter_retention_expiry_signals_with_polling_disabled(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_stale_settle_still_records_the_reporter(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a sighting which left the window mid-poll still records its reporter.
+
+    The view is pruned to the keep-home window before the presence is
+    computed, so a stamp which aged out while its poll was in flight
+    would leave no provenance behind; the settle records it within the
+    retention, and the router's later failure leaves the client
+    unavailable instead of away on the other reporter's strength alone.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[
+            router_subentry_data(MOCK_CONFIG),
+            router_subentry_data(MOCK_HOST_CONFIG_B),
+        ],
+        options={CONF_CONSIDER_HOME: 15},
+    )
+    entry.add_to_hass(hass)
+    clients = {"clients": {MAC_PHONE: {"authorized": True}}}
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = clients
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = clients
+
+    # Both polls read their client table and then hold in the lease
+    # read, so the test controls when each settles against the clock:
+    # the wake fires once the sighting is stamped, before the hold.
+    a_read = asyncio.Event()
+    b_read = asyncio.Event()
+    a_release = threading.Event()
+    b_release = threading.Event()
+
+    def held_lease_read(
+        read: asyncio.Event, release: threading.Event
+    ) -> Callable[..., dict[str, str]]:
+        def slow_lease_read(*args: Any, **kwargs: Any) -> dict[str, str]:
+            hass.loop.call_soon_threadsafe(read.set)
+            release.wait(timeout=30)
+            return {"data": ""}
+
+        return slow_lease_read
+
+    ubus[MOCK_HOST].file_read.side_effect = held_lease_read(a_read, a_release)
+    ubus[MOCK_HOST_B].file_read.side_effect = held_lease_read(b_read, b_release)
+    setup_task = asyncio.create_task(hass.config_entries.async_setup(entry.entry_id))
+    # Both sightings are stamped before the clock moves.
+    await a_read.wait()
+    await b_read.wait()
+    poll_a = poll_queue(hass).async_pending_poll(MOCK_HOST)
+    poll_b = poll_queue(hass).async_pending_poll(MOCK_HOST_B)
+    assert poll_a is not None
+    assert poll_b is not None
+    # B settles first, its sighting fresh: the record stands either way.
+    b_release.set()
+    await poll_b
+    await hass.async_block_till_done()
+    # The clock moves past the window while A's poll is still held.
+    freezer.tick(timedelta(seconds=20))
+    a_release.set()
+    await poll_a
+    await hass.async_block_till_done()
+    assert await setup_task
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    # Neither sighting stands: the client is away on the records,
+    # while both routers are still healthy.
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_NOT_HOME
+
+    # Router A fails and router B stops seeing the client: the record
+    # A left at the stale settle stands against B's, and the absence
+    # is no longer established.
+    ubus[MOCK_HOST].get_hostapd_clients.side_effect = ConnectionError
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {"clients": {}}
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert "source" not in state.attributes
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_removed_reporter_falls_back_to_fleet_completeness(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
