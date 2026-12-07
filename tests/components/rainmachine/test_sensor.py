@@ -67,6 +67,40 @@ async def test_zone_entities_disabled_by_default(
     assert status.entity_category is None
 
 
+async def test_missing_water_sense_metadata(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    client: AsyncMock,
+    controller: AsyncMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Skip unavailable WaterSense sensors without losing other zone sensors."""
+    zones = controller.zones.all.return_value.copy()
+    zones[1] = zones[1].copy()
+    del zones[1]["waterSense"]
+    zones[2] = {**zones[2], "waterSense": {"area": 92.9}}
+    controller.zones.all.return_value = zones
+
+    with (
+        patch("homeassistant.components.rainmachine.Client", return_value=client),
+        patch("homeassistant.components.rainmachine.PLATFORMS", [Platform.SENSOR]),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entity_registry.async_get("sensor.12345_landscaping_status") is not None
+    assert entity_registry.async_get("sensor.12345_flower_box_status") is not None
+    assert entity_registry.async_get("sensor.12345_flower_box_area") is not None
+    for entity_id in (
+        "sensor.12345_landscaping_area",
+        "sensor.12345_landscaping_field_capacity",
+        "sensor.12345_landscaping_precipitation_rate",
+        "sensor.12345_flower_box_field_capacity",
+        "sensor.12345_flower_box_precipitation_rate",
+    ):
+        assert entity_registry.async_get(entity_id) is None
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_zone_metadata_updates(
     hass: HomeAssistant,
