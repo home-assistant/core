@@ -240,6 +240,7 @@ async def test_options_flow_keeps_hostname(
         ("192.168.1.255", True),
         ("fe80::1", True),
         ("wol.example.com", True),
+        ("wol.example.com.", True),
         ("my-router", True),
         ("300.1.1.1", False),
         ("not an address", False),

@@ -72,7 +72,9 @@ def _validate_destination(value: str) -> str:
         return str(ip_address(value))
     except ValueError:
         pass
-    if re.fullmatch(r"[\d.]+", value) or not HOSTNAME_REGEX.fullmatch(value):
+    if re.fullmatch(r"[\d.]+", value) or not HOSTNAME_REGEX.fullmatch(
+        value.removesuffix(".")
+    ):
         raise SchemaFlowError("invalid_address")
     return value
 
