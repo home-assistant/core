@@ -26,6 +26,10 @@ from homeassistant.helpers.selector import (
 from .const import CONF_SECUREON_PASSWORD, DEFAULT_NAME, DOMAIN
 
 MAC_REGEX = re.compile(r"([0-9a-f]{2}:){5}[0-9a-f]{2}")
+HOSTNAME_REGEX = re.compile(
+    r"(?=.{1,253}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*",
+    re.IGNORECASE,
+)
 
 
 async def validate(
@@ -54,14 +58,23 @@ async def validate_options(
         user_input[CONF_BROADCAST_PORT] = int(user_input[CONF_BROADCAST_PORT])
 
     if CONF_BROADCAST_ADDRESS in user_input:
-        try:
-            user_input[CONF_BROADCAST_ADDRESS] = str(
-                ip_address(user_input[CONF_BROADCAST_ADDRESS].strip())
-            )
-        except ValueError as err:
-            raise SchemaFlowError("invalid_ip_address") from err
+        user_input[CONF_BROADCAST_ADDRESS] = _validate_destination(
+            user_input[CONF_BROADCAST_ADDRESS]
+        )
 
     return user_input
+
+
+def _validate_destination(value: str) -> str:
+    """Validate a broadcast destination: IP address or hostname."""
+    value = value.strip()
+    try:
+        return str(ip_address(value))
+    except ValueError:
+        pass
+    if re.fullmatch(r"[\d.]+", value) or not HOSTNAME_REGEX.fullmatch(value):
+        raise SchemaFlowError("invalid_address")
+    return value
 
 
 DATA_SCHEMA = {probatio.Required(CONF_MAC): TextSelector()}

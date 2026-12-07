@@ -4,7 +4,7 @@
       "already_configured": "[%key:common::config_flow::abort::already_configured_service%]"
     },
     "error": {
-      "invalid_ip_address": "The broadcast address is not a valid IP address.",
+      "invalid_address": "The broadcast address is not a valid IP address or hostname.",
       "invalid_mac_address": "The MAC address is not valid. Use the format AA:BB:CC:DD:EE:FF."
     },
     "step": {
@@ -29,7 +29,7 @@
       "already_configured": "[%key:common::config_flow::abort::already_configured_service%]"
     },
     "error": {
-      "invalid_ip_address": "The broadcast address is not a valid IP address."
+      "invalid_address": "The broadcast address is not a valid IP address or hostname."
     },
     "step": {
       "init": {
