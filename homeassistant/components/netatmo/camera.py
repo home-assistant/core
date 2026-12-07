@@ -495,10 +495,11 @@ class NetatmoCamera(NetatmoBaseCamera):
             if not self._is_power_ok:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
-                    translation_key="alimentation_not_available",
+                    translation_key="camera_power_issue",
                     translation_placeholders={
                         "device_type": self.device_type,
                         "device_name": self.device.name,
+                        "alim_status": str(self.device.alim_status),
                     },
                 )
             try:
@@ -515,10 +516,11 @@ class NetatmoCamera(NetatmoBaseCamera):
             if not self._is_power_ok:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
-                    translation_key="alimentation_not_available",
+                    translation_key="camera_power_issue",
                     translation_placeholders={
                         "device_type": self.device_type,
                         "device_name": self.device.name,
+                        "alim_status": str(self.device.alim_status),
                     },
                 )
             try:
