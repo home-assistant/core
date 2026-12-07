@@ -27,28 +27,34 @@ from .sensor import cost_sensor_unique_id
 
 ISSUE_GAS_IN_ENERGY_UNITS = "gas_in_energy_units"
 
-_ENERGY_UNITS = tuple(UnitOfEnergy)
+# Therms are a unit of gas billing
+_ENERGY_UNITS = tuple(unit for unit in UnitOfEnergy if unit != UnitOfEnergy.THERM)
 _POWER_UNITS = tuple(UnitOfPower)
 
 
 async def _async_get_units(
     hass: HomeAssistant, statistic_ids: set[str]
 ) -> dict[str, str | None]:
-    """Return the unit of each statistic, from its metadata or else its entity."""
-    metadata = await recorder.get_instance(hass).async_add_executor_job(
-        functools.partial(
-            recorder.statistics.get_metadata, hass, statistic_ids=statistic_ids
-        )
-    )
-    units = {
-        statistic_id: meta.get("unit_of_measurement")
-        for statistic_id, (_, meta) in metadata.items()
-    }
-    for statistic_id in statistic_ids - units.keys():
-        if state := hass.states.get(statistic_id):
-            units[statistic_id] = state.attributes.get(
-                EntityStateAttribute.UNIT_OF_MEASUREMENT
+    """Return the unit of each statistic, from its entity or else its metadata.
+
+    The entity has the unit that the cost sensor prices.
+    """
+    units: dict[str, str | None] = {}
+    for statistic_id in statistic_ids:
+        if (state := hass.states.get(statistic_id)) and (
+            unit := state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        ) is not None:
+            units[statistic_id] = unit
+    if missing := statistic_ids - units.keys():
+        metadata = await recorder.get_instance(hass).async_add_executor_job(
+            functools.partial(
+                recorder.statistics.get_metadata, hass, statistic_ids=missing
             )
+        )
+        units.update(
+            (statistic_id, meta.get("unit_of_measurement"))
+            for statistic_id, (_, meta) in metadata.items()
+        )
     return units
 
 
@@ -100,7 +106,7 @@ def _without_flow_rate(
     return {
         key: value
         for key, value in item.items()
-        if key != "stat_rate" or units.get(value) in _POWER_UNITS
+        if key != "stat_rate" or units.get(value) in (None, *_POWER_UNITS)
     }
 
 
@@ -128,12 +134,24 @@ async def async_migrate_gas_to_heat(hass: HomeAssistant, stat_energy_from: str) 
     the gas fixed costs along.
     """
     manager = await async_get_manager(hass)
-    if manager.data is None:
+    all_gas_devices = (
+        manager.data.get("device_consumption_gas", []) if manager.data else []
+    )
+    stats = {
+        stat_energy_from,
+        *(device["stat_consumption"] for device in all_gas_devices),
+    }
+    stats.update(
+        stat_rate
+        for item in (*_gas_sources(manager), *all_gas_devices)
+        if (stat_rate := item.get("stat_rate")) is not None
+    )
+    units = await _async_get_units(hass, stats)
+
+    # Read the preferences after the last await, so a save meanwhile is kept
+    if (prefs := manager.data) is None:
         return False
-    prefs = manager.data
-    gas_sources = [
-        source for source in prefs["energy_sources"] if source["type"] == "gas"
-    ]
+    gas_sources = _gas_sources(manager)
     source = next(
         (
             source
@@ -147,17 +165,11 @@ async def async_migrate_gas_to_heat(hass: HomeAssistant, stat_energy_from: str) 
 
     last_gas_source = len(gas_sources) == 1
     gas_devices = prefs.get("device_consumption_gas", []) if last_gas_source else []
-    stats = {stat_energy_from, *(device["stat_consumption"] for device in gas_devices)}
-    stats.update(
-        stat_rate
-        for item in (source, *gas_devices)
-        if (stat_rate := item.get("stat_rate")) is not None
-    )
-    units = await _async_get_units(hass, stats)
-
     heat_source = {**_without_flow_rate(source, units), "type": "heat"}
+    # Removed in 2022.10, only the gas schema still drops it
+    heat_source.pop("entity_energy_from", None)
     # A gas price is per unit of the meter, a heat price per kWh
-    if (price := heat_source["number_energy_price"]) is not None and (
+    if (price := heat_source.get("number_energy_price")) is not None and (
         meter_unit := units.get(stat_energy_from)
     ) in _ENERGY_UNITS:
         heat_source["number_energy_price"] = EnergyConverter.convert(
@@ -225,6 +237,10 @@ class GasToHeatRepairFlow(RepairsFlow):
         self, user_input: dict[str, str] | None = None
     ) -> RepairsFlowResult:
         """Keep the source as gas and ignore the issue."""
+        if ir.async_get(self.hass).async_get_issue(DOMAIN, self.issue_id) is None:
+            return self.async_abort(
+                reason="source_not_found", description_placeholders=self._placeholders
+            )
         ir.async_ignore_issue(self.hass, DOMAIN, self.issue_id, True)
         return self.async_abort(
             reason="issue_ignored", description_placeholders=self._placeholders

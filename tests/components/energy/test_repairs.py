@@ -11,7 +11,7 @@ from pytest_homeassistant.components.repairs import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.energy import DOMAIN, async_get_manager
-from homeassistant.components.energy.data import EnergyManager
+from homeassistant.components.energy.data import ENERGY_SOURCE_SCHEMA, EnergyManager
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
@@ -52,6 +52,8 @@ UNITS = {
     "sensor.radiator": "kWh",
     "sensor.radiator_power": "W",
     "sensor.stove": "m³",
+    "sensor.gas_therm": "thm",
+    "sensor.floor": "kWh",
 }
 
 
@@ -94,12 +96,13 @@ async def _async_fix(
 async def test_issue_per_gas_source_in_energy_units(
     hass: HomeAssistant, issue_registry: ir.IssueRegistry, manager: EnergyManager
 ) -> None:
-    """Test only gas sources measured in energy units raise an issue."""
+    """Test only gas sources measured in energy units, but therms, raise an issue."""
     await manager.async_update(
         {
             "energy_sources": [
                 GAS_SOURCE,
                 GAS_M3_SOURCE,
+                {**GAS_M3_SOURCE, "stat_energy_from": "sensor.gas_therm"},
                 {**GAS_SOURCE, "type": "heat", "stat_energy_from": "sensor.boiler"},
             ]
         }
@@ -217,6 +220,7 @@ async def test_migrate(
                     "stat_rate": "sensor.radiator_power",
                 },
                 {"stat_consumption": "sensor.stove"},
+                {"stat_consumption": "sensor.floor", "stat_rate": "sensor.new_power"},
             ],
             "device_consumption_heat": [heat_device],
             "fixed_costs": [GAS_FIXED_COST, GRID_FIXED_COST],
@@ -241,6 +245,8 @@ async def test_migrate(
                 "stat_consumption": "sensor.radiator",
                 "stat_rate": "sensor.radiator_power",
             },
+            # A rate sensor of unknown unit is kept
+            {"stat_consumption": "sensor.floor", "stat_rate": "sensor.new_power"},
         ],
         "fixed_costs": [{**GAS_FIXED_COST, "type": "heat"}, GRID_FIXED_COST],
     }
@@ -323,6 +329,78 @@ async def test_migrate_source_already_removed(
     assert result["reason"] == "source_not_found"
     assert manager.data is not None
     assert manager.data["energy_sources"] == [GAS_M3_SOURCE]
+
+
+async def test_ignore_issue_already_removed(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    manager: EnergyManager,
+) -> None:
+    """Test ignoring aborts when the issue is gone."""
+    await manager.async_update({"energy_sources": [GAS_SOURCE]})
+    client = await hass_client()
+    result = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)
+    await manager.async_update({"energy_sources": [GAS_M3_SOURCE]})
+
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {"next_step_id": "ignore"}
+    )
+
+    assert result["type"] == "abort"
+    assert result["reason"] == "source_not_found"
+
+
+async def test_migrate_price_with_entity_unit(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    manager: EnergyManager,
+) -> None:
+    """Test the price is converted from the unit of the entity, the one it prices."""
+    hass.states.async_set(
+        "sensor.district_heating", "1", {"unit_of_measurement": "MWh"}
+    )
+    await manager.async_update(
+        {"energy_sources": [{**GAS_SOURCE, "number_energy_price": 80}]}
+    )
+
+    await _async_fix(hass, hass_client, "migrate")
+
+    assert manager.data is not None
+    assert manager.data["energy_sources"][0]["number_energy_price"] == pytest.approx(
+        0.08
+    )
+
+
+async def test_migrate_legacy_source(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    manager: EnergyManager,
+) -> None:
+    """Test an old stored gas source moves to a heat source that saves."""
+    await manager.async_update(
+        {
+            "energy_sources": [
+                {
+                    "type": "gas",
+                    "stat_energy_from": "sensor.district_heating",
+                    "entity_energy_from": "sensor.district_heating",
+                    "name": "District heating",
+                }
+            ]
+        }
+    )
+
+    await _async_fix(hass, hass_client, "migrate")
+
+    assert manager.data is not None
+    assert manager.data["energy_sources"] == [
+        {
+            "type": "heat",
+            "stat_energy_from": "sensor.district_heating",
+            "name": "District heating",
+        }
+    ]
+    ENERGY_SOURCE_SCHEMA(manager.data["energy_sources"])
 
 
 async def test_migrate_keeps_cost_sensor(
