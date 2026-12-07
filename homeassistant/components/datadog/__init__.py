@@ -56,7 +56,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: DatadogConfigEntry) -> N
 
     def run_sends(sends):
         for send in sends:
-            send()
+            # A failed send must not drop later sends or the client close.
+            try:
+                send()
+            except Exception:
+                _LOGGER.exception("Error sending to Datadog")
 
     async def drain_queue():
         # Sends are queued on the event loop while a job runs, so check here.

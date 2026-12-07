@@ -326,3 +326,45 @@ async def test_sends_are_ordered(
 
     assert sent == [1.5, 1.5, 2.5, "closed"]
     assert hass.loop_thread_id not in send_threads
+
+
+async def test_failed_send_does_not_drop_later_sends(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test a failed send does not drop later sends or the client close."""
+    started = threading.Event()
+    release = threading.Event()
+    sent: list[float | str] = []
+
+    def blocking_gauge(metric: str, value: float, **kwargs: object) -> None:
+        # Hold the first send so the failing one and the rest queue in one batch.
+        started.set()
+        release.wait(5)
+        sent.append(value)
+
+    with patch("homeassistant.components.datadog.DogStatsd") as mock_statsd_class:
+        mock_statsd = mock_statsd_class.return_value
+        mock_statsd.gauge.side_effect = blocking_gauge
+        mock_statsd.event.side_effect = ValueError("Event payload is too big")
+        mock_statsd.close_socket.side_effect = lambda: sent.append("closed")
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data=MOCK_DATA,
+            options=MOCK_OPTIONS,
+        )
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+
+        hass.states.async_set("sensor.foo", "1.5")
+        assert await hass.async_add_executor_job(started.wait, 5)
+
+        hass.bus.async_fire(EVENT_LOGBOOK_ENTRY, {"message": "x" * 9000})
+        hass.states.async_set("sensor.foo", "2.5")
+        unload = hass.async_create_task(
+            hass.config_entries.async_unload(entry.entry_id)
+        )
+        release.set()
+        assert await unload
+
+    assert sent == [1.5, 2.5, "closed"]
+    assert "Error sending to Datadog" in caplog.text
