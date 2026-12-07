@@ -9,8 +9,8 @@ import probatio
 from pyephember2.pyephember2 import (
     ZoneMode,
     boiler_state,
+    zone_boost_hours,
     zone_current_temperature,
-    zone_is_boost_active,
     zone_is_hotwater,
     zone_mode,
     zone_name,
@@ -195,7 +195,8 @@ class EphEmberThermostat(ClimateEntity):
     @override
     def preset_mode(self) -> str:
         """Return boost while a boost is on, however it was started."""
-        if zone_is_boost_active(self._zone):
+        # None when a zone doesn't report its boost point
+        if zone_boost_hours(self._zone):
             return PRESET_BOOST
         return PRESET_NONE
 
