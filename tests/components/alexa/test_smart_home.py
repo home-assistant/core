@@ -28,12 +28,7 @@ from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.components.vacuum import VacuumEntityFeature
 from homeassistant.components.valve import ValveEntityFeature, ValveService
 from homeassistant.components.water_heater import WaterHeaterCapabilityAttribute
-from homeassistant.const import (
-    PERCENTAGE,
-    STATE_UNKNOWN,
-    TargetKey,
-    UnitOfTemperature,
-)
+from homeassistant.const import PERCENTAGE, STATE_UNKNOWN, TargetKey, UnitOfTemperature
 from homeassistant.core import Context, Event, HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.helpers import entity_registry as er, entityfilter
