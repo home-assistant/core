@@ -1,5 +1,6 @@
 """Tests for the Marketplace update entities."""
 
+import asyncio
 from http import HTTPStatus
 import json
 import logging
@@ -1256,6 +1257,26 @@ async def test_check_for_updates_after_the_rate_limit_lifted(
 
         marketplace.enable()
         await _check_for_updates(hass, update_entities[:1])
+        update_integration.assert_called_once()
+
+
+async def test_check_for_updates_waits_for_an_install(
+    hass: HomeAssistant, update_entities: list[str]
+) -> None:
+    """Test a refresh waits until a running install has written its files."""
+    marketplace = get_marketplace(hass)
+    integration = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+
+    with patch.object(integration, "update_repository") as update_integration:
+        # An install holds the lock while it reads the archive it downloaded
+        async with marketplace.filesystem_lock:
+            check = hass.async_create_task(
+                _check_for_updates(hass, update_entities[:1])
+            )
+            await asyncio.sleep(0)
+            update_integration.assert_not_called()
+
+        await check
         update_integration.assert_called_once()
 
 

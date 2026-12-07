@@ -116,29 +116,35 @@ class RepositoryUpdateEntity(RepositoryEntity, UpdateEntity):
     @override
     async def async_update(self) -> None:
         """Refresh the repository, Check for updates asks every entity in turn."""
-        # Once GitHub refused, the rest wait for the limit to reset
-        if (
-            refused_at := self.marketplace.github_refused_at
-        ) and dt_util.utcnow() - refused_at < GITHUB_RATE_LIMIT_WINDOW:
-            return
+        # An install reads the manifest and tree of its archive, not a refreshed one
+        async with self.marketplace.filesystem_lock:
+            # Once GitHub refused, the rest wait for the limit to reset
+            if (
+                refused_at := self.marketplace.github_refused_at
+            ) and dt_util.utcnow() - refused_at < GITHUB_RATE_LIMIT_WINDOW:
+                return
 
-        try:
-            await self.repository.update_repository(ignore_issues=True, force=True)
-        except GitHubRateLimitError:
-            # Kept in github_refused_at, the rest skip their refresh until it resets
-            self.repository.logger.info(
-                "%s GitHub refused the request for the rate limit",
-                self.repository.string,
-            )
-        except MarketplaceError as exception:
-            # Not reaching GitHub was told once, when the repository was not reached
-            if self.repository.unreachable:
-                self.repository.logger.debug("%s %s", self.repository.string, exception)
-            else:
+            try:
+                await self.repository.update_repository(ignore_issues=True, force=True)
+            except GitHubRateLimitError:
+                # Kept in github_refused_at, the rest skip their refresh until it resets
+                self.repository.logger.info(
+                    "%s GitHub refused the request for the rate limit",
+                    self.repository.string,
+                )
+            except MarketplaceError as exception:
+                # Not reaching GitHub was told once, when the repository was not reached
+                if self.repository.unreachable:
+                    self.repository.logger.debug(
+                        "%s %s", self.repository.string, exception
+                    )
+                else:
+                    self.repository.logger.error(
+                        "%s %s", self.repository.string, exception
+                    )
+            # A manifest that is no JSON object raises ValueError
+            except ValueError as exception:
                 self.repository.logger.error("%s %s", self.repository.string, exception)
-        # A manifest that is no JSON object raises ValueError
-        except ValueError as exception:
-            self.repository.logger.error("%s %s", self.repository.string, exception)
 
     @override
     async def async_install(
