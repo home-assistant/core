@@ -1,5 +1,6 @@
 """Extend the basic Accessory and Bridge functions."""
 
+from collections.abc import Mapping
 import logging
 from typing import Any, cast
 from uuid import UUID
@@ -125,6 +126,7 @@ from .const import (
     SERV_ACCESSORY_INFO,
     SERV_BATTERY_SERVICE,
     SIGNAL_RELOAD_ENTITIES,
+    SIGNAL_STATUS_CHANGED,
     TYPE_AIR_PURIFIER,
     TYPE_FAN,
     TYPE_FAUCET,
@@ -277,7 +279,7 @@ def _async_resolve_climate_type(
     return None
 
 
-def get_accessory(  # noqa: C901
+def get_accessory(
     hass: HomeAssistant, driver: HomeDriver, state: State, aid: int | None, config: dict
 ) -> HomeAccessory | None:
     """Take state and return an accessory object if supported."""
@@ -291,8 +293,17 @@ def get_accessory(  # noqa: C901
         )
         return None
 
-    a_type = None
+    if (a_type := get_accessory_type(state, config)) is None:
+        return None
+
+    _LOGGER.debug('Add "%s" as "%s"', state.entity_id, a_type)
     name = config.get(CONF_NAME, state.name)
+    return TYPES[a_type](hass, driver, name, state.entity_id, aid, config)
+
+
+def get_accessory_type(state: State, config: Mapping[str, Any]) -> str | None:  # noqa: C901
+    """Return the name of the accessory class HomeKit uses for a state, if any."""
+    a_type = None
     features = state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES, 0)
 
     if state.domain == ALARM_CONTROL_PANEL_DOMAIN:
@@ -460,11 +471,7 @@ def get_accessory(  # noqa: C901
     elif state.domain == CAMERA_DOMAIN:
         a_type = "Camera"
 
-    if a_type is None:
-        return None
-
-    _LOGGER.debug('Add "%s" as "%s"', state.entity_id, a_type)
-    return TYPES[a_type](hass, driver, name, state.entity_id, aid, config)
+    return a_type
 
 
 class HomeAccessory(Accessory):  # type: ignore[misc]
@@ -967,12 +974,14 @@ class HomeDriver(AccessoryDriver):  # type: ignore[misc]
         success = super().pair(client_username_bytes, client_public, client_permissions)
         if success:
             async_dismiss_setup_message(self.hass, self.entry_id)
+            async_dispatcher_send(self.hass, SIGNAL_STATUS_CHANGED, self.entry_id)
         return cast(bool, success)
 
     @pyhap_callback  # type: ignore[untyped-decorator]
     def unpair(self, client_uuid: UUID) -> None:
         """Override super function to show setup message if unpaired."""
         super().unpair(client_uuid)
+        async_dispatcher_send(self.hass, SIGNAL_STATUS_CHANGED, self.entry_id)
 
         if self.state.paired:
             return

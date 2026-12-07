@@ -1,8 +1,10 @@
 """Collection of useful functions for the HomeKit component."""
 
+import asyncio
 import io
 import ipaddress
 import logging
+from operator import itemgetter
 import os
 import re
 import secrets
@@ -13,7 +15,7 @@ import probatio
 from pyhap.accessory import Accessory
 import pyqrcode
 
-from homeassistant.components import persistent_notification
+from homeassistant.components import device_automation, persistent_notification
 from homeassistant.components.alarm_control_panel import (
     DOMAIN as ALARM_CONTROL_PANEL_DOMAIN,
 )
@@ -53,7 +55,8 @@ from homeassistant.core import (
     callback,
     split_entity_id,
 )
-from homeassistant.helpers import config_validation as cv
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.unit_conversion import TemperatureConverter
@@ -62,9 +65,12 @@ from .const import (
     AUDIO_CODEC_COPY,
     AUDIO_CODEC_OPUS,
     BRIDGE_NAME,
+    CAMERA_MODES,
+    CLIMATE_TYPES,
     CONF_AUDIO_CODEC,
     CONF_AUDIO_MAP,
     CONF_AUDIO_PACKET_SIZE,
+    CONF_CAMERA_MODE,
     CONF_ENTRY_INDEX,
     CONF_FEATURE,
     CONF_FEATURE_LIST,
@@ -94,10 +100,10 @@ from .const import (
     CONF_VIDEO_MAP,
     CONF_VIDEO_PACKET_SIZE,
     CONF_VIDEO_PROFILE_NAMES,
-    CONFIG_OPTIONS,
     DEFAULT_AUDIO_CODEC,
     DEFAULT_AUDIO_MAP,
     DEFAULT_AUDIO_PACKET_SIZE,
+    DEFAULT_CAMERA_MODE,
     DEFAULT_LOW_BATTERY_THRESHOLD,
     DEFAULT_MAX_FPS,
     DEFAULT_MAX_HEIGHT,
@@ -110,24 +116,18 @@ from .const import (
     DEFAULT_VIDEO_PACKET_SIZE,
     DEFAULT_VIDEO_PROFILE_NAMES,
     DOMAIN,
+    FAN_TYPES,
     FEATURE_ON_OFF,
     FEATURE_PLAY_PAUSE,
     FEATURE_PLAY_STOP,
     FEATURE_TOGGLE_MUTE,
     MAX_NAME_LENGTH,
-    TYPE_AIR_PURIFIER,
+    MAX_STREAM_COUNT,
+    MEDIA_PLAYER_TYPES,
+    SWITCH_TYPES,
     TYPE_FAN,
-    TYPE_FAUCET,
-    TYPE_HEATER_COOLER,
-    TYPE_OUTLET,
-    TYPE_SET_TOP_BOX,
-    TYPE_SHOWER,
-    TYPE_SPRINKLER,
-    TYPE_STREAMING_STICK,
     TYPE_SWITCH,
-    TYPE_TELEVISION,
-    TYPE_THERMOSTAT,
-    TYPE_VALVE,
+    VALVE_TYPES,
     VIDEO_CODEC_COPY,
     VIDEO_CODEC_H264_OMX,
     VIDEO_CODEC_H264_QSV,
@@ -179,14 +179,7 @@ FEATURE_SCHEMA = BASIC_INFO_SCHEMA.extend(
 MEDIA_PLAYER_ENTITY_SCHEMA = FEATURE_SCHEMA.extend(
     {
         probatio.Optional(CONF_TYPE): probatio.All(
-            cv.string,
-            probatio.In(
-                (
-                    TYPE_SET_TOP_BOX,
-                    TYPE_STREAMING_STICK,
-                    TYPE_TELEVISION,
-                )
-            ),
+            cv.string, probatio.In(MEDIA_PLAYER_TYPES)
         ),
     }
 )
@@ -210,7 +203,9 @@ CAMERA_SCHEMA = BASIC_INFO_SCHEMA.extend(
         probatio.Optional(CONF_VIDEO_MAP, default=DEFAULT_VIDEO_MAP): cv.string,
         probatio.Optional(
             CONF_STREAM_COUNT, default=DEFAULT_STREAM_COUNT
-        ): probatio.All(probatio.Coerce(int), probatio.Range(min=1, max=10)),
+        ): probatio.All(
+            probatio.Coerce(int), probatio.Range(min=1, max=MAX_STREAM_COUNT)
+        ),
         probatio.Optional(CONF_VIDEO_CODEC, default=DEFAULT_VIDEO_CODEC): probatio.In(
             VALID_VIDEO_CODECS
         ),
@@ -229,6 +224,9 @@ CAMERA_SCHEMA = BASIC_INFO_SCHEMA.extend(
         probatio.Optional(CONF_LINKED_DOORBELL_SENSOR): cv.entity_domain(
             [BINARY_SENSOR_DOMAIN, EVENT_DOMAIN]
         ),
+        probatio.Optional(CONF_CAMERA_MODE, default=DEFAULT_CAMERA_MODE): probatio.In(
+            CAMERA_MODES
+        ),
     }
 )
 
@@ -239,13 +237,7 @@ HUMIDIFIER_SCHEMA = BASIC_INFO_SCHEMA.extend(
 FAN_SCHEMA = BASIC_INFO_SCHEMA.extend(
     {
         probatio.Optional(CONF_TYPE, default=TYPE_FAN): probatio.All(
-            cv.string,
-            probatio.In(
-                (
-                    TYPE_FAN,
-                    TYPE_AIR_PURIFIER,
-                )
-            ),
+            cv.string, probatio.In(FAN_TYPES)
         ),
         probatio.Optional(CONF_LINKED_HUMIDITY_SENSOR): cv.entity_domain(SENSOR_DOMAIN),
         probatio.Optional(CONF_LINKED_PM25_SENSOR): cv.entity_domain(SENSOR_DOMAIN),
@@ -273,13 +265,7 @@ COVER_SCHEMA = BASIC_INFO_SCHEMA.extend(
 CLIMATE_SCHEMA = BASIC_INFO_SCHEMA.extend(
     {
         probatio.Optional(CONF_TYPE): probatio.All(
-            cv.string,
-            probatio.In(
-                (
-                    TYPE_HEATER_COOLER,
-                    TYPE_THERMOSTAT,
-                )
-            ),
+            cv.string, probatio.In(CLIMATE_TYPES)
         ),
     }
 )
@@ -315,17 +301,7 @@ MEDIA_PLAYER_SCHEMA = probatio.Schema(
 SWITCH_TYPE_SCHEMA = BASIC_INFO_SCHEMA.extend(
     {
         probatio.Optional(CONF_TYPE, default=TYPE_SWITCH): probatio.All(
-            cv.string,
-            probatio.In(
-                (
-                    TYPE_FAUCET,
-                    TYPE_OUTLET,
-                    TYPE_SHOWER,
-                    TYPE_SPRINKLER,
-                    TYPE_SWITCH,
-                    TYPE_VALVE,
-                )
-            ),
+            cv.string, probatio.In(SWITCH_TYPES)
         ),
         probatio.Optional(CONF_LINKED_VALVE_DURATION): cv.entity_domain(
             [INPUT_NUMBER_DOMAIN, NUMBER_DOMAIN]
@@ -343,10 +319,7 @@ SENSOR_SCHEMA = BASIC_INFO_SCHEMA.extend(
 
 VALVE_SCHEMA = BASIC_INFO_SCHEMA.extend(
     {
-        probatio.Optional(CONF_TYPE): probatio.All(
-            cv.string,
-            probatio.In((TYPE_FAUCET, TYPE_SHOWER, TYPE_SPRINKLER, TYPE_VALVE)),
-        ),
+        probatio.Optional(CONF_TYPE): probatio.All(cv.string, probatio.In(VALVE_TYPES)),
         probatio.Optional(CONF_LINKED_VALVE_DURATION): cv.entity_domain(
             [INPUT_NUMBER_DOMAIN, NUMBER_DOMAIN]
         ),
@@ -826,33 +799,50 @@ def get_min_max(value1: float, value2: float) -> tuple[float, float]:
     return min(value1, value2), max(value1, value2)
 
 
-@callback
-def async_update_entries_from_yaml(
-    hass: HomeAssistant, config: ConfigType, start_import_flow: bool
-) -> None:
-    """Update the config entries from YAML, optionally importing new ones."""
-    current_entries = hass.config_entries.async_entries(DOMAIN)
-    entries_by_name, entries_by_port = _async_get_imported_entries_indices(
-        current_entries
-    )
-    hk_config: list[dict[str, Any]] = config[DOMAIN]
-
-    for index, conf in enumerate(hk_config):
-        if _async_update_config_entry_from_yaml(
-            hass, entries_by_name, entries_by_port, conf
+async def async_import_new_bridges_from_yaml(
+    hass: HomeAssistant, config: ConfigType
+) -> set[str]:
+    """Import the YAML bridges that have no entry yet, returning why any failed."""
+    entries = hass.config_entries.async_entries(DOMAIN)
+    names = {entry.data.get(CONF_NAME, BRIDGE_NAME) for entry in entries}
+    ports = {entry.data.get(CONF_PORT, DEFAULT_PORT) for entry in entries}
+    imports: list[dict[str, Any]] = []
+    for index, conf in enumerate(config[DOMAIN]):
+        # Imported before
+        if conf.get(CONF_NAME, BRIDGE_NAME) in names or (
+            conf.get(CONF_PORT, DEFAULT_PORT) in ports
         ):
             continue
-
-        if start_import_flow:
-            conf[CONF_ENTRY_INDEX] = index
+        conf[CONF_ENTRY_INDEX] = index
+        imports.append(conf)
+    results = await asyncio.gather(
+        *(
             hass.async_create_task(
                 hass.config_entries.flow.async_init(
-                    DOMAIN,
-                    context={"source": SOURCE_IMPORT},
-                    data=conf,
-                ),
-                eager_start=True,
+                    DOMAIN, context={"source": SOURCE_IMPORT}, data=conf
+                )
             )
+            for conf in imports
+        )
+    )
+    return {
+        result["reason"] for result in results if result["type"] is FlowResultType.ABORT
+    }
+
+
+async def async_get_trigger_devices(hass: HomeAssistant) -> dict[str, str]:
+    """Return the devices with triggers HomeKit can add, by name."""
+    results = await device_automation.async_get_device_automations(
+        hass, device_automation.DeviceAutomationType.TRIGGER
+    )
+    dev_reg = dr.async_get(hass)
+    devices: dict[str, str] = {}
+    for device_id in results:
+        entry = dev_reg.async_get(device_id)
+        devices[device_id] = (
+            entry.name_by_user or entry.name or device_id if entry else device_id
+        )
+    return dict(sorted(devices.items(), key=itemgetter(1)))
 
 
 def async_all_homekit_instances(hass: HomeAssistant) -> list[HomeKit]:
@@ -863,53 +853,3 @@ def async_all_homekit_instances(hass: HomeAssistant) -> list[HomeKit]:
         for entry in hass.config_entries.async_entries(DOMAIN)
         if (hk_data := getattr(entry, "runtime_data", None))
     ]
-
-
-def _async_get_imported_entries_indices(
-    current_entries: list[HomeKitConfigEntry],
-) -> tuple[dict[str, HomeKitConfigEntry], dict[int, HomeKitConfigEntry]]:
-    """Return a dicts of the entries by name and port."""
-
-    # For backwards compat, its possible the first bridge is using the default
-    # name.
-    entries_by_name: dict[str, HomeKitConfigEntry] = {}
-    entries_by_port: dict[int, HomeKitConfigEntry] = {}
-    for entry in current_entries:
-        if entry.source != SOURCE_IMPORT:
-            continue
-        entries_by_name[entry.data.get(CONF_NAME, BRIDGE_NAME)] = entry
-        entries_by_port[entry.data.get(CONF_PORT, DEFAULT_PORT)] = entry
-    return entries_by_name, entries_by_port
-
-
-@callback
-def _async_update_config_entry_from_yaml(
-    hass: HomeAssistant,
-    entries_by_name: dict[str, HomeKitConfigEntry],
-    entries_by_port: dict[int, HomeKitConfigEntry],
-    conf: ConfigType,
-) -> bool:
-    """Update a config entry with the latest yaml.
-
-    Returns True if a matching config entry was found
-
-    Returns False if there is no matching config entry
-    """
-    if not (
-        matching_entry := entries_by_name.get(conf.get(CONF_NAME, BRIDGE_NAME))
-        or entries_by_port.get(conf.get(CONF_PORT, DEFAULT_PORT))
-    ):
-        return False
-
-    # If they alter the yaml config we import the changes
-    # since there currently is no practical way to support
-    # all the options in the UI at this time.
-    data = conf.copy()
-    options = {}
-    for key in CONFIG_OPTIONS:
-        if key in data:
-            options[key] = data[key]
-            del data[key]
-
-    hass.config_entries.async_update_entry(matching_entry, data=data, options=options)
-    return True

@@ -4,16 +4,15 @@
       "port_name_in_use": "An accessory or bridge with the same name or port is already configured."
     },
     "step": {
-      "pairing": {
-        "description": "To complete pairing follow the instructions in “Notifications” under “HomeKit Pairing”.",
-        "title": "Pair HomeKit"
-      },
       "user": {
         "data": {
-          "include_domains": "Domains to include"
+          "share": "What to share"
         },
-        "description": "Choose the domains to be included. All supported entities in the domain will be included except for categorized entities. A separate HomeKit instance in accessory mode will be created for each tv/receiver media player, activity based remote, lock, and camera.",
-        "title": "Select domains to be included"
+        "data_description": {
+          "share": "You can change this at any time on the Apple Home page under **Settings** > **Smart home platforms**."
+        },
+        "description": "Adds the bridge “{name}”. You pair it with the Apple Home app.",
+        "title": "Set up Apple Home"
       }
     }
   },
@@ -25,84 +24,132 @@
       "message": "No device found for device ID: {device_id}"
     }
   },
-  "options": {
-    "step": {
-      "accessory": {
-        "data": {
-          "entities": "Entity"
+  "issues": {
+    "bridge_full": {
+      "description": "The bridge “{bridge}” is full: it can share {limit} entities, and {count} more match what it shares. Add a bridge, or share less, on the Apple Home page under **Settings** > **Smart home platforms**.",
+      "title": "Bridge {bridge} is full"
+    },
+    "deprecated_yaml_import_issue_port_name_in_use": {
+      "description": "Configuring {integration_title} using YAML is being removed, but a bridge in your YAML configuration could not be imported because another bridge or accessory already uses its name or port. Give it a unique name and port, then restart Home Assistant to try the import again, or remove the `{domain}` configuration from your `configuration.yaml` file and add the bridge from the Apple Home page.",
+      "title": "The {integration_title} YAML configuration import failed"
+    },
+    "new_accessory": {
+      "fix_flow": {
+        "abort": {
+          "cannot_add": "Home Assistant could not add {name} to Apple Home.",
+          "paused": "Apple Home is switched off. Switch it on to add {name}."
         },
-        "title": "Select the entity for the accessory"
-      },
-      "bridged_device_triggers": {
-        "data": {
-          "devices": "Devices (Triggers)"
+        "progress": {
+          "adding": "Adding {name} to Apple Home. Its pairing code shows in a moment."
         },
-        "description": "Programmable switches are created for each selected device. When a device trigger fires, HomeKit can be configured to run an automation or scene.",
-        "title": "Bridged device triggers"
+        "step": {
+          "init": {
+            "description": "Home Assistant found {name}. It is not in Apple Home yet, and nothing is added until you choose. It is paired on its own, so you scan its code in the next step.",
+            "menu_options": {
+              "add": "Add to Apple Home",
+              "ignore": "Ignore"
+            },
+            "title": "Add {name} to Apple Home?"
+          },
+          "pair": {
+            "description": "In the Apple Home app, add an accessory and scan the QR code or enter this code:\n\n### {code}\n\n{qr_code}",
+            "title": "Pair {name}"
+          }
+        }
       },
-      "cameras": {
-        "data": {
-          "camera_audio": "Cameras that support audio",
-          "camera_copy": "Cameras that support native H.264 streams",
-          "camera_mode": "Camera mode"
-        },
-        "data_description": {
-          "camera_mode": "HomeKit Secure Video records when the camera's linked motion sensor detects motion. Requires a home hub and an iCloud+ plan."
-        },
-        "description": "Check all cameras that support native H.264 streams. If the camera does not output a H.264 stream, the system will transcode the video to H.264 for HomeKit. Transcoding requires a performant CPU and is unlikely to work on single-board computers.",
-        "title": "Camera configuration"
+      "title": "New accessory found: {name}"
+    },
+    "new_bridge_to_pair": {
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "description": "The previous bridge was full, so Home Assistant added the bridge “{bridge}” for new entities. Apple requires you to pair it: in the Apple Home app, add an accessory and scan the QR code or enter this code:\n\n### {code}\n\n{qr_code}",
+            "title": "Pair {bridge}"
+          }
+        }
       },
-      "climate": {
-        "description": "Choose which accessory each climate entity uses in HomeKit. Heater Cooler puts the mode, temperature, and the supported fan speed and swing controls on one air conditioner style tile; Thermostat is the classic temperature dial with a separate fan. Automatic keeps the accessory the entity already uses and picks the best fit when it is bridged for the first time. Changing the accessory type keeps the room and name, but HomeKit scenes or automations that used the old controls may need to be recreated.",
-        "title": "Climate accessory configuration"
+      "title": "Pair the new bridge {bridge}"
+    },
+    "no_longer_matches": {
+      "fix_flow": {
+        "step": {
+          "init": {
+            "description": "These entities are in the Apple Home app through “{bridge}”, but no longer match what it shares, for example because they moved to another area:\n\n{entities}\n\nThey keep working until you choose. Keep them shared as exceptions, or remove them from the Apple Home app.",
+            "menu_options": {
+              "keep": "Keep them shared",
+              "remove": "Remove them from Apple Home"
+            },
+            "title": "Keep sharing these entities?"
+          }
+        }
       },
-      "exclude": {
-        "data": {
-          "entities": "[%key:component::homekit::options::step::include::data::entities%]"
-        },
-        "description": "All “{domains}” entities will be included except for the excluded entities and categorized entities.",
-        "title": "Select the entities to be excluded"
-      },
-      "include": {
-        "data": {
-          "entities": "Entities"
-        },
-        "description": "Select entities from each domain in “{domains}”. The include will cover the entire domain if you do not select any entities for a given domain.",
-        "title": "Select the entities to be included"
-      },
-      "init": {
-        "data": {
-          "domains": "[%key:component::homekit::config::step::user::data::include_domains%]",
-          "include_exclude_mode": "Inclusion mode",
-          "mode": "HomeKit mode"
-        },
-        "description": "HomeKit can be configured to expose a bridge or a single accessory. In accessory mode, only a single entity can be used. Accessory mode is required for media players with the TV or RECEIVER device class to function properly. Entities in the “Domains to include” will be included to HomeKit. You will be able to select which entities to include or exclude from this list on the next screen.",
-        "title": "Select mode and domains."
-      },
-      "yaml": {
-        "description": "This entry is controlled via YAML",
-        "title": "Adjust HomeKit options"
-      }
+      "title": "Entities on {bridge} no longer match what it shares"
     }
   },
   "selector": {
+    "audio_codec": {
+      "options": {
+        "copy": "Copy, no re-encoding",
+        "libopus": "Opus"
+      }
+    },
     "camera_mode": {
       "options": {
         "secure_video": "HomeKit Secure Video (H.264 recording)",
         "standard": "Standard (live view only)"
       }
     },
-    "climate_accessory_type": {
+    "feature_list": {
       "options": {
-        "automatic": "Automatic",
-        "heater_cooler": "Heater Cooler",
-        "thermostat": "Thermostat"
+        "on_off": "On and off",
+        "play_pause": "Play and pause",
+        "play_stop": "Play and stop",
+        "toggle_mute": "Mute"
+      }
+    },
+    "share": {
+      "options": {
+        "empty": "Start empty: nothing is shared yet",
+        "recommended": "Recommended: the default types"
+      }
+    },
+    "type": {
+      "options": {
+        "air_purifier": "Air purifier",
+        "fan": "Fan",
+        "faucet": "Faucet",
+        "heater_cooler": "Heater cooler",
+        "outlet": "Outlet",
+        "set_top_box": "Set-top box",
+        "shower": "Shower",
+        "sprinkler": "Sprinkler",
+        "streaming_stick": "Streaming stick",
+        "switch": "Switch",
+        "television": "Television",
+        "thermostat": "Thermostat",
+        "valve": "Valve"
+      }
+    },
+    "video_codec": {
+      "options": {
+        "copy": "Copy, no re-encoding",
+        "h264_omx": "H.264, OpenMAX",
+        "h264_qsv": "H.264, Intel Quick Sync Video",
+        "h264_v4l2m2m": "H.264, V4L2 memory-to-memory",
+        "libx264": "H.264, software"
+      }
+    },
+    "video_profile_names": {
+      "options": {
+        "baseline": "Baseline",
+        "high": "High",
+        "main": "Main"
       }
     }
   },
   "services": {
     "reload": {
-      "description": "Reloads HomeKit and re-processes the YAML-configuration.",
+      "description": "Reloads the HomeKit bridges and accessories.",
       "name": "[%key:common::action::reload%]"
     },
     "reset_accessory": {

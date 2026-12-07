@@ -27,15 +27,6 @@ from homeassistant.components.homekit.type_thermostats import Thermostat
 from homeassistant.components.homekit.util import get_aid_storage_filename_for_entry_id
 from homeassistant.const import ATTR_SUPPORTED_FEATURES, CONF_NAME, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entityfilter import (
-    CONF_EXCLUDE_DOMAINS,
-    CONF_EXCLUDE_ENTITIES,
-    CONF_EXCLUDE_ENTITY_GLOBS,
-    CONF_INCLUDE_DOMAINS,
-    CONF_INCLUDE_ENTITIES,
-    CONF_INCLUDE_ENTITY_GLOBS,
-    convert_filter,
-)
 
 from .util import PATH_HOMEKIT
 
@@ -85,23 +76,12 @@ async def _async_start_bridge(
 ) -> HomeKit:
     """Start a HomeKit instance exposing the demo climate entity."""
     hass.data.setdefault(PERSIST_LOCK_DATA, asyncio.Lock())
-    entity_filter = convert_filter(
-        {
-            CONF_INCLUDE_DOMAINS: [],
-            CONF_INCLUDE_ENTITIES: [ENTITY_ID],
-            CONF_EXCLUDE_DOMAINS: [],
-            CONF_EXCLUDE_ENTITIES: [],
-            CONF_INCLUDE_ENTITY_GLOBS: [],
-            CONF_EXCLUDE_ENTITY_GLOBS: [],
-        }
-    )
     homekit = HomeKit(
         hass=hass,
         name="mock_name",
         port=DEFAULT_PORT,
         ip_address=None,
-        entity_filter=entity_filter,
-        exclude_accessory_mode=False,
+        entity_ids=lambda: [ENTITY_ID],
         entity_config=entity_config or {},
         homekit_mode=homekit_mode,
         advertise_ips=None,

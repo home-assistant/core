@@ -1,0 +1,257 @@
+"""Test the HomeKit repairs."""
+
+import asyncio
+from unittest.mock import patch
+
+from freezegun.api import FrozenDateTimeFactory
+import pytest
+from pytest_homeassistant.components.repairs import (
+    process_repair_fix_flow,
+    start_repair_fix_flow,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator
+
+from homeassistant.components.homekit.const import DOMAIN
+from homeassistant.components.homekit.manager import AppleHomeManager
+from homeassistant.components.homekit.rules import Rules
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import (
+    area_registry as ar,
+    entity_registry as er,
+    issue_registry as ir,
+)
+from homeassistant.setup import async_setup_component
+
+from .util import (
+    AppleHomeClient,
+    async_reconcile,
+    async_set_up_apple_home,
+    async_setup_homekit,
+    bridged_entities,
+)
+
+pytestmark = pytest.mark.usefixtures("mock_homekit_runtime")
+
+
+@pytest.mark.parametrize(
+    ("choice", "always", "entities"),
+    [
+        pytest.param("keep", ["light.lamp"], {"light.lamp"}, id="keep"),
+        pytest.param("remove", [], set(), id="remove"),
+    ],
+)
+async def test_no_longer_matches_repair(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    ws_client: AppleHomeClient,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+    choice: str,
+    always: list[str],
+    entities: set[str],
+) -> None:
+    """Test the repair keeps a moved entity as an exception, or removes it."""
+    kitchen = area_registry.async_create("Kitchen")
+    garden = area_registry.async_create("Garden")
+    lamp = entity_registry.async_get_or_create(
+        "light", "demo", "1", suggested_object_id="lamp"
+    )
+    entity_registry.async_update_entity(lamp.entity_id, area_id=kitchen.id)
+    hass.states.async_set(lamp.entity_id, "on")
+    assert await async_setup_component(hass, "repairs", {})
+    await async_setup_homekit(hass)
+    bridge_id = await async_set_up_apple_home(hass, "empty")
+    await ws_client.command(
+        type="homekit/rules/update",
+        rules=Rules(areas=frozenset({kitchen.id})).as_dict(),
+    )
+    assert bridged_entities(hass, bridge_id) == {"light.lamp"}
+    entity_registry.async_update_entity(lamp.entity_id, area_id=garden.id)
+    await async_reconcile(hass, freezer)
+
+    issue_id = f"no_longer_matches_{bridge_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    assert data["type"] == "menu"
+    assert data["description_placeholders"]["entities"] == "- lamp"
+
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], json={"next_step_id": choice}
+    )
+    await hass.async_block_till_done()
+
+    assert data["type"] == "create_entry"
+    assert bridged_entities(hass, bridge_id) == entities
+    assert (await ws_client.overview())["rules"]["always"] == always
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.usefixtures("bridge_size")
+async def test_new_bridge_repair_shows_code(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    ws_client: AppleHomeClient,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the repair for an added bridge shows its pairing code."""
+    for index in range(3):
+        hass.states.async_set(f"light.lamp_{index}", "on")
+    assert await async_setup_component(hass, "repairs", {})
+    await async_setup_homekit(hass)
+    await async_set_up_apple_home(hass, "recommended")
+    await async_reconcile(hass, freezer)
+    new_bridge = (await ws_client.overview())["bridges"][1]["entry_id"]
+    issue_id = f"new_bridge_to_pair_{new_bridge}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    assert data["step_id"] == "confirm"
+    placeholders = data["description_placeholders"]
+    assert placeholders["bridge"] == "Golden Gate bridge"
+    assert len(placeholders["code"]) == 10
+    assert placeholders["qr_code"].startswith("![QR code](/api/homekit/pairingqr?")
+
+    data = await process_repair_fix_flow(client, data["flow_id"], json={})
+    assert data["type"] == "create_entry"
+
+
+async def _setup_with_new_lock(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> str:
+    """Set up Apple Home with a lock, then add a second one."""
+    hass.states.async_set("lock.front_door", "locked")
+    assert await async_setup_component(hass, "repairs", {})
+    await async_setup_homekit(hass)
+    await async_set_up_apple_home(hass, "empty")
+    await async_reconcile(hass, freezer)
+
+    hass.states.async_set("lock.back_door", "locked", {"friendly_name": "Back door"})
+    await async_reconcile(hass, freezer)
+    return "new_accessory_lock.back_door"
+
+
+async def test_new_accessory_repair_adds_it(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    ws_client: AppleHomeClient,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a new lock raises a repair that pairs it on its own."""
+    issue_id = await _setup_with_new_lock(hass, freezer)
+    # Locks there when Apple Home was set up are only suggested
+    assert not issue_registry.async_get_issue(DOMAIN, "new_accessory_lock.front_door")
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.translation_key == "new_accessory"
+    assert issue.translation_placeholders == {"name": "Back door"}
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    assert data["type"] == "menu"
+    assert data["menu_options"] == ["add", "ignore"]
+
+    started = asyncio.Event()
+    wait_running = AppleHomeManager.async_wait_running
+
+    async def _wait_running(manager: AppleHomeManager, entry_id: str) -> None:
+        await started.wait()
+        await wait_running(manager, entry_id)
+
+    with patch.object(AppleHomeManager, "async_wait_running", _wait_running):
+        data = await process_repair_fix_flow(
+            client, data["flow_id"], json={"next_step_id": "add"}
+        )
+        # Shown while the accessory starts and gets its code
+        assert data["type"] == "progress"
+        assert data["progress_action"] == "adding"
+        started.set()
+        await hass.async_block_till_done()
+    resp = await client.get(f"/api/repairs/issues/fix/{data['flow_id']}")
+    data = await resp.json()
+    assert data["step_id"] == "pair"
+    assert len(data["description_placeholders"]["code"]) == 10
+    data = await process_repair_fix_flow(client, data["flow_id"], json={})
+    await hass.async_block_till_done()
+
+    assert data["type"] == "create_entry"
+    overview = await ws_client.overview()
+    assert [acc["entity_id"] for acc in overview["accessories"]] == ["lock.back_door"]
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_new_accessory_repair_while_switched_off(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    ws_client: AppleHomeClient,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a new lock is not added while Apple Home is switched off."""
+    issue_id = await _setup_with_new_lock(hass, freezer)
+    await ws_client.command(type="homekit/set_enabled", enabled=False)
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], json={"next_step_id": "add"}
+    )
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "paused"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+
+async def test_new_accessory_repair_ignore(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    ws_client: AppleHomeClient,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test ignoring a new lock stops suggesting it, and it does not come back."""
+    issue_id = await _setup_with_new_lock(hass, freezer)
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], json={"next_step_id": "ignore"}
+    )
+    await hass.async_block_till_done()
+
+    assert data["type"] == "create_entry"
+    overview = await ws_client.overview()
+    assert overview["accessories"] == []
+    assert overview["suggestions"] == [
+        {"entity_id": "lock.front_door", "reason": "not_shared"}
+    ]
+    # Not even when it comes back, for example after a restart of its integration
+    hass.states.async_remove("lock.back_door")
+    await async_reconcile(hass, freezer)
+    hass.states.async_set("lock.back_door", "locked")
+    await async_reconcile(hass, freezer)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_new_accessory_repair_clears_when_added_elsewhere(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the repair goes away when the lock is added from the Apple Home page."""
+    issue_id = await _setup_with_new_lock(hass, freezer)
+
+    await ws_client.command(
+        type="homekit/accessory/create",
+        entity_id="lock.back_door",
+    )
+
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None

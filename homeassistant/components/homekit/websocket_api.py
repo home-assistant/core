@@ -1,0 +1,735 @@
+"""Websocket API for the Apple Home page."""
+
+from collections.abc import Iterable
+from dataclasses import asdict
+import ipaddress
+from typing import Any
+
+import probatio
+
+from homeassistant.components import websocket_api
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import (
+    CONF_DEVICES,
+    CONF_ENTITY_ID,
+    CONF_IP_ADDRESS,
+    CONF_NAME,
+    CONF_PORT,
+    CONF_TYPE,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.json import json_bytes, json_fragment
+from homeassistant.util.hass_dict import HassKey
+
+from .const import (
+    CONF_ADVERTISE_IP,
+    CONF_ENTITY_CONFIG,
+    DATA_MANAGER,
+    DOMAIN,
+    MANAGEMENT_AUTO,
+    MANAGEMENT_MANUAL,
+    SIGNAL_APPLE_HOME_UPDATED,
+    STATUS_READY,
+    STATUS_RUNNING,
+    STATUS_WAIT,
+    Unmatched,
+)
+from .entity_options import (
+    entity_option_defaults,
+    entity_option_fields,
+    from_form,
+    to_form,
+)
+from .linked_sensors import async_detect_linked_sensors
+from .manager import (
+    AppleHomeManager,
+    accessory_entity_id,
+    entry_config,
+    entry_is_accessory,
+)
+from .models import HomeKitConfigEntry
+from .rules import LocationLookup, Rules, async_state_is_bridgeable, entry_is_hidden
+from .share_types import SHARE_TYPES, state_share_type
+from .util import async_get_trigger_devices, state_needs_accessory_mode
+
+ERR_NAME_IN_USE = "name_in_use"
+ERR_PORT_IN_USE = "port_in_use"
+
+RULES_FIELD = probatio.All(dict, Rules.from_dict)
+UNMATCHED_FIELD = probatio.All(str, probatio.Coerce(Unmatched))
+
+
+# Encoded once per change, for every open page
+_OVERVIEW_CACHE: HassKey[tuple[int, dict[str, json_fragment]]] = HassKey(
+    f"{DOMAIN}_overview_cache"
+)
+_CATALOG_CACHE: HassKey[tuple[int, json_fragment]] = HassKey(f"{DOMAIN}_catalog_cache")
+
+
+@callback
+def async_setup_websocket_api(hass: HomeAssistant) -> None:
+    """Register the websocket commands of the Apple Home page."""
+    for command in (
+        ws_subscribe,
+        ws_entities,
+        ws_rules_preview,
+        ws_rules_update,
+        ws_management_preview,
+        ws_management_set,
+        ws_bridge_create,
+        ws_entry_update,
+        ws_entry_unpair,
+        ws_accessory_create,
+        ws_entity_share,
+        ws_entity_config_get,
+        ws_entity_config_update,
+        ws_trigger_devices,
+        ws_set_enabled,
+    ):
+        websocket_api.async_register_command(hass, command)
+
+
+def _get_entry(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> HomeKitConfigEntry | None:
+    """Return the entry of the message, or send an error."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None or entry.domain != DOMAIN:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Entry not found")
+        return None
+    return entry
+
+
+def _entry_status(entry: HomeKitConfigEntry) -> dict[str, Any]:
+    """Return the settings and pairing state of a bridge or accessory."""
+    config = entry_config(entry)
+    status: dict[str, Any] = {
+        "entry_id": entry.entry_id,
+        "title": entry.title,
+        CONF_NAME: config.get(CONF_NAME),
+        CONF_PORT: config.get(CONF_PORT),
+        CONF_IP_ADDRESS: config.get(CONF_IP_ADDRESS),
+        CONF_ADVERTISE_IP: config.get(CONF_ADVERTISE_IP, []),
+        "disabled": entry.disabled_by is not None,
+        "status": "stopped",
+        "paired": False,
+        "setup_code": None,
+        "pairing_qr_url": None,
+    }
+    if entry.state is not ConfigEntryState.LOADED:
+        return status
+    entry_data = entry.runtime_data
+    homekit = entry_data.homekit
+    if homekit.status in (STATUS_READY, STATUS_WAIT):
+        status["status"] = "starting"
+    if homekit.status != STATUS_RUNNING or (driver := homekit.driver) is None:
+        return status
+    status["status"] = "running"
+    status["paired"] = bool(driver.state.paired)
+    if not status["paired"]:
+        status["setup_code"] = entry_data.setup_code()
+        status["pairing_qr_url"] = entry_data.pairing_qr_url(entry.entry_id)
+    return status
+
+
+@callback
+def _overview(hass: HomeAssistant, manager: AppleHomeManager) -> dict[str, Any]:
+    """Return everything the Apple Home page shows."""
+    data = manager.data
+    bridges: list[dict[str, Any]] = []
+    for entry_id, entities in data.bridges.items():
+        if (entry := hass.config_entries.async_get_entry(entry_id)) is None:
+            continue
+        bridges.append(
+            {
+                **_entry_status(entry),
+                "main": entry_id == data.main_bridge,
+                CONF_DEVICES: entry_config(entry).get(CONF_DEVICES, []),
+                "rules": manager.bridge_rules(entry_id).as_dict()
+                if data.management == MANAGEMENT_MANUAL
+                else None,
+                "entity_count": len(entities),
+                "capacity": manager.capacity(entry_id),
+                "no_longer_matching": sorted(
+                    manager.no_longer_matching.get(entry_id, set())
+                ),
+                "waiting": sorted(manager.waiting.get(entry_id, set())),
+            }
+        )
+    entries = hass.config_entries.async_entries(DOMAIN, include_ignore=False)
+    return {
+        "enabled": any(entry.disabled_by is None for entry in entries),
+        "management": data.management,
+        "rules": manager.rules_for(None).as_dict(),
+        "bridges": bridges,
+        "accessories": [
+            {
+                **_entry_status(entry),
+                CONF_ENTITY_ID: accessory_entity_id(entry),
+            }
+            for entry in entries
+            if entry_is_accessory(entry)
+        ],
+        "suggestions": manager.async_suggestions(),
+        "waiting": sorted(manager.waiting.get(None, set())),
+    }
+
+
+def _entity_type(hass: HomeAssistant, entity_id: str) -> str | None:
+    state = hass.states.get(entity_id)
+    return state_share_type(state) if state else None
+
+
+@callback
+def _entity_info(
+    hass: HomeAssistant,
+    manager: AppleHomeManager,
+    entity_ids: Iterable[str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Return where Apple Home shares entities."""
+    wanted = set(entity_ids) if entity_ids is not None else None
+    info: dict[str, dict[str, Any]] = {}
+    for entry_id, entities in manager.data.bridges.items():
+        entry = hass.config_entries.async_get_entry(entry_id)
+        entity_config = entry_config(entry).get(CONF_ENTITY_CONFIG, {}) if entry else {}
+        for entity_id in entities:
+            if (wanted is not None and entity_id not in wanted) or entity_id in info:
+                continue
+            info[entity_id] = {
+                "entry_id": entry_id,
+                "kind": "bridge",
+                "type": _entity_type(hass, entity_id),
+                "show_as": entity_config.get(entity_id, {}).get(CONF_TYPE),
+            }
+    for key, entity_ids_waiting in manager.waiting.items():
+        for entity_id in entity_ids_waiting:
+            if (wanted is None or entity_id in wanted) and entity_id not in info:
+                info[entity_id] = {
+                    "entry_id": key,
+                    "kind": "waiting",
+                    "type": _entity_type(hass, entity_id),
+                    "show_as": None,
+                }
+    for entity_id, entry in manager.accessory_entries().items():
+        if wanted is None or entity_id in wanted:
+            info[entity_id] = {
+                "entry_id": entry.entry_id,
+                "kind": "accessory",
+                "type": _entity_type(hass, entity_id),
+                "show_as": entry_config(entry)
+                .get(CONF_ENTITY_CONFIG, {})
+                .get(entity_id, {})
+                .get(CONF_TYPE),
+            }
+    return info
+
+
+@callback
+def _send_paused(
+    connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    connection.send_error(
+        msg["id"], websocket_api.ERR_NOT_SUPPORTED, "Apple Home is switched off"
+    )
+
+
+@callback
+def _catalog(hass: HomeAssistant) -> dict[str, Any]:
+    """Return how many entities each type and place has.
+
+    Place counts leave out entities HomeKit has no accessory for, and TVs,
+    cameras and locks, which are paired on their own.
+    """
+    lookup = LocationLookup(hass)
+    types: dict[str, dict[str, int]] = {
+        share_type.id: {"count": 0, "unsupported": 0} for share_type in SHARE_TYPES
+    }
+    unsupported: dict[str, list[str]] = {
+        share_type.id: [] for share_type in SHARE_TYPES
+    }
+    areas: dict[str, int] = {}
+    floors: dict[str, int] = {}
+    labels: dict[str, int] = {}
+    for state in hass.states.async_all():
+        if entry_is_hidden(entry := lookup.entry(state.entity_id)):
+            continue
+        if (type_id := state_share_type(state)) is None:
+            continue
+        types[type_id]["count"] += 1
+        if not async_state_is_bridgeable(state):
+            types[type_id]["unsupported"] += 1
+            unsupported[type_id].append(state.entity_id)
+            continue
+        if state_needs_accessory_mode(state):
+            continue
+        area_id, floor_id = lookup.area_and_floor(entry)
+        if area_id:
+            areas[area_id] = areas.get(area_id, 0) + 1
+        if floor_id:
+            floors[floor_id] = floors.get(floor_id, 0) + 1
+        for label_id in lookup.labels(entry):
+            labels[label_id] = labels.get(label_id, 0) + 1
+    return {
+        "types": [
+            {
+                "id": share_type.id,
+                "default": share_type.default,
+                **types[share_type.id],
+                "unsupported_entities": unsupported[share_type.id],
+            }
+            for share_type in SHARE_TYPES
+        ],
+        "areas": areas,
+        "floors": floors,
+        "labels": labels,
+    }
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): "homekit/subscribe"})
+@callback
+def ws_subscribe(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Send the Apple Home overview now and whenever it changes.
+
+    Each message has the overview and where each entity is shared. The
+    catalog comes with the first message, and again only when it changes.
+    """
+    manager = hass.data[DATA_MANAGER]
+    sent_catalog: int | None = None
+
+    @callback
+    def _send(fresh: bool = False) -> None:
+        nonlocal sent_catalog
+        cached = hass.data.get(_OVERVIEW_CACHE)
+        if fresh or cached is None or cached[0] != manager.revision:
+            cached = hass.data[_OVERVIEW_CACHE] = (
+                manager.revision,
+                {
+                    "overview": json_fragment(json_bytes(_overview(hass, manager))),
+                    "entities": json_fragment(json_bytes(_entity_info(hass, manager))),
+                },
+            )
+        message = cached[1]
+        if sent_catalog != manager.catalog_revision:
+            catalog = hass.data.get(_CATALOG_CACHE)
+            if fresh or catalog is None or catalog[0] != manager.catalog_revision:
+                catalog = hass.data[_CATALOG_CACHE] = (
+                    manager.catalog_revision,
+                    json_fragment(json_bytes(_catalog(hass))),
+                )
+            sent_catalog = manager.catalog_revision
+            message = {**message, "catalog": catalog[1]}
+        connection.send_message(websocket_api.event_message(msg["id"], message))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
+        hass, SIGNAL_APPLE_HOME_UPDATED, _send
+    )
+    connection.send_result(msg["id"])
+    _send(fresh=True)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/entities",
+        probatio.Optional("entity_ids"): [cv.entity_id],
+    }
+)
+@callback
+def ws_entities(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return where Apple Home shares entities."""
+    connection.send_result(
+        msg["id"], _entity_info(hass, hass.data[DATA_MANAGER], msg.get("entity_ids"))
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/rules/preview",
+        probatio.Optional("entry_id"): probatio.Any(None, str),
+        probatio.Required("rules"): RULES_FIELD,
+    }
+)
+@callback
+def ws_rules_preview(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return what saving the rules would do to paired entities."""
+    manager = hass.data[DATA_MANAGER]
+    entry_id = msg.get("entry_id")
+    if entry_id is not None and entry_id not in manager.data.bridges:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "Bridge not found"
+        )
+        return
+    connection.send_result(
+        msg["id"], asdict(manager.async_preview(entry_id, msg["rules"]))
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/rules/update",
+        probatio.Optional("entry_id"): probatio.Any(None, str),
+        probatio.Required("rules"): RULES_FIELD,
+        probatio.Optional("unmatched", default=Unmatched.KEEP): UNMATCHED_FIELD,
+    }
+)
+@websocket_api.async_response
+async def ws_rules_update(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Save the rules of a bridge, or of Apple Home as a whole."""
+    manager = hass.data[DATA_MANAGER]
+    entry_id = msg.get("entry_id")
+    if entry_id is not None and entry_id not in manager.data.bridges:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "Bridge not found"
+        )
+        return
+    await manager.async_set_rules(entry_id, msg["rules"], msg["unmatched"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/management/preview",
+        probatio.Required("management"): probatio.In(
+            (MANAGEMENT_AUTO, MANAGEMENT_MANUAL)
+        ),
+    }
+)
+@callback
+def ws_management_preview(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return what switching who manages the bridges would do."""
+    connection.send_result(
+        msg["id"],
+        asdict(hass.data[DATA_MANAGER].async_preview_management(msg["management"])),
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/management/set",
+        probatio.Required("management"): probatio.In(
+            (MANAGEMENT_AUTO, MANAGEMENT_MANUAL)
+        ),
+    }
+)
+@websocket_api.async_response
+async def ws_management_set(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Switch between Home Assistant and the user managing the bridges."""
+    await hass.data[DATA_MANAGER].async_set_management(msg["management"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/bridge/create",
+        probatio.Optional(CONF_NAME): probatio.All(
+            cv.string, probatio.Length(min=3, max=25)
+        ),
+        probatio.Optional("empty", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_bridge_create(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Add a bridge, which means the user manages the bridges from now on."""
+    manager = hass.data[DATA_MANAGER]
+    if manager.paused:
+        _send_paused(connection, msg)
+        return
+    if manager.data.management == MANAGEMENT_AUTO and manager.data.bridges:
+        await manager.async_set_management(MANAGEMENT_MANUAL)
+    rules = Rules.empty() if msg["empty"] else Rules()
+    entry = await manager.async_create_bridge_entry(msg.get(CONF_NAME), rules)
+    connection.send_result(msg["id"], {"entry_id": entry.entry_id if entry else None})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/entry/update",
+        probatio.Required("entry_id"): str,
+        probatio.Optional(CONF_NAME): probatio.All(
+            cv.string, probatio.Length(min=3, max=25)
+        ),
+        probatio.Optional(CONF_PORT): probatio.Port(),
+        probatio.Optional(CONF_IP_ADDRESS): probatio.Any(
+            None, probatio.All(ipaddress.ip_address, cv.string)
+        ),
+        probatio.Optional(CONF_ADVERTISE_IP): [
+            probatio.All(ipaddress.ip_address, cv.string)
+        ],
+        probatio.Optional(CONF_DEVICES): [str],
+        probatio.Optional("main"): True,
+    }
+)
+@callback
+def ws_entry_update(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Change the name, network or buttons and doorbells of a bridge or accessory."""
+    manager = hass.data[DATA_MANAGER]
+    if (entry := _get_entry(hass, connection, msg)) is None:
+        return
+    data = dict(entry.data)
+    options = dict(entry.options)
+    for key in (CONF_NAME, CONF_PORT, CONF_IP_ADDRESS, CONF_ADVERTISE_IP):
+        if key in msg:
+            data[key] = msg[key]
+    # An empty value falls back to the addresses Home Assistant finds itself
+    for key in (CONF_IP_ADDRESS, CONF_ADVERTISE_IP):
+        if key in data and not data[key]:
+            del data[key]
+    if CONF_DEVICES in msg:
+        if entry_is_accessory(entry):
+            connection.send_error(
+                msg["id"],
+                websocket_api.ERR_NOT_SUPPORTED,
+                "Only a bridge shares buttons and doorbells",
+            )
+            return
+        options[CONF_DEVICES] = msg[CONF_DEVICES]
+
+    others = [
+        entry_config(other)
+        for other in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
+        if other.entry_id != entry.entry_id
+    ]
+    if any(other.get(CONF_NAME) == data[CONF_NAME] for other in others):
+        connection.send_error(
+            msg["id"], ERR_NAME_IN_USE, "Another bridge or accessory has this name"
+        )
+        return
+    if any(other.get(CONF_PORT) == data[CONF_PORT] for other in others):
+        connection.send_error(
+            msg["id"], ERR_PORT_IN_USE, "Another bridge or accessory uses this port"
+        )
+        return
+    if msg.get("main") and entry.entry_id not in manager.data.bridges:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_SUPPORTED, "Only a bridge can be main"
+        )
+        return
+
+    title = data[CONF_NAME] if CONF_NAME in msg else entry.title
+    hass.config_entries.async_update_entry(
+        entry, title=title, data=data, options=options
+    )
+    # After the update, since a new main bridge can take over the rules
+    if msg.get("main"):
+        manager.async_set_main_bridge(entry.entry_id)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/entry/unpair",
+        probatio.Required("entry_id"): str,
+    }
+)
+@callback
+def ws_entry_unpair(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Remove all pairings of a bridge or accessory, so it can be paired again."""
+    if (entry := _get_entry(hass, connection, msg)) is None:
+        return
+    if (
+        entry.state is not ConfigEntryState.LOADED
+        or entry.runtime_data.homekit.status != STATUS_RUNNING
+    ):
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_SUPPORTED, "Bridge is not running"
+        )
+        return
+    entry.runtime_data.homekit.async_unpair()
+    hass.data[DATA_MANAGER].async_notify()
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/accessory/create",
+        probatio.Required(CONF_ENTITY_ID): cv.entity_id,
+    }
+)
+@websocket_api.async_response
+async def ws_accessory_create(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Pair an entity on its own."""
+    if hass.data[DATA_MANAGER].paused:
+        _send_paused(connection, msg)
+        return
+    if hass.states.get(msg[CONF_ENTITY_ID]) is None:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "Entity not found"
+        )
+        return
+    entry = await hass.data[DATA_MANAGER].async_create_accessory_entry(
+        msg[CONF_ENTITY_ID]
+    )
+    connection.send_result(msg["id"], {"entry_id": entry.entry_id if entry else None})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/entity/share",
+        probatio.Required(CONF_ENTITY_ID): cv.entity_id,
+        probatio.Required("share"): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_entity_share(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Turn sharing an entity with Apple Home on or off."""
+    manager = hass.data[DATA_MANAGER]
+    if not manager.data.bridges and not msg["share"]:
+        connection.send_result(msg["id"])
+        return
+    if not manager.data.bridges:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_SUPPORTED, "Apple Home is not set up"
+        )
+        return
+    if msg["share"] and manager.paused:
+        _send_paused(connection, msg)
+        return
+    await manager.async_share_entity(msg[CONF_ENTITY_ID], msg["share"])
+    connection.send_result(
+        msg["id"],
+        _entity_info(hass, manager, [msg[CONF_ENTITY_ID]]).get(msg[CONF_ENTITY_ID]),
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/entity_config/get",
+        probatio.Required(CONF_ENTITY_ID): cv.entity_id,
+    }
+)
+@callback
+def ws_entity_config_get(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return the HomeKit options of an entity, with the form to edit them."""
+    entity_id: str = msg[CONF_ENTITY_ID]
+    if (state := hass.states.get(entity_id)) is None:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "Entity not found"
+        )
+        return
+    entry = hass.data[DATA_MANAGER].entry_for_entity_config(entity_id)
+    values: dict[str, Any] = {}
+    if entry is not None:
+        values = to_form(
+            entry_config(entry).get(CONF_ENTITY_CONFIG, {}).get(entity_id, {})
+        )
+    detected = {
+        key: value
+        for key, value in async_detect_linked_sensors(hass, entity_id).items()
+        if key not in values
+    }
+    connection.send_result(
+        msg["id"],
+        {
+            "entry_id": entry.entry_id if entry else None,
+            "fields": entity_option_fields(state),
+            "values": values,
+            "defaults": entity_option_defaults(state),
+            "detected": detected,
+        },
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/entity_config/update",
+        probatio.Required(CONF_ENTITY_ID): cv.entity_id,
+        probatio.Required("config"): dict,
+    }
+)
+@callback
+def ws_entity_config_update(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Change the HomeKit options of an entity."""
+    entity_id: str = msg[CONF_ENTITY_ID]
+    if (entry := hass.data[DATA_MANAGER].entry_for_entity_config(entity_id)) is None:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_SUPPORTED, "Apple Home is not set up"
+        )
+        return
+    try:
+        config = from_form(entity_id, msg["config"])
+    except probatio.Invalid as err:
+        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
+        return
+    all_config = {
+        key: value
+        for key, value in entry.options.get(CONF_ENTITY_CONFIG, {}).items()
+        if key != entity_id
+    }
+    if config:
+        all_config[entity_id] = config
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_ENTITY_CONFIG: all_config}
+    )
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): "homekit/trigger_devices"})
+@websocket_api.async_response
+async def ws_trigger_devices(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return the devices with triggers a bridge can share as buttons and doorbells."""
+    connection.send_result(
+        msg["id"],
+        [
+            {"device_id": device_id, "name": name}
+            for device_id, name in (await async_get_trigger_devices(hass)).items()
+        ],
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/set_enabled",
+        probatio.Required("enabled"): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_set_enabled(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Pause or resume Apple Home as a whole."""
+    await hass.data[DATA_MANAGER].async_set_enabled(msg["enabled"])
+    connection.send_result(msg["id"])

@@ -1,0 +1,311 @@
+"""The HomeKit options of an entity, as a form for the Apple Home page."""
+
+from collections.abc import Mapping
+from typing import Any
+
+from homeassistant.components.alarm_control_panel import (
+    DOMAIN as ALARM_CONTROL_PANEL_DOMAIN,
+)
+from homeassistant.components.binary_sensor import (
+    DOMAIN as BINARY_SENSOR_DOMAIN,
+    BinarySensorDeviceClass,
+)
+from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
+from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
+from homeassistant.components.cover import DOMAIN as COVER_DOMAIN
+from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
+from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
+from homeassistant.components.humidifier import DOMAIN as HUMIDIFIER_DOMAIN
+from homeassistant.components.input_number import DOMAIN as INPUT_NUMBER_DOMAIN
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
+from homeassistant.components.media_player import (
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerDeviceClass,
+)
+from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN, SensorDeviceClass
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN
+from homeassistant.const import ATTR_CODE, CONF_NAME, CONF_TYPE, EntityStateAttribute
+from homeassistant.core import State
+from homeassistant.helpers import selector
+
+from .const import (
+    CAMERA_MODES,
+    CLIMATE_TYPES,
+    CONF_AUDIO_CODEC,
+    CONF_AUDIO_MAP,
+    CONF_AUDIO_PACKET_SIZE,
+    CONF_CAMERA_MODE,
+    CONF_FEATURE,
+    CONF_FEATURE_LIST,
+    CONF_LINKED_BATTERY_CHARGING_SENSOR,
+    CONF_LINKED_BATTERY_SENSOR,
+    CONF_LINKED_DOORBELL_SENSOR,
+    CONF_LINKED_FILTER_CHANGE_INDICATION,
+    CONF_LINKED_FILTER_LIFE_LEVEL,
+    CONF_LINKED_HUMIDITY_SENSOR,
+    CONF_LINKED_MOTION_SENSOR,
+    CONF_LINKED_OBSTRUCTION_SENSOR,
+    CONF_LINKED_PM25_SENSOR,
+    CONF_LINKED_TEMPERATURE_SENSOR,
+    CONF_LINKED_VALVE_DURATION,
+    CONF_LINKED_VALVE_END_TIME,
+    CONF_LOW_BATTERY_THRESHOLD,
+    CONF_MAX_FPS,
+    CONF_MAX_HEIGHT,
+    CONF_MAX_WIDTH,
+    CONF_STREAM_ADDRESS,
+    CONF_STREAM_COUNT,
+    CONF_STREAM_SOURCE,
+    CONF_SUPPORT_AUDIO,
+    CONF_THRESHOLD_CO,
+    CONF_THRESHOLD_CO2,
+    CONF_VIDEO_CODEC,
+    CONF_VIDEO_MAP,
+    CONF_VIDEO_PACKET_SIZE,
+    CONF_VIDEO_PROFILE_NAMES,
+    FAN_TYPES,
+    MAX_STREAM_COUNT,
+    MEDIA_PLAYER_TYPES,
+    SWITCH_TYPES,
+    TYPE_TELEVISION,
+    VALVE_TYPES,
+    VIDEO_PROFILE_NAMES,
+)
+from .util import (
+    VALID_AUDIO_CODECS,
+    VALID_VIDEO_CODECS,
+    get_media_player_features,
+    validate_entity_config,
+)
+
+GROUP_OPTIONS = "options"
+GROUP_LINKED = "linked"
+GROUP_VIDEO_STREAM = "video_stream"
+
+
+def _field(
+    name: str, field_selector: selector.Selector, group: str = GROUP_OPTIONS
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "selector": field_selector.serialize()["selector"],
+        "group": group,
+    }
+
+
+def _entity(
+    name: str, domains: list[str], device_class: str | None = None
+) -> dict[str, Any]:
+    entity_filter = selector.EntityWithDeviceFilterSelectorConfig(domain=domains)
+    if device_class:
+        entity_filter["device_class"] = device_class
+    return _field(
+        name,
+        selector.EntitySelector(selector.EntitySelectorConfig(filter=entity_filter)),
+        GROUP_LINKED,
+    )
+
+
+def _select(
+    name: str, options: list[str], group: str = GROUP_OPTIONS, multiple: bool = False
+) -> dict[str, Any]:
+    return _field(
+        name,
+        selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=options,
+                multiple=multiple,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                translation_key=name,
+            )
+        ),
+        group,
+    )
+
+
+def _number(
+    name: str,
+    group: str = GROUP_OPTIONS,
+    minimum: int = 0,
+    maximum: int | None = None,
+    unit: str | None = None,
+) -> dict[str, Any]:
+    config = selector.NumberSelectorConfig(
+        min=minimum, mode=selector.NumberSelectorMode.BOX
+    )
+    if maximum is not None:
+        config["max"] = maximum
+    if unit:
+        config["unit_of_measurement"] = unit
+    return _field(name, selector.NumberSelector(config), group)
+
+
+def _text(
+    name: str, group: str = GROUP_OPTIONS, password: bool = False
+) -> dict[str, Any]:
+    config = selector.TextSelectorConfig()
+    if password:
+        config["type"] = selector.TextSelectorType.PASSWORD
+    return _field(name, selector.TextSelector(config), group)
+
+
+def entity_option_fields(state: State) -> list[dict[str, Any]]:
+    """Return the fields of the options form for an entity.
+
+    The choices are the ones validate_entity_config accepts.
+    """
+    domain = state.domain
+    device_class = state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+    fields = [
+        _text(CONF_NAME),
+        _entity(CONF_LINKED_BATTERY_SENSOR, [SENSOR_DOMAIN], SensorDeviceClass.BATTERY),
+        _entity(
+            CONF_LINKED_BATTERY_CHARGING_SENSOR,
+            [BINARY_SENSOR_DOMAIN],
+            BinarySensorDeviceClass.BATTERY_CHARGING,
+        ),
+        _number(CONF_LOW_BATTERY_THRESHOLD, GROUP_LINKED, maximum=100, unit="%"),
+    ]
+    if domain in (ALARM_CONTROL_PANEL_DOMAIN, LOCK_DOMAIN):
+        fields.append(_text(ATTR_CODE, password=True))
+    if domain in (LOCK_DOMAIN, CAMERA_DOMAIN):
+        fields.append(
+            _entity(CONF_LINKED_DOORBELL_SENSOR, [BINARY_SENSOR_DOMAIN, EVENT_DOMAIN])
+        )
+    if domain == MEDIA_PLAYER_DOMAIN:
+        if device_class in (
+            MediaPlayerDeviceClass.TV,
+            MediaPlayerDeviceClass.PROJECTOR,
+        ):
+            fields.append(_select(CONF_TYPE, MEDIA_PLAYER_TYPES))
+        # The accessory refuses features the media player does not support
+        elif device_class != MediaPlayerDeviceClass.RECEIVER and (
+            features := get_media_player_features(state)
+        ):
+            fields.append(_select(CONF_FEATURE_LIST, features, multiple=True))
+    elif domain == CAMERA_DOMAIN:
+        fields.extend(
+            [
+                _select(CONF_CAMERA_MODE, CAMERA_MODES),
+                _entity(
+                    CONF_LINKED_MOTION_SENSOR, [BINARY_SENSOR_DOMAIN, EVENT_DOMAIN]
+                ),
+                _field(
+                    CONF_SUPPORT_AUDIO, selector.BooleanSelector(), GROUP_VIDEO_STREAM
+                ),
+                _select(CONF_VIDEO_CODEC, VALID_VIDEO_CODECS, GROUP_VIDEO_STREAM),
+                _select(CONF_AUDIO_CODEC, VALID_AUDIO_CODECS, GROUP_VIDEO_STREAM),
+                _text(CONF_STREAM_SOURCE, GROUP_VIDEO_STREAM),
+                _text(CONF_STREAM_ADDRESS, GROUP_VIDEO_STREAM),
+                _number(CONF_MAX_WIDTH, GROUP_VIDEO_STREAM, 1, unit="px"),
+                _number(CONF_MAX_HEIGHT, GROUP_VIDEO_STREAM, 1, unit="px"),
+                _number(CONF_MAX_FPS, GROUP_VIDEO_STREAM, 1),
+                _number(CONF_STREAM_COUNT, GROUP_VIDEO_STREAM, 1, MAX_STREAM_COUNT),
+                _select(
+                    CONF_VIDEO_PROFILE_NAMES,
+                    VIDEO_PROFILE_NAMES,
+                    GROUP_VIDEO_STREAM,
+                    multiple=True,
+                ),
+                _text(CONF_VIDEO_MAP, GROUP_VIDEO_STREAM),
+                _text(CONF_AUDIO_MAP, GROUP_VIDEO_STREAM),
+                _number(CONF_VIDEO_PACKET_SIZE, GROUP_VIDEO_STREAM, 1),
+                _number(CONF_AUDIO_PACKET_SIZE, GROUP_VIDEO_STREAM, 1),
+            ]
+        )
+    elif domain in (SWITCH_DOMAIN, VALVE_DOMAIN):
+        fields.extend(
+            [
+                _select(
+                    CONF_TYPE, SWITCH_TYPES if domain == SWITCH_DOMAIN else VALVE_TYPES
+                ),
+                _entity(
+                    CONF_LINKED_VALVE_DURATION, [INPUT_NUMBER_DOMAIN, NUMBER_DOMAIN]
+                ),
+                _entity(CONF_LINKED_VALVE_END_TIME, [SENSOR_DOMAIN]),
+            ]
+        )
+    elif domain == FAN_DOMAIN:
+        fields.extend(
+            [
+                _select(CONF_TYPE, FAN_TYPES),
+                _entity(
+                    CONF_LINKED_HUMIDITY_SENSOR,
+                    [SENSOR_DOMAIN],
+                    SensorDeviceClass.HUMIDITY,
+                ),
+                _entity(
+                    CONF_LINKED_PM25_SENSOR, [SENSOR_DOMAIN], SensorDeviceClass.PM25
+                ),
+                _entity(
+                    CONF_LINKED_TEMPERATURE_SENSOR,
+                    [SENSOR_DOMAIN],
+                    SensorDeviceClass.TEMPERATURE,
+                ),
+                _entity(CONF_LINKED_FILTER_CHANGE_INDICATION, [BINARY_SENSOR_DOMAIN]),
+                _entity(CONF_LINKED_FILTER_LIFE_LEVEL, [SENSOR_DOMAIN]),
+            ]
+        )
+    elif domain == HUMIDIFIER_DOMAIN:
+        fields.append(
+            _entity(
+                CONF_LINKED_HUMIDITY_SENSOR, [SENSOR_DOMAIN], SensorDeviceClass.HUMIDITY
+            )
+        )
+    elif domain == COVER_DOMAIN:
+        fields.append(_entity(CONF_LINKED_OBSTRUCTION_SENSOR, [BINARY_SENSOR_DOMAIN]))
+    elif domain == CLIMATE_DOMAIN:
+        fields.append(_select(CONF_TYPE, CLIMATE_TYPES))
+    elif domain == SENSOR_DOMAIN:
+        if device_class == SensorDeviceClass.CO:
+            fields.append(_number(CONF_THRESHOLD_CO, unit="ppm"))
+        elif device_class == SensorDeviceClass.CO2:
+            fields.append(_number(CONF_THRESHOLD_CO2, unit="ppm"))
+    return fields
+
+
+def entity_option_defaults(state: State) -> dict[str, Any]:
+    """Return the values an entity uses when nothing is set."""
+    defaults = to_form(validate_entity_config({state.entity_id: {}})[state.entity_id])
+    if state.domain == MEDIA_PLAYER_DOMAIN and state.attributes.get(
+        EntityStateAttribute.DEVICE_CLASS
+    ) in (MediaPlayerDeviceClass.TV, MediaPlayerDeviceClass.PROJECTOR):
+        defaults.setdefault(CONF_TYPE, TYPE_TELEVISION)
+    return defaults
+
+
+def to_form(config: Mapping[str, Any]) -> dict[str, Any]:
+    """Return stored options in the shape the form edits them in."""
+    values = dict(config)
+    if isinstance(features := values.get(CONF_FEATURE_LIST), dict):
+        values[CONF_FEATURE_LIST] = list(features)
+    elif isinstance(features, list):
+        values[CONF_FEATURE_LIST] = [
+            item[CONF_FEATURE] if isinstance(item, dict) else item for item in features
+        ]
+    return values
+
+
+def from_form(entity_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate the form values, keeping only what differs from the defaults.
+
+    Raises probatio.Invalid for invalid values.
+    """
+    config = {
+        key: value
+        for key, value in values.items()
+        if value is not None and value not in ("", [])
+    }
+    if CONF_FEATURE_LIST in config:
+        config[CONF_FEATURE_LIST] = [
+            {CONF_FEATURE: feature} for feature in config[CONF_FEATURE_LIST]
+        ]
+    validated = validate_entity_config({entity_id: config})[entity_id]
+    defaults = validate_entity_config({entity_id: {}})[entity_id]
+    return {
+        key: value
+        for key, value in validated.items()
+        if key not in defaults or defaults[key] != value
+    }

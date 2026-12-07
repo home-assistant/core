@@ -6,7 +6,6 @@ import pytest
 
 from homeassistant.components.climate import ATTR_CURRENT_HUMIDITY, ClimateEntityFeature
 from homeassistant.components.cover import CoverEntityFeature
-from homeassistant.components.homekit import TYPE_AIR_PURIFIER
 from homeassistant.components.homekit.accessories import (
     TYPES,
     climate_supports_heater_cooler,
@@ -16,6 +15,7 @@ from homeassistant.components.homekit.const import (
     ATTR_INTEGRATION,
     CONF_FEATURE_LIST,
     FEATURE_ON_OFF,
+    TYPE_AIR_PURIFIER,
     TYPE_FAN,
     TYPE_FAUCET,
     TYPE_HEATER_COOLER,

@@ -871,6 +871,7 @@ def test_home_driver(iid_storage) -> None:
         patch(
             "homeassistant.components.homekit.accessories.async_dismiss_setup_message"
         ) as mock_dissmiss_msg,
+        patch("homeassistant.components.homekit.accessories.async_dispatcher_send"),
     ):
         driver.pair("client_uuid", "client_public", b"1")
 
@@ -883,6 +884,7 @@ def test_home_driver(iid_storage) -> None:
         patch(
             "homeassistant.components.homekit.accessories.async_show_setup_message"
         ) as mock_show_msg,
+        patch("homeassistant.components.homekit.accessories.async_dispatcher_send"),
     ):
         driver.unpair("client_uuid")
 

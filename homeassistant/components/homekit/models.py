@@ -1,7 +1,7 @@
 """Models for the HomeKit component."""
 
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 
@@ -18,3 +18,18 @@ class HomeKitEntryData:
     homekit: HomeKit
     pairing_qr: bytes | None = None
     pairing_qr_secret: str | None = None
+    # The entry's settings as the bridge runs them, to tell what an update changed
+    saved_config: dict[str, Any] = field(default_factory=dict)
+
+    def setup_code(self) -> str | None:
+        """Return the code to pair with, once the bridge has started."""
+        if (driver := self.homekit.driver) is None:
+            return None
+        pincode: bytes = driver.state.pincode
+        return pincode.decode()
+
+    def pairing_qr_url(self, entry_id: str) -> str | None:
+        """Return the URL of the pairing QR code, once the bridge made one."""
+        if self.pairing_qr_secret is None:
+            return None
+        return f"/api/homekit/pairingqr?{entry_id}-{self.pairing_qr_secret}"

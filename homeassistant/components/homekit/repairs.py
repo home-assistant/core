@@ -1,0 +1,330 @@
+"""Repairs for HomeKit: the issues Apple Home raises, and their fix flows."""
+
+import asyncio
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_ENTITY_ID
+from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.helpers import issue_registry as ir
+
+from .const import DATA_MANAGER, DOMAIN, MANAGEMENT_MANUAL, Unmatched
+from .models import HomeKitConfigEntry
+
+if TYPE_CHECKING:
+    from .manager import AppleHomeManager
+
+ISSUE_NO_LONGER_MATCHES = "no_longer_matches"
+ISSUE_NEW_BRIDGE = "new_bridge_to_pair"
+ISSUE_BRIDGE_FULL = "bridge_full"
+ISSUE_NEW_ACCESSORY = "new_accessory"
+
+
+def _entry_title(hass: HomeAssistant, entry_id: str) -> str:
+    entry = hass.config_entries.async_get_entry(entry_id)
+    return entry.title if entry else entry_id
+
+
+def _entity_names(hass: HomeAssistant, entity_ids: Iterable[str]) -> list[str]:
+    return [
+        state.name if (state := hass.states.get(entity_id)) else entity_id
+        for entity_id in sorted(entity_ids)
+    ]
+
+
+@callback
+def async_update_bridge_issues(hass: HomeAssistant, manager: AppleHomeManager) -> None:
+    """Raise and clear the repairs about what each bridge shares."""
+    for entry_id in manager.data.bridges:
+        title = _entry_title(hass, entry_id)
+        issue_id = f"{ISSUE_NO_LONGER_MATCHES}_{entry_id}"
+        if entities := manager.no_longer_matching.get(entry_id):
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                issue_id,
+                data={"entry_id": entry_id},
+                is_fixable=True,
+                is_persistent=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_NO_LONGER_MATCHES,
+                translation_placeholders={
+                    "bridge": title,
+                    "entities": "\n".join(
+                        f"- {name} ({entity_id})"
+                        for name, entity_id in zip(
+                            _entity_names(hass, entities), sorted(entities), strict=True
+                        )
+                    ),
+                },
+            )
+        else:
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+        issue_id = f"{ISSUE_BRIDGE_FULL}_{entry_id}"
+        if manager.data.management == MANAGEMENT_MANUAL and (
+            waiting := manager.waiting.get(entry_id)
+        ):
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_BRIDGE_FULL,
+                translation_placeholders={
+                    "bridge": title,
+                    "count": str(len(waiting)),
+                    "limit": str(manager.capacity(entry_id)),
+                },
+            )
+        else:
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
+@callback
+def async_update_new_accessory_issues(
+    hass: HomeAssistant, pending: Iterable[str], cleared: Iterable[str]
+) -> None:
+    """Raise a repair for each new TV, camera or lock, instead of pairing it."""
+    for entity_id in cleared:
+        ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_NEW_ACCESSORY}_{entity_id}")
+    for entity_id in pending:
+        state = hass.states.get(entity_id)
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"{ISSUE_NEW_ACCESSORY}_{entity_id}",
+            data={CONF_ENTITY_ID: entity_id},
+            is_fixable=True,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_NEW_ACCESSORY,
+            translation_placeholders={"name": state.name if state else entity_id},
+        )
+
+
+@callback
+def async_create_new_bridge_issue(
+    hass: HomeAssistant, entry: HomeKitConfigEntry
+) -> None:
+    """Ask the user to pair a bridge Home Assistant added."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"{ISSUE_NEW_BRIDGE}_{entry.entry_id}",
+        data={"entry_id": entry.entry_id},
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_NEW_BRIDGE,
+        translation_placeholders={"bridge": entry.title},
+    )
+
+
+@callback
+def async_delete_new_bridge_issue(hass: HomeAssistant, entry_id: str) -> None:
+    """Drop the reminder to pair a bridge."""
+    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_NEW_BRIDGE}_{entry_id}")
+
+
+@callback
+def async_delete_bridge_issues(hass: HomeAssistant, entry_id: str) -> None:
+    """Drop every repair about a bridge."""
+    for issue in (ISSUE_NO_LONGER_MATCHES, ISSUE_NEW_BRIDGE, ISSUE_BRIDGE_FULL):
+        ir.async_delete_issue(hass, DOMAIN, f"{issue}_{entry_id}")
+
+
+def _pairing_placeholders(hass: HomeAssistant, entry_id: str) -> dict[str, str]:
+    """Return the pairing code and QR code of a running bridge or accessory."""
+    entry: HomeKitConfigEntry | None = hass.config_entries.async_get_entry(entry_id)
+    if (
+        entry is None
+        or entry.state is not ConfigEntryState.LOADED
+        or (code := entry.runtime_data.setup_code()) is None
+    ):
+        return {"code": "-", "qr_code": ""}
+    url = entry.runtime_data.pairing_qr_url(entry_id)
+    return {"code": code, "qr_code": f"![QR code]({url})" if url else ""}
+
+
+class NoLongerMatchesRepairFlow(RepairsFlow):
+    """Keep or remove paired entities a bridge's rules no longer share."""
+
+    def __init__(self, entry_id: str) -> None:
+        """Initialize the flow."""
+        self._entry_id = entry_id
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Let the user choose."""
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["keep", "remove"],
+            description_placeholders=self._placeholders(),
+        )
+
+    def _placeholders(self) -> dict[str, str]:
+        manager = self.hass.data[DATA_MANAGER]
+        entity_ids = manager.no_longer_matching.get(self._entry_id, set())
+        return {
+            "bridge": _entry_title(self.hass, self._entry_id),
+            "entities": "\n".join(
+                f"- {name}" for name in _entity_names(self.hass, entity_ids)
+            ),
+        }
+
+    async def async_step_keep(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Keep them shared, as exceptions."""
+        await self.hass.data[DATA_MANAGER].async_resolve_no_longer_matching(
+            self._entry_id, Unmatched.KEEP
+        )
+        return self.async_create_entry(data={})
+
+    async def async_step_remove(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Remove them from Apple Home."""
+        await self.hass.data[DATA_MANAGER].async_resolve_no_longer_matching(
+            self._entry_id, Unmatched.REMOVE
+        )
+        return self.async_create_entry(data={})
+
+
+class NewBridgeRepairFlow(RepairsFlow):
+    """Show the code of a bridge Home Assistant added."""
+
+    def __init__(self, entry_id: str) -> None:
+        """Initialize the flow."""
+        self._entry_id = entry_id
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Start the flow."""
+        return await self.async_step_confirm()
+
+    async def async_step_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Show how to pair the new bridge."""
+        if user_input is not None:
+            return self.async_create_entry(data={})
+        return self.async_show_form(
+            step_id="confirm",
+            description_placeholders={
+                "bridge": _entry_title(self.hass, self._entry_id),
+                **_pairing_placeholders(self.hass, self._entry_id),
+            },
+        )
+
+
+class NewAccessoryRepairFlow(RepairsFlow):
+    """Add a new TV, camera or lock to Apple Home, or ignore it."""
+
+    def __init__(self, entity_id: str) -> None:
+        """Initialize the flow."""
+        self._entity_id = entity_id
+        self._entry_id: str | None = None
+        self._add_task: asyncio.Task[str | None] | None = None
+
+    @property
+    def _name(self) -> str:
+        state: State | None = self.hass.states.get(self._entity_id)
+        return state.name if state else self._entity_id
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Let the user choose."""
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["add", "ignore"],
+            description_placeholders={"name": self._name},
+        )
+
+    async def async_step_add(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Pair it on its own, waiting while it starts and gets its code."""
+        if self._add_task is None:
+            if self.hass.data[DATA_MANAGER].paused:
+                return self.async_abort(
+                    reason="paused", description_placeholders={"name": self._name}
+                )
+            self._add_task = self.hass.async_create_task(self._async_add())
+        if not self._add_task.done():
+            return self.async_show_progress(
+                step_id="add",
+                progress_action="adding",
+                progress_task=self._add_task,
+                description_placeholders={"name": self._name},
+            )
+        add_task, self._add_task = self._add_task, None
+        if (entry_id := add_task.result()) is None:
+            return self.async_show_progress_done(next_step_id="cannot_add")
+        self._entry_id = entry_id
+        return self.async_show_progress_done(next_step_id="added")
+
+    async def _async_add(self) -> str | None:
+        """Add the accessory and wait until it runs, returning its entry."""
+        manager = self.hass.data[DATA_MANAGER]
+        entry = await manager.async_create_accessory_entry(self._entity_id)
+        if entry is None:
+            return None
+        await manager.async_wait_running(entry.entry_id)
+        return entry.entry_id
+
+    async def async_step_added(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Show the code, without taking the input that led here as an answer."""
+        return await self.async_step_pair()
+
+    async def async_step_cannot_add(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Tell that it could not be added."""
+        return self.async_abort(
+            reason="cannot_add", description_placeholders={"name": self._name}
+        )
+
+    async def async_step_pair(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Show how to pair it."""
+        if user_input is not None or self._entry_id is None:
+            return self.async_create_entry(data={})
+        return self.async_show_form(
+            step_id="pair",
+            description_placeholders={
+                "name": self._name,
+                **_pairing_placeholders(self.hass, self._entry_id),
+            },
+        )
+
+    async def async_step_ignore(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Stop suggesting it."""
+        self.hass.data[DATA_MANAGER].async_dismiss_suggestion(self._entity_id)
+        return self.async_create_entry(data={})
+
+
+async def async_create_fix_flow(
+    hass: HomeAssistant, issue_id: str, data: dict[str, Any] | None
+) -> RepairsFlow:
+    """Create the flow that fixes an issue."""
+    if TYPE_CHECKING:
+        assert data is not None
+    if issue_id.startswith(ISSUE_NO_LONGER_MATCHES):
+        return NoLongerMatchesRepairFlow(data["entry_id"])
+    if issue_id.startswith(ISSUE_NEW_BRIDGE):
+        return NewBridgeRepairFlow(data["entry_id"])
+    if issue_id.startswith(ISSUE_NEW_ACCESSORY):
+        return NewAccessoryRepairFlow(data[CONF_ENTITY_ID])
+    raise ValueError(f"Unknown issue {issue_id}")

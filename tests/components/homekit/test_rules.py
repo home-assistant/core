@@ -1,0 +1,236 @@
+"""Test the rules that decide what Apple Home shares."""
+
+from typing import Any
+
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+
+from homeassistant.components.homekit.rules import (
+    LocationLookup,
+    Rules,
+    async_match_state,
+    async_matching_states,
+    async_merge_exceptions,
+    async_preview_rules,
+    rules_from_filter,
+)
+from homeassistant.components.media_player import MediaPlayerDeviceClass
+from homeassistant.const import EntityCategory, EntityStateAttribute
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+    floor_registry as fr,
+    label_registry as lr,
+)
+from homeassistant.helpers.entityfilter import FILTER_SCHEMA
+
+TV_ATTRIBUTES = {
+    EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
+    EntityStateAttribute.SUPPORTED_FEATURES: 1,
+}
+
+
+@pytest.fixture
+def states(hass: HomeAssistant) -> None:
+    """Set up a few entities of different types."""
+    hass.states.async_set("light.kitchen", "on")
+    hass.states.async_set("light.porch", "on")
+    hass.states.async_set("switch.fountain", "off")
+    hass.states.async_set("binary_sensor.door", "off")
+    hass.states.async_set("sensor.unsupported", "1")
+    hass.states.async_set("media_player.tv", "on", TV_ATTRIBUTES)
+
+
+@pytest.mark.usefixtures("states")
+@pytest.mark.parametrize(
+    ("rules", "expected"),
+    [
+        pytest.param(
+            Rules(),
+            {
+                "light.kitchen",
+                "light.porch",
+                "switch.fountain",
+            },
+            id="default_types",
+        ),
+        pytest.param(Rules.empty(), set(), id="empty"),
+        pytest.param(
+            Rules(types=frozenset({"lights"}), never=("light.porch",)),
+            {"light.kitchen"},
+            id="never",
+        ),
+        pytest.param(
+            Rules.empty().with_always(["binary_sensor.door"]),
+            {"binary_sensor.door"},
+            id="always",
+        ),
+        pytest.param(
+            Rules(always_globs=("light.k*",), never_globs=("switch.*",)),
+            {
+                "light.kitchen",
+                "light.porch",
+            },
+            id="globs",
+        ),
+        pytest.param(
+            Rules.empty().with_always(["media_player.tv"]),
+            {"media_player.tv"},
+            id="tv_kept_on_bridge_by_exception",
+        ),
+        pytest.param(
+            Rules(types=frozenset({"media_players"})),
+            set(),
+            id="tv_never_bridged_by_type",
+        ),
+    ],
+)
+async def test_matching(hass: HomeAssistant, rules: Rules, expected: set[str]) -> None:
+    """Test which entities the rules share."""
+    assert async_matching_states(hass, rules) == expected
+
+
+async def test_where_follows_device_area_and_floor(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    floor_registry: fr.FloorRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    label_registry: lr.LabelRegistry,
+) -> None:
+    """Test places match on the area, a floor's areas, and labels."""
+    config_entry = MockConfigEntry(domain="demo")
+    config_entry.add_to_hass(hass)
+    ground = floor_registry.async_create("Ground")
+    kitchen = area_registry.async_create("Kitchen", floor_id=ground.floor_id)
+    garden = area_registry.async_create("Garden")
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={("demo", "1")}
+    )
+    device_registry.async_update_device(device.id, area_id=kitchen.id)
+    on_device = entity_registry.async_get_or_create(
+        "light", "demo", "1", device_id=device.id, suggested_object_id="kitchen"
+    )
+    in_garden = entity_registry.async_get_or_create(
+        "light", "demo", "2", suggested_object_id="garden"
+    )
+    entity_registry.async_update_entity(in_garden.entity_id, area_id=garden.id)
+    hidden = entity_registry.async_get_or_create(
+        "light",
+        "demo",
+        "3",
+        suggested_object_id="config",
+        entity_category=EntityCategory.CONFIG,
+    )
+    for entry in (on_device, in_garden, hidden):
+        hass.states.async_set(entry.entity_id, "on")
+
+    lookup = LocationLookup(hass)
+    by_floor = Rules(areas=frozenset(), floors=frozenset({ground.floor_id}))
+    assert async_match_state(by_floor, hass.states.get(on_device.entity_id), lookup)
+    assert not async_match_state(by_floor, hass.states.get(in_garden.entity_id), lookup)
+    by_area = Rules(areas=frozenset({garden.id}))
+    assert async_matching_states(hass, by_area) == {in_garden.entity_id}
+    outdoor = label_registry.async_create("Outdoor")
+    entity_registry.async_update_entity(on_device.entity_id, labels={outdoor.label_id})
+    by_label = Rules(areas=frozenset(), labels=frozenset({outdoor.label_id}))
+    assert async_matching_states(hass, by_label) == {on_device.entity_id}
+    assert async_matching_states(hass, Rules()) == {
+        on_device.entity_id,
+        in_garden.entity_id,
+    }
+
+
+def test_rules_round_trip() -> None:
+    """Test rules survive storage and the websocket API."""
+    rules = Rules(
+        types=frozenset({"lights"}),
+        labels=frozenset({"outdoor"}),
+        areas=frozenset({"kitchen"}),
+        floors=frozenset({"ground"}),
+        always=("switch.a",),
+        never=("light.b",),
+        always_globs=("light.c*",),
+        never_globs=("light.d*",),
+    )
+    assert Rules.from_dict(rules.as_dict()) == rules
+    assert Rules.from_dict({}) == Rules()
+
+
+@pytest.mark.usefixtures("states")
+@pytest.mark.parametrize(
+    "entity_filter",
+    [
+        pytest.param({}, id="empty"),
+        pytest.param({"include_domains": ["light"]}, id="include_domain"),
+        pytest.param(
+            {"include_domains": ["light"], "exclude_entities": ["light.porch"]},
+            id="include_domain_exclude_entity",
+        ),
+        pytest.param(
+            {"include_entities": ["light.kitchen", "binary_sensor.door"]},
+            id="include_entities",
+        ),
+        pytest.param({"exclude_domains": ["light"]}, id="exclude_domain"),
+        pytest.param(
+            {"include_entity_globs": ["light.*"], "exclude_entities": ["light.porch"]},
+            id="globs",
+        ),
+    ],
+)
+async def test_rules_from_filter_share_the_same(
+    hass: HomeAssistant, entity_filter: dict[str, Any]
+) -> None:
+    """Test converted filters share what the filter included, TVs aside."""
+    legacy = FILTER_SCHEMA(entity_filter)
+    expected = {
+        state.entity_id
+        for state in hass.states.async_all()
+        if legacy(state.entity_id)
+        and state.entity_id not in ("sensor.unsupported", "media_player.tv")
+    }
+    assert set(async_matching_states(hass, rules_from_filter(entity_filter))) == (
+        expected
+    )
+
+
+async def test_preview_rules(hass: HomeAssistant) -> None:
+    """Test a preview lists what the rules add, and what they no longer share."""
+    hass.states.async_set("light.kitchen", "on")
+    hass.states.async_set("light.porch", "on")
+    hass.states.async_set("switch.fountain", "off")
+    bridges = {"main": ["light.kitchen"], "other": ["switch.fountain"]}
+
+    preview = async_preview_rules(
+        hass, Rules(types=frozenset({"lights"})), bridges, ["main", "other"], set()
+    )
+
+    assert preview.added == ["light.porch"]
+    assert preview.no_longer_matching == ["switch.fountain"]
+    # Only the bridges in scope are checked, and accessories are never added
+    preview = async_preview_rules(
+        hass, Rules(types=frozenset({"lights"})), bridges, ["main"], {"light.porch"}
+    )
+    assert preview.added == []
+    assert preview.no_longer_matching == []
+
+
+async def test_merge_exceptions(hass: HomeAssistant) -> None:
+    """Test merging keeps what other bridges share or pick, but not accessories."""
+    hass.states.async_set("light.kitchen", "on")
+    hass.states.async_set("switch.fountain", "off")
+    hass.states.async_set("switch.pump", "off")
+    hass.states.async_set("cover.garage", "closed")
+    bridges = {"main": ["light.kitchen"], "other": ["switch.fountain"]}
+
+    exceptions = async_merge_exceptions(
+        hass,
+        Rules(types=frozenset({"lights"})),
+        [Rules(types=frozenset({"switches"}))],
+        bridges,
+        {"switch.pump"},
+    )
+
+    assert exceptions == ["switch.fountain"]

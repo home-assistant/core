@@ -18,6 +18,8 @@ from homeassistant.components.homekit.const import (
     DOMAIN,
     HOMEKIT_MODE_ACCESSORY,
 )
+from homeassistant.components.homekit.rules import Rules
+from homeassistant.components.homekit.share_types import ShareTypeId
 from homeassistant.const import CONF_NAME, CONF_PORT, EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -37,8 +39,13 @@ async def test_config_entry_not_running(
     diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
     assert diag == {
         "config-entry": {
-            "data": {"name": "mock_name", "port": 12345},
-            "options": {},
+            "data": {
+                "name": "mock_name",
+                "port": 12345,
+                "unique_linked_sensors": False,
+            },
+            # A bridge from before Apple Home gets rules that share the same
+            "options": {"rules": Rules(types=frozenset(ShareTypeId)).as_dict()},
             "title": "Mock Title",
             "version": 1,
         },
@@ -139,8 +146,13 @@ async def test_config_entry_running(
         ],
         "client_properties": {},
         "config-entry": {
-            "data": {"name": "mock_name", "port": 12345},
-            "options": {},
+            "data": {
+                "name": "mock_name",
+                "port": 12345,
+                "unique_linked_sensors": False,
+            },
+            # A bridge from before Apple Home gets rules that share the same
+            "options": {"rules": Rules(types=frozenset(ShareTypeId)).as_dict()},
             "title": "Mock Title",
             "version": 1,
         },
@@ -280,7 +292,11 @@ async def test_config_entry_accessory(
         },
         "client_properties": {},
         "config-entry": {
-            "data": {"name": "mock_name", "port": 12345},
+            "data": {
+                "name": "mock_name",
+                "port": 12345,
+                "unique_linked_sensors": False,
+            },
             "options": {
                 "filter": {
                     "exclude_domains": [],
@@ -634,7 +650,11 @@ async def test_config_entry_with_trigger_accessory(
         ],
         "client_properties": {},
         "config-entry": {
-            "data": {"name": "mock_name", "port": 12345},
+            "data": {
+                "name": "mock_name",
+                "port": 12345,
+                "unique_linked_sensors": False,
+            },
             "options": {
                 "devices": [device_id],
                 "filter": {
@@ -643,6 +663,7 @@ async def test_config_entry_with_trigger_accessory(
                     "include_domains": [],
                     "include_entities": ["light.none"],
                 },
+                "rules": Rules(types=frozenset(), always=("light.none",)).as_dict(),
             },
             "title": "Mock Title",
             "version": 1,
