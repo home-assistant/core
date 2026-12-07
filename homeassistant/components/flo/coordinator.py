@@ -293,7 +293,11 @@ class FloDeviceDataUpdateCoordinator(DataUpdateCoordinator[None]):
                 timestamp = dt_util.parse_datetime(raw_timestamp)
             except ValueError:
                 continue
-            if timestamp is None or (newest_at is not None and timestamp <= newest_at):
+            if timestamp is None:
+                continue
+            # Naive and aware datetimes cannot be ordered against each other.
+            timestamp = dt_util.as_utc(timestamp)
+            if newest_at is not None and timestamp <= newest_at:
                 continue
             newest = event
             newest_at = timestamp

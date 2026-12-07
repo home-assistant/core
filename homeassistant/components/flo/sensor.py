@@ -24,6 +24,19 @@ from .coordinator import FloConfigEntry
 from .entity import FloEntity
 
 
+def _aware_event_time(value: object) -> datetime | None:
+    """Return a timezone-aware event time, or None when it cannot be used."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = dt_util.parse_datetime(value)
+    except ValueError:
+        return None
+    if parsed is None or parsed.tzinfo is None:
+        return None
+    return parsed
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: FloConfigEntry,
@@ -158,9 +171,9 @@ class FloLastEventStartSensor(FloEntity, SensorEntity):
     def native_value(self) -> datetime | None:
         """Return the start time of the last water-flow event."""
         event = self._device.last_water_event
-        if event is None or (start_at := event.get("startAt")) is None:
+        if event is None:
             return None
-        return dt_util.parse_datetime(start_at)
+        return _aware_event_time(event.get("startAt"))
 
 
 class FloLastEventEndSensor(FloEntity, SensorEntity):
@@ -178,9 +191,9 @@ class FloLastEventEndSensor(FloEntity, SensorEntity):
     def native_value(self) -> datetime | None:
         """Return the end time of the last water-flow event."""
         event = self._device.last_water_event
-        if event is None or (end_at := event.get("endAt")) is None:
+        if event is None:
             return None
-        return dt_util.parse_datetime(end_at)
+        return _aware_event_time(event.get("endAt"))
 
 
 class FloSystemModeSensor(FloEntity, SensorEntity):

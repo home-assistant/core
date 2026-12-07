@@ -204,6 +204,44 @@ async def test_last_event_ignores_unusable_timestamps(
     )
 
 
+@pytest.mark.parametrize(
+    "flodetect_events_response",
+    [
+        _events_payload(
+            {"id": "naive", "endAt": "2026-07-12T00:00:00", "totalGal": 9},
+            {
+                "id": "aware",
+                "endAt": "2026-07-13T00:00:00Z",
+                "startAt": "not-a-timestamp",
+                "totalGal": 2.4,
+            },
+        )
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("aioclient_mock_fixture")
+async def test_last_event_mixed_timezones_do_not_crash(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Naive and unparsable timestamps do not fail the device update."""
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.smart_water_shutoff_last_water_event").state == "2.4"
+    assert (
+        hass.states.get("sensor.smart_water_shutoff_last_water_event_start").state
+        == STATE_UNKNOWN
+    )
+    assert (
+        hass.states.get("sensor.smart_water_shutoff_last_water_event_end").state
+        == "2026-07-13T00:00:00+00:00"
+    )
+    assert hass.states.get("sensor.smart_water_shutoff_current_system_mode").state == (
+        "home"
+    )
+
+
 @pytest.mark.usefixtures("aioclient_mock_fixture")
 async def test_manual_update_entity(
     hass: HomeAssistant,
