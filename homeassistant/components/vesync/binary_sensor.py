@@ -17,8 +17,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .common import rgetattr
-from .const import VS_DEVICES, VS_DISCOVERY
+from .common import is_air_fryer, rgetattr
+from .const import VS_DISCOVERY
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
 from .entity import VeSyncBaseEntity
 
@@ -52,6 +52,12 @@ SENSOR_DESCRIPTIONS: tuple[VeSyncBinarySensorEntityDescription, ...] = (
             lambda device: rgetattr(device, "state.water_tank_lifted") is not None
         ),
     ),
+    VeSyncBinarySensorEntityDescription(
+        key="sync_chambers",
+        translation_key="sync_chambers",
+        is_on=lambda device: device.state.sync_chambers,
+        exists_fn=lambda device: is_air_fryer(device) and device.is_dual_chamber,
+    ),
 )
 
 
@@ -70,7 +76,9 @@ async def async_setup_entry(
         _setup_entities(devices, async_add_entities, coordinator)
 
     config_entry.async_on_unload(
-        async_dispatcher_connect(hass, VS_DISCOVERY.format(VS_DEVICES), discover)
+        async_dispatcher_connect(
+            hass, VS_DISCOVERY.format(config_entry.entry_id), discover
+        )
     )
 
     _setup_entities(
@@ -95,7 +103,7 @@ def _setup_entities(
     )
 
 
-class VeSyncBinarySensor(BinarySensorEntity, VeSyncBaseEntity):
+class VeSyncBinarySensor(BinarySensorEntity, VeSyncBaseEntity[VeSyncBaseDevice]):
     """Vesync binary sensor class."""
 
     entity_description: VeSyncBinarySensorEntityDescription

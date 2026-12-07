@@ -47,11 +47,7 @@ async def test_full_flow(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Check full flow."""
-    assert await setup.async_setup_component(
-        hass,
-        DOMAIN,
-        {},
-    )
+    assert await setup.async_setup_component(hass, "application_credentials", {})
     await application_credentials.async_import_client_credential(
         hass,
         DOMAIN,
@@ -118,11 +114,7 @@ async def test_full_flow(
 @pytest.mark.usefixtures("current_request_with_host")
 async def test_abort_if_authorization_timeout(hass: HomeAssistant) -> None:
     """Check yolink authorization timeout."""
-    assert await setup.async_setup_component(
-        hass,
-        DOMAIN,
-        {},
-    )
+    assert await setup.async_setup_component(hass, "application_credentials", {})
     await application_credentials.async_import_client_credential(
         hass,
         DOMAIN,
@@ -147,11 +139,7 @@ async def test_reauthentication(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Test yolink reauthentication."""
-    await setup.async_setup_component(
-        hass,
-        DOMAIN,
-        {},
-    )
+    assert await setup.async_setup_component(hass, "application_credentials", {})
 
     await application_credentials.async_import_client_credential(
         hass,

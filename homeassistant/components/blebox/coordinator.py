@@ -1,4 +1,4 @@
-"""DataUpdateCoordinator for BleBox devices."""
+"""DataUpdateCoordinator for BleBox."""
 
 from datetime import timedelta
 import logging

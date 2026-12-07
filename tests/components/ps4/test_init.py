@@ -19,21 +19,20 @@ from homeassistant.components.ps4.const import (
     DOMAIN,
     PS4_DATA,
 )
+from homeassistant.components.ps4.services import PS4ServiceArgument
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_COMMAND,
-    ATTR_ENTITY_ID,
     ATTR_LOCKED,
     CONF_HOST,
     CONF_NAME,
     CONF_REGION,
     CONF_TOKEN,
+    CommonServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 from homeassistant.util import location as location_util
 
 MOCK_HOST = "192.168.0.1"
@@ -231,7 +230,7 @@ async def setup_mock_component(hass: HomeAssistant) -> None:
     """Set up Mock Media Player."""
     entry = MockConfigEntry(domain=ps4.DOMAIN, data=MOCK_DATA, version=VERSION)
     entry.add_to_manager(hass.config_entries)
-    await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
 
@@ -310,7 +309,10 @@ async def test_send_command(hass: HomeAssistant) -> None:
             await hass.services.async_call(
                 DOMAIN,
                 "send_command",
-                {ATTR_ENTITY_ID: mock_entity.entity_id, ATTR_COMMAND: mock_command},
+                {
+                    CommonServiceArgument.ENTITY_ID: mock_entity.entity_id,
+                    PS4ServiceArgument.COMMAND: mock_command,
+                },
             )
             await hass.async_block_till_done()
     assert len(mock_service.mock_calls) == len(COMMANDS)

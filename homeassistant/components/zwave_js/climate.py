@@ -18,17 +18,15 @@ from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.value import Value as ZwaveValue
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
+from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -483,10 +481,25 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
         await self._async_set_value(self._fan_mode, new_state)
 
+    def _round_setpoint(self, temp: float) -> float:
+        """Round Fahrenheit setpoints to the nearest half degree.
+
+        Z-Wave derives the encoded precision from the float itself, so an
+        unrounded unit conversion becomes a 4-byte payload some nodes
+        mis-parse. Fahrenheit thermostats step in half degrees at best.
+        Precision for other units is left to Z-Wave JS. Clamp afterwards in
+        case rounding pushed an already-validated value outside the device's
+        range.
+        """
+        if self.native_temperature_unit != UnitOfTemperature.FAHRENHEIT:
+            return temp
+        rounded = round(temp * 2) / 2
+        return min(max(rounded, self.min_temp), self.max_temp)
+
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        hvac_mode: HVACMode | None = kwargs.get(ATTR_HVAC_MODE)
+        hvac_mode: HVACMode | None = kwargs.get(ClimateServiceArgument.HVAC_MODE)
 
         if hvac_mode is not None:
             await self.async_set_hvac_mode(hvac_mode)
@@ -494,9 +507,9 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
             setpoint: ZwaveValue = self._setpoint_value_or_raise(
                 self._current_mode_setpoint_enums[0]
             )
-            target_temp: float | None = kwargs.get(ATTR_TEMPERATURE)
+            target_temp: float | None = kwargs.get(ClimateServiceArgument.TEMPERATURE)
             if target_temp is not None:
-                await self._async_set_value(setpoint, target_temp)
+                await self._async_set_value(setpoint, self._round_setpoint(target_temp))
         elif len(self._current_mode_setpoint_enums) == 2:
             setpoint_low: ZwaveValue = self._setpoint_value_or_raise(
                 self._current_mode_setpoint_enums[0]
@@ -504,12 +517,20 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
             setpoint_high: ZwaveValue = self._setpoint_value_or_raise(
                 self._current_mode_setpoint_enums[1]
             )
-            target_temp_low: float | None = kwargs.get(ATTR_TARGET_TEMP_LOW)
-            target_temp_high: float | None = kwargs.get(ATTR_TARGET_TEMP_HIGH)
+            target_temp_low: float | None = kwargs.get(
+                ClimateServiceArgument.TARGET_TEMP_LOW
+            )
+            target_temp_high: float | None = kwargs.get(
+                ClimateServiceArgument.TARGET_TEMP_HIGH
+            )
             if target_temp_low is not None:
-                await self._async_set_value(setpoint_low, target_temp_low)
+                await self._async_set_value(
+                    setpoint_low, self._round_setpoint(target_temp_low)
+                )
             if target_temp_high is not None:
-                await self._async_set_value(setpoint_high, target_temp_high)
+                await self._async_set_value(
+                    setpoint_high, self._round_setpoint(target_temp_high)
+                )
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
