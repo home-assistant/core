@@ -108,6 +108,28 @@ async def test_live_1080p_camera(
     )
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    "entity_id",
+    [
+        pytest.param(LIVE_CAMERA_ENTITY_ID, id="live"),
+        pytest.param(LIVE_1080P_CAMERA_ENTITY_ID, id="live_1080p"),
+    ],
+)
+async def test_live_camera_image_url(
+    hass: HomeAssistant,
+    doorbird_mocker: DoorbirdMockerType,
+    entity_id: str,
+) -> None:
+    """Test the live cameras fetch their still from the live image URL."""
+    doorbird_entry = await doorbird_mocker()
+    api = doorbird_entry.api
+
+    await async_get_image(hass, entity_id)
+
+    api.get_image.assert_awaited_once_with(api.live_image_url.return_value, timeout=15)
+
+
 @pytest.mark.parametrize(
     ("camera_id", "entity_id"),
     [
