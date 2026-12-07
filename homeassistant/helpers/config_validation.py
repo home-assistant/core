@@ -1106,7 +1106,8 @@ def renamed(
 ) -> Callable[[Any], Any]:
     """Replace key with a new key.
 
-    Fails if both the new and old key are present.
+    Returns a copy when the key is replaced. Fails if both the new and old key
+    are present.
     """
 
     def validator(value: Any) -> Any:
@@ -1119,6 +1120,8 @@ def renamed(
                     f"Cannot specify both '{old_key}' and"
                     f" '{new_key}'. Please use '{new_key}' only."
                 )
+            # Not dict(value): the copy keeps the location a YAML dict has
+            value = copy.copy(value)
             value[new_key] = value.pop(old_key)
 
         return value
