@@ -309,8 +309,27 @@ class _OverlappingProvider(SuggestionProvider):
                 "ga_sensor": {"state": "1/3/1", "passive": []}
             }
             sensors.append(sensor)
+        # rooms with their own setpoint share an operation mode
+        climates = []
+        for suggestion_id, setpoint in (
+            ("climate", "1/5/1"),
+            ("other_climate", "1/5/2"),
+        ):
+            climate = _suggestion(suggestion_id, Platform.CLIMATE, setpoint)
+            climate["suggestions"]["climate"]["knx"] = {
+                "ga_temperature_current": {"state": "1/5/9"},
+                "target_temperature": {
+                    "ga_temperature_target": {"write": setpoint, "state": setpoint}
+                },
+                "ga_operation_mode": {"write": "1/5/8"},
+            }
+            climate["suggestions"]["climate"]["matched_group_addresses"] = [
+                SuggestedGroupAddress(address=address, name=f"GA {address}")
+                for address in (setpoint, "1/5/8", "1/5/9")
+            ]
+            climates.append(climate)
         return ProviderResult(
-            suggestions=[same_switch, other_switch, *sensors], hints={}
+            suggestions=[same_switch, other_switch, *sensors, *climates], hints={}
         )
 
 
@@ -338,6 +357,8 @@ async def test_ws_get_entity_suggestions_overlapping(
         # sensors without a write address are related by their state address
         "other_sensor": ["other_same_sensor"],
         "other_same_sensor": ["other_sensor"],
+        "other_climate": [],
+        "other_other_climate": [],
     }
     # a filter doesn't hide what a suggestion overlaps
     assert by_platform["suggestions"][0]["overlapping_suggestion_ids"] == ["stub_light"]

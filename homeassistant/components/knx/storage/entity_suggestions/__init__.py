@@ -1,13 +1,16 @@
 """Entity suggestions from KNX data sources."""
 
-from typing import TYPE_CHECKING
+from functools import cache
+from typing import TYPE_CHECKING, Any
 
 from xknxproject.models import Space
 
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from ...const import DOMAIN
+from ..entity_store_schema import KNX_SCHEMA_FOR_PLATFORM
 from .areas import async_suggested_areas
 from .base import SuggestionProvider
 from .const import (
@@ -16,12 +19,8 @@ from .const import (
     ProviderSuggestion,
     SuggestionFilter,
 )
-from .existing_config import (
-    ExistingConfigSuggestionProvider,
-    _iter_ga_configs,
-    _project_address,
-)
-from .functional_blocks import FunctionalBlockSuggestionProvider
+from .existing_config import ExistingConfigSuggestionProvider, _project_address
+from .functional_blocks import FunctionalBlockSuggestionProvider, _iter_ga_selectors
 from .functions import FunctionSuggestionProvider
 
 if TYPE_CHECKING:
@@ -72,32 +71,59 @@ def _existing_entity_ids(
     )
 
 
+@cache
+def _ga_paths(platform: str) -> list[tuple[str, ...]]:
+    """Return the group address keys of a platform schema in schema order."""
+    return list(
+        dict.fromkeys(
+            path
+            for path, _, _ in _iter_ga_selectors(
+                KNX_SCHEMA_FOR_PLATFORM[Platform(platform)], (), None
+            )
+        )
+    )
+
+
+def _ga_config(knx_config: dict[str, Any], path: tuple[str, ...]) -> Any:
+    """Return the value at a path of a `knx` config; None if it isn't set."""
+    value: Any = knx_config
+    for key in path:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    return value
+
+
 def _key_addresses(suggestion: ProviderSuggestion) -> set[str]:
     """Return the addresses identifying the channel a suggestion controls.
 
-    These are its write addresses - eg. the switch of a light - or, for
-    suggestions that only read, its state addresses. Only matched addresses
-    count: device global ones - eg. a central heating/cooling switchover kept
-    from a configured entity - are shared by distinct channels.
+    Per platform this is the first write address in schema order - the main
+    command, eg. the switch of a light or the setpoint of a climate - or, for
+    suggestions that only read, the first state address. Further addresses
+    like an operation mode or a central switchover are often shared by
+    distinct channels.
     """
-    matched = {
-        group_address["address"]
-        for platform_suggestion in suggestion["suggestions"].values()
-        for group_address in platform_suggestion["matched_group_addresses"]
-    }
-    ga_configs = [
-        ga_config
-        for platform_suggestion in suggestion["suggestions"].values()
-        for _, ga_config in _iter_ga_configs(platform_suggestion["knx"])
-    ]
-    for slot in ("write", "state"):
-        if addresses := {
-            address
-            for ga_config in ga_configs
-            if (address := _project_address(ga_config.get(slot))) in matched
-        }:
-            return addresses
-    return set()
+    addresses: set[str] = set()
+    for platform, platform_suggestion in suggestion["suggestions"].items():
+        ga_configs = [
+            ga_config
+            for path in _ga_paths(platform)
+            if isinstance(
+                ga_config := _ga_config(platform_suggestion["knx"], path), dict
+            )
+        ]
+        for slot in ("write", "state"):
+            if address := next(
+                (
+                    address
+                    for ga_config in ga_configs
+                    if (address := _project_address(ga_config.get(slot))) is not None
+                ),
+                None,
+            ):
+                addresses.add(address)
+                break
+    return addresses
 
 
 def _set_overlapping_suggestion_ids(suggestions: list[EntitySuggestion]) -> None:
