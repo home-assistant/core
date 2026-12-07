@@ -545,7 +545,6 @@ class AuthStore:
                 last_used_at=last_used_at,
                 last_used_ip=rt_dict.get("last_used_ip"),
                 expire_at=rt_dict.get("expire_at"),
-                impersonator_user_id=rt_dict.get("impersonator_user_id"),
                 version=rt_dict.get("version"),
             )
             if "credential_id" in rt_dict:
@@ -637,11 +636,11 @@ class AuthStore:
                 "credential_id": refresh_token.credential.id
                 if refresh_token.credential
                 else None,
-                "impersonator_user_id": refresh_token.impersonator_user_id,
                 "version": refresh_token.version,
             }
             for user in self._users.values()
             for refresh_token in user.refresh_tokens.values()
+            if refresh_token.impersonator_user_id is None
         ]
 
         return {

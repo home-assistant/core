@@ -395,6 +395,25 @@ async def test_ws_current_user_impersonated(
     assert result["success"], result
     assert refresh_token.expire_at == pytest.approx(expire_at + 1800)
 
+    for msg_id, command, code in (
+        (9, {"type": "auth/setup_mfa", "mfa_module_id": "totp"}, "unauthorized"),
+        (10, {"type": "auth/depose_mfa", "mfa_module_id": "totp"}, "unauthorized"),
+        (
+            11,
+            {
+                "type": "auth/refresh_token_set_expiry",
+                "refresh_token_id": refresh_token.id,
+                "enable_expiry": False,
+            },
+            "not_allowed",
+        ),
+    ):
+        await client.send_json({"id": msg_id, **command})
+
+        result = await client.receive_json()
+        assert not result["success"], result
+        assert result["error"]["code"] == code
+
 
 async def test_cors_on_token(
     hass: HomeAssistant, aiohttp_client: ClientSessionGenerator

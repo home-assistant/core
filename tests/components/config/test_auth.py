@@ -497,7 +497,6 @@ async def test_impersonate_requires_admin(
             "id": 5,
             "type": "config/auth/impersonate",
             "user_id": user.id,
-            "client_id": CLIENT_ID,
         }
     )
 
@@ -529,7 +528,6 @@ async def test_impersonate_invalid_user(
             "id": 5,
             "type": "config/auth/impersonate",
             "user_id": user.id,
-            "client_id": CLIENT_ID,
         }
     )
 
@@ -554,7 +552,6 @@ async def test_impersonate_self_or_unknown(
                 "id": msg_id,
                 "type": "config/auth/impersonate",
                 "user_id": user_id,
-                "client_id": CLIENT_ID,
             }
         )
         result = await client.receive_json()
@@ -576,7 +573,6 @@ async def test_impersonate(
             "id": 5,
             "type": "config/auth/impersonate",
             "user_id": user.id,
-            "client_id": CLIENT_ID,
         }
     )
 
@@ -610,6 +606,30 @@ async def test_impersonate(
     assert ended[0].context.user_id == hass_admin_user.id
 
 
+async def test_impersonate_requires_login_session(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
+) -> None:
+    """Test impersonating is not possible with a long-lived access token."""
+    user = MockUser().add_to_hass(hass)
+    refresh_token = await hass.auth.async_create_refresh_token(
+        hass_admin_user,
+        client_name="Script",
+        token_type=auth_models.TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN,
+    )
+    client = await hass_ws_client(
+        hass, hass.auth.async_create_access_token(refresh_token)
+    )
+
+    await client.send_json(
+        {"id": 5, "type": "config/auth/impersonate", "user_id": user.id}
+    )
+
+    result = await client.receive_json()
+    assert not result["success"], result
+    assert result["error"]["code"] == "not_allowed"
+    assert not user.refresh_tokens
+
+
 async def test_impersonate_while_impersonating(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
 ) -> None:
@@ -629,7 +649,6 @@ async def test_impersonate_while_impersonating(
             "id": 5,
             "type": "config/auth/impersonate",
             "user_id": other.id,
-            "client_id": CLIENT_ID,
         }
     )
 

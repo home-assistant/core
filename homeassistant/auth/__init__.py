@@ -403,14 +403,14 @@ class AuthManager:
         }
         await self._store.async_update_user(user, **kwargs)
 
+        if not user.is_admin:
+            self._async_remove_impersonation_tokens(user)
+
         if is_active is not None:
             if is_active is True:
                 await self.async_activate_user(user)
             else:
                 await self.async_deactivate_user(user)
-
-        if not user.is_admin:
-            self._async_remove_impersonation_tokens(user)
 
         self.hass.bus.async_fire(EVENT_USER_UPDATED, {"user_id": user.id})
 
@@ -432,6 +432,7 @@ class AuthManager:
         await self._store.async_deactivate_user(user)
         for refresh_token in list(user.refresh_tokens.values()):
             self.async_remove_refresh_token(refresh_token)
+        self._async_remove_impersonation_tokens(user)
 
     async def async_remove_credentials(self, credentials: models.Credentials) -> None:
         """Remove credentials and end the sessions that signed in with them."""

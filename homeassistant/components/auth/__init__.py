@@ -146,11 +146,14 @@ from homeassistant.auth import DuplicateCredentialsError, InvalidAuthError
 from homeassistant.auth.models import (
     TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN,
     Credentials,
-    RefreshToken,
     User,
 )
 from homeassistant.components import websocket_api
-from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from homeassistant.components.http import (
+    KEY_HASS,
+    KEY_HASS_REFRESH_TOKEN_ID,
+    HomeAssistantView,
+)
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.components.http.auth_util import async_user_not_allowed_do_auth
 from homeassistant.components.http.ban import log_invalid_auth
@@ -164,6 +167,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from . import indieauth, login_flow, mfa_setup_flow
+from .impersonation import async_get_impersonation_token
 
 DOMAIN = "auth"
 
@@ -520,6 +524,12 @@ class LinkUserView(HomeAssistantView):
         hass = request.app[KEY_HASS]
         user: User = request["hass_user"]
 
+        if async_get_impersonation_token(hass, request.get(KEY_HASS_REFRESH_TOKEN_ID)):
+            return self.json_message(
+                "Unable to link credentials while impersonating",
+                status_code=HTTPStatus.FORBIDDEN,
+            )
+
         entry = self._retrieve_credentials(data["client_id"], data["code"])
 
         if (
@@ -603,20 +613,6 @@ def _create_auth_code_store() -> tuple[StoreResultType, RetrieveResultType]:
     return store_result, retrieve_result
 
 
-@callback
-def _async_get_impersonation_token(
-    hass: HomeAssistant, connection: websocket_api.ActiveConnection
-) -> RefreshToken | None:
-    """Return the refresh token of the connection if it impersonates a user."""
-    if (
-        connection.refresh_token_id
-        and (token := hass.auth.async_get_refresh_token(connection.refresh_token_id))
-        and token.impersonator_user_id
-    ):
-        return token
-    return None
-
-
 @websocket_api.websocket_command({probatio.Required("type"): "auth/current_user"})
 @websocket_api.ws_require_user()
 @websocket_api.async_response
@@ -626,7 +622,7 @@ async def websocket_current_user(
     """Return the current user."""
     user = connection.user
     enabled_modules = await hass.auth.async_get_enabled_mfa(user)
-    impersonation = _async_get_impersonation_token(hass, connection)
+    impersonation = async_get_impersonation_token(hass, connection.refresh_token_id)
 
     connection.send_message(
         websocket_api.result_message(
@@ -678,7 +674,7 @@ async def websocket_create_long_lived_access_token(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Create or a long-lived access token."""
-    if _async_get_impersonation_token(hass, connection):
+    if async_get_impersonation_token(hass, connection.refresh_token_id):
         connection.send_error(
             msg["id"],
             websocket_api.ERR_UNAUTHORIZED,
@@ -712,7 +708,11 @@ def websocket_renew_impersonation(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Restart the expiration of the current impersonation session."""
-    if not (impersonation := _async_get_impersonation_token(hass, connection)):
+    if not (
+        impersonation := async_get_impersonation_token(
+            hass, connection.refresh_token_id
+        )
+    ):
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_ALLOWED, "Not impersonating a user"
         )
@@ -874,6 +874,14 @@ def websocket_refresh_token_set_expiry(
 
     if refresh_token is None:
         connection.send_error(msg["id"], "invalid_token_id", "Received invalid token")
+        return
+
+    if refresh_token.impersonator_user_id:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_NOT_ALLOWED,
+            "Unable to change the expiry of an impersonation session",
+        )
         return
 
     hass.auth.async_set_expiry(refresh_token, enable_expiry=msg["enable_expiry"])

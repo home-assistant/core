@@ -854,6 +854,13 @@ async def test_impersonation_tokens_removed_with_impersonator(
     await manager.async_remove_user(other_admin)
     assert manager.async_get_refresh_token(other_token.id) is None
 
+    third_admin = MockUser(groups=[admin_group]).add_to_auth_manager(manager)
+    third_token = await manager.async_create_refresh_token(
+        user, CLIENT_ID, impersonator=third_admin
+    )
+    await manager.async_deactivate_user(third_admin)
+    assert manager.async_get_refresh_token(third_token.id) is None
+
 
 async def test_register_revoke_token_callback(mock_hass) -> None:
     """Test that a registered revoke token callback is called."""

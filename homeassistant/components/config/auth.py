@@ -178,7 +178,6 @@ async def websocket_update(
     {
         probatio.Required("type"): "config/auth/impersonate",
         probatio.Required("user_id"): str,
-        probatio.Required("client_id"): str,
     }
 )
 @websocket_api.async_response
@@ -189,10 +188,20 @@ async def websocket_impersonate(
 ) -> None:
     """Create a short-lived refresh token to impersonate a user."""
     if (
-        connection.refresh_token_id
-        and (current := hass.auth.async_get_refresh_token(connection.refresh_token_id))
-        and current.impersonator_user_id
+        not connection.refresh_token_id
+        or not (
+            current := hass.auth.async_get_refresh_token(connection.refresh_token_id)
+        )
+        or current.client_id is None
     ):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_NOT_ALLOWED,
+            "Unable to impersonate without a login session",
+        )
+        return
+
+    if current.impersonator_user_id:
         connection.send_error(
             msg["id"],
             "already_impersonating",
@@ -232,7 +241,7 @@ async def websocket_impersonate(
 
     impersonator = connection.user
     refresh_token = await hass.auth.async_create_refresh_token(
-        user, msg["client_id"], impersonator=impersonator
+        user, current.client_id, impersonator=impersonator
     )
     event_data = {
         "user_id": user.id,
