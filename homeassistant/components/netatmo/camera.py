@@ -66,7 +66,6 @@ async def async_setup_entry(
     @callback
     def _create_entity(netatmo_device: NetatmoDevice) -> None:
         """Create a Netatmo camera entity."""
-
         entity: NetatmoCamera | NetatmoDoorbell
 
         if netatmo_device.device.device_type in NETATMO_DOORBELLS:
@@ -211,8 +210,7 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
 
     @callback
     def async_home_update_callback(self) -> None:
-        """Update the entity's state from a full HOME poll (/homedata)."""
-
+        """Update the entity's state from a full HOME poll (/homestatus)."""
         home_publisher = self.data_handler.publisher[f"{HOME}-{self.home.entity_id}"]
         if home_publisher.last_error is None:
             self._override_connection = None
@@ -226,7 +224,6 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
     @callback
     def async_event_update_callback(self) -> None:
         """Update entity state from an EVENT poll (/getevents)."""
-
         self.data_handler.events[self.device.entity_id] = self.process_events(
             self.device.events
         )
@@ -359,14 +356,14 @@ class NetatmoCamera(NetatmoBaseCamera):
                 async_dispatcher_connect(
                     self.hass,
                     f"signal-{DOMAIN}-webhook-{event_type}",
-                    self.handle_event,
+                    self.handle_webhook_event,
                 )
             )
 
         self.data_handler.cameras[self.device.entity_id] = self.device.name
 
     @callback
-    def handle_event(self, event: dict) -> None:
+    def handle_webhook_event(self, event: dict) -> None:
         """Handle webhook events."""
         data = event["data"]
         event_type = data.get(ATTR_EVENT_TYPE)
@@ -438,8 +435,7 @@ class NetatmoCamera(NetatmoBaseCamera):
     @callback
     @override
     def async_home_update_callback(self) -> None:
-        """Update the entity's state from a full HOME poll (/homedata)."""
-
+        """Update the entity's state from a full HOME poll (/homestatus)."""
         home_publisher = self.data_handler.publisher[f"{HOME}-{self.home.entity_id}"]
         if home_publisher.last_error is None:
             self._override_connection = None
@@ -546,14 +542,14 @@ class NetatmoDoorbell(NetatmoBaseCamera):
                 async_dispatcher_connect(
                     self.hass,
                     f"signal-{DOMAIN}-webhook-{event_type}",
-                    self.handle_event,
+                    self.handle_webhook_event,
                 )
             )
 
         self.data_handler.cameras[self.device.entity_id] = self.device.name
 
     @callback
-    def handle_event(self, event: dict) -> None:
+    def handle_webhook_event(self, event: dict) -> None:
         """Handle webhook events."""
         data = event["data"]
         event_type = data.get(ATTR_EVENT_TYPE)
