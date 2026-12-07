@@ -359,7 +359,6 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
     ) -> ServiceResponse:
         """Start the run of a script."""
         self.async_set_context(context)
-        coro = self._async_run(variables, context)
         if wait:
             # If we are executing in parallel, we need to copy the script stack so
             # that if this script is called in parallel, it will not be seen in the
@@ -370,7 +369,7 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
             if script_stack := script_stack_cv.get():
                 script_stack_cv.set(script_stack.copy())
 
-            script_result = await coro
+            script_result = await self._async_run(variables, context)
             return script_result.service_response if script_result else None
 
         # Caller does not want to wait for called script to finish so let script run in
@@ -379,11 +378,24 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
         script_stack_cv.set([])
 
         self._changed.clear()
-        self.hass.async_create_task(coro, eager_start=True)
+        self.hass.async_create_task(
+            self._async_run_in_background(variables, context), eager_start=True
+        )
         # Wait for first state change so we can guarantee that
         # it is written to the State Machine before we return.
         await self._changed.wait()
         return None
+
+    async def _async_run_in_background(
+        self, variables: dict[str, Any] | None, context: Context
+    ) -> None:
+        """Run the script for a caller which does not wait for it to finish."""
+        try:
+            await self._async_run(variables, context)
+        except Exception:  # noqa: BLE001
+            # The script logged the error and the trace stored it. If the run
+            # failed before it started, nothing else releases the caller.
+            self._changed.set()
 
     async def _async_run(
         self, variables: dict[str, Any] | None, context: Context

@@ -7,8 +7,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
@@ -110,4 +110,6 @@ async def test_fan_update(
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state == STATE_ON
-    assert hass.states.get(entity_id).attributes[ATTR_PERCENTAGE] == 100
+    assert (
+        hass.states.get(entity_id).attributes[FanEntityStateAttribute.PERCENTAGE] == 100
+    )

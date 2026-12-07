@@ -7,10 +7,10 @@ from typing import Any, override
 from pytrydan import Trydan, TrydanData
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     ColorMode,
     LightEntity,
     LightEntityDescription,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -116,7 +116,7 @@ class V2CLightEntity(V2CBaseEntity, LightEntity):
         """Turn on the LED."""
         value = LED_ON_VALUE
         if self.entity_description.supports_brightness:
-            brightness = kwargs.get(ATTR_BRIGHTNESS, 255)
+            brightness = kwargs.get(LightServiceArgument.BRIGHTNESS, 255)
             value = round(brightness_to_value(BRIGHTNESS_SCALE, brightness))
             if brightness:
                 value = max(value, 1)
