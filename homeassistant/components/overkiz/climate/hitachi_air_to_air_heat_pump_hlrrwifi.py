@@ -16,9 +16,10 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 
 from ..const import DOMAIN
 from ..coordinator import OverkizDataUpdateCoordinator
@@ -198,7 +199,7 @@ class HitachiAirToAirHeatPumpHLRRWIFI(OverkizEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new temperature."""
-        temperature = cast(float, kwargs.get(ATTR_TEMPERATURE))
+        temperature = cast(float, kwargs.get(ClimateServiceArgument.TEMPERATURE))
         await self._global_control(target_temperature=int(temperature))
 
     @property

@@ -25,6 +25,7 @@ from homeassistant.const import CONF_ENTITY_ID, CONF_PLATFORM, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.typing import VolDictType
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -49,7 +50,11 @@ from .storage.entity_store_validation import (
     EntityStoreValidationSuccess,
     validate_entity_data,
 )
-from .storage.entity_suggestions import async_get_entity_suggestions
+from .storage.entity_suggestions import (
+    async_get_entity_suggestions,
+    async_get_project_locations,
+)
+from .storage.entity_suggestions.areas import async_project_areas
 from .storage.entity_suggestions.const import SuggestionFilter
 from .storage.expose_controller import validate_expose_data
 from .storage.serialize import get_serialized_schema
@@ -77,6 +82,7 @@ async def register_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_get_knx_project)
     websocket_api.async_register_command(hass, ws_set_knx_project)
     websocket_api.async_register_command(hass, ws_get_entity_suggestions)
+    websocket_api.async_register_command(hass, ws_get_suggested_areas)
     websocket_api.async_register_command(hass, ws_validate_entity)
     websocket_api.async_register_command(hass, ws_create_entity)
     websocket_api.async_register_command(hass, ws_update_entity)
@@ -311,6 +317,22 @@ async def ws_get_entity_suggestions(
         ),
     )
     connection.send_result(msg["id"], result)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): "knx/get_suggested_areas"})
+@websocket_api.async_response
+@provide_knx
+async def ws_get_suggested_areas(
+    hass: HomeAssistant,
+    knx: KNXModule,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """Send the areas of the building structure of the project, in project order."""
+    connection.send_result(
+        msg["id"], async_project_areas(hass, await async_get_project_locations(knx))
+    )
 
 
 @websocket_api.require_admin
@@ -575,22 +597,37 @@ def ws_subscribe_telegram(
     connection.send_result(msg["id"])
 
 
+# applied once to the entity registry when an entity is created, never stored
+_REGISTRY_OPTIONS_SCHEMA: Final[VolDictType] = {
+    probatio.Optional("registry"): {
+        probatio.Exclusive("area_id", "area"): str,
+        probatio.Exclusive("area_from_space", "area"): str,
+    }
+}
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "knx/validate_entity",
         **CREATE_ENTITY_BASE_SCHEMA,
+        **_REGISTRY_OPTIONS_SCHEMA,
     }
 )
-@callback
-def ws_validate_entity(
+@websocket_api.async_response
+@provide_knx
+async def ws_validate_entity(
     hass: HomeAssistant,
+    knx: KNXModule,
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
-    """Validate entity data."""
+    """Validate entity data and the registry options of a new entity."""
     try:
-        validate_entity_data(msg)
+        validated_data = validate_entity_data(msg)
+        await knx.config_store.validate_registry_options(
+            msg.get("registry", {}), validated_data[CONF_DATA]
+        )
     except EntityStoreValidationException as exc:
         connection.send_result(msg["id"], exc.validation_error)
         return
@@ -626,6 +663,7 @@ async def ws_get_schema(
     {
         probatio.Required("type"): "knx/create_entity",
         **CREATE_ENTITY_BASE_SCHEMA,
+        **_REGISTRY_OPTIONS_SCHEMA,
     }
 )
 @websocket_api.async_response
@@ -647,7 +685,11 @@ async def ws_create_entity(
             # use validation result so defaults are applied
             validated_data[CONF_PLATFORM],
             validated_data[CONF_DATA],
+            msg.get("registry"),
         )
+    except EntityStoreValidationException as exc:
+        connection.send_result(msg["id"], exc.validation_error)
+        return
     except ConfigStoreException as err:
         connection.send_error(
             msg["id"], websocket_api.const.ERR_HOME_ASSISTANT_ERROR, str(err)

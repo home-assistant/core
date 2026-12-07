@@ -50,6 +50,11 @@ from .helpers import config_entry_from_uri
             PlayMedia(url="", mime_type="image/png", path=Path("/media/photo.png")),
             id="unavailable",
         ),
+        pytest.param(
+            [MOCK_MEDIA_IMAGE_URI_1],
+            PlayMedia(url="", mime_type="image/png", path=Path("/media/photo.png")),
+            id="image",
+        ),
     ],
 )
 async def test_diagnostics(
