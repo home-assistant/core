@@ -4,9 +4,9 @@ from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
-import pytest
 from freezegun.api import FrozenDateTimeFactory
 from pylast import LastFMNetwork, PyLastError, WSError
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
@@ -24,6 +24,7 @@ from homeassistant.components.lastfm.const import (
 )
 from homeassistant.const import ATTR_ENTITY_ID, CONF_API_KEY, EntityStateAttribute
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import (

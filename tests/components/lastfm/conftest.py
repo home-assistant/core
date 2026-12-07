@@ -3,8 +3,8 @@
 from collections.abc import Awaitable, Callable, Generator
 from unittest.mock import MagicMock, patch
 
-import pytest
 from pylast import WSError
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.lastfm.const import CONF_MAIN_USER, CONF_USERS, DOMAIN

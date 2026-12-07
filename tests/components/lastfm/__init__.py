@@ -12,8 +12,6 @@ from homeassistant.components.lastfm.const import (
     CONF_SESSION_KEY,
     CONF_USER_SESSION_KEYS,
     CONF_USERS,
-)
-from homeassistant.components.lastfm.const import (
     DOMAIN as DOMAIN,
 )
 from homeassistant.const import CONF_API_KEY
