@@ -441,8 +441,16 @@ class UbusScannerEntity(ScannerEntity):
         return {"source": subentry.data[CONF_HOST]}
 
     async def async_update(self) -> None:
-        """Refresh the router client lists on request."""
-        await self._config_entry.runtime_data.async_request_refresh()
+        """Refresh the router client lists on request, and wait for the results.
+
+        A blocking caller — an automation's update_entity — reads the
+        presence right after the call, so the manual refresh waits for
+        the entry's routers' polls to settle; the interval tick stays
+        nonblocking, publishing as the routers stand.
+        """
+        coordinator: UbusDataUpdateCoordinator = self._config_entry.runtime_data
+        await coordinator.async_request_refresh()
+        await coordinator.async_wait_for_router_polls()
 
     @override
     async def async_added_to_hass(self) -> None:

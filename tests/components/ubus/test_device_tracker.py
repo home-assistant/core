@@ -7289,6 +7289,80 @@ async def test_followup_chases_a_skipped_reconfigure_with_polling_disabled(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_followup_chase_waits_only_for_the_missed_router(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    two_router_hub: MockConfigEntry,
+) -> None:
+    """Test the missed-change chase does not wait on an unrelated router.
+
+    Reconfiguring A while A and B are in flight: the chase's resubmit
+    of A is blocked by A's in-flight poll alone, so it waits for that
+    poll and a polling slot — not for the whole queue. Settling A
+    re-polls it under the latest settings while B's unrelated poll is
+    still held, where waiting on the queue would hold A's retry behind
+    B and leave the new settings unqueried until B settles.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = two_router_hub
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, pref_disable_polling=True)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_LAPTOP: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator: UbusDataUpdateCoordinator = entry.runtime_data
+    subentry_a = next(
+        subentry
+        for subentry in entry.subentries.values()
+        if subentry.data[CONF_HOST] == MOCK_HOST
+    )
+
+    with HeldPolls(ubus, hass) as held:
+        # The first edit's follow-up polls A and B, and finishes with
+        # both holds in flight; the second edit lands behind them.
+        hass.config_entries.async_update_subentry(
+            entry, subentry_a, data={**subentry_a.data, CONF_USERNAME: "changed-once"}
+        )
+        followup = coordinator._followup
+        assert followup is not None
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        await followup
+        # The second edit's follow-up skips A as in flight, and its
+        # chase waits for A's poll and a slot — not for B's poll.
+        hass.config_entries.async_update_subentry(
+            entry, subentry_a, data={**subentry_a.data, CONF_USERNAME: "changed-twice"}
+        )
+        followup = coordinator._followup
+        assert followup is not None
+        await hass.async_block_till_done()
+        assert not followup.done()
+        # Settling A's stale-settings poll frees its host while B is
+        # still held: the chase resubmits A under the latest settings
+        # without waiting for B.
+        await held.settle(MOCK_HOST)
+        await held.await_started(MOCK_HOST)
+        assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 2
+        assert MOCK_HOST_B in held.held_hosts()
+        # The chase's poll applies under the latest settings, and B's
+        # unrelated poll settles after it.
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST_B)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # A was polled under the hold twice more (the stale-settings poll
+    # and the chase's), and B only once: the chase did not wait for it.
+    assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 3
+    assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 2
+    assert coordinator._followup is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_tracker_removed_during_unload_is_not_rediscovered(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
@@ -7485,6 +7559,74 @@ async def test_away_tracker_unavailable_when_router_fails_mid_refresh(
         await held.settle(MOCK_HOST_B)
         await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(phone).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_update_entity_waits_for_the_router_results(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a blocking entity update waits for the routers' results.
+
+    A blocking homeassistant.update_entity call returns after the
+    polls settle, so the next automation action reads the refreshed
+    presence instead of the submitted-but-unsettled one: the update
+    waits for the entry's routers' in-flight polls, while the
+    interval tick stays nonblocking and publishes as it stands.
+    """
+    _mock, ubus = mock_ubus_by_host
+    mock_config_entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    phone_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert phone_id is not None
+    assert hass.states.get(phone_id).state == STATE_HOME
+    assert await async_setup_component(hass, "homeassistant", {})
+
+    # The client leaves the router's table, and the sighting ages out:
+    # the phone stands away on the routers' empty views.
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    freezer.tick(DEFAULT_CONSIDER_HOME + timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(phone_id).state == STATE_NOT_HOME
+
+    # The client is back on the table, and the update's poll is held
+    # in flight: the call does not return, and the state does not
+    # change, until the settle lands.
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    with HeldPolls(ubus, hass) as held:
+        update = asyncio.create_task(
+            hass.services.async_call(
+                "homeassistant",
+                "update_entity",
+                {"entity_id": phone_id},
+                blocking=True,
+            )
+        )
+        await held.await_started(MOCK_HOST)
+        # The update task gets the loop to return if it were going to:
+        # the submit-and-return path finished within a few yields of
+        # the poll starting, so a hundred yields leave no doubt.
+        for _ in range(100):
+            await asyncio.sleep(0)
+        assert not update.done()
+        assert hass.states.get(phone_id).state == STATE_NOT_HOME
+        await held.settle(MOCK_HOST)
+        await update
+        # The call returned with the settle applied: the phone stands
+        # home read straight after the call, without any yield.
+        assert hass.states.get(phone_id).state == STATE_HOME
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

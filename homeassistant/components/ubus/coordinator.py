@@ -37,7 +37,7 @@ from .const import (
     DOMAIN,
     SIGNAL_CLIENTS_UPDATED,
 )
-from .poll_queue import poll_queue
+from .poll_queue import MAX_CONCURRENT_POLLS, poll_queue
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -531,6 +531,24 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             eager_start=False,
         )
 
+    async def async_wait_for_router_polls(self) -> None:
+        """Wait for the entry's routers' in-flight polls to settle.
+
+        A manual refresh's caller reads the presence right after the
+        call, so the update path waits for the routers' results; a
+        poll the cap skipped is not waited on: the settle which frees
+        its slot drains it, and its result lands with that drain's
+        publication.
+        """
+        queue = poll_queue(self.hass)
+        pending = {
+            poll
+            for state in self._routers.values()
+            if (poll := queue.async_pending_poll(state.host.host)) is not None
+        }
+        if pending:
+            await asyncio.wait(pending)
+
     async def _async_followup_refresh(self) -> None:
         """Run the follow-up refresh, clearing the pending flag on exit.
 
@@ -538,8 +556,8 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         refresh's tick missed — one that landed after it read the
         subentries, its own listener's schedule coalesced into this
         pending follow-up — is chased with another follow-up, held
-        until the in-flight polls settle, as the chase's tick would
-        otherwise busy-skip or spin against the queue's cap.
+        until the missed routers' resubmits would not be skipped, as
+        the chase's tick would otherwise busy-skip or spin.
         """
         try:
             await self.async_refresh()
@@ -550,13 +568,37 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 and self.config_entry.pref_disable_polling
                 and self._async_missed_change()
             ):
-                queue = poll_queue(self.hass)
-                if pending := queue.async_pending_polls():
-                    await asyncio.wait(pending)
+                await self._async_wait_for_resubmit_headroom()
                 self.async_schedule_subentry_refresh(self.hass, self.config_entry)
 
-    def _async_missed_change(self) -> bool:
-        """Return whether a subentry change stands against the last submitted tick.
+    async def _async_wait_for_resubmit_headroom(self) -> None:
+        """Wait until the missed routers' resubmits would not be skipped.
+
+        A resubmit is skipped while the router's old poll is still in
+        flight on its host, or while the cap is full, and resubmitting
+        into either blocker spins the chase. Waiting on the whole
+        queue instead delays the retry behind unrelated slow routers,
+        even after the blocking router settled and freed its slot, so
+        the wait covers the missed routers' in-flight polls and, while
+        the cap is full, any poll whose settle frees a slot.
+        """
+        queue = poll_queue(self.hass)
+        while self._async_missed_change():
+            missed = self._async_missed_subentries()
+            blocked = {
+                poll
+                for subentry_id, state in self._routers.items()
+                if subentry_id in missed
+                and (poll := queue.async_pending_poll(state.host.host)) is not None
+            }
+            if not blocked and queue.concurrency < MAX_CONCURRENT_POLLS:
+                return
+            if not blocked:
+                blocked = set(queue.async_pending_polls())
+            await asyncio.wait(blocked, return_when=asyncio.FIRST_COMPLETED)
+
+    def _async_missed_subentries(self) -> set[str]:
+        """Return the subentry ids whose change stands against the last submitted tick.
 
         The tick records the signature it submitted each router under;
         a subentry whose signature differs from the one submitted, or
@@ -564,10 +606,16 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         tick read the subentries, or its submit was skipped by the
         queue while the poll it rode on is still in flight.
         """
-        return any(
-            subentry_signature(subentry) != self._submitted_signatures.get(subentry_id)
+        submitted = self._submitted_signatures
+        return {
+            subentry_id
             for subentry_id, subentry in self.config_entry.subentries.items()
-        )
+            if subentry_signature(subentry) != submitted.get(subentry_id)
+        }
+
+    def _async_missed_change(self) -> bool:
+        """Return whether a subentry change stands against the last submitted tick."""
+        return bool(self._async_missed_subentries())
 
     @callback
     def async_reconcile_subentry_change(self) -> None:
