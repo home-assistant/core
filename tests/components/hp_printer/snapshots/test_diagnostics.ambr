@@ -6,7 +6,7 @@
         dict({
           'connectivity_port_type': 'ethernet',
           'is_connected': False,
-          'mac_address': None,
+          'mac_address': '**REDACTED**',
           'name': '**REDACTED**',
           'signal_dbm': None,
           'signal_strength': None,
@@ -14,7 +14,7 @@
         dict({
           'connectivity_port_type': 'wifiEmbedded',
           'is_connected': True,
-          'mac_address': None,
+          'mac_address': '**REDACTED**',
           'name': '**REDACTED**',
           'signal_dbm': None,
           'signal_strength': None,
@@ -22,7 +22,7 @@
         dict({
           'connectivity_port_type': 'wifiEmbedded',
           'is_connected': False,
-          'mac_address': None,
+          'mac_address': '**REDACTED**',
           'name': '**REDACTED**',
           'signal_dbm': None,
           'signal_strength': None,
