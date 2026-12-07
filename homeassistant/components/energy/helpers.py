@@ -44,7 +44,7 @@ def generate_power_sensor_unique_id(source_type: str, config: PowerConfig) -> st
 
 def _sensor_object_id(sensor: str) -> str:
     """Return a sensor identifier safe for use in a generated entity ID."""
-    return sensor.removeprefix("sensor.").replace(".", "_")
+    return sensor.lower().removeprefix("sensor.").replace(".", "_")
 
 
 def generate_power_sensor_entity_id(source_type: str, config: PowerConfig) -> str:
