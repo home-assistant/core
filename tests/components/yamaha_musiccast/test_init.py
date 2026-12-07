@@ -42,3 +42,23 @@ async def test_device_via_device_links(
     )
     assert zone_device is not None
     assert zone_device.via_device_id == main_device.id
+
+
+@pytest.mark.usefixtures("mock_musiccast_device")
+async def test_device_configuration_url(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that devices link to the web page of the MusicCast device."""
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    devices = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert len(devices) == 2
+    assert {device.configuration_url for device in devices} == {
+        "http://127.0.0.1/AdvancedSettings.html?mc=true"
+    }
