@@ -633,7 +633,7 @@ async def test_migrate_entity_ids(
 ) -> None:
     """Test entity ids that need to be migrated."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID" and ch is None:
             return support_uid
         if capability == "UID":
