@@ -1,6 +1,7 @@
 """Test the exception handling in subprocess version of async_ping."""
 
 import socket
+import threading
 from unittest.mock import patch
 
 import pytest
@@ -226,19 +227,27 @@ async def test_icmp_resolves_hostname_before_pinging(hass: HomeAssistant) -> Non
     addrinfo = [
         (socket.AF_INET, socket.SOCK_DGRAM, 0, "", ("192.168.1.50", 0)),
     ]
+    resolver_calls: list[tuple[object, ...]] = []
+    resolver_threads: list[threading.Thread] = []
+
+    def resolve(*args: object) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+        resolver_calls.append(args)
+        resolver_threads.append(threading.current_thread())
+        return addrinfo
+
+    # Use a plain function: the test hass fixture runs Mock executor targets
+    # inline, which would hide whether the lookup really used the executor.
     with (
-        patch(
-            "homeassistant.components.ping.helpers.socket.getaddrinfo",
-            return_value=addrinfo,
-        ) as mock_getaddrinfo,
+        patch("homeassistant.components.ping.helpers.socket.getaddrinfo", new=resolve),
         patch("homeassistant.components.ping.helpers.async_ping") as mock_ping,
     ):
         ping = PingDataICMPLib(hass, host="nas.lan.", count=3, privileged=False)
         await ping.async_update()
 
-    mock_getaddrinfo.assert_called_once_with(
-        "nas.lan.", None, socket.AF_UNSPEC, socket.SOCK_DGRAM
-    )
+    assert resolver_calls == [("nas.lan.", None, socket.AF_UNSPEC, socket.SOCK_DGRAM)]
+    # The blocking lookup must not run in the event-loop thread.
+    assert len(resolver_threads) == 1
+    assert resolver_threads[0] is not threading.current_thread()
     assert mock_ping.call_args.args[0] == "192.168.1.50"
 
 
@@ -295,3 +304,40 @@ async def test_icmp_prefers_ipv4_when_both_families_resolve(
         await ping.async_update()
 
     assert mock_ping.call_args.args[0] == "192.168.1.60"
+
+
+async def test_icmp_empty_resolution_marks_host_unavailable(
+    hass: HomeAssistant,
+) -> None:
+    """Test an empty DNS result marks the host unavailable."""
+    with (
+        patch(
+            "homeassistant.components.ping.helpers.socket.getaddrinfo",
+            return_value=[],
+        ),
+        patch("homeassistant.components.ping.helpers.async_ping") as mock_ping,
+    ):
+        ping = PingDataICMPLib(hass, host="empty.lan", count=3, privileged=False)
+        await ping.async_update()
+
+    assert ping.is_alive is False
+    assert ping.data is None
+    mock_ping.assert_not_called()
+
+
+async def test_icmp_falls_back_to_ipv6_address(hass: HomeAssistant) -> None:
+    """Test an IPv6-only resolution is passed to icmplib."""
+    addrinfo = [
+        (socket.AF_INET6, socket.SOCK_DGRAM, 0, "", ("2001:db8::1", 0, 0, 0)),
+    ]
+    with (
+        patch(
+            "homeassistant.components.ping.helpers.socket.getaddrinfo",
+            return_value=addrinfo,
+        ),
+        patch("homeassistant.components.ping.helpers.async_ping") as mock_ping,
+    ):
+        ping = PingDataICMPLib(hass, host="v6.lan", count=3, privileged=False)
+        await ping.async_update()
+
+    assert mock_ping.call_args.args[0] == "2001:db8::1"

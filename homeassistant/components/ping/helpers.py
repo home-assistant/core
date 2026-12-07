@@ -6,7 +6,7 @@ import logging
 import os
 import re
 import socket
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from icmplib import NameLookupError, async_ping
 
@@ -78,8 +78,8 @@ class PingDataICMPLib(PingData):
         # Prefer IPv4, matching icmplib's default address family selection.
         for family, _, _, _, sockaddr in infos:
             if family == socket.AF_INET:
-                return sockaddr[0]
-        return infos[0][4][0]
+                return cast(str, sockaddr[0])
+        return cast(str, infos[0][4][0])
 
     async def async_update(self) -> None:
         """Retrieve the latest details from the host."""
