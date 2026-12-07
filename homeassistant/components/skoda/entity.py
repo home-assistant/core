@@ -105,8 +105,14 @@ class SkodaEntity(CoordinatorEntity[SkodaUpdateCoordinator]):
         """Returns main AuxiliaryHeating from new OpenAPI."""
         return self.coordinator.data.vehicle_response.vehicle.auxiliary_heating
 
-    async def async_send_command(self, command: Awaitable[Any]) -> None:
-        """Send a command to the vehicle, raising a translated error on failure."""
+    async def async_send_command(
+        self, command: Awaitable[Any], *, failure_key: str = "command_failed"
+    ) -> None:
+        """Send a command to the vehicle, raising a translated error on failure.
+
+        The failure key is the translation used when the API gives no more
+        specific reason.
+        """
         try:
             await command
         except OpenApiTimeoutError as err:
@@ -117,5 +123,5 @@ class SkodaEntity(CoordinatorEntity[SkodaUpdateCoordinator]):
         except OpenApiError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
-                translation_key=_COMMAND_ERRORS.get(err.status_code, "command_failed"),
+                translation_key=_COMMAND_ERRORS.get(err.status_code, failure_key),
             ) from err

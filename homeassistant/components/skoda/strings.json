@@ -8,6 +8,7 @@
       "api_error": "Communication error with the Škoda API. Check the validity of the VIN and API key.",
       "cannot_connect": "Cannot connect to Škoda servers.",
       "invalid_auth": "Invalid or expired API key.",
+      "invalid_spin": "The S-PIN must be exactly 4 digits.",
       "invalid_vin_length": "VIN must be exactly 17 characters long.",
       "rate_limit_exceeded": "Rate limit exceeded or low 12V battery.",
       "timeout_connect": "Connection to the vehicle timed out.",
@@ -24,6 +25,16 @@
         },
         "description": "The API key for {name} is invalid or has expired. Enter a new API key, which you can create in the MyŠkoda app under Profile -> Smart Home. Open {portal_url} on your phone to go straight to that page in the app.",
         "title": "[%key:common::config_flow::title::reauth%]"
+      },
+      "spin": {
+        "data": {
+          "spin": "S-PIN"
+        },
+        "data_description": {
+          "spin": "The 4-digit S-PIN you set in the MyŠkoda app."
+        },
+        "description": "{name} has functions that need your S-PIN, such as starting the auxiliary heating.\n\nEnter the S-PIN to use them. You can also leave it empty and add it later in the options of the integration.",
+        "title": "S-PIN"
       },
       "user": {
         "data": {
@@ -71,6 +82,9 @@
     "climate": {
       "air_conditioning": {
         "name": "Air conditioning"
+      },
+      "auxiliary_heating": {
+        "name": "Auxiliary heating"
       }
     },
     "number": {
@@ -151,6 +165,9 @@
     }
   },
   "exceptions": {
+    "auxiliary_heating_start_failed": {
+      "message": "Failed to start the auxiliary heating. If it keeps failing, check the S-PIN in the options of the integration."
+    },
     "command_failed": {
       "message": "Failed to send the command to the vehicle."
     },
@@ -171,6 +188,48 @@
     },
     "vehicle_not_responding": {
       "message": "The vehicle did not respond in time. Try again later."
+    }
+  },
+  "issues": {
+    "spin_missing": {
+      "fix_flow": {
+        "error": {
+          "invalid_spin": "[%key:component::skoda::config::error::invalid_spin%]"
+        },
+        "step": {
+          "spin": {
+            "data": {
+              "spin": "[%key:component::skoda::config::step::spin::data::spin%]"
+            },
+            "data_description": {
+              "spin": "[%key:component::skoda::config::step::spin::data_description::spin%]"
+            },
+            "description": "{name} has functions that need your S-PIN, such as starting the auxiliary heating. They stay unavailable until you enter it.\n\nIf you do not want to use these functions, ignore this repair.",
+            "title": "[%key:component::skoda::issues::spin_missing::title%]"
+          }
+        }
+      },
+      "title": "{name} needs your S-PIN for some functions"
+    }
+  },
+  "options": {
+    "abort": {
+      "spin_not_required": "This vehicle has no functions that need the S-PIN."
+    },
+    "error": {
+      "invalid_spin": "[%key:component::skoda::config::error::invalid_spin%]"
+    },
+    "step": {
+      "init": {
+        "data": {
+          "spin": "[%key:component::skoda::config::step::spin::data::spin%]"
+        },
+        "data_description": {
+          "spin": "[%key:component::skoda::config::step::spin::data_description::spin%]"
+        },
+        "description": "The S-PIN is needed for some functions of {name}, such as starting the auxiliary heating. Leave it empty to remove the S-PIN and these functions.",
+        "title": "[%key:component::skoda::config::step::spin::title%]"
+      }
     }
   },
   "services": {
