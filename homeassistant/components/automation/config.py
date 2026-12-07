@@ -340,7 +340,8 @@ async def _async_collect_errors(
 
     The errors of the schema come first. They are followed by the errors of
     the triggers, conditions and actions which are not among them, also when
-    the schema failed.
+    the schema failed. config must not have both a key and the key it is
+    renamed to.
     """
     try:
         PLATFORM_SCHEMA(config)
@@ -352,6 +353,8 @@ async def _async_collect_errors(
     if not isinstance(config, dict):
         return errors
 
+    # The schema validated a renamed copy, the blocks are read by the new keys
+    config = _backward_compat_schema(config)
     reported = {(info.path, info.message) for info in errors}
     key: Literal["triggers", "conditions", "actions"]
     for key in (CONF_TRIGGERS, CONF_CONDITIONS, CONF_ACTIONS):
@@ -377,8 +380,9 @@ async def _async_collect_located_errors(
     """Return all errors of a config item which failed validation.
 
     The path of each error is its path in config as it was written. The schema
-    renames keys of config in place, submitted_keys are the keys it had before
-    it was validated. fail_fast_errors are the errors validation stopped at.
+    locates errors at the keys it renames to, submitted_keys are the keys of
+    the config as it was written. fail_fast_errors are the errors validation
+    stopped at.
     """
     # Keep the error if validating again does not give any
     errors = await _async_collect_errors(hass, config) or fail_fast_errors
@@ -408,7 +412,6 @@ async def async_validate_config_item(
     and the key it is renamed to, such as trigger and triggers, the schema
     stops there, and only that error is raised.
     """
-    # The schema renames keys of config in place
     submitted_keys = set(config) if isinstance(config, dict) else set()
     try:
         return await _async_validate_config_item(hass, config, True, False)
@@ -424,7 +427,7 @@ async def async_validate_config_item(
         try:
             blueprint_inputs = await async_get_blueprints(
                 hass
-            ).async_inputs_from_config(config)
+            ).async_inputs_from_config(_backward_compat_schema(config))
             config = blueprint_inputs.async_substitute()
         except blueprint.BlueprintException, UndefinedSubstitution:
             # No config was generated, the error says why

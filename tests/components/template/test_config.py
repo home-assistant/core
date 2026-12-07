@@ -1428,8 +1428,12 @@ async def test_invalid_schema_raises_issue(
     expected_warning: str,
     issue_registry: ir.IssueRegistry,
     caplog: pytest.LogCaptureFixture,
+    snapshot: SnapshotAssertion,
 ) -> None:
-    """Test invalid config schemas create issue and log warning."""
+    """Test invalid config schemas create issue and log warning.
+
+    The issue has the config as it is written.
+    """
 
     await async_setup_component(hass, DOMAIN, {"template": [config]})
 
@@ -1440,6 +1444,7 @@ async def test_invalid_schema_raises_issue(
 
     assert issue.domain == "template"
     assert issue.severity == ir.IssueSeverity.WARNING
+    assert issue.translation_placeholders == snapshot
 
 
 async def test_multiple_configuration_keys(

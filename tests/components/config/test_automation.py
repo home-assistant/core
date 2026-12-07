@@ -74,13 +74,56 @@ async def test_get_automation_config(
 
 
 @pytest.mark.parametrize("automation_config", [{}])
+@pytest.mark.parametrize(
+    ("updated_config", "entity_id", "stored_keys"),
+    [
+        pytest.param(
+            {"triggers": [], "actions": [], "conditions": []},
+            "automation.automation_1",
+            ["id", "triggers", "conditions", "actions"],
+            id="plural_keys",
+        ),
+        pytest.param(
+            {
+                "action": [],
+                "condition": [],
+                "trigger": [],
+                "description": "Written with singular keys",
+                "alias": "Singular",
+            },
+            "automation.singular",
+            ["id", "alias", "description", "trigger", "condition", "action"],
+            id="singular_keys",
+        ),
+        pytest.param(
+            {
+                "use_blueprint": {
+                    "path": "test_event_service.yaml",
+                    "input": {
+                        "trigger_event": "test_event",
+                        "service_to_call": "test.automation",
+                        "a_number": 5,
+                    },
+                },
+                "trigger": [],
+                "alias": "Blueprint",
+            },
+            "automation.blueprint",
+            ["id", "alias", "trigger", "use_blueprint"],
+            id="blueprint_singular_key",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("setup_automation")
 async def test_update_automation_config(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     hass_config_store: dict[str, Any],
+    updated_config: dict[str, Any],
+    entity_id: str,
+    stored_keys: list[str],
 ) -> None:
-    """Test updating automation config."""
+    """Test updating automation config stores the keys as they are written."""
     with patch.object(config, "SECTIONS", [automation]):
         await async_setup_component(hass, DOMAIN, {})
 
@@ -93,26 +136,19 @@ async def test_update_automation_config(
 
     resp = await client.post(
         "/api/config/automation/config/moon",
-        data=json.dumps({"triggers": [], "actions": [], "conditions": []}),
+        data=json.dumps(updated_config),
     )
     await hass.async_block_till_done()
-    assert sorted(hass.states.async_entity_ids("automation")) == [
-        "automation.automation_1",
-    ]
-    assert hass.states.get("automation.automation_1").state == STATE_ON
+    assert sorted(hass.states.async_entity_ids("automation")) == [entity_id]
+    assert hass.states.get(entity_id).state == STATE_ON
 
     assert resp.status == HTTPStatus.OK
     result = await resp.json()
     assert result == {"result": "ok"}
 
     new_data = hass_config_store["automations.yaml"]
-    assert list(new_data[1]) == ["id", "triggers", "conditions", "actions"]
-    assert new_data[1] == {
-        "id": "moon",
-        "triggers": [],
-        "conditions": [],
-        "actions": [],
-    }
+    assert list(new_data[1]) == stored_keys
+    assert new_data[1] == {"id": "moon", **updated_config}
 
 
 @pytest.mark.parametrize("automation_config", [{}])
@@ -545,6 +581,16 @@ def input_paths_blueprint() -> Iterator[None]:
         pytest.param(
             {"use_blueprint": {"path": "not_found.yaml", "input": {}}},
             id="blueprint_not_found",
+        ),
+        pytest.param(
+            {
+                "trigger": {"trigger": "automation"},
+                "use_blueprint": {
+                    "path": "test_event_service.yaml",
+                    "input": _BLUEPRINT_INPUT,
+                },
+            },
+            id="blueprint_singular_instance_key_error",
         ),
     ],
 )

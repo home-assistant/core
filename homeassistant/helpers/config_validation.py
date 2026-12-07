@@ -981,10 +981,13 @@ def _deprecated_or_removed(
         - No warning if only replacement_key provided
         - No warning if neither key nor replacement_key are provided
             - Adds replacement_key with default value in this case
+        - Returns a changed copy when it changes the config, the given config
+          is never changed
     """
 
     def validator(config: dict) -> dict:
         """Check if key is in config and log warning or error."""
+        copied = False
         if key in config:
             if option_removed:
                 level = logging.ERROR
@@ -1020,6 +1023,9 @@ def _deprecated_or_removed(
             get_integration_logger(__name__).log(level, warning, *arguments)
             value = config[key]
             if replacement_key or option_removed:
+                # copy.copy keeps the type and the YAML location of the config
+                config = copy.copy(config)
+                copied = True
                 config.pop(key)
         else:
             value = default
@@ -1027,9 +1033,16 @@ def _deprecated_or_removed(
         keys = [key]
         if replacement_key:
             keys.append(replacement_key)
-            if value is not None and (
-                replacement_key not in config or default == config.get(replacement_key)
+            if (
+                value is not None
+                and (
+                    replacement_key not in config
+                    or default == config.get(replacement_key)
+                )
+                and config.get(replacement_key) is not value
             ):
+                if not copied:
+                    config = copy.copy(config)
                 config[replacement_key] = value
 
         return probatio.AtMostOne(*keys)(config)
@@ -1093,7 +1106,8 @@ def renamed(
 ) -> Callable[[Any], Any]:
     """Replace key with a new key.
 
-    Fails if both the new and old key are present.
+    Returns a copy when the key is replaced. Fails if both the new and old key
+    are present.
     """
 
     def validator(value: Any) -> Any:
@@ -1106,6 +1120,8 @@ def renamed(
                     f"Cannot specify both '{old_key}' and"
                     f" '{new_key}'. Please use '{new_key}' only."
                 )
+            # Not dict(value): the copy keeps the location a YAML dict has
+            value = copy.copy(value)
             value[new_key] = value.pop(old_key)
 
         return value

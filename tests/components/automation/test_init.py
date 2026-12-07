@@ -4594,27 +4594,42 @@ async def test_recursive_automation_restart_mode(
 
 
 @pytest.mark.parametrize(
-    "actions",
+    "config",
     [
-        pytest.param({"action": "test.automation", "data": 100}, id="action"),
         pytest.param(
-            [
-                {"service": "test.automation", "data": 100},
-                {"if": [], "then": [{"service": "test.automation"}]},
-            ],
+            {
+                "alias": "hello",
+                "triggers": {"trigger": "event", "event_type": "test_event"},
+                "actions": {"action": "test.automation", "data": 100},
+            },
+            id="plural_keys",
+        ),
+        pytest.param(
+            {
+                "alias": "hello",
+                "trigger": {"trigger": "event", "event_type": "test_event"},
+                "condition": [],
+                "action": {"action": "test.automation", "data": 100},
+            },
+            id="singular_keys",
+        ),
+        pytest.param(
+            {
+                "alias": "hello",
+                "triggers": {"trigger": "event", "event_type": "test_event"},
+                "actions": [
+                    {"service": "test.automation", "data": 100},
+                    {"if": [], "then": [{"service": "test.automation"}]},
+                ],
+            },
             id="legacy_service",
         ),
     ],
 )
 async def test_websocket_config(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, actions: Any
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, config: dict[str, Any]
 ) -> None:
-    """Test config command gives the config as it was written."""
-    config = {
-        "alias": "hello",
-        "triggers": {"trigger": "event", "event_type": "test_event"},
-        "actions": actions,
-    }
+    """Test config command returns the config as it is written."""
     assert await async_setup_component(
         hass, automation.DOMAIN, {automation.DOMAIN: copy.deepcopy(config)}
     )
