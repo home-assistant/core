@@ -456,13 +456,18 @@ def _validate_power_config(val: dict[str, Any]) -> dict[str, Any]:
 
 def _power_entity_id(value: str) -> str:
     """Validate a power sensor is an entity, since its state is transformed."""
-    # State lookups ignore case, so mixed case entity IDs work
-    if not valid_entity_id(value.lower()):
+    if not valid_entity_id(value):
         raise probatio.Invalid("Power sensor must be an entity")
     return value
 
 
-_POWER_ENTITY_ID = probatio.All(str, _power_entity_id)
+def _power_entity_id_any_case(value: str) -> str:
+    """Validate a power sensor is an entity, keeping a mixed case entity ID."""
+    _power_entity_id(value.lower())
+    return value
+
+
+_POWER_ENTITY_ID = probatio.All(str, _power_entity_id_any_case)
 
 _POWER_CONFIG_METHODS: dict[probatio.Marker, Any] = {
     probatio.Exclusive("stat_rate", "power_source"): str,
@@ -485,7 +490,7 @@ BATTERY_POWER_CONFIG_SCHEMA = probatio.All(
         {
             **_POWER_CONFIG_METHODS,
             **{
-                probatio.Optional(power_key): _POWER_ENTITY_ID
+                probatio.Optional(power_key): probatio.All(str, _power_entity_id)
                 for _, power_key in BATTERY_DIRECTIONS
             },
         }
