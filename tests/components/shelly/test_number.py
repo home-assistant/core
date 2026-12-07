@@ -448,7 +448,8 @@ async def test_rpc_virtual_number_without_meta_ui(
     status["number:203"] = {"value": 34}
     monkeypatch.setattr(mock_rpc_device, "status", status)
 
-    await init_integration(hass, 3)
+    with patch_platforms([Platform.NUMBER, Platform.SENSOR]):
+        await init_integration(hass, 3)
 
     assert "Error while setting up" not in caplog.text
     assert hass.states.get("number.test_name_number_203")
