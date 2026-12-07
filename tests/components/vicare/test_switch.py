@@ -1,9 +1,15 @@
 """Test ViCare switch."""
 
+from datetime import timedelta
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from PyViCare.PyViCareUtils import (
     PyViCareCommandError,
     PyViCareNotSupportedFeatureError,
@@ -11,8 +17,15 @@ from PyViCare.PyViCareUtils import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.components.vicare.const import DEFAULT_CACHE_DURATION
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    Platform,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -336,3 +349,58 @@ async def test_no_extended_heating_switch_without_feature(
         )
         if entry.translation_key == "extended_heating"
     ]
+
+
+async def test_extended_heating_coordinator_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that external active-flag changes are picked up on coordinator refresh."""
+    mock_vicare = MockPyViCare([Fixture({"type:heatpump"}, "vicare/Vitocal250A.json")])
+    await setup_switch_platform(hass, mock_config_entry, mock_vicare)
+
+    state = hass.states.get(EXTENDED_HEATING_SWITCH)
+    assert state is not None
+    assert state.state == STATE_OFF
+
+    extended_heating_feature(mock_vicare)["properties"]["active"]["value"] = True
+    freezer.tick(timedelta(seconds=DEFAULT_CACHE_DURATION))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(EXTENDED_HEATING_SWITCH)
+    assert state is not None
+    assert state.state == STATE_ON
+
+
+async def test_extended_heating_unavailable_on_read_error_and_recovers(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a failed read marks the switch unavailable until recovery."""
+    mock_vicare = MockPyViCare([Fixture({"type:heatpump"}, "vicare/Vitocal250A.json")])
+    await setup_switch_platform(hass, mock_config_entry, mock_vicare)
+
+    feature = extended_heating_feature(mock_vicare)
+    saved_properties = feature["properties"]
+    feature["properties"] = {}
+
+    freezer.tick(timedelta(seconds=DEFAULT_CACHE_DURATION))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(EXTENDED_HEATING_SWITCH)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    saved_properties["active"]["value"] = True
+    feature["properties"] = saved_properties
+    freezer.tick(timedelta(seconds=DEFAULT_CACHE_DURATION))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(EXTENDED_HEATING_SWITCH)
+    assert state is not None
+    assert state.state == STATE_ON
