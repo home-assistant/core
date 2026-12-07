@@ -350,8 +350,18 @@ class _OverlappingProvider(SuggestionProvider):
             "ga_up_down": {"write": "1/6/3"},
             "ga_angle": {"write": "1/6/9"},
         }
+        # lights of a room share a color temperature
+        lights = []
+        for suggestion_id, switch_address in (
+            ("light", "1/7/1"),
+            ("other_light", "1/7/2"),
+        ):
+            light = _suggestion(suggestion_id, Platform.LIGHT, switch_address)
+            light["suggestions"]["light"]["knx"]["ga_color_temp"] = {"write": "1/7/9"}
+            lights.append(light)
         return ProviderResult(
             suggestions=[
+                *lights,
                 same_switch,
                 other_switch,
                 *sensors,
@@ -383,6 +393,8 @@ async def test_ws_get_entity_suggestions_overlapping(
         "stub_light": ["other_same_switch"],
         "stub_cover": [],
         "stub_configured": [],
+        "other_light": [],
+        "other_other_light": [],
         "other_same_switch": ["stub_light"],
         "other_other_switch": [],
         # sensors without a write address are related by their state address

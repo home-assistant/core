@@ -77,12 +77,13 @@ def _existing_entity_ids(
 
 # keys of the `knx` config whose addresses identify the channel of an entity;
 # other keys of these platforms - eg. an operation mode, a central heating/cooling
-# switchover or a slat angle - are often shared by distinct channels. Platforms not
-# listed are identified by all their addresses.
+# switchover, a slat angle or a color temperature - are often shared by distinct
+# channels. Platforms not listed are identified by all their addresses.
 _CHANNEL_KEYS: dict[str, tuple[str, ...]] = {
     Platform.CLIMATE: ("target_temperature",),
     Platform.COVER: ("ga_up_down", "ga_position_set"),
     Platform.FAN: ("ga_switch", "speed"),
+    Platform.LIGHT: ("ga_switch", "ga_brightness", "color"),
 }
 
 
