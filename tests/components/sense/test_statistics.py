@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 from aiohttp import ClientConnectionError
 from freezegun.api import FrozenDateTimeFactory
@@ -86,6 +86,12 @@ def seed_metadata(
         unit_class=EnergyConverter.UNIT_CLASS,
         unit_of_measurement=unit,
     )
+
+
+async def get_hourly(hass: HomeAssistant, entity_id: str) -> list[float]:
+    """Return the energy of each imported hour of the entity, from its sums."""
+    sums = await get_sums(hass, entity_id)
+    return [sums[0], *(sums[i] - sums[i - 1] for i in range(1, len(sums)))]
 
 
 async def get_sums(hass: HomeAssistant, entity_id: str) -> list[float | None]:
@@ -367,8 +373,9 @@ async def test_early_reading_of_newest_hour_is_fetched_again(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert mock_sense.get_trend_data.call_count == WINDOW_HOURS
 
-    # The hour's final figure, which only the :10 refresh reads.
+    # The hour's final figures, which only the :10 refresh reads.
     mock_trends.energy = HOURLY_ENERGY | {"usage": 2.0}
+    mock_trends.netted = {window()[-1]: 3.0}
     await trigger_trend_refresh(hass, freezer)
     await async_wait_recording_done(hass)
 
@@ -377,6 +384,8 @@ async def test_early_reading_of_newest_hour_is_fetched_again(
     assert rows[-1]["sum"] == pytest.approx(
         HOURLY_ENERGY["usage"] * (WINDOW_HOURS - 1) + 2.0
     )
+    # The 08:00 reading was 2.25, so the final 09:00 reading adds 0.75.
+    assert (await get_hourly(hass, TO_GRID))[-1] == pytest.approx(0.75)
 
 
 @pytest.mark.parametrize(
@@ -605,6 +614,7 @@ async def test_without_solar_the_solar_streams_stay_flat(
     """Test a monitor without solar reports no energy on the solar streams."""
     freezer.move_to(NOW)
     mock_trends.energy = dict.fromkeys(HOURLY_ENERGY, 0.0) | {"usage": 1.5}
+    mock_trends.netted_per_hour = 0.0
     await setup_and_import(hass, config_entry, freezer)
 
     stats = await get_stats(hass, [USAGE, PRODUCTION, FROM_GRID, TO_GRID])
@@ -782,14 +792,16 @@ async def test_provisional_import_replaces_recorder_row(
     await setup_and_import(hass, config_entry, freezer)
     newest = dt_util.parse_datetime("2026-01-15 09:00:00+00:00")
     freezer.move_to("2026-01-15 10:00:30+00:00")
-    async_import_statistics(
-        hass,
-        seed_metadata(USAGE),
-        [StatisticData(start=newest, state=99.0, sum=99.0)],
-    )
+    for entity_id in (USAGE, TO_GRID):
+        async_import_statistics(
+            hass,
+            seed_metadata(entity_id),
+            [StatisticData(start=newest, state=99.0, sum=99.0)],
+        )
     await async_wait_recording_done(hass)
-    # The hour's final figure, which only the :10 refresh reads.
+    # The hour's final figures, which only the :10 refresh reads.
     mock_trends.energy = HOURLY_ENERGY | {"usage": 2.0}
+    mock_trends.netted = {newest: 3.0}
     fetches = mock_sense.get_trend_data.call_count
 
     await fire_provisional_import(hass, freezer, "2026-01-15 10:01:00+00:00")
@@ -798,6 +810,7 @@ async def test_provisional_import_replaces_recorder_row(
     rows = (await get_stats(hass, [USAGE]))[USAGE]
     assert rows[-1]["start"] == newest.timestamp()
     assert rows[-1]["sum"] == pytest.approx(HOURLY_ENERGY["usage"] * (WINDOW_HOURS + 1))
+    assert (await get_hourly(hass, TO_GRID))[-1] == pytest.approx(0.25)
 
     await trigger_trend_refresh(hass, freezer)
     await async_wait_recording_done(hass)
@@ -805,6 +818,8 @@ async def test_provisional_import_replaces_recorder_row(
     rows = (await get_stats(hass, [USAGE]))[USAGE]
     assert rows[-1]["start"] == newest.timestamp()
     assert rows[-1]["sum"] == pytest.approx(HOURLY_ENERGY["usage"] * WINDOW_HOURS + 2.0)
+    # Not the in-progress reading of 2.5: 3.0 less the 08:00 reading of 2.25.
+    assert (await get_hourly(hass, TO_GRID))[-1] == pytest.approx(0.75)
 
 
 async def test_provisional_import_needs_an_in_progress_reading(
@@ -853,7 +868,10 @@ async def test_saves_last_imported_hour(
     await setup_and_import(hass, config_entry, freezer)
 
     assert hass_storage[storage_key(config_entry)]["data"] == {
-        "last_imported": window()[-1].isoformat()
+        "last_imported": window()[-1].isoformat(),
+        "netted": {
+            hour.isoformat(): pytest.approx(0.25 * (hour.hour + 1)) for hour in window()
+        },
     }
 
     await hass.config_entries.async_remove(config_entry.entry_id)
@@ -971,4 +989,124 @@ async def test_long_outage_keeps_hours_until_restart(
 
     assert await get_sums(hass, USAGE) == pytest.approx(
         [SEED_VALUE, SEED_VALUE, SEED_VALUE + HOURLY_ENERGY["usage"]]
+    )
+
+
+@pytest.mark.parametrize(
+    ("time_zone", "netted", "hidden"),
+    [
+        pytest.param(
+            "UTC",
+            [1.0, 1.0, 1.6, 1.5, 2.0, 2.2],
+            # 04:00 has no earlier reading, so takes a fifth of the day so far; the
+            # dip at 07:00 is rounding, so it adds nothing and is not taken back.
+            [0.2, 0.0, 0.6, 0.0, 0.4, 0.2],
+            id="within_a_day",
+        ),
+        pytest.param(
+            "America/New_York",
+            [8.0, 0.4, 0.4, 0.9, 1.0, 1.5],
+            # 04:00 UTC is the last of 24 hours of the monitor's day; 05:00 starts the
+            # next, so its reading is all its own.
+            [8.0 / 24, 0.4, 0.0, 0.5, 0.1, 0.5],
+            id="across_the_monitor_day",
+        ),
+    ],
+)
+async def test_grid_flow_includes_netted_energy(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    mock_trends: MockTrends,
+    time_zone: str,
+    netted: list[float],
+    hidden: list[float],
+) -> None:
+    """Test grid energy that flowed both ways within an hour is added to both sides.
+
+    Each hour gets the growth of the day's netted energy since the hour before it, so
+    its import less its export stays equal to its net.
+    """
+    freezer.move_to(NOW)
+    type(mock_sense).time_zone = PropertyMock(return_value=time_zone)
+    mock_trends.netted = dict(zip(window(), netted, strict=True))
+    await setup_and_import(hass, config_entry, freezer)
+
+    to_grid = await get_hourly(hass, TO_GRID)
+    from_grid = await get_hourly(hass, FROM_GRID)
+    assert to_grid == pytest.approx(hidden)
+    assert [
+        imported - exported
+        for imported, exported in zip(from_grid, to_grid, strict=True)
+    ] == pytest.approx([-HOURLY_ENERGY["net_production"]] * WINDOW_HOURS)
+
+
+async def test_restart_keeps_netted_readings(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    mock_trends: MockTrends,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test hours rewritten after a restart keep the netted readings taken before it.
+
+    Reading them again would give every hour the same, later, reading and move the
+    netted energy into the first of them.
+    """
+    freezer.move_to(NOW)
+    store_last_imported(hass_storage, config_entry, window()[-2])
+    hass_storage[storage_key(config_entry)]["data"]["netted"] = {
+        hour.isoformat(): 0.5 * (index + 1) for index, hour in enumerate(window()[:-1])
+    }
+    mock_trends.netted_per_hour = 10.0
+    # 09:00 had not settled before the restart, so it is read now.
+    mock_trends.netted = {window()[-1]: 3.0}
+    await setup_and_import(hass, config_entry, freezer)
+
+    assert await get_hourly(hass, TO_GRID) == pytest.approx(
+        [0.5 / 5, *[0.5] * (WINDOW_HOURS - 1)]
+    )
+
+
+async def test_backfilled_hour_takes_no_netted_energy_from_later_hours(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    mock_trends: MockTrends,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test an hour fetched after the ones following it is capped by their reading.
+
+    Its reading now includes netted energy the later hours were already given.
+    """
+    freezer.move_to(NOW)
+    last_imported = window()[0] - timedelta(hours=2)
+    store_last_imported(hass_storage, config_entry, last_imported)
+    hass_storage[storage_key(config_entry)]["data"]["netted"] = {
+        hour.isoformat(): 0.5 * (index + 2) for index, hour in enumerate(window()[:-1])
+    }
+    mock_trends.netted = {
+        window()[0] - timedelta(hours=1): 40.0,
+        window()[-1]: 3.5,
+    }
+    async_import_statistics(
+        hass,
+        seed_metadata(TO_GRID),
+        [
+            StatisticData(
+                start=last_imported + timedelta(hours=offset), state=1.0, sum=1000.0
+            )
+            for offset in range(8)
+        ],
+    )
+    await async_wait_recording_done(hass)
+
+    await setup_and_import(hass, config_entry, freezer)
+
+    # 03:00 is capped at the 04:00 reading of 1.0 and takes a fourth of it.
+    assert (await get_hourly(hass, TO_GRID))[1:] == pytest.approx(
+        [0.25, 0.0, 0.5, 0.5, 0.5, 0.5, 0.5]
     )

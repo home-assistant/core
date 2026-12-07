@@ -42,6 +42,18 @@ class MockTrends:
     energy: dict[str, float] = field(default_factory=lambda: dict(HOURLY_ENERGY))
     # The start of the period the trend sensors report on.
     period_start: dt.datetime = dt.datetime(2024, 1, 1, 1, 1, tzinfo=dt.UTC)
+    # The day's netted grid energy grows by this much per hour, as if every hour were
+    # fetched right as it ended, unless netted gives the reading for the hour fetched.
+    netted_per_hour: float = 0.25
+    netted: dict[dt.datetime, float] = field(default_factory=dict)
+
+    def netted_reading(self) -> float:
+        """Return the day's netted grid energy as read with the fetched hour."""
+        assert self.start is not None
+        if self.start in self.netted:
+            return self.netted[self.start]
+        day_start = self.start.replace(hour=0)
+        return self.netted_per_hour * ((self.start - day_start).seconds // 3600 + 1)
 
 
 @pytest.fixture
@@ -92,6 +104,7 @@ def mock_sense(
         type(gateway).active_power = PropertyMock(return_value=100)
         type(gateway).active_solar_power = PropertyMock(return_value=500)
         type(gateway).active_voltage = PropertyMock(return_value=[120, 240])
+        type(gateway).time_zone = PropertyMock(return_value="UTC")
 
         async def get_trend_data(scale: Scale, hour: dt.datetime) -> None:
             if scale is Scale.HOUR and hour not in mock_trends.missing:
@@ -104,6 +117,8 @@ def mock_sense(
 
         def get_stat(scale: Scale, variant: str) -> float:
             if scale is Scale.HOUR:
+                if variant in ("netted_to_grid", "netted_from_grid"):
+                    return mock_trends.netted_reading()
                 return mock_trends.energy[variant]
             return PERIOD_TO_DATE
 
