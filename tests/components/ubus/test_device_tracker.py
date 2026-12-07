@@ -7923,6 +7923,108 @@ async def test_update_entity_waits_for_a_deferral_drained_by_an_old_coordinators
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_update_entity_counts_a_deferral_that_settled_mid_wait(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the blocking update counts a deferral that settled mid-wait.
+
+    A deferred router's drain poll can settle while the round's first
+    router is still pending; the wait must count that settled poll as
+    the deferral's answer, not miss it and keep the caller waiting on
+    unrelated later polls — here a periodic tick's poll of a host whose
+    first poll settled, held in flight after the round itself stands
+    complete.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[
+            router_subentry_data(MOCK_CONFIG),
+            router_subentry_data(MOCK_HOST_CONFIG_B),
+            router_subentry_data(MOCK_HOST_CONFIG_C),
+        ],
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    ubus[MOCK_HOST_C].get_hostapd_clients.return_value = {"clients": {}}
+    # Cap the polls at two, so the update's round polls two routers
+    # and defers the third behind the settles' drains.
+    monkeypatch.setattr(
+        "homeassistant.components.ubus.poll_queue.MAX_CONCURRENT_POLLS", 2
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    phone = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert phone is not None
+    assert hass.states.get(phone).state == STATE_HOME
+    assert await async_setup_component(hass, "homeassistant", {})
+
+    # The phone leaves the second router's table and the sighting ages
+    # out, and comes back: the update's poll of the second router
+    # lands it, after the deferral's poll settled mid-wait.
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {"clients": {}}
+    freezer.tick(DEFAULT_CONSIDER_HOME + timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(phone).state == STATE_NOT_HOME
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+
+    with HeldPolls(ubus, hass) as held:
+        update = asyncio.create_task(
+            hass.services.async_call(
+                "homeassistant",
+                "update_entity",
+                {"entity_id": phone},
+                blocking=True,
+            )
+        )
+        # The round polls the first two routers and defers the third.
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        # The first settle drains the third router.
+        await held.settle(MOCK_HOST)
+        await held.await_started(MOCK_HOST_C)
+        # The deferral's poll settles while the second router is still
+        # pending: the deferral stands answered.
+        await held.settle(MOCK_HOST_C)
+        # A periodic tick fires: it polls the first router's host again
+        # and defers the third behind the cap — polls the wait's round
+        # does not own.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        # The second router's settle completes the round: the wait has
+        # nothing of its own left, and the tick's held poll is not its
+        # to wait for.
+        await held.settle(MOCK_HOST_B)
+        for _ in range(100):
+            await asyncio.sleep(0)
+        assert update.done()
+        await update
+        # The call returned with the round's settles applied: the
+        # phone stands home read straight after the call.
+        assert hass.states.get(phone).state == STATE_HOME
+        # The tick's poll and the drain of its deferral settle, so no
+        # poll stands held at the test's end.
+        await held.settle(MOCK_HOST)
+        await held.await_started(MOCK_HOST_C)
+        await held.settle(MOCK_HOST_C)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
     ("hub_customizations", "legacy_customizations", "expected"),
     [
