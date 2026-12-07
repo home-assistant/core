@@ -162,6 +162,11 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
         return self.device.alim_status == NETATMO_ALIM_STATUS_ONLINE
 
     @property
+    def _is_monitoring(self) -> bool:
+        """Return true if native monitoring is desired/enabled on the camera."""
+        return True
+
+    @property
     @override
     def is_on(self) -> bool:
         """Return true if effective monitoring is possible for the camera (power allows)."""
@@ -189,7 +194,7 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
         """Return entity specific state attributes."""
         return {
             "id": self.device.entity_id,
-            "monitoring": self._monitoring,
+            "monitoring": self._is_monitoring,
             "sd_status": self.device.sd_status,
             "alim_status": self.device.alim_status,
             "is_local": self.device.is_local,
@@ -430,21 +435,6 @@ class NetatmoCamera(NetatmoBaseCamera):
             self.async_write_ha_state()
             return
 
-    @property
-    @override
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Return entity specific state attributes."""
-        return {
-            "id": self.device.entity_id,
-            "monitoring": self._is_monitoring,
-            "sd_status": self.device.sd_status,
-            "alim_status": self.device.alim_status,
-            "is_local": self.device.is_local,
-            "vpn_url": self.device.vpn_url,
-            "local_url": self.device.local_url,
-            "light_state": self._light_state,
-        }
-
     @callback
     @override
     def async_home_update_callback(self) -> None:
@@ -475,6 +465,7 @@ class NetatmoCamera(NetatmoBaseCamera):
         self.async_write_ha_state()
 
     @property
+    @override
     def _is_monitoring(self) -> bool:
         """Return true if native monitoring is desired/enabled on the camera."""
         if self._override_on is not None:
