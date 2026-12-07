@@ -449,7 +449,10 @@ class UbusScannerEntity(ScannerEntity):
         nonblocking, publishing as the routers stand.
         """
         coordinator: UbusDataUpdateCoordinator = self._config_entry.runtime_data
-        await coordinator.async_request_refresh()
+        # The debounced request would return at once inside the
+        # cooldown, leaving the wait on the previous round; the
+        # queue's per-host dedup still shares overlapping bursts.
+        await coordinator.async_refresh()
         await coordinator.async_wait_for_router_polls()
 
     @override

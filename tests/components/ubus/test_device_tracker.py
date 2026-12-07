@@ -5237,8 +5237,10 @@ async def test_update_entity_service_refreshes_the_routers(
     assert laptop_entity_id is not None
     assert hass.states.get(laptop_entity_id).state == STATE_HOME
 
-    # Manual refreshes are debounced: a request for another tracker does
-    # not poll the routers again within the debounce window.
+    # Every blocking update runs its own round: a request for another
+    # tracker polls the routers again rather than returning on the
+    # first call's data, so the blocking contract holds at any point
+    # in the interval.
     await hass.services.async_call(
         "homeassistant",
         "update_entity",
@@ -5246,7 +5248,7 @@ async def test_update_entity_service_refreshes_the_routers(
         blocking=True,
     )
     await hass.async_block_till_done()
-    assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
+    assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 3
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
