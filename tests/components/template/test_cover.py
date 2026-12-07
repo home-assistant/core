@@ -72,6 +72,7 @@ TEST_COVER = TemplatePlatformSetup(
 OPEN_COVER = make_test_action("open_cover")
 CLOSE_COVER = make_test_action("close_cover")
 STOP_COVER = make_test_action("stop_cover")
+STOP_COVER_TILT = make_test_action("stop_cover_tilt")
 SET_COVER_POSITION = make_test_action(
     "set_cover_position", {"position": "{{ position }}"}
 )
@@ -620,6 +621,28 @@ async def test_close_stop_action(hass: HomeAssistant, calls: list[ServiceCall]) 
 
     assert_action(TEST_COVER, calls, 2, "close_cover", index=0)
     assert_action(TEST_COVER, calls, 2, "stop_cover")
+
+
+@pytest.mark.parametrize(
+    ("count", "config"),
+    [(1, {**COVER_ACTIONS, **SET_COVER_TILT_POSITION, **STOP_COVER_TILT})],
+)
+@pytest.mark.parametrize(
+    "style",
+    [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER],
+)
+@pytest.mark.usefixtures("setup_cover")
+async def test_stop_tilt_action(hass: HomeAssistant, calls: list[ServiceCall]) -> None:
+    """Test the stop_cover_tilt action."""
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.STOP_TILT,
+        {TargetKey.ENTITY_ID: TEST_COVER.entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert_action(TEST_COVER, calls, 1, "stop_cover_tilt")
 
 
 @pytest.mark.parametrize(("count", "config"), [(1, SET_COVER_POSITION)])
@@ -1727,12 +1750,12 @@ async def test_self_referencing_icon_with_no_template_is_not_a_loop(
     ("script", "supported_feature"),
     [
         ("stop_cover", CoverEntityFeature.STOP),
+        ("stop_cover_tilt", CoverEntityFeature.STOP_TILT),
         ("set_cover_position", CoverEntityFeature.SET_POSITION),
         (
             "set_cover_tilt_position",
             CoverEntityFeature.OPEN_TILT
             | CoverEntityFeature.CLOSE_TILT
-            | CoverEntityFeature.STOP_TILT
             | CoverEntityFeature.SET_TILT_POSITION,
         ),
     ],
@@ -2191,6 +2214,7 @@ async def test_restore_state(
         ("close_cover", {"open_cover": []}),
         ("set_cover_position", COVER_ACTIONS),
         ("stop_cover", COVER_ACTIONS),
+        ("stop_cover_tilt", COVER_ACTIONS),
         ("set_cover_tilt_position", COVER_ACTIONS),
     ],
 )
@@ -2214,6 +2238,7 @@ async def test_invalid_yaml_actions_do_not_create_entities(
         ("close_cover", {"open_cover": []}),
         ("set_cover_position", COVER_ACTIONS),
         ("stop_cover", COVER_ACTIONS),
+        ("stop_cover_tilt", COVER_ACTIONS),
         ("set_cover_tilt_position", COVER_ACTIONS),
     ],
 )
