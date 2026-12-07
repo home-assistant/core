@@ -366,6 +366,14 @@ class WebRTCProvider(CameraWebRTCProvider):
                 )
             )
             return
+        except Exception:
+            self.async_close_session(session_id)
+            raise
+
+        # Stop if the session was closed during the sync, as sending the offer
+        # would open a new go2rtc connection that nothing closes.
+        if session_id not in self._sessions:
+            return
 
         @callback
         def on_messages(message: ReceiveMessages) -> None:

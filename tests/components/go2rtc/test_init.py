@@ -498,6 +498,50 @@ async def test_on_candidate_during_stream_source_sync(
 
 
 @pytest.mark.usefixtures("init_integration")
+async def test_session_closed_during_stream_source_sync(
+    rest_client: AsyncMock,
+    ws_client: Mock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test not sending the offer for a session closed during the sync."""
+    camera = init_test_integration
+    session_id = "session_id"
+    streams = rest_client.streams.list.return_value
+
+    async def list_streams() -> dict[str, Stream]:
+        """Close the session before returning go2rtc's streams."""
+        camera.close_webrtc_session(session_id)
+        return streams
+
+    rest_client.streams.list.side_effect = list_streams
+
+    await camera.async_handle_async_webrtc_offer(OFFER_SDP, session_id, Mock())
+
+    ws_client.close.assert_called_once()
+    ws_client.subscribe.assert_not_called()
+    ws_client.send.assert_not_called()
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_unexpected_error_during_stream_source_sync(
+    rest_client: AsyncMock,
+    ws_client: Mock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test closing the session when the sync raises an unexpected error."""
+    camera = init_test_integration
+    rest_client.streams.list.side_effect = TimeoutError
+
+    with pytest.raises(TimeoutError):
+        await camera.async_handle_async_webrtc_offer(OFFER_SDP, "session_id", Mock())
+
+    ws_client.close.assert_called_once()
+    provider = camera.webrtc_provider
+    assert isinstance(provider, WebRTCProvider)
+    assert not provider._sessions
+
+
+@pytest.mark.usefixtures("init_integration")
 async def test_close_session(
     ws_client: Mock,
     init_test_integration: MockCamera,
