@@ -2154,6 +2154,137 @@ def test_deprecated_or_removed_location_survives_schema_rebuild(
     assert f"The 'mars' option near {config_file}:1 {option_status}" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("validator", "config", "expected"),
+    [
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter"),
+            {"mars": True, "venus": [1]},
+            {"venus": [1], "jupiter": True},
+            id="deprecated_with_replacement_old_key",
+        ),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter"),
+            {"mars": True, "jupiter": False},
+            {"jupiter": False},
+            id="deprecated_with_replacement_both_keys",
+        ),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter", default=False),
+            {"mars": True, "jupiter": False},
+            {"jupiter": True},
+            id="deprecated_with_replacement_and_default_both_keys",
+        ),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter", default=False),
+            {"venus": [1]},
+            {"venus": [1], "jupiter": False},
+            id="deprecated_with_replacement_and_default_no_key",
+        ),
+        pytest.param(
+            cv.removed("mars", raise_if_present=False),
+            {"mars": True, "venus": [1]},
+            {"venus": [1]},
+            id="removed_not_raising_old_key",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("caplog")
+def test_deprecated_or_removed_returns_changed_copy(
+    validator: Callable[[dict], dict],
+    config: dict[str, Any],
+    expected: dict[str, Any],
+) -> None:
+    """Test the config is not changed when a key is moved, added or removed."""
+    original = dict(config)
+
+    validated = validator(config)
+
+    assert validated == expected
+    assert validated is not config
+    assert config == original
+
+
+@pytest.mark.parametrize(
+    ("validator", "config"),
+    [
+        pytest.param(cv.deprecated("mars"), {"mars": True}, id="deprecated_old_key"),
+        pytest.param(
+            cv.deprecated("mars", default=False),
+            {"venus": True},
+            id="deprecated_with_default_no_key",
+        ),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter"),
+            {"jupiter": True},
+            id="deprecated_with_replacement_new_key",
+        ),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter"),
+            {"venus": True},
+            id="deprecated_with_replacement_no_key",
+        ),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter", default=False),
+            {"jupiter": True},
+            id="deprecated_with_replacement_and_default_new_key",
+        ),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter", default=False),
+            {"jupiter": False},
+            id="deprecated_with_replacement_and_default_new_key_is_default",
+        ),
+        pytest.param(
+            cv.removed("mars", raise_if_present=False),
+            {"venus": True},
+            id="removed_not_raising_no_key",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("caplog")
+def test_deprecated_or_removed_returns_unchanged_config(
+    validator: Callable[[dict], dict], config: dict[str, Any]
+) -> None:
+    """Test the config is returned as is when there is nothing to change."""
+    assert validator(config) is config
+
+
+@pytest.mark.parametrize(
+    ("validator", "option_status"),
+    [
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter"),
+            "is deprecated",
+            id="deprecated_with_replacement",
+        ),
+        pytest.param(
+            cv.removed("mars", raise_if_present=False),
+            "has been removed",
+            id="removed_not_raising",
+        ),
+    ],
+)
+def test_deprecated_or_removed_copy_keeps_location(
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    validator: Callable[[dict], dict],
+    option_status: str,
+) -> None:
+    """Test the changed copy has the location, for the next validator in a chain."""
+    config_file = tmp_path / "configuration.yaml"
+    config_file.write_text("mars: blah\nvenus: blah\n", encoding="utf8")
+    config = load_yaml_dict(str(config_file))
+
+    validated = probatio.All(validator, cv.deprecated("venus"))(config)
+
+    assert type(validated) is type(config)
+    assert "mars" not in validated
+    assert "mars" in config
+    assert len(caplog.records) == 2
+    assert f"The 'mars' option near {config_file}:1 {option_status}" in caplog.text
+    assert f"The 'venus' option near {config_file}:1 is deprecated" in caplog.text
+
+
 def test_key_dependency() -> None:
     """Test key_dependency validator."""
     schema = probatio.Schema(cv.key_dependency("beer", "soda"))
