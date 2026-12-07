@@ -10,6 +10,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.homekit.config_flow import HomeKitConfigFlow
 from homeassistant.components.homekit.const import (
     CONF_FILTER,
     CONF_HOMEKIT_MODE,
@@ -25,7 +26,12 @@ from homeassistant.components.homekit.store import STORAGE_KEY
 from homeassistant.components.homekit.util import async_import_new_bridges_from_yaml
 from homeassistant.components.media_player import MediaPlayerDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_IMPORT,
+    SOURCE_USER,
+    ConfigEntryState,
+    ConfigFlowResult,
+)
 from homeassistant.const import (
     CONF_NAME,
     CONF_PORT,
@@ -683,6 +689,21 @@ async def test_entry_update(hass: HomeAssistant, ws_client: AppleHomeClient) -> 
         )
         == "port_in_use"
     )
+    with patch(
+        "homeassistant.components.homekit.websocket_api.async_port_is_available",
+        return_value=False,
+    ):
+        assert (
+            await ws_client.error(
+                type="homekit/entry/update", entry_id=second, port=21100
+            )
+            == "port_in_use"
+        )
+        # The port it holds itself stays fine
+        await ws_client.command(
+            type="homekit/entry/update", entry_id=second, name="Garden"
+        )
+    assert second_entry.data[CONF_PORT] == 21099
     assert (
         await ws_client.error(
             type="homekit/entry/update",
@@ -1420,6 +1441,55 @@ async def test_changing_a_yaml_bridge_keeps_its_yaml_identity(
         == set()
     )
     assert hass.config_entries.async_entries(DOMAIN) == [bridge]
+
+
+async def test_yaml_bridge_with_new_name_and_port_is_not_imported_again(
+    hass: HomeAssistant,
+) -> None:
+    """Test YAML that changed both the name and port of a bridge adds no second one."""
+    bridge = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        data={CONF_NAME: "Living room", CONF_PORT: 21063, "index": 0},
+    )
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    assert (
+        await async_import_new_bridges_from_yaml(
+            hass, {DOMAIN: [{CONF_NAME: "Lounge", CONF_PORT: 21064}]}
+        )
+        == set()
+    )
+    assert hass.config_entries.async_entries(DOMAIN) == [bridge]
+
+
+async def test_accessory_not_added_changes_nothing(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test an accessory that is not added leaves its bridge as it was."""
+    _set_states(hass)
+    bridge = _legacy_bridge(
+        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
+    )
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    async def _abort(
+        flow: HomeKitConfigFlow, _data: dict[str, Any]
+    ) -> ConfigFlowResult:
+        return flow.async_abort(reason="port_name_in_use")
+
+    with patch.object(HomeKitConfigFlow, "async_step_accessory", _abort):
+        assert (
+            await ws_client.error(
+                type="homekit/accessory/create", entity_id="media_player.tv"
+            )
+            == "port_name_in_use"
+        )
+
+    assert Rules.from_dict(bridge.options[CONF_RULES]).always == ("media_player.tv",)
+    assert bridged_entities(hass, bridge.entry_id) == {"media_player.tv"}
 
 
 async def test_merging_reports_duplicates(

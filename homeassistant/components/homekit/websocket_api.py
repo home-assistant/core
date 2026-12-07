@@ -50,11 +50,12 @@ from .manager import (
     entry_config,
     entry_is_accessory,
 )
-from .models import HomeKitConfigEntry
+from .models import EntryNotCreated, HomeKitConfigEntry
 from .rules import LocationLookup, Rules, async_state_is_bridgeable, entry_is_hidden
 from .share_types import SHARE_TYPES, state_share_type
 from .util import (
     async_get_trigger_devices,
+    async_port_is_available,
     state_needs_accessory_mode,
     with_yaml_identity,
 )
@@ -472,8 +473,12 @@ async def ws_bridge_create(
     if manager.data.management == MANAGEMENT_AUTO and manager.data.bridges:
         await manager.async_set_management(MANAGEMENT_MANUAL)
     rules = Rules.empty() if msg["empty"] else Rules()
-    entry = await manager.async_create_bridge_entry(msg.get(CONF_NAME), rules)
-    connection.send_result(msg["id"], {"entry_id": entry.entry_id if entry else None})
+    try:
+        entry = await manager.async_create_bridge_entry(msg.get(CONF_NAME), rules)
+    except EntryNotCreated as err:
+        connection.send_error(msg["id"], err.reason, "The bridge was not added")
+        return
+    connection.send_result(msg["id"], {"entry_id": entry.entry_id})
 
 
 @websocket_api.require_admin
@@ -549,6 +554,14 @@ def ws_entry_update(
             msg["id"], ERR_PORT_IN_USE, "Another bridge or accessory uses this port"
         )
         return
+    # The bridge holds its own port, so only a new one is checked
+    if data[CONF_PORT] != entry.data[CONF_PORT] and not async_port_is_available(
+        data[CONF_PORT]
+    ):
+        connection.send_error(
+            msg["id"], ERR_PORT_IN_USE, "Another program on this host uses this port"
+        )
+        return
     if msg.get("main") and entry.entry_id not in manager.data.bridges:
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_SUPPORTED, "Only a bridge can be main"
@@ -617,10 +630,14 @@ async def ws_accessory_create(
             msg["id"], websocket_api.ERR_NOT_SUPPORTED, "HomeKit cannot share this"
         )
         return
-    entry = await hass.data[DATA_MANAGER].async_create_accessory_entry(
-        msg[CONF_ENTITY_ID]
-    )
-    connection.send_result(msg["id"], {"entry_id": entry.entry_id if entry else None})
+    try:
+        entry = await hass.data[DATA_MANAGER].async_create_accessory_entry(
+            msg[CONF_ENTITY_ID]
+        )
+    except EntryNotCreated as err:
+        connection.send_error(msg["id"], err.reason, "The accessory was not added")
+        return
+    connection.send_result(msg["id"], {"entry_id": entry.entry_id})
 
 
 @websocket_api.require_admin
@@ -651,7 +668,11 @@ async def ws_entity_share(
     if msg["share"] and manager.paused:
         _send_paused(connection, msg)
         return
-    await manager.async_share_entity(entity_id, msg["share"])
+    try:
+        await manager.async_share_entity(entity_id, msg["share"])
+    except EntryNotCreated as err:
+        connection.send_error(msg["id"], err.reason, "The accessory was not added")
+        return
     connection.send_result(
         msg["id"], _entity_info(hass, manager, [entity_id]).get(entity_id)
     )

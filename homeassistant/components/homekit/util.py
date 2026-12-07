@@ -843,11 +843,18 @@ async def async_import_new_bridges_from_yaml(
         entry.data.get(CONF_YAML_PORT, entry.data.get(CONF_PORT, DEFAULT_PORT))
         for entry in entries
     }
+    indices = {
+        entry.data[CONF_ENTRY_INDEX]
+        for entry in entries
+        if CONF_ENTRY_INDEX in entry.data
+    }
     imports: list[dict[str, Any]] = []
     for index, conf in enumerate(config[DOMAIN]):
-        # Imported before
-        if conf.get(CONF_NAME, BRIDGE_NAME) in names or (
-            conf.get(CONF_PORT, DEFAULT_PORT) in ports
+        # Imported before, also when its YAML changed both name and port since
+        if (
+            index in indices
+            or conf.get(CONF_NAME, BRIDGE_NAME) in names
+            or conf.get(CONF_PORT, DEFAULT_PORT) in ports
         ):
             continue
         conf[CONF_ENTRY_INDEX] = index

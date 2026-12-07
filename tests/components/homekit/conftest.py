@@ -174,6 +174,10 @@ def mock_homekit_runtime(mock_async_zeroconf: MagicMock) -> Generator[None]:
             return_value=True,
         ),
         patch(
+            "homeassistant.components.homekit.websocket_api.async_port_is_available",
+            return_value=True,
+        ),
+        patch(
             "homeassistant.components.homekit.config_flow.async_find_next_available_port",
             side_effect=lambda _hass, _start: next(ports),
         ),

@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DATA_MANAGER, DOMAIN, MANAGEMENT_MANUAL, Unmatched
-from .models import HomeKitConfigEntry
+from .models import EntryNotCreated, HomeKitConfigEntry
 
 if TYPE_CHECKING:
     from .manager import AppleHomeManager
@@ -275,8 +275,9 @@ class NewAccessoryRepairFlow(RepairsFlow):
     async def _async_add(self) -> str | None:
         """Add the accessory and wait until it runs, returning its entry."""
         manager = self.hass.data[DATA_MANAGER]
-        entry = await manager.async_create_accessory_entry(self._entity_id)
-        if entry is None:
+        try:
+            entry = await manager.async_create_accessory_entry(self._entity_id)
+        except EntryNotCreated:
             return None
         await manager.async_wait_running(entry.entry_id)
         return entry.entry_id

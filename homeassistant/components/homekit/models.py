@@ -4,11 +4,21 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.exceptions import HomeAssistantError
 
 if TYPE_CHECKING:
     from . import HomeKit
 
 type HomeKitConfigEntry = ConfigEntry[HomeKitEntryData]
+
+
+class EntryNotCreated(HomeAssistantError):
+    """A bridge or accessory entry could not be created."""
+
+    def __init__(self, reason: str) -> None:
+        """Keep why, as an error code for the Apple Home page."""
+        super().__init__(reason)
+        self.reason = reason
 
 
 @dataclass

@@ -27,6 +27,7 @@ from homeassistant.core import (
     HomeAssistant,
     callback,
 )
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -64,7 +65,7 @@ from .const import (
     SuggestionReason,
     Unmatched,
 )
-from .models import HomeKitConfigEntry, HomeKitEntryData
+from .models import EntryNotCreated, HomeKitConfigEntry, HomeKitEntryData
 from .repairs import (
     async_create_new_bridge_issue,
     async_delete_bridge_issues,
@@ -669,10 +670,15 @@ class AppleHomeManager:
             entry = await self.async_create_bridge_entry(
                 self._next_bridge_name(), Rules.empty()
             )
+        except EntryNotCreated as err:
+            _LOGGER.warning(
+                "Could not add a bridge for the entities waiting for one: %s",
+                err.reason,
+            )
+            return
         finally:
             self._creating_bridge = False
-        if entry is not None:
-            async_create_new_bridge_issue(self.hass, entry)
+        async_create_new_bridge_issue(self.hass, entry)
 
     def _next_bridge_name(self) -> str:
         taken = {
@@ -716,30 +722,47 @@ class AppleHomeManager:
             data=with_yaml_identity(entry, {**entry.data, CONF_NAME: name}),
         )
 
+    async def _async_create_entry(
+        self, source: str, data: dict[str, Any]
+    ) -> HomeKitConfigEntry:
+        """Create an entry through the config flow, raising when it is not."""
+        if self.paused:
+            raise EntryNotCreated("paused")
+        result = await self.hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=data
+        )
+        if result["type"] is not FlowResultType.CREATE_ENTRY:
+            raise EntryNotCreated(result.get("reason") or "not_created")
+        entry: HomeKitConfigEntry = result["result"]
+        return entry
+
     async def async_create_bridge_entry(
         self, name: str | None, rules: Rules
-    ) -> HomeKitConfigEntry | None:
-        """Create a bridge entry with its rules."""
-        if self.paused:
-            return None
-        result = await self.hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": "bridge"},
-            data={
-                CONF_NAME: name or self._next_bridge_name(),
-                CONF_RULES: rules.as_dict(),
-            },
-        )
-        return result.get("result")
+    ) -> HomeKitConfigEntry:
+        """Create a bridge entry with its rules.
 
-    async def async_create_accessory_entry(
-        self, entity_id: str
-    ) -> HomeKitConfigEntry | None:
-        """Pair an entity on its own, taking it off any bridge."""
+        Raises EntryNotCreated when it is not created.
+        """
+        return await self._async_create_entry(
+            "bridge",
+            {CONF_NAME: name or self._next_bridge_name(), CONF_RULES: rules.as_dict()},
+        )
+
+    async def async_create_accessory_entry(self, entity_id: str) -> HomeKitConfigEntry:
+        """Pair an entity on its own, taking it off any bridge.
+
+        Raises EntryNotCreated when it is not created.
+        """
         if entry := self.accessory_entries().get(entity_id):
             return entry
-        if self.paused:
-            return None
+        flow_data: dict[str, Any] = {CONF_ENTITY_ID: entity_id}
+        source = self.entry_for_entity_config(entity_id)
+        if source and (
+            config := entry_config(source).get(CONF_ENTITY_CONFIG, {}).get(entity_id)
+        ):
+            flow_data[CONF_ENTITY_CONFIG] = config
+        entry = await self._async_create_entry("accessory", flow_data)
+        # Only once it is paired on its own, so a failure changes nothing
         self.data.dismissed_suggestions.discard(entity_id)
         for entry_id in self.data.bridges:
             rules = self.bridge_rules(entry_id)
@@ -747,20 +770,11 @@ class AppleHomeManager:
                 self._async_write_bridge_rules(
                     entry_id, rules.without_exception(entity_id)
                 )
-        flow_data: dict[str, Any] = {CONF_ENTITY_ID: entity_id}
-        source = self.entry_for_entity_config(entity_id)
-        if source and (
-            config := entry_config(source).get(CONF_ENTITY_CONFIG, {}).get(entity_id)
-        ):
-            flow_data[CONF_ENTITY_CONFIG] = config
-        result = await self.hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": "accessory"}, data=flow_data
-        )
-        if source and CONF_ENTITY_CONFIG in flow_data and "result" in result:
+        if source and CONF_ENTITY_CONFIG in flow_data:
             self._async_drop_entity_config(source.entry_id, {entity_id})
         self._store.async_schedule_save()
         await self.async_reconcile()
-        return result.get("result")
+        return entry
 
     @callback
     def async_remove_bridge(self, entry: HomeKitConfigEntry) -> None:
