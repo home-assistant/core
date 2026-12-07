@@ -422,7 +422,7 @@ async def test_should_expose_applies_yaml_domain_exposure(
     google_config = GoogleConfig(hass, config)
     await google_config.async_initialize()
 
-    # Reconciled eagerly against YAML once Home Assistant has started.
+    # Reconciled against YAML in async_initialize.
     assert google_config.should_expose(entry.entity_id) is True
 
 
@@ -613,8 +613,7 @@ async def test_expose_update_triggers_sync(
     await config.async_initialize()
     await config.async_connect_agent_user("mock-user-id")
 
-    # "light" is exposed by default; its YAML exposure is applied as soon
-    # as its state is added, since the listener is already active.
+    # "light" is exposed by default; the registry "create" event applies it.
     entry = entity_registry.async_get_or_create(
         "light", "test", "unique", suggested_object_id="kitchen"
     )
@@ -655,8 +654,7 @@ async def test_registry_update_triggers_sync_only_for_aliases(
     await config.async_initialize()
     await config.async_connect_agent_user("mock-user-id")
 
-    # "light" is exposed by default; its YAML exposure is applied as soon
-    # as its state is added, since the listener is already active.
+    # "light" is exposed by default; the registry "create" event applies it.
     entry = entity_registry.async_get_or_create(
         "light", "test", "unique", suggested_object_id="kitchen"
     )
@@ -683,8 +681,7 @@ async def test_registry_rename_transfers_yaml_lock(
     await config.async_initialize()
     await config.async_connect_agent_user("mock-user-id")
 
-    # "light" is exposed by default; its YAML exposure is applied as soon
-    # as its state is added, since the listener is already active.
+    # "light" is exposed by default; the registry "create" event applies it.
     entry = entity_registry.async_get_or_create(
         "light", "test", "unique", suggested_object_id="kitchen"
     )
@@ -771,27 +768,36 @@ async def test_reload_yaml_reconciles_locks(
     assert exposed_entities.async_get_entity_locked(DOMAIN, "sensor.gone") is None
 
 
-async def test_legacy_entity_removal_triggers_sync(hass: HomeAssistant) -> None:
-    """Test removing a non-registry entity's state schedules a sync."""
+@pytest.mark.parametrize(
+    ("entity_id", "exposed", "sync_count"),
+    [
+        pytest.param("light.legacy", True, 1, id="exposed"),
+        pytest.param("automation.legacy", False, 0, id="not_exposed"),
+    ],
+)
+async def test_legacy_entity_removal_sync(
+    hass: HomeAssistant, entity_id: str, exposed: bool, sync_count: int
+) -> None:
+    """Test removing a non-registry entity's state only syncs if it was exposed."""
     config = GoogleConfig(hass, DUMMY_CONFIG)
     await config.async_initialize()
     await config.async_connect_agent_user("mock-user-id")
 
-    # "light" is exposed by default; its YAML exposure is applied as soon
-    # as its state is added, since the listener is already active.
-    hass.states.async_set("light.legacy", "on")
-    assert config.should_expose("light.legacy") is True
+    # The YAML exposure is applied as soon as the state is added, since the
+    # listener is already active; "light" is exposed by default, "automation" not.
+    hass.states.async_set(entity_id, "on")
+    assert config.should_expose(entity_id) is exposed
 
     with (
         patch.object(config, "async_sync_entities") as mock_sync,
         patch.object(helpers, "SYNC_DELAY", 0),
     ):
-        hass.states.async_remove("light.legacy")
+        hass.states.async_remove(entity_id)
         await hass.async_block_till_done()
         async_fire_time_changed(hass, dt_util.utcnow())
         await hass.async_block_till_done()
 
-    mock_sync.assert_called_once_with("mock-user-id")
+    assert mock_sync.call_count == sync_count
 
 
 async def test_async_enable_local_sdk(

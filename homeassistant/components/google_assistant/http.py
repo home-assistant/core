@@ -110,7 +110,6 @@ class GoogleConfig(AbstractConfig):
         self._config = config
         self._access_token = None
         self._access_token_renew = None
-        self._should_expose_by_default_cache: dict[tuple[str, bool], bool] = {}
 
     @override
     async def async_initialize(self):
@@ -177,8 +176,10 @@ class GoogleConfig(AbstractConfig):
         entity_id = event.data["entity_id"]
 
         if event.data["new_state"] is None:
+            was_exposed = self.should_expose(entity_id)
             async_set_entity_locked(self.hass, DOMAIN, entity_id, None)
-            self.async_schedule_google_sync_all()
+            if was_exposed:
+                self.async_schedule_google_sync_all()
             return
 
         self._async_update_legacy_exposure(entity_id)
@@ -261,7 +262,6 @@ class GoogleConfig(AbstractConfig):
                     translation_placeholders={"option": key},
                 )
         self.hass.data[DATA_CONFIG] = self._config = config
-        self._should_expose_by_default_cache.clear()
         self._async_reconcile_all_exposure()
         self.async_update_report_state()
         return True
@@ -326,22 +326,9 @@ class GoogleConfig(AbstractConfig):
         self, entity_id: str, *, auxiliary_entity: bool
     ) -> bool:
         """Return if entity's domain is exposed by default per YAML configuration."""
-        cache_key = (entity_id, auxiliary_entity)
-        if (cached := self._should_expose_by_default_cache.get(cache_key)) is not None:
-            return cached
-
-        expose_by_default = self._config.get(CONF_EXPOSE_BY_DEFAULT)
-        exposed_domains = self._config.get(CONF_EXPOSED_DOMAINS)
-
-        domain_exposed_by_default = (
-            expose_by_default and split_entity_id(entity_id)[0] in exposed_domains
-        )
-
-        # Expose an entity by default if the entity's domain is exposed by default
-        # and the entity is not a config or diagnostic entity
-        result = domain_exposed_by_default and not auxiliary_entity
-        self._should_expose_by_default_cache[cache_key] = result
-        return result
+        if auxiliary_entity or not self._config.get(CONF_EXPOSE_BY_DEFAULT):
+            return False
+        return split_entity_id(entity_id)[0] in self._config[CONF_EXPOSED_DOMAINS]
 
     @callback
     def _async_reconcile_all_exposure(self) -> None:
