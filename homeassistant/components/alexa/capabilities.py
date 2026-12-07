@@ -1180,7 +1180,7 @@ class AlexaHumiditySensor(AlexaCapability):
             )
             return None
 
-        return {"value": humidity}
+        return humidity
 
 
 class AlexaContactSensor(AlexaCapability):
