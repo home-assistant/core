@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-import logging
 from typing import override
 
 from iotawattpy.sensor import Sensor
@@ -32,8 +31,6 @@ from homeassistant.util import dt as dt_util
 
 from .const import VOLT_AMPERE_REACTIVE_HOURS
 from .coordinator import IotawattConfigEntry, IotawattUpdater
-
-_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
