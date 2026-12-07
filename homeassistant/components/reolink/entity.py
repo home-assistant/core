@@ -35,9 +35,9 @@ class ReolinkEntityDescription(EntityDescription):
 
 @dataclass(frozen=True, kw_only=True)
 class ReolinkChannelEntityDescription(ReolinkEntityDescription):
-    """A class that describes entities for a camera channel."""
+    """A class that describes entities for a camera (sub) channel."""
 
-    supported: Callable[[Host, int], bool] = lambda api, ch: True
+    supported: Callable[[Host, int, int | None], bool] = lambda api, ch, sub: True
 
 
 @dataclass(frozen=True, kw_only=True)

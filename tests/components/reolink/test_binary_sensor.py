@@ -163,12 +163,12 @@ async def test_dual_lens_sub_devices(
     ("supported", "parent_dev_id"),
     [
         pytest.param(
-            lambda ch, cap: True,
+            lambda ch, cap, sub=None: True,
             f"{TEST_UID}_{TEST_UID_CAM}",
             id="uid",
         ),
         pytest.param(
-            lambda ch, cap: not (cap == "UID" and ch is not None),
+            lambda ch, cap, sub=None: not (cap == "UID" and ch is not None),
             f"{TEST_UID}_ch0",
             id="no_uid",
         ),
@@ -212,7 +212,7 @@ async def test_dual_lens_sub_devices_nvr_multi_channel(
     reolink_host.channels = [0, 1]
     reolink_host.stream_channels = [0, 1]
     # channel 1 camera device uses the "_ch{channel}" id (no UID support)
-    reolink_host.supported.side_effect = lambda ch, cap: (
+    reolink_host.supported.side_effect = lambda ch, cap, sub=None: (
         not (cap == "UID" and ch is not None)
     )
 

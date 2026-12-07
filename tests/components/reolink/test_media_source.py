@@ -133,7 +133,9 @@ async def test_browsing(
 ) -> None:
     """Test browsing the Reolink three."""
     entry_id = config_entry.entry_id
-    reolink_host.supported.side_effect = lambda ch, key: key != "replay_trigger"
+    reolink_host.supported.side_effect = lambda ch, key, sub=None: (
+        key != "replay_trigger"
+    )
     reolink_host.model = "Reolink TrackMix PoE"
     reolink_host.is_dual_lens = True
 
@@ -325,7 +327,7 @@ async def test_browsing_autotrack_thumbnail(
     mock_vod_file.file_name = TEST_FILE_NAME
     mock_vod_file.triggers = VOD_trigger.PERSON
     reolink_host.request_vod_files.return_value = ([], [mock_vod_file])
-    reolink_host.supported.side_effect = lambda ch, key: (
+    reolink_host.supported.side_effect = lambda ch, key, sub=None: (
         key != "replay_trigger" and (battery or key != "battery")
     )
 
@@ -362,7 +364,7 @@ async def test_browsing_h265_encoding(
     reolink_host.request_vod_files.return_value = ([mock_status], [])
     reolink_host.time.return_value = None
     reolink_host.get_encoding.return_value = "h265"
-    reolink_host.supported.side_effect = lambda ch, key: key == "sub"
+    reolink_host.supported.side_effect = lambda ch, key, sub=None: key == "sub"
 
     browse = await async_browse_media(hass, f"{URI_SCHEME}{DOMAIN}/{browse_root_id}")
 
@@ -399,7 +401,7 @@ async def test_browsing_rec_playback_unsupported(
 ) -> None:
     """Test browsing a Reolink camera which does not support playback of recordings."""
 
-    def test_supported(ch, key):
+    def test_supported(ch, key, sub_channel=None):
         """Test supported function."""
         if key == "replay":
             return False
@@ -489,7 +491,7 @@ async def test_browsing_main_only(
         assert await hass.config_entries.async_setup(entry_id) is True
     await hass.async_block_till_done()
 
-    reolink_host.supported.side_effect = lambda ch, key: key != "sub"
+    reolink_host.supported.side_effect = lambda ch, key, sub=None: key != "sub"
 
     browse = await async_browse_media(
         hass, f"{URI_SCHEME}{DOMAIN}/CAM|{entry_id}|{TEST_CHANNEL}"
