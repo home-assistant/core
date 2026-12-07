@@ -20,7 +20,6 @@ FLAP_TYPES = (EntityType.CAT_FLAP, EntityType.PET_FLAP)
 
 
 def _flap_tag_profiles(flap: SurepyEntity) -> dict[int, int]:
-    """Return the profile of every tag assigned to a flap, keyed by tag ID."""
     return {
         int(tag["id"]): int(tag["profile"])
         for tag in flap.raw_data().get("tags") or []
@@ -36,23 +35,23 @@ async def async_setup_entry(
     """Set up Sure Petcare indoor mode switches on a config entry."""
     coordinator = entry.runtime_data
     entities = coordinator.data.values()
-    pets = [
-        entity
+    pets_by_tag = {
+        int(entity.raw_data()["tag_id"]): entity
         for entity in entities
         if entity.type == EntityType.PET and entity.raw_data().get("tag_id")
-    ]
+    }
 
     async_add_entities(
-        SurePetcareIndoorModeSwitch(pet.id, flap.id, coordinator)
+        SurePetcareIndoorModeSwitch(pets_by_tag[tag_id].id, flap.id, coordinator)
         for flap in entities
         if flap.type in FLAP_TYPES
-        for pet in pets
-        if int(pet.raw_data()["tag_id"]) in _flap_tag_profiles(flap)
+        for tag_id in _flap_tag_profiles(flap)
+        if tag_id in pets_by_tag
     )
 
 
 class SurePetcareIndoorModeSwitch(SurePetcareEntity, SwitchEntity):
-    """Keep a pet inside: it can enter through the flap but not leave."""
+    """Indoor mode of one pet on one flap: the pet can come in but not go out."""
 
     _attr_has_entity_name = True
     _attr_translation_key = "indoor_mode"
@@ -80,13 +79,11 @@ class SurePetcareIndoorModeSwitch(SurePetcareEntity, SwitchEntity):
     @property
     @override
     def available(self) -> bool:
-        """Return true if the flap is online and still knows the pet's tag."""
         return self._available and super().available
 
     @callback
     @override
     def _update_attr(self, surepy_entity: SurepyEntity) -> None:
-        """Update the state from the pet's tag and the flap's tag list."""
         tag_id = surepy_entity.raw_data().get("tag_id")
         flap = self.coordinator.data.get(self._flap_id)
         if not tag_id or flap is None:
@@ -100,7 +97,6 @@ class SurePetcareIndoorModeSwitch(SurePetcareEntity, SwitchEntity):
         self._attr_is_on = profile == PROFILE_INDOOR
 
     async def _async_set_profile(self, profile: int) -> None:
-        """Set the pet's profile; no refresh, the API lags the flap by ~15 s."""
         try:
             await self.coordinator.surepy.sac.set_device_tag_profile(
                 self._flap_id, self._tag_id, profile
@@ -110,15 +106,14 @@ class SurePetcareIndoorModeSwitch(SurePetcareEntity, SwitchEntity):
                 translation_domain=DOMAIN,
                 translation_key="set_indoor_mode_failed",
             ) from err
+        # No refresh: the API reports the new profile only once the flap has applied it.
         self._attr_is_on = profile == PROFILE_INDOOR
         self.async_write_ha_state()
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Keep the pet inside."""
         await self._async_set_profile(PROFILE_INDOOR)
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Let the pet go in and out."""
         await self._async_set_profile(PROFILE_OUTDOOR)

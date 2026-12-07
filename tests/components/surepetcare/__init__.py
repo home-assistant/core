@@ -3,6 +3,7 @@
 HOUSEHOLD_ID = 987654321
 HUB_ID = 123456789
 PET_TAG_ID = 86420
+UNKNOWN_TAG_ID = 97531
 
 MOCK_HUB = {
     "id": HUB_ID,
@@ -57,7 +58,10 @@ MOCK_CAT_FLAP = {
         "signal": {"device_rssi": 65, "hub_rssi": 64},
         "online": True,
     },
-    "tags": [{"id": PET_TAG_ID, "index": 1, "profile": 2}],
+    "tags": [
+        {"id": PET_TAG_ID, "index": 1, "profile": 2},
+        {"id": UNKNOWN_TAG_ID, "index": 2, "profile": 2},
+    ],
 }
 
 MOCK_PET_FLAP = {

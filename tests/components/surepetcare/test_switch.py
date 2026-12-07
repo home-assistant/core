@@ -24,7 +24,7 @@ from . import HOUSEHOLD_ID, MOCK_API_DATA, MOCK_CAT_FLAP, MOCK_PET, PET_TAG_ID
 
 ENTITY_ID = "switch.pet_indoor_mode_cat_flap"
 
-# Freeze time before setup, so the first scheduled update follows the ticks.
+# freezer must start before setup, or the ticks miss the first scheduled update.
 pytestmark = pytest.mark.usefixtures(
     "freezer", "surepetcare", "mock_config_entry_setup"
 )
@@ -55,7 +55,7 @@ def _cat_flap_tags(api_data: dict) -> list[dict]:
 async def test_switch_created_per_pet_and_flap(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
-    """Only the flap that knows the pet's tag gets a switch."""
+    """Switches are created only for pet tags registered on a flap."""
     switches = hass.states.async_entity_ids(SWITCH_DOMAIN)
     assert switches == [ENTITY_ID]
 
@@ -83,11 +83,11 @@ async def test_turn_on_and_off(
     surepetcare.set_device_tag_profile.assert_awaited_once_with(
         MOCK_CAT_FLAP["id"], PET_TAG_ID, 3
     )
-    # The API still reports the old profile until the flap applied it.
+    # The API still reports profile 2; the switch keeps the new state.
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY_ID).state == STATE_ON
 
-    # The flap applied it; the next update confirms the state.
+    # Once the flap has applied it, the next update reports profile 3 too.
     tag["profile"] = 3
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
@@ -154,7 +154,7 @@ async def test_follows_new_pet_tag(
     """The switch follows the pet to a new tag, and goes unavailable without one."""
     new_tag_id = PET_TAG_ID + 1
     _pet(api_data)["tag_id"] = new_tag_id
-    _cat_flap_tags(api_data).append({"id": new_tag_id, "index": 2, "profile": 3})
+    _cat_flap_tags(api_data).append({"id": new_tag_id, "index": 3, "profile": 3})
 
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
