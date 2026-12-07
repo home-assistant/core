@@ -18,6 +18,7 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfPressure,
     UnitOfRatio,
+    UnitOfReactivePower,
     UnitOfTemperature,
     UnitOfVolume,
     UnitOfVolumetricFlux,
@@ -1194,6 +1195,11 @@ UNITS = (
         unit=UnitOfPower.KILO_WATT,
         aliases={"kilowatt"},
         device_classes={SensorDeviceClass.POWER},
+    ),
+    UnitOfMeasurement(
+        unit=UnitOfReactivePower.KILO_VOLT_AMPERE_REACTIVE,
+        aliases={"kVar"},
+        device_classes={SensorDeviceClass.REACTIVE_POWER},
     ),
     UnitOfMeasurement(
         unit=UnitOfPressure.BAR,
