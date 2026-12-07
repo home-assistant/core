@@ -743,10 +743,12 @@ class _DefaultPipelineProcessor:
         language = self._intent_input_language()
         # Local intents run on the default agent before the pipeline agent.
         # Without them, loading the language intents would only cost memory.
+        # They are also tried first on follow-up turns when local intents are
+        # preferred, so prepare them even when only the follow-up agent is
+        # expected to handle the turn.
         if (
             agent_id != conversation.HOME_ASSISTANT_AGENT
             and self.host.pipeline.prefer_local_intents
-            and not self._intent_agent_only
         ):
             await conversation.async_prepare_intents(self.host.hass, language)
         await conversation.async_prepare_agent(self.host.hass, agent_id, language)
@@ -911,7 +913,14 @@ class _DefaultPipelineProcessor:
                 processed_locally = agent_id == conversation.HOME_ASSISTANT_AGENT
                 all_targets_in_satellite_area = False
                 intent_response: intent.IntentResponse | None = None
-                if not processed_locally and not self._intent_agent_only:
+                # When local intents are preferred, sentence triggers and
+                # local intents are still checked first on a follow-up turn
+                # (after an agent asked to continue the conversation). If
+                # nothing matches locally, the follow-up agent handles it.
+                if not processed_locally and (
+                    self.host.pipeline.prefer_local_intents
+                    or not self._intent_agent_only
+                ):
                     # Sentence triggers override conversation agent
                     if (
                         trigger_response_text
