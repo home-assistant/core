@@ -1645,14 +1645,14 @@ async def test_dynamic_hvac_zone_follows_state_changes(
         pytest.param(
             DAIKIN_AIR_CONDITIONER,
             HVACMode.DRY,
-            [("setMode", ["dry"]), ("on", None)],
+            [("on", None), ("setMode", ["dry"])],
             id="turns_on_zone_that_is_off",
         ),
         pytest.param(
             DAIKIN_ALTHERMA,
             HVACMode.HEAT_COOL,
-            [("setMode", ["auto"])],
-            id="keeps_zone_that_is_on",
+            [("on", None), ("setMode", ["auto"])],
+            id="zone_that_is_on",
         ),
         pytest.param(
             DAIKIN_ALTHERMA, HVACMode.OFF, [("off", None)], id="turns_off_zone"
@@ -1678,6 +1678,39 @@ async def test_dynamic_hvac_zone_set_hvac_mode(
     )
 
     assert_commands_call(mock_client, device_url=device.device_url, commands=commands)
+
+
+async def test_dynamic_hvac_zone_set_hvac_mode_right_after_turn_off(
+    hass: HomeAssistant,
+    mock_client: MockOverkizClient,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test a new mode turns the zone on before the off state event arrives."""
+    await setup_overkiz_integration(fixture=DAIKIN_ALTHERMA.fixture)
+
+    await hass.services.async_call(
+        "climate",
+        "turn_off",
+        {"entity_id": DAIKIN_ALTHERMA.entity_id},
+        blocking=True,
+    )
+    mock_client.execute_action_group.reset_mock()
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": DAIKIN_ALTHERMA.entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT_COOL,
+        },
+        blocking=True,
+    )
+
+    assert_commands_call(
+        mock_client,
+        device_url=DAIKIN_ALTHERMA.device_url,
+        commands=[("on", None), ("setMode", ["auto"])],
+    )
 
 
 async def test_dynamic_hvac_zone_set_temperature(
@@ -1711,7 +1744,7 @@ async def test_dynamic_hvac_zone_set_temperature(
     [
         pytest.param(
             HVACMode.COOL,
-            [("setTargetTemperature", [24.0]), ("setMode", ["cool"]), ("on", None)],
+            [("setTargetTemperature", [24.0]), ("on", None), ("setMode", ["cool"])],
             id="cool",
         ),
         pytest.param(

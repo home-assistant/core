@@ -129,14 +129,18 @@ class DynamicHvacZone(OverkizEntity, ClimateEntity):
         if hvac_mode == HVACMode.OFF:
             return [Command(name=OverkizCommand.OFF)]
 
-        commands = [
+        # Always send on: the cached on/off state only changes with the next
+        # event, so a zone that was just turned off can still report on.
+        # Power goes first, then the mode, as the Daikin Onecta integration does.
+        commands = []
+        if self._supports_on:
+            commands.append(Command(name=OverkizCommand.ON))
+        commands.append(
             Command(
                 name=OverkizCommand.SET_MODE,
                 parameters=[HVAC_MODE_TO_OVERKIZ[hvac_mode]],
             )
-        ]
-        if not self._is_on and self._supports_on:
-            commands.append(Command(name=OverkizCommand.ON))
+        )
         return commands
 
     @override
