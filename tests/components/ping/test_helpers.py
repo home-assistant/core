@@ -1,11 +1,12 @@
 """Test the exception handling in subprocess version of async_ping."""
 
+import socket
 from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.ping.helpers import PingDataSubProcess
+from homeassistant.components.ping.helpers import PingDataICMPLib, PingDataSubProcess
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -214,3 +215,83 @@ async def test_async_ping_subprocess_unparsable_round_trip(hass: HomeAssistant) 
 
     assert ping.is_alive is False
     assert ping.data is None
+
+
+async def test_icmp_resolves_hostname_before_pinging(hass: HomeAssistant) -> None:
+    """Test a hostname is resolved to an IP before being passed to icmplib.
+
+    icmplib performs a blocking getaddrinfo for hostnames its narrow pattern
+    does not match, so the integration must resolve them in the executor first.
+    """
+    addrinfo = [
+        (socket.AF_INET, socket.SOCK_DGRAM, 0, "", ("192.168.1.50", 0)),
+    ]
+    with (
+        patch(
+            "homeassistant.components.ping.helpers.socket.getaddrinfo",
+            return_value=addrinfo,
+        ) as mock_getaddrinfo,
+        patch("homeassistant.components.ping.helpers.async_ping") as mock_ping,
+    ):
+        ping = PingDataICMPLib(hass, host="nas.lan.", count=3, privileged=False)
+        await ping.async_update()
+
+    mock_getaddrinfo.assert_called_once_with(
+        "nas.lan.", None, socket.AF_UNSPEC, socket.SOCK_DGRAM
+    )
+    assert mock_ping.call_args.args[0] == "192.168.1.50"
+
+
+async def test_icmp_skips_resolution_for_ip_address(hass: HomeAssistant) -> None:
+    """Test an IP address is passed through without a DNS lookup."""
+    with (
+        patch(
+            "homeassistant.components.ping.helpers.socket.getaddrinfo"
+        ) as mock_getaddrinfo,
+        patch("homeassistant.components.ping.helpers.async_ping") as mock_ping,
+    ):
+        ping = PingDataICMPLib(hass, host="10.10.10.10", count=3, privileged=False)
+        await ping.async_update()
+
+    mock_getaddrinfo.assert_not_called()
+    assert mock_ping.call_args.args[0] == "10.10.10.10"
+
+
+async def test_icmp_resolution_failure_marks_host_unavailable(
+    hass: HomeAssistant,
+) -> None:
+    """Test a DNS failure marks the host unavailable instead of raising."""
+    with (
+        patch(
+            "homeassistant.components.ping.helpers.socket.getaddrinfo",
+            side_effect=socket.gaierror("name resolution failed"),
+        ),
+        patch("homeassistant.components.ping.helpers.async_ping") as mock_ping,
+    ):
+        ping = PingDataICMPLib(hass, host="unresolvable.lan", count=3, privileged=False)
+        await ping.async_update()
+
+    assert ping.is_alive is False
+    assert ping.data is None
+    mock_ping.assert_not_called()
+
+
+async def test_icmp_prefers_ipv4_when_both_families_resolve(
+    hass: HomeAssistant,
+) -> None:
+    """Test IPv4 is preferred, matching icmplib's default family selection."""
+    addrinfo = [
+        (socket.AF_INET6, socket.SOCK_DGRAM, 0, "", ("2001:db8::1", 0, 0, 0)),
+        (socket.AF_INET, socket.SOCK_DGRAM, 0, "", ("192.168.1.60", 0)),
+    ]
+    with (
+        patch(
+            "homeassistant.components.ping.helpers.socket.getaddrinfo",
+            return_value=addrinfo,
+        ),
+        patch("homeassistant.components.ping.helpers.async_ping") as mock_ping,
+    ):
+        ping = PingDataICMPLib(hass, host="dual.lan", count=3, privileged=False)
+        await ping.async_update()
+
+    assert mock_ping.call_args.args[0] == "192.168.1.60"

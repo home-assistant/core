@@ -5,11 +5,13 @@ from contextlib import suppress
 import logging
 import os
 import re
+import socket
 from typing import TYPE_CHECKING, Any
 
 from icmplib import NameLookupError, async_ping
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util.network import is_ip_address
 
 from .const import ICMP_TIMEOUT, PING_TIMEOUT
 
@@ -51,12 +53,41 @@ class PingDataICMPLib(PingData):
         super().__init__(hass, host, count)
         self._privileged = privileged
 
+    async def _async_resolve(self) -> str:
+        """Resolve the host to an IP address without blocking the event loop.
+
+        icmplib only resolves hostnames matching a narrow pattern asynchronously;
+        other valid names (for example a trailing-dot FQDN) fall back to a
+        blocking getaddrinfo for every packet. Resolving here in the executor
+        lets icmplib always work with a plain IP address.
+        """
+        if is_ip_address(self.ip_address):
+            return self.ip_address
+        try:
+            infos = await self.hass.async_add_executor_job(
+                socket.getaddrinfo,
+                self.ip_address,
+                None,
+                socket.AF_UNSPEC,
+                socket.SOCK_DGRAM,
+            )
+        except socket.gaierror as err:
+            raise NameLookupError(self.ip_address) from err
+        if not infos:
+            raise NameLookupError(self.ip_address)
+        # Prefer IPv4, matching icmplib's default address family selection.
+        for family, _, _, _, sockaddr in infos:
+            if family == socket.AF_INET:
+                return sockaddr[0]
+        return infos[0][4][0]
+
     async def async_update(self) -> None:
         """Retrieve the latest details from the host."""
         _LOGGER.debug("ping address: %s", self.ip_address)
         try:
+            address = await self._async_resolve()
             data = await async_ping(
-                self.ip_address,
+                address,
                 count=self._count,
                 timeout=ICMP_TIMEOUT,
                 privileged=self._privileged,
