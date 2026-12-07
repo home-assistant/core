@@ -338,7 +338,6 @@ async def test_reconfigure_authorization(
         pytest.param(
             "scrobble_config_entry",
             {**RECONFIGURE_DATA, CONF_API_SECRET: NEW_API_SECRET},
-            USERNAME_1,
             {
                 **CONF_DATA_WITH_SESSION_KEY,
                 CONF_API_SECRET: NEW_API_SECRET,

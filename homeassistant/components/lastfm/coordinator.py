@@ -104,7 +104,7 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
                     if username not in self._warned_pro_users:
                         self._warned_pro_users.add(username)
                         LOGGER.warning(
-                            "Last.fm read access for %s requires a Pro subscription."
+                            "Last.fm read access for %s requires a Pro subscription. "
                             "Scrobbling will remain available",
                             username,
                         )
