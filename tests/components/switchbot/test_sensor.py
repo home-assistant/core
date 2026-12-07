@@ -49,6 +49,7 @@ from . import (
     KEYPAD_VISION_INFO,
     KEYPAD_VISION_PRO_INFO,
     LEAK_SERVICE_INFO,
+    LOCK_ULTRA_SERVICE_INFO,
     PLUG_MINI_EU_SERVICE_INFO,
     PLUG_MINI_IT_SERVICE_INFO,
     PRESENCE_SENSOR_SERVICE_INFO,
@@ -1138,6 +1139,56 @@ async def test_presence_sensor_battery_range_mapping(
         battery_range_sensor = hass.states.get("sensor.test_name_battery_range")
         assert battery_range_sensor is not None
         assert battery_range_sensor.state == expected_state
+
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("raw_battery_status", "expected_state"),
+    [
+        (0, "primary"),
+        (2, "backup"),
+    ],
+)
+async def test_lock_ultra_battery_status(
+    hass: HomeAssistant,
+    mock_entry_encrypted_factory: Callable[[str], MockConfigEntry],
+    raw_battery_status: int,
+    expected_state: str,
+) -> None:
+    """Test Lock Ultra battery_status value mapping."""
+    inject_bluetooth_service_info(hass, LOCK_ULTRA_SERVICE_INFO)
+
+    with patch(
+        "homeassistant.components.switchbot.sensor.switchbot.parse_advertisement_data",
+        return_value=SwitchBotAdvertisement(
+            address="AA:BB:CC:DD:EE:FF",
+            data={
+                "rawAdvData": b"\x00\x804\x00\x10\xa5\xb8",
+                "data": {
+                    "battery_status": raw_battery_status,
+                },
+                "model": b"\x00\x10\xa5\xb8",
+                "isEncrypted": False,
+                "modelFriendlyName": "Lock Ultra",
+                "modelName": SwitchbotModel.LOCK_ULTRA,
+            },
+            device=LOCK_ULTRA_SERVICE_INFO.device,
+            rssi=LOCK_ULTRA_SERVICE_INFO.rssi,
+            active=True,
+        ),
+    ):
+        entry = mock_entry_encrypted_factory(sensor_type="lock_ultra")
+        entry.add_to_hass(hass)
+
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        battery_status_sensor = hass.states.get("sensor.test_name_battery_status")
+        assert battery_status_sensor is not None
+        assert battery_status_sensor.state == expected_state
 
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
