@@ -768,6 +768,57 @@ async def test_reload_yaml_reconciles_locks(
     assert exposed_entities.async_get_entity_locked(DOMAIN, "sensor.gone") is None
 
 
+async def test_entity_config_lock_kept_on_legacy_state_removal(
+    hass: HomeAssistant,
+) -> None:
+    """Test removing a non-registry entity's state keeps its entity_config lock."""
+    config = GoogleConfig(
+        hass,
+        GOOGLE_ASSISTANT_SCHEMA(
+            {
+                "project_id": "1234",
+                "entity_config": {"light.legacy": {"expose": False}},
+            }
+        ),
+    )
+    await config.async_initialize()
+    exposed_entities = hass.data[DATA_EXPOSED_ENTITIES]
+
+    hass.states.async_set("light.legacy", "on")
+    hass.states.async_remove("light.legacy")
+    await hass.async_block_till_done()
+
+    assert exposed_entities.async_get_entity_locked(DOMAIN, "light.legacy") is False
+
+
+async def test_entity_config_lock_kept_on_rename(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test renaming an entity keeps the entity_config lock of its old ID."""
+    entry = entity_registry.async_get_or_create(
+        "light", "test", "unique", suggested_object_id="kitchen"
+    )
+    hass.states.async_set(entry.entity_id, "on")
+    config = GoogleConfig(
+        hass,
+        GOOGLE_ASSISTANT_SCHEMA(
+            {
+                "project_id": "1234",
+                "entity_config": {entry.entity_id: {"expose": False}},
+            }
+        ),
+    )
+    await config.async_initialize()
+    exposed_entities = hass.data[DATA_EXPOSED_ENTITIES]
+
+    entity_registry.async_update_entity(
+        entry.entity_id, new_entity_id="light.new_kitchen"
+    )
+    await hass.async_block_till_done()
+
+    assert exposed_entities.async_get_entity_locked(DOMAIN, entry.entity_id) is False
+
+
 @pytest.mark.parametrize(
     ("entity_id", "exposed", "sync_count"),
     [

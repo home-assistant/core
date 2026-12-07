@@ -177,7 +177,7 @@ class GoogleConfig(AbstractConfig):
 
         if event.data["new_state"] is None:
             was_exposed = self.should_expose(entity_id)
-            async_set_entity_locked(self.hass, DOMAIN, entity_id, None)
+            self._async_reconcile_exposure(entity_id)
             if was_exposed:
                 self.async_schedule_google_sync_all()
             return
@@ -213,7 +213,7 @@ class GoogleConfig(AbstractConfig):
 
         exposure_changed = bool(changes & EXPOSURE_ATTRIBUTES)
         if old_entity_id := event.data.get("old_entity_id"):
-            async_set_entity_locked(self.hass, DOMAIN, old_entity_id, None)
+            self._async_reconcile_exposure(old_entity_id)
             exposure_changed = True
 
         if exposure_changed:
