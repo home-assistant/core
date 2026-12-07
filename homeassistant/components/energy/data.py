@@ -23,6 +23,7 @@ from .const import (
     BATTERY_DISCHARGE_DIRECTIONS,
     DOMAIN,
 )
+from .helpers import power_transform_sensors
 
 STORAGE_VERSION = 1
 STORAGE_MINOR_VERSION = 6
@@ -1154,6 +1155,12 @@ class EnergyManager:
         if "stat_rate" in config:
             return {**source, "stat_rate": config["stat_rate"]}
 
+        sensors = power_transform_sensors(config)
+        if not sensors or not all(valid_entity_id(sensor) for sensor in sensors):
+            result = source.copy()
+            result.pop("stat_rate", None)
+            return result
+
         # For inverted or two-sensor config, set stat_rate to the power sensor
         return {**source, "stat_rate": generate_entity_id("battery", config)}
 
@@ -1171,6 +1178,12 @@ class EnergyManager:
         # If power_config has stat_rate (standard), just use it directly
         if "stat_rate" in config:
             return {**source, "stat_rate": config["stat_rate"]}
+
+        sensors = power_transform_sensors(config)
+        if not sensors or not all(valid_entity_id(sensor) for sensor in sensors):
+            result = source.copy()
+            result.pop("stat_rate", None)
+            return result
 
         # For inverted or two-sensor config, set stat_rate to the power sensor
         return {**source, "stat_rate": generate_entity_id("grid", config)}

@@ -13,6 +13,15 @@ def _direction_sensors(config: PowerConfig) -> list[str | None]:
     return [config.get(power_key) for _, power_key in BATTERY_DIRECTIONS]
 
 
+def power_transform_sensors(config: PowerConfig) -> list[str]:
+    """Return the source sensors of a power transform config, if complete."""
+    if "stat_rate_inverted" in config:
+        return [config["stat_rate_inverted"]]
+    if "stat_rate_from" in config and "stat_rate_to" in config:
+        return [config["stat_rate_from"], config["stat_rate_to"]]
+    return [sensor for sensor in _direction_sensors(config) if sensor]
+
+
 def generate_power_sensor_unique_id(source_type: str, config: PowerConfig) -> str:
     """Generate a unique ID for a power transform sensor."""
     if "stat_rate_inverted" in config:

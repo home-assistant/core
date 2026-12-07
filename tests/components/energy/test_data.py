@@ -85,6 +85,62 @@ async def test_energy_preferences_load_resolves_renamed_power_sensor(
     assert manager.data["energy_sources"][0]["stat_rate"] == "sensor.renamed_power"
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            {
+                "type": "grid",
+                "stat_energy_from": "external:grid_import",
+                "power_config": {
+                    "stat_rate_from": "external:grid_import_power",
+                    "stat_rate_to": "external:grid_export_power",
+                },
+                "stat_rate": (
+                    "sensor.energy_grid_external:grid_import_power"
+                    "_external:grid_export_power_net_power"
+                ),
+            },
+            id="grid_two_sensors_external",
+        ),
+        pytest.param(
+            {
+                "type": "battery",
+                "stat_energy_from": "sensor.battery_energy_from",
+                "stat_energy_to": "sensor.battery_energy_to",
+                "power_config": {"stat_rate_inverted": "external:battery_power"},
+                "stat_rate": "sensor.external:battery_power_inverted",
+            },
+            id="battery_inverted_external",
+        ),
+    ],
+)
+async def test_energy_preferences_load_clears_invalid_external_power_stat_rate(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    source: dict[str, Any],
+) -> None:
+    """Test stored external transform power_config does not generate an invalid stat_rate."""
+    hass_storage["energy"] = {
+        "version": 1,
+        "minor_version": 6,
+        "key": "energy",
+        "data": {
+            "energy_sources": [source],
+            "device_consumption": [],
+            "device_consumption_water": [],
+            "device_consumption_gas": [],
+            "fixed_costs": [],
+        },
+    }
+
+    manager = EnergyManager(hass)
+    await manager.async_initialize()
+
+    assert manager.data is not None
+    assert "stat_rate" not in manager.data["energy_sources"][0]
+
+
 async def test_energy_preferences_default(hass: HomeAssistant) -> None:
     """Test default preferences include device_consumption_water."""
     defaults = EnergyManager.default_preferences()
