@@ -585,6 +585,7 @@
             'access_cameraextnoc2',
             'read_bubendorff',
             'read_bfi',
+            'read_boreal',
             'read_camera',
             'read_carbonmonoxidedetector',
             'read_doorbell',
