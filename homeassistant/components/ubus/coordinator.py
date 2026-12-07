@@ -561,20 +561,22 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         deferred, the poll their drains started for them — settled or
         not, so a deferral that lands mid-wait counts as answered
         instead of keeping the caller waiting on unrelated later
-        polls. The wait holds the record of the round it started in,
-        and each router is watched with the first poll that record
-        stands for it, so the polls a later round submits do not join
-        the wait: with polls slower than the interval the periodic
-        ticks keep the queue busy, and adopting them would keep the
-        caller waiting after every requested router has answered. The
-        interval tick stays nonblocking, publishing as the routers
-        stand.
+        polls. A deferral's drain can start its poll after a later
+        round swapped the record in, so the wait adopts the
+        deferral's poll wherever it stands — the round's record, a
+        later round's record, or in flight on the router's host — and
+        each router is watched with the first poll that stands for it,
+        so the polls a later round submits for the routers the round
+        already stands answered do not join the wait: with polls
+        slower than the interval the periodic ticks keep the queue
+        busy, and adopting them would keep the caller waiting after
+        every requested router has answered. The interval tick stays
+        nonblocking, publishing as the routers stand.
         """
         queue = poll_queue(self.hass)
         # The record of the round the wait starts in: the round's
         # submissions and the drains of its deferrals write to it, and
-        # a later round swaps in its own record, so its polls never
-        # join the wait.
+        # a later round swaps in its own record.
         round_polls = self._round_polls
         deferred = set(self._deferred)
         polls = {
@@ -584,28 +586,40 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         }
         while True:
             for subentry_id in deferred:
-                if subentry_id not in polls:
-                    if (poll := round_polls.get(subentry_id)) is not None:
-                        polls[subentry_id] = poll
+                if subentry_id in polls:
+                    continue
+                # The deferral's poll stands wherever it is: in this
+                # round's record, in a later round's record — the
+                # drain that starts it can run after the swap — or in
+                # flight on the router's host.
+                poll = round_polls.get(subentry_id)
+                if poll is None:
+                    poll = self._round_polls.get(subentry_id)
+                if poll is None:
+                    if (state := self._routers.get(subentry_id)) is not None:
+                        poll = queue.async_pending_poll(state.host.host)
+                if poll is not None:
+                    polls[subentry_id] = poll
             pending = {poll for poll in polls.values() if not poll.done()}
             if not pending:
-                # The watched polls all settled. A deferred router
-                # that stands no poll of its own yet waits for a settle
-                # to free a slot for its drain, and any poll in flight
-                # frees one when it settles — including a previous
-                # coordinator's poll, whose result stands for no router
-                # but whose slot frees. With no poll in flight to free
-                # a slot, the router stands for the next round.
-                blocked = (
-                    queue.async_pending_polls()
-                    if any(subentry_id not in polls for subentry_id in deferred)
-                    else frozenset()
-                )
+                # The watched polls all settled. A deferred router that
+                # stands no poll anywhere waits for a settle to free a
+                # slot for its drain; with no poll in flight to free
+                # one, the router stands for the next round.
+                if not any(
+                    subentry_id not in polls and subentry_id in self._routers
+                    for subentry_id in deferred
+                ):
+                    return
+                blocked = queue.async_pending_polls()
                 if not blocked:
                     return
                 await asyncio.wait(blocked, return_when=asyncio.FIRST_COMPLETED)
                 continue
-            await asyncio.wait(pending)
+            # Each settle recomputes the wait: a deferral's drain can
+            # start its poll at any settle, and a poll that settled
+            # since the last recompute stands answered.
+            await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
 
     async def _async_followup_refresh(self) -> None:
         """Run the follow-up refresh, clearing the pending flag on exit.
