@@ -223,6 +223,10 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
         if home_publisher.last_error is None:
             self._override_connection = None
 
+        self.data_handler.events[self.device.entity_id] = self.process_events(
+            self.device.events
+        )
+
         self.async_write_ha_state()
 
     @callback
