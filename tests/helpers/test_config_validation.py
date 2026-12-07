@@ -4319,6 +4319,22 @@ def test_renamed(caplog: pytest.LogCaptureFixture, schema) -> None:
         renamed_schema([])
 
 
+def test_renamed_copy_keeps_location(
+    caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
+    """Test the renamed copy has the location, for the next validator in a chain."""
+    config_file = tmp_path / "configuration.yaml"
+    config_file.write_text("mors: blah\nvenus: blah\n", encoding="utf8")
+    config = load_yaml_dict(str(config_file))
+
+    validated = probatio.All(cv.renamed("mors", "mars"), cv.deprecated("venus"))(config)
+
+    assert type(validated) is type(config)
+    assert list(validated) == ["venus", "mars"]
+    assert list(config) == ["mors", "venus"]
+    assert f"The 'venus' option near {config_file}:1 is deprecated" in caplog.text
+
+
 def test_stop_action_schema_error_false_with_response() -> None:
     """Test stop action allows error: false with response_variable."""
     schema = cv._SCRIPT_STOP_SCHEMA
