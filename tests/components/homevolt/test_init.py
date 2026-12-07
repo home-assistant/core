@@ -264,3 +264,24 @@ async def test_remove_stale_device(
     response = await client.remove_device(stale.id)
     assert response["success"]
     assert device_registry.async_get(stale.id) is None
+
+
+async def test_remove_device_without_entry_unique_id(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_homevolt_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test devices can not be removed when the entry has no unique_id."""
+    assert await async_setup_component(hass, "config", {})
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: "127.0.0.1", CONF_PASSWORD: "test"}
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    device = dr.async_entries_for_config_entry(device_registry, entry.entry_id)[0]
+
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(device.id)
+    assert not response["success"]

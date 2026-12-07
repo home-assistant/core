@@ -116,6 +116,8 @@ async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: HomevoltConfigEntry, device: dr.AnyDeviceEntry
 ) -> bool:
     """Allow removing devices left behind with an old MAC based identifier."""
+    if entry.unique_id is None:
+        return False
     prefix = f"{entry.unique_id}_"
     return not any(
         domain == DOMAIN and identifier.startswith(prefix)
