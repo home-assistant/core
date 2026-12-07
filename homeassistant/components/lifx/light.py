@@ -23,18 +23,18 @@ from lifx import (
     MirrorLightState,
     MultiZoneLight,
     MultiZoneLightState,
+    TileEffectSkyType,
 )
 from lifx.products import supports_sky_effect
 
 from homeassistant.components.light import (
-    ATTR_EFFECT,
-    ATTR_TRANSITION,
     ColorMode,
     LightEntity,
     LightEntityDescription,
     LightEntityFeature,
+    LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -72,11 +72,21 @@ LIFX_MIN_COLOR_RAMP = 0.25
 
 # Matrix firmware effects run on the whole device, and stopping covers every effect
 COMPONENT_FORWARDED_EFFECTS = {
+    LIFXService.EFFECT_CLOUDS,
     LIFXService.EFFECT_COLORSWEEP,
     LIFXService.EFFECT_FLAME,
     LIFXService.EFFECT_MORPH,
     LIFXService.EFFECT_SKY,
     LIFXService.EFFECT_STOP,
+    LIFXService.EFFECT_SUNRISE,
+    LIFXService.EFFECT_SUNSET,
+}
+
+# Each sky type the Sky effect runs is an action of its own
+SKY_TYPE_EFFECTS = {
+    TileEffectSkyType.CLOUDS: LIFXService.EFFECT_CLOUDS,
+    TileEffectSkyType.SUNRISE: LIFXService.EFFECT_SUNRISE,
+    TileEffectSkyType.SUNSET: LIFXService.EFFECT_SUNSET,
 }
 
 
@@ -263,6 +273,12 @@ class LIFXLight(LIFXEntity, LightEntity):
             # UNKNOWN member, which no effect list offers
             and effect.name in FirmwareEffect.__members__
         ):
+            if effect is FirmwareEffect.SKY:
+                # A sky type not read back, or not documented, is reported as no effect
+                tile_effect = cast(MatrixLight, self.device).tile_effect
+                return (
+                    SKY_TYPE_EFFECTS.get(tile_effect.sky_type) if tile_effect else None
+                )
             # Action names drop the underscore, as in effect_colorsweep
             return f"effect_{effect.name.lower().replace('_', '')}"
         return None
@@ -305,13 +321,13 @@ class LIFXLight(LIFXEntity, LightEntity):
         except LifxError as err:
             raise device_error(err) from err
 
-        if ATTR_EFFECT in kwargs:
+        if LightServiceArgument.EFFECT in kwargs:
             await self.default_effect(**kwargs)
             return
 
         await self._async_set_deprecated_infrared(kwargs)
 
-        duration = kwargs.get(ATTR_TRANSITION, 0.0)
+        duration = kwargs.get(LightServiceArgument.TRANSITION, 0.0)
 
         self._resolve_brightness_step(kwargs)
 
@@ -355,9 +371,9 @@ class LIFXLight(LIFXEntity, LightEntity):
         LOGGER.warning(
             (
                 "The 'infrared' attribute of 'lifx.set_state' is deprecated:"
-                " call 'select.select_option' targeting '%s' instead"
+                " call 'number.set_value' targeting '%s' instead"
             ),
-            self.coordinator.async_get_entity_id(Platform.SELECT, INFRARED_BRIGHTNESS),
+            self.coordinator.async_get_entity_id(Platform.NUMBER, INFRARED_BRIGHTNESS),
         )
 
         try:
@@ -409,8 +425,8 @@ class LIFXLight(LIFXEntity, LightEntity):
         """Start an effect with default parameters."""
         await self.hass.services.async_call(
             DOMAIN,
-            kwargs[ATTR_EFFECT],
-            {ATTR_ENTITY_ID: self.entity_id},
+            kwargs[LightServiceArgument.EFFECT],
+            {TargetKey.ENTITY_ID: self.entity_id},
             blocking=True,
             context=self._context,
         )
@@ -580,7 +596,7 @@ class LIFXMatrix(LIFXColor):
         if supports_sky_effect(
             state.capabilities.has_matrix, state.host_firmware.version_major
         ):
-            effects.append(LIFXService.EFFECT_SKY)
+            effects.extend(SKY_TYPE_EFFECTS.values())
         self._attr_effect_list = [
             *effects,
             *self._model_effects,
@@ -866,7 +882,7 @@ class LIFXComponentLight[
             await self.manager.async_stop_effects(self.device)
         except LifxError as err:
             raise device_error(err) from err
-        duration = kwargs.pop(ATTR_TRANSITION, 0.0)
+        duration = kwargs.pop(LightServiceArgument.TRANSITION, 0.0)
         resolve_brightness_step(
             kwargs, self.brightness if self.is_on and self.brightness else 0
         )
@@ -915,7 +931,7 @@ class LIFXComponentLight[
         """Carry out lifx.set_state on the component as far as it can."""
         if LIFXServiceArgument.INFRARED in kwargs:
             self.raise_no_infrared()
-        if (effect := kwargs.pop(ATTR_EFFECT, None)) is not None:
+        if (effect := kwargs.pop(LightServiceArgument.EFFECT, None)) is not None:
             await self._async_forward_effect(effect)
             return
         # Resolved here so a step counts towards whether anything was
@@ -948,7 +964,7 @@ class LIFXComponentLight[
         await self.hass.services.async_call(
             DOMAIN,
             effect,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
             context=self._context,
         )

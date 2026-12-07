@@ -29,6 +29,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
+    Platform.IMAGE,
     Platform.LIGHT,
     Platform.SELECT,
     Platform.SENSOR,
@@ -125,7 +126,7 @@ async def async_remove_config_entry_device(
         for identifier in device_entry.identifiers
         if identifier[0] == DOMAIN
         for _id in itertools.chain(
-            (robot.serial for robot in entry.runtime_data.account.robots),
+            (robot.serial for robot in entry.runtime_data.all_robots()),
             (pet.id for pet in entry.runtime_data.account.pets),
         )
         if _id == identifier[1]
