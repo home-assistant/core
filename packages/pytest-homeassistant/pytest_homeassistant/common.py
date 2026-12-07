@@ -1946,7 +1946,7 @@ _ENTITIES_DISABLED_BY_DEFAULT: set[tuple[str, str, str]] = set()
 
 
 @contextmanager
-def patch_entity_registry_enabled_default() -> Generator[None]:
+def _patch_entity_registry_enabled_default() -> Generator[None]:
     """Enable all entities in the registry, recording those disabled by default."""
     original = Entity.__dict__["entity_registry_enabled_default"].func
 
@@ -1984,6 +1984,11 @@ async def snapshot_platform(
 
     Entities that the entity_registry_enabled_by_default fixture enabled are
     snapshotted with the disabled_by they would have outside of tests.
+    An entity that was already in the registry before setup is also snapshotted
+    as disabled when its default is False, since the default is recorded
+    regardless. Entities whose class overrides the
+    entity_registry_enabled_default property are not covered by the fixture's
+    patch.
     """
     entity_entries = er.async_entries_for_config_entry(entity_registry, config_entry_id)
     assert entity_entries

@@ -137,7 +137,7 @@ from .common import (  # noqa: E402, isort:skip
     async_test_home_assistant,
     get_test_config_dir,
     mock_storage,
-    patch_entity_registry_enabled_default,
+    _patch_entity_registry_enabled_default,
     patch_yaml_files,
     extract_stack_to_frame,
 )
@@ -716,7 +716,7 @@ def hass_config_dir() -> str:
 @pytest.fixture
 def entity_registry_enabled_by_default() -> Generator[None]:
     """Test fixture that ensures all entities are enabled in the registry."""
-    with patch_entity_registry_enabled_default():
+    with _patch_entity_registry_enabled_default():
         yield
 
 
