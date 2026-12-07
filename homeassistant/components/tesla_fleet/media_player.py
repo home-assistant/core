@@ -82,7 +82,8 @@ class TeslaFleetMediaEntity(TeslaFleetVehicleEntity, MediaPlayerEntity):
             self.get("vehicle_state_media_info_audio_volume_increment") or VOLUME_STEP
         ) / self._volume_max
 
-        if volume := self.get("vehicle_state_media_info_audio_volume"):
+        volume = self.get("vehicle_state_media_info_audio_volume")
+        if volume is not None:
             self._attr_volume_level = volume / self._volume_max
         else:
             self._attr_volume_level = None
@@ -92,10 +93,9 @@ class TeslaFleetMediaEntity(TeslaFleetVehicleEntity, MediaPlayerEntity):
         else:
             self._attr_media_duration = None
 
-        if duration and (
-            position := self.get("vehicle_state_media_info_now_playing_elapsed")
-        ):
-            self._attr_media_position = position / 1000
+        elapsed = self.get("vehicle_state_media_info_now_playing_elapsed")
+        if duration and elapsed is not None:
+            self._attr_media_position = elapsed / 1000
         else:
             self._attr_media_position = None
 
