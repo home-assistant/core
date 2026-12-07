@@ -1766,7 +1766,7 @@ async def test_camera_unhealthy_status_scenarios(
                 service_data={"entity_id": camera_entity},
                 blocking=True,
             )
-        assert excinfo.value.translation_key == "alimentation_not_available"
+        assert excinfo.value.translation_key == "camera_power_issue"
 
         # Test turn_on services (early return, no call to pyatmo)
         with pytest.raises(HomeAssistantError) as excinfo:
@@ -1776,7 +1776,7 @@ async def test_camera_unhealthy_status_scenarios(
                 service_data={"entity_id": camera_entity},
                 blocking=True,
             )
-        assert excinfo.value.translation_key == "alimentation_not_available"
+        assert excinfo.value.translation_key == "camera_power_issue"
 
 
 @pytest.mark.parametrize(
