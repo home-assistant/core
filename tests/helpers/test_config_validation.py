@@ -2836,6 +2836,7 @@ def test_device_automation_validated_as_written(
         pytest.param(_DEVICE_CONDITION, id="condition_action"),
     ],
 )
+@pytest.mark.usefixtures("hass")
 def test_device_automation_invalid(config: dict[str, Any]) -> None:
     """Test device actions and conditions are validated as written."""
     with pytest.raises(
