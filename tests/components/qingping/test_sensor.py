@@ -22,13 +22,8 @@ from homeassistant.components.bluetooth import (
     FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS,
 )
 from homeassistant.components.qingping.const import DOMAIN
-from homeassistant.components.sensor import ATTR_STATE_CLASS
-from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
-    STATE_UNAVAILABLE,
-    Platform,
-)
+from homeassistant.components.sensor import SensorEntityCapabilityAttribute
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -115,9 +110,14 @@ async def test_binary_sensor_restore_state(hass: HomeAssistant) -> None:
     lux_sensor = hass.states.get("sensor.motion_light_eeff_illuminance")
     lux_sensor_attrs = lux_sensor.attributes
     assert lux_sensor.state == "13"
-    assert lux_sensor_attrs[ATTR_FRIENDLY_NAME] == "Motion & Light EEFF Illuminance"
-    assert lux_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "lx"
-    assert lux_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        lux_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "Motion & Light EEFF Illuminance"
+    )
+    assert lux_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "lx"
+    assert (
+        lux_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
