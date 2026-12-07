@@ -881,6 +881,36 @@ async def test_setup_with_retryable_setup_entry_error_custom_server(
     assert expected_log_message in caplog.text
 
 
+@pytest.mark.parametrize("config", [{DOMAIN: {CONF_URL: "http://localhost:1984/"}}])
+@pytest.mark.parametrize("has_go2rtc_entry", [True, False])
+@pytest.mark.usefixtures(
+    "mock_get_binary", "mock_go2rtc_entry", "mock_is_docker_env", "server"
+)
+async def test_setup_entry_schemes_list_error_retries_setup(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    rest_client: AsyncMock,
+    config: ConfigType,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the entry retries setup when listing schemes fails at startup."""
+    # The go2rtc server has not registered the /api/schemes handler yet
+    rest_client.schemes.list.side_effect = Go2RtcClientError()
+    assert await async_setup_component(hass, DOMAIN, config)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    config_entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(config_entries) == 1
+    assert config_entries[0].state is ConfigEntryState.SETUP_RETRY
+    assert ERR_CONNECT_RETRY in caplog.text
+
+    # The server is ready on retry, so setup succeeds
+    rest_client.schemes.list.side_effect = None
+    freezer.tick(timedelta(seconds=11))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert config_entries[0].state is ConfigEntryState.LOADED
+
+
 @pytest.mark.parametrize("config", [{DOMAIN: {}}, {DEFAULT_CONFIG_DOMAIN: {}}])
 @pytest.mark.parametrize(
     ("cause", "expected_config_entry_state", "expected_log_message"),
