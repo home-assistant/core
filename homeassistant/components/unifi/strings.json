@@ -234,6 +234,9 @@
       "firewall_policy_schedule_day_wed": {
         "name": "Schedule Wednesday"
       },
+      "network_internet_access": {
+        "name": "{network} internet access"
+      },
       "poe_port_control": {
         "name": "PoE"
       },

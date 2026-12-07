@@ -63,6 +63,7 @@ class UnifiEntityLoader:
                 disable_polling_on_endpoint_not_found=True,
                 poll_interval=FIREWALL_POLICY_POLL_INTERVAL,
             ),
+            id(hub.api.networks): UnifiDataUpdateCoordinator(hub, hub.api.networks),
             id(hub.api.object_oriented_network_configs): UnifiDataUpdateCoordinator(
                 hub,
                 hub.api.object_oriented_network_configs,
