@@ -42,7 +42,7 @@ rules:
   integration-owner: done
   log-when-unavailable: done
   parallel-updates: done
-  reauthentication-flow: done
+  reauthentication-flow: todo
   test-coverage: todo
 
   # Gold
@@ -72,7 +72,7 @@ rules:
   icon-translations: todo
   reconfiguration-flow:
     status: exempt
-    comment: OAuth account is the only configuration; reauth covers credential updates.
+    comment: OAuth account is the only configuration.
   repair-issues:
     status: exempt
     comment: No repair issues are raised.
