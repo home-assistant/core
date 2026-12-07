@@ -18,7 +18,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.bosch_shc.const import DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -220,7 +220,7 @@ async def test_light_attached_child_lock_per_channel(
     lounge_entry = entity_registry.async_get("switch.lounge_child_lock")
     assert kitchen_entry is not None
     assert lounge_entry is not None
-    assert kitchen_entry.unique_id == "serial-lightcontrol1_child_lock"
+    assert kitchen_entry.unique_id == "serial-lightcontrol1_2_child_lock"
     assert lounge_entry.unique_id == "serial-lightcontrol1_3_child_lock"
 
     await hass.services.async_call(
@@ -237,7 +237,7 @@ async def test_light_attached_child_lock_per_channel(
 @pytest.mark.parametrize(
     ("registered_channel", "expected_unique_id"),
     [
-        ("hdm:ZigBee:lightcontrol1#2", "serial-lightcontrol1_child_lock"),
+        ("hdm:ZigBee:lightcontrol1#2", "serial-lightcontrol1_2_child_lock"),
         ("hdm:ZigBee:lightcontrol1#3", "serial-lightcontrol1_3_child_lock"),
     ],
 )
@@ -278,7 +278,62 @@ async def test_light_attached_child_lock_migration(
             entity_registry, mock_config_entry.entry_id
         )
         if entity.domain == SWITCH_DOMAIN
-    } == {"serial-lightcontrol1_child_lock", "serial-lightcontrol1_3_child_lock"}
+    } == {"serial-lightcontrol1_2_child_lock", "serial-lightcontrol1_3_child_lock"}
+
+
+@pytest.mark.parametrize("device_buckets", [_TWO_CHANNELS], indirect=True)
+@pytest.mark.usefixtures("mock_session")
+async def test_light_attached_child_lock_stable_when_channel_missing(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A channel keeps its unique ID when another channel stops being reported."""
+    await setup_integration(hass, mock_config_entry)
+    _, lounge = mock_session.device_helper.micromodule_light_attached
+
+    mock_session.device_helper.micromodule_light_attached = [lounge]
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    lounge_entry = entity_registry.async_get("switch.lounge_child_lock")
+    assert lounge_entry is not None
+    assert lounge_entry.unique_id == "serial-lightcontrol1_3_child_lock"
+    assert (state := hass.states.get("switch.lounge_child_lock")) is not None
+    assert state.state != STATE_UNAVAILABLE
+    assert {
+        entity.unique_id
+        for entity in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+        if entity.domain == SWITCH_DOMAIN
+    } == {"serial-lightcontrol1_2_child_lock", "serial-lightcontrol1_3_child_lock"}
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "micromodule_light_attached": [
+                light_attached_device(device_id="hdm:ZigBee:lightcontrol1")
+            ]
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_light_attached_child_lock_without_channel(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A device ID without a channel number keeps the plain unique ID."""
+    await setup_integration(hass, mock_config_entry)
+
+    entry = entity_registry.async_get("switch.light_channel_child_lock")
+    assert entry is not None
+    assert entry.unique_id == "serial-lightcontrol1_child_lock"
 
 
 @pytest.mark.parametrize(

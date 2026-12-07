@@ -1,6 +1,5 @@
 """Bosch Smart Home Controller base entity."""
 
-from collections.abc import Iterable
 from functools import partial
 from typing import override
 
@@ -14,28 +13,19 @@ from homeassistant.helpers.entity import Entity
 from .const import DOMAIN
 
 
-def light_attached_child_lock_suffixes(
-    devices: Iterable[SHCDevice],
-) -> dict[str, str]:
-    """Return the child lock unique ID suffix for each Light Control II channel.
+def light_attached_child_lock_suffix(device: SHCDevice) -> str:
+    """Return the child lock unique ID suffix of a Light Control II channel.
 
     The channels of one Light/shutter control II module share the module's
-    serial, so ``{serial}_child_lock`` alone is not unique. The first channel
-    of a module keeps that suffix; any further channel adds its channel
-    number, taken from the device ID (``hdm:ZigBee:<serial>#<channel>``).
+    serial, so ``{serial}_child_lock`` alone is not unique. Every channel
+    adds its channel number, taken from its own device ID
+    (``hdm:ZigBee:<serial>#<channel>``), so the unique ID does not depend on
+    which other channels the controller reports.
     """
-    by_serial: dict[str | None, list[SHCDevice]] = {}
-    for device in devices:
-        by_serial.setdefault(device.serial, []).append(device)
-
-    suffixes: dict[str, str] = {}
-    for channels in by_serial.values():
-        first, *others = sorted(channels, key=lambda device: device.id)
-        suffixes[first.id] = "child_lock"
-        for device in others:
-            channel = device.id.rpartition("#")[2]
-            suffixes[device.id] = f"{channel}_child_lock"
-    return suffixes
+    _, separator, channel = device.id.rpartition("#")
+    if not separator:
+        return "child_lock"
+    return f"{channel}_child_lock"
 
 
 async def async_remove_devices(

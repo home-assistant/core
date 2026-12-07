@@ -14,7 +14,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import CONF_SSL_CERTIFICATE, CONF_SSL_KEY, DOMAIN
-from .entity import light_attached_child_lock_suffixes
+from .entity import light_attached_child_lock_suffix
 
 PLATFORMS = [
     Platform.ALARM_CONTROL_PANEL,
@@ -94,28 +94,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: BoschConfigEntry) -> Non
 def _async_migrate_light_attached_child_locks(
     hass: HomeAssistant, session: SHCSession
 ) -> None:
-    """Move a shared Light Control II child lock to the channel it belongs to.
+    """Move shared Light Control II child locks to their channel's unique ID.
 
     Before each channel had its own unique ID, all channels of a module shared
-    ``{serial}_child_lock`` and only one of them got an entity. If that entity
-    belongs to a channel that now uses a channel-specific unique ID, move it
-    there so it keeps its entity ID and history.
+    ``{serial}_child_lock`` and only one of them got an entity. Give that
+    entity the unique ID of the channel whose device it is attached to, so it
+    keeps its entity ID and history.
     """
     entity_registry = er.async_get(hass)
     device_registry = dr.async_get(hass)
-    light_attached = session.device_helper.micromodule_light_attached
-    suffixes = light_attached_child_lock_suffixes(light_attached)
-    for device in light_attached:
-        if (suffix := suffixes[device.id]) == "child_lock":
-            continue
-        new_unique_id = f"{device.serial}_{suffix}"
+    for device in session.device_helper.micromodule_light_attached:
+        old_unique_id = f"{device.serial}_child_lock"
+        new_unique_id = f"{device.serial}_{light_attached_child_lock_suffix(device)}"
         if (
-            entity_id := entity_registry.async_get_entity_id(
-                Platform.SWITCH, DOMAIN, f"{device.serial}_child_lock"
+            new_unique_id == old_unique_id
+            or (
+                entity_id := entity_registry.async_get_entity_id(
+                    Platform.SWITCH, DOMAIN, old_unique_id
+                )
             )
-        ) is None or entity_registry.async_get_entity_id(
-            Platform.SWITCH, DOMAIN, new_unique_id
-        ) is not None:
+            is None
+            or entity_registry.async_get_entity_id(
+                Platform.SWITCH, DOMAIN, new_unique_id
+            )
+            is not None
+        ):
             continue
         entity_entry = entity_registry.async_get(entity_id)
         if (
