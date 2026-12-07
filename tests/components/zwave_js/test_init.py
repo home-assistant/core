@@ -34,6 +34,7 @@ from zwave_js_server.model.node import Node, NodeDataType
 from zwave_js_server.model.version import VersionInfo
 
 from homeassistant.components.persistent_notification import async_dismiss
+from homeassistant.components.usb import USBDevice
 from homeassistant.components.zwave_js import DOMAIN
 from homeassistant.components.zwave_js.addon import get_addon_manager
 from homeassistant.components.zwave_js.helpers import (
@@ -3900,40 +3901,61 @@ async def test_driver_ready_event(
     assert config_entry_state_changes[3] is ConfigEntryState.LOADED
 
 
+BY_ID = "/dev/serial/by-id/usb-Zooz_800_Z-Wave_Stick-if00"
+
+
 @pytest.mark.parametrize(
-    ("serial_port", "exists", "usb_path"),
+    ("serial_port", "serial_number", "stored", "usb_path"),
     [
-        (
-            "/dev/serial/by-id/usb-Zooz_800_Z-Wave_Stick-if00",
-            True,
-            "/dev/serial/by-id/usb-Zooz_800_Z-Wave_Stick-if00",
-        ),
+        (BY_ID, "533D004242", None, BY_ID),
         # The server runs on another machine or sees other paths
-        ("/dev/serial/by-id/usb-Zooz_800_Z-Wave_Stick-if00", False, None),
-        ("/dev/ttyUSB0", True, None),
-        ("tcp://192.168.1.2:3333", False, None),
+        (BY_ID, None, None, None),
+        ("/dev/ttyUSB0", "533D004242", None, None),
+        ("tcp://192.168.1.2:3333", "533D004242", None, None),
         # A custom serial port implementation reports no port
-        (None, True, None),
+        (None, "533D004242", None, None),
+        # An old server reports nothing, so a stored port is kept
+        (None, "533D004242", BY_ID, BY_ID),
+        # A port that no longer qualifies is cleared
+        ("tcp://192.168.1.2:3333", "533D004242", BY_ID, None),
+        # Identical adapters without a unique serial number share a by-id path
+        (BY_ID, "0001", BY_ID, None),
     ],
 )
 async def test_store_reported_serial_port(
     hass: HomeAssistant,
     client: MagicMock,
     serial_port: str | None,
-    exists: bool,
+    serial_number: str | None,
+    stored: str | None,
     usb_path: str | None,
 ) -> None:
     """Test the serial port reported by a server not managed by the app is stored."""
     if serial_port is not None:
         client.driver.data["serialPort"] = serial_port
+    data = {"url": "ws://test.org"}
+    if stored is not None:
+        data["usb_path"] = stored
     entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={"url": "ws://test.org"},
-        unique_id=str(client.driver.controller.home_id),
+        domain=DOMAIN, data=data, unique_id=str(client.driver.controller.home_id)
     )
     entry.add_to_hass(hass)
+    device = (
+        None
+        if serial_number is None
+        else USBDevice(
+            device=BY_ID,
+            vid="1A86",
+            pid="55D4",
+            serial_number=serial_number,
+            manufacturer="Zooz",
+            description="800 Z-Wave Stick",
+        )
+    )
 
-    with patch("homeassistant.components.zwave_js.os.path.exists", return_value=exists):
+    with patch(
+        "homeassistant.components.zwave_js.usb_device_from_path", return_value=device
+    ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
@@ -3957,9 +3979,10 @@ async def test_reported_serial_port_ignored_with_app(
     )
     entry.add_to_hass(hass)
 
-    with patch("homeassistant.components.zwave_js.os.path.exists", return_value=True):
+    with patch("homeassistant.components.zwave_js.usb_device_from_path") as from_path:
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
     assert entry.data["usb_path"] == "/test"
+    from_path.assert_not_called()
