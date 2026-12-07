@@ -109,7 +109,7 @@ class ViCareClimate(ViCareEntity, ClimateEntity):
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_min_temp = VICARE_TEMP_HEATING_MIN
     _attr_max_temp = VICARE_TEMP_HEATING_MAX
-    _attr_target_temperature_step = PRECISION_WHOLE
+    _attr_target_temperature_step: float = PRECISION_WHOLE
     _attr_translation_key = "heating"
     _current_action: HVACAction | None = None
     _current_mode: str | None = None
