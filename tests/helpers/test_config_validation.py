@@ -32,6 +32,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.config_validation import TRIGGER_SCHEMA
 from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml import load_yaml_dict
+from homeassistant.util.yaml.objects import NodeDictClass
 
 
 def test_boolean() -> None:
@@ -937,7 +938,7 @@ def test_service_schema(hass: HomeAssistant, config: dict[str, Any]) -> None:
     # Ensure service is migrated to action
     assert "service" not in validated
     assert "action" in validated
-    assert validated["action"] == config.get("service", config["action"])
+    assert validated["action"] == config.get("service", config.get("action"))
 
 
 @pytest.mark.parametrize(
@@ -980,6 +981,71 @@ def test_invalid_service_schema(
     """Test service_schema validation fails."""
     with pytest.raises(probatio.MultipleInvalid):
         cv.SERVICE_SCHEMA(config)
+
+
+@pytest.mark.parametrize(
+    ("schema", "config", "expected_path"),
+    [
+        pytest.param(cv.SERVICE_SCHEMA, {"service": 5}, ["service"], id="service"),
+        pytest.param(cv.SERVICE_SCHEMA, {"action": 5}, ["action"], id="action"),
+        pytest.param(
+            cv.SERVICE_SCHEMA,
+            {"service": "light.turn_on", "response_variable": 5},
+            ["response_variable"],
+            id="other_key",
+        ),
+        pytest.param(
+            cv.script_action, {"service": 5}, ["service"], id="script_action_service"
+        ),
+        pytest.param(
+            cv.SCRIPT_SCHEMA, [{"service": 5}], [0, "service"], id="script_service"
+        ),
+        pytest.param(
+            cv.SCRIPT_SCHEMA, [{"action": 5}], [0, "action"], id="script_action"
+        ),
+        pytest.param(
+            cv.SCRIPT_SCHEMA,
+            [
+                {"action": "light.turn_on"},
+                {
+                    "if": [],
+                    "then": [
+                        {
+                            "choose": [
+                                {
+                                    "conditions": [],
+                                    "sequence": [
+                                        {"service": "light.turn_on"},
+                                        {"parallel": [{"service": 5}]},
+                                    ],
+                                }
+                            ]
+                        }
+                    ],
+                },
+            ],
+            [1, "then", 0, "choose", 0, "sequence", 1, "parallel", 0, "service"],
+            id="script_nested_service",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("hass")
+def test_service_schema_error_path(
+    schema: Callable[[Any], Any], config: Any, expected_path: list[str | int]
+) -> None:
+    """Test an error of the service to call is located at the key which was written."""
+    with pytest.raises(probatio.MultipleInvalid) as excinfo:
+        schema(config)
+
+    assert [error.path for error in excinfo.value.errors] == [expected_path]
+
+
+@pytest.mark.parametrize("key", ["service", "action"])
+def test_service_schema_keeps_dict_type(key: str) -> None:
+    """Test the validated action has the type of a dict loaded from YAML."""
+    config = NodeDictClass({key: "light.turn_on"})
+
+    assert type(cv.SERVICE_SCHEMA(config)) is NodeDictClass
 
 
 def test_entity_service_schema() -> None:

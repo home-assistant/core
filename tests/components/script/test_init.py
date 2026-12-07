@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+import copy
 from datetime import timedelta
 import gc
 import logging
@@ -415,6 +416,22 @@ async def test_bad_config_validation_critical(
             "Unknown device 'unknown_device' at 'sequence[1]'."
             " Got {'device_id': 'unknown_device', 'domain': 'light',"
             " 'type': 'turn_on', 'entity_id': 'light.kitchen'}",
+            "validation_failed_schema",
+        ),
+        (
+            # The legacy key service is reported as it was written
+            "bad_script",
+            {
+                "sequence": [
+                    {"service": 5},
+                    {"if": [], "then": [{"service": "not_a_service"}]},
+                ],
+            },
+            "could not be validated",
+            "Service 5 does not match format <domain>.<name> at"
+            " 'sequence[0].service'. Got 5\n"
+            "Service not_a_service does not match format <domain>.<name> at"
+            " 'sequence[1].then[0].service'. Got 'not_a_service'",
             "validation_failed_schema",
         ),
     ],
@@ -2116,20 +2133,33 @@ async def test_setup_with_duplicate_scripts(
     assert len(hass.states.async_entity_ids(DOMAIN)) == 1
 
 
+@pytest.mark.parametrize(
+    "sequence",
+    [
+        pytest.param([{"action": "light.turn_on"}], id="action"),
+        pytest.param(
+            [
+                {"service": "light.turn_on"},
+                {"if": [], "then": [{"service": "light.turn_on"}]},
+            ],
+            id="legacy_service",
+        ),
+    ],
+)
 async def test_websocket_config(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, sequence: list[Any]
 ) -> None:
-    """Test config command."""
+    """Test config command gives the config as it was written."""
     config = {
         "alias": "hello",
-        "sequence": [{"action": "light.turn_on"}],
+        "sequence": sequence,
     }
     assert await async_setup_component(
         hass,
         DOMAIN,
         {
             "script": {
-                "hello": config,
+                "hello": copy.deepcopy(config),
             },
         },
     )
@@ -2459,7 +2489,7 @@ async def test_blueprint_script(hass: HomeAssistant, calls: list[ServiceCall]) -
             "Blueprint 'Call service' generated invalid script with inputs"
             " {'trigger_event': 'blueprint_event',"
             " 'service_to_call': {'dict': 'not allowed'}, 'a_number': 5}",
-            "value should be a string at 'sequence.action'."
+            "value should be a string at 'sequence.service'."
             " Got {'dict': 'not allowed'}",
         ),
     ],

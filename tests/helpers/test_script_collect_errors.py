@@ -749,6 +749,14 @@ async def test_valid_block_corpus(hass: HomeAssistant, cases: list[Case]) -> Non
             ],
             id="actions",
         ),
+        pytest.param(
+            "actions",
+            [
+                {"service": "light.turn_on"},
+                {"if": "{{ true }}", "then": {"service": "light.turn_off"}},
+            ],
+            id="legacy_service",
+        ),
     ],
 )
 async def test_valid_block(
@@ -863,6 +871,18 @@ async def test_schema_error(
             [(0, "bogus")],
             [(1,)],
             id="actions",
+        ),
+        pytest.param(
+            "actions",
+            [
+                {"service": "light.turn_on"},
+                _BAD_ACTION,
+                {"if": "{{ true }}", "then": {"service": "light.turn_off"}},
+                _DEVICE_ACTION,
+            ],
+            [(1, "bogus")],
+            [(3,)],
+            id="legacy_service",
         ),
         pytest.param(
             "actions",
