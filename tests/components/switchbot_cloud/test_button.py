@@ -16,14 +16,16 @@ from homeassistant.core import HomeAssistant
 from . import configure_integration
 
 
+@pytest.mark.parametrize("device_mode", ["pressMode", "customizeMode"])
 async def test_pressmode_bot(
     hass: HomeAssistant,
     mock_list_devices,
     mock_get_status,
     mock_setup_webhook,
     mock_get_webook_configuration,
+    device_mode: str,
 ) -> None:
-    """Test press."""
+    """Test press, also for a bot in customize mode."""
     mock_list_devices.return_value = [
         Device(
             version="V1.0",
@@ -34,7 +36,7 @@ async def test_pressmode_bot(
         ),
     ]
 
-    mock_get_status.return_value = {"deviceMode": "pressMode"}
+    mock_get_status.return_value = {"deviceMode": device_mode}
 
     mock_setup_webhook.return_value = {
         "statusCode": 100,
@@ -153,7 +155,7 @@ async def test_others_mode_bot_no_other_entity(
 async def test_loaded_buttons(
     hass: HomeAssistant, mock_list_devices, mock_get_status, buttons
 ) -> None:
-    """Test press."""
+    """Test press, also for a bot in customize mode."""
     mock_list_devices.return_value = [
         Device(
             version="V1.0",
