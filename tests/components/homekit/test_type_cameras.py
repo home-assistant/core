@@ -64,6 +64,9 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.type_cameras import (
     CONFIG_DEFAULTS,
+    FFMPEG_LOGGER,
+    FFMPEG_WATCH_INTERVAL,
+    FFMPEG_WATCHER,
     MOTION_EVENT_RESET_SECONDS,
     Camera,
     recording_ffmpeg_args,
@@ -2460,3 +2463,29 @@ async def test_camera_secure_video_recording_long_stderr_line(
     assert [packet.data async for packet in recording] == [FRAGMENT, b""]
     assert "Recording ffmpeg: more output" in caplog.text
     assert "token" not in caplog.text
+
+
+@pytest.mark.usefixtures("no_state_file", "recording_transport", "live_ffmpeg")
+async def test_camera_orphaned_ffmpeg_watch_cancels(
+    hass: HomeAssistant,
+    run_driver: HomeDriver,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test orphaned ffmpeg watch cancels itself when session is removed."""
+    acc = await _live_camera(hass, run_driver)
+    await _async_start_streaming(hass, acc)
+
+    session_info = acc.sessions.pop(MOCK_START_STREAM_SESSION_UUID)
+    assert FFMPEG_WATCHER in session_info
+    assert FFMPEG_LOGGER in session_info
+
+    freezer.tick(FFMPEG_WATCH_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert FFMPEG_WATCHER not in session_info
+    assert FFMPEG_LOGGER not in session_info
+    assert "KeyError" not in caplog.text
+    assert await acc._async_ffmpeg_watch(session_info["id"]) is False
+    await acc.stop()

@@ -640,6 +640,9 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
         stderr_reader = await stream.get_reader(source=FFMPEG_STDERR)
 
         async def watch_session(_: Any) -> None:
+            if self.sessions.get(session_info["id"]) is not session_info:
+                self._async_cancel_ffmpeg_watch(session_info)
+                return
             await self._async_ffmpeg_watch(session_info["id"])
 
         session_info[FFMPEG_LOGGER] = create_eager_task(
@@ -671,22 +674,31 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
 
     async def _async_ffmpeg_watch(self, session_id: str) -> bool:
         """Check to make sure ffmpeg is still running and cleanup if not."""
-        ffmpeg_pid = self.sessions[session_id][FFMPEG_PID]
+        if (session_info := self.sessions.get(session_id)) is None:
+            return False
+        ffmpeg_pid = session_info[FFMPEG_PID]
         if pid_is_alive(ffmpeg_pid):
             return True
 
         _LOGGER.warning("Streaming process ended unexpectedly - PID %d", ffmpeg_pid)
-        self._async_stop_ffmpeg_watch(session_id)
-        self.set_streaming_available(self.sessions[session_id]["stream_idx"])
+        self._async_cancel_ffmpeg_watch(session_info)
+        self.set_streaming_available(session_info["stream_idx"])
         return False
+
+    @callback
+    def _async_cancel_ffmpeg_watch(self, session_info: dict[str, Any]) -> None:
+        """Cancel the ffmpeg watcher and stderr logger for a session."""
+        if watcher := session_info.pop(FFMPEG_WATCHER, None):
+            watcher()
+        if logger := session_info.pop(FFMPEG_LOGGER, None):
+            logger.cancel()
 
     @callback
     def _async_stop_ffmpeg_watch(self, session_id: str) -> None:
         """Cleanup a streaming session after stopping."""
-        if FFMPEG_WATCHER not in self.sessions[session_id]:
+        if (session_info := self.sessions.get(session_id)) is None:
             return
-        self.sessions[session_id].pop(FFMPEG_WATCHER)()
-        self.sessions[session_id].pop(FFMPEG_LOGGER).cancel()
+        self._async_cancel_ffmpeg_watch(session_info)
 
     @callback
     @override
@@ -945,6 +957,7 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
     async def stop_stream(self, session_info: dict[str, Any]) -> None:
         """Stop the stream for the given ``session_id``."""
         session_id = session_info["id"]
+        self._async_cancel_ffmpeg_watch(session_info)
         if proxy := session_info.pop(AUDIO_PROXY, None):
             await proxy.async_stop()
 
@@ -952,8 +965,6 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
         if not (stream := session_info.pop("stream", None)):
             _LOGGER.debug("No stream for session ID %s", session_id)
             return
-
-        self._async_stop_ffmpeg_watch(session_id)
 
         if not pid_is_alive(stream.process.pid):
             _LOGGER.warning("[%s] Stream already stopped", session_id)
