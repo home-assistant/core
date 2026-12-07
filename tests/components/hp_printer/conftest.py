@@ -49,6 +49,7 @@ def mock_device() -> HpPrinterDevice:
         product_number="226Y0B",
         manufacturer_name="HP",
         manufactured_at=datetime(2023, 3, 13),
+        firmware_revision="MANHHIPP1N005.2623A.00",
         uuid="1c852a4d-b800-1f08-abcd-0123456789ab",
         friendly_name="Office printer",
     )

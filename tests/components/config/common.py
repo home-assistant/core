@@ -1,15 +1,40 @@
 """Common helpers for the config tests."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from copy import deepcopy
 from typing import Any, Literal
+from unittest.mock import patch
 
 import probatio
 
+from homeassistant.components.blueprint import Blueprint, DomainBlueprints
 from homeassistant.helpers.script import _BLOCK_SCHEMAS
 from homeassistant.helpers.validation_errors import iter_validation_errors
+from homeassistant.util import yaml as yaml_util
 
 type BlockKind = Literal["triggers", "conditions", "actions"]
+
+
+@contextmanager
+def patch_blueprint(
+    blueprint_path: str, blueprint_yaml: str, schema: Callable[[Any], Any]
+) -> Iterator[None]:
+    """Patch loading the blueprint at blueprint_path to load blueprint_yaml."""
+    orig_load = DomainBlueprints._load_blueprint
+
+    def mock_load_blueprint(self: DomainBlueprints, path: str) -> Blueprint:
+        if path != blueprint_path:
+            return orig_load(self, path)
+        return Blueprint(
+            yaml_util.parse_yaml(blueprint_yaml),
+            expected_domain=self.domain,
+            path=path,
+            schema=schema,
+        )
+
+    with patch.object(DomainBlueprints, "_load_blueprint", mock_load_blueprint):
+        yield
 
 
 def assert_error_paths_resolve(submitted: Any, errors: list[dict[str, Any]]) -> None:
