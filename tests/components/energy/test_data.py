@@ -557,6 +557,48 @@ async def test_power_config_validation_passes() -> None:
         "stat_rate_to": "sensor.charge",
     }
 
+    # Test standard stat_rate allows external statistics
+    result = POWER_CONFIG_SCHEMA({"stat_rate": "external:grid_power"})
+    assert result == {"stat_rate": "external:grid_power"}
+
+
+@pytest.mark.parametrize(
+    "power_config",
+    [
+        pytest.param(
+            {"stat_rate_inverted": "external:grid_power"},
+            id="inverted_external",
+        ),
+        pytest.param(
+            {
+                "stat_rate_from": "external:grid_import",
+                "stat_rate_to": "external:grid_export",
+            },
+            id="two_sensors_both_external",
+        ),
+        pytest.param(
+            {
+                "stat_rate_from": "external:grid_import",
+                "stat_rate_to": "sensor.grid_export",
+            },
+            id="two_sensors_from_external",
+        ),
+        pytest.param(
+            {
+                "stat_rate_from": "sensor.grid_import",
+                "stat_rate_to": "external:grid_export",
+            },
+            id="two_sensors_to_external",
+        ),
+    ],
+)
+async def test_power_config_rejects_external_stats_for_transforms(
+    power_config: dict[str, str],
+) -> None:
+    """Test power_config rejects external statistics for transform sensors."""
+    with pytest.raises(probatio.Invalid, match="Power sensor must be an entity"):
+        POWER_CONFIG_SCHEMA(power_config)
+
 
 async def test_grid_power_config_standard_stat_rate(hass: HomeAssistant) -> None:
     """Test that grid with power_config using standard stat_rate works correctly."""
@@ -1521,7 +1563,7 @@ async def test_battery_measurement_schema_valid(sources: list[dict[str, Any]]) -
                     "power_config": {"stat_rate_to_home": "external:battery_power"},
                 }
             ],
-            "Battery direction power must be an entity",
+            "Power sensor must be an entity",
             id="external_direction_power",
         ),
         pytest.param(

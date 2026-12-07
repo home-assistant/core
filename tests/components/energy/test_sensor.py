@@ -2005,6 +2005,40 @@ async def test_needs_power_sensor_partial_combined(hass: HomeAssistant) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "power_config",
+    [
+        pytest.param(
+            {"stat_rate_inverted": "external:grid_power"},
+            id="inverted_external",
+        ),
+        pytest.param(
+            {
+                "stat_rate_from": "external:grid_import",
+                "stat_rate_to": "external:grid_export",
+            },
+            id="combined_both_external",
+        ),
+        pytest.param(
+            {
+                "stat_rate_from": "sensor.grid_import",
+                "stat_rate_to": "external:grid_export",
+            },
+            id="combined_to_external",
+        ),
+        pytest.param(
+            {"stat_rate_to_home": "external:battery_power"},
+            id="direction_external",
+        ),
+    ],
+)
+async def test_needs_power_sensor_external_statistics(
+    power_config: dict[str, str],
+) -> None:
+    """Test _needs_power_sensor returns False for external statistics."""
+    assert SensorManager._needs_power_sensor(power_config) is False
+
+
 async def test_power_sensor_manager_creation(
     recorder_mock: Recorder, hass: HomeAssistant
 ) -> None:

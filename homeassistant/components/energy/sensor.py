@@ -355,11 +355,19 @@ class SensorManager:
         """Check if power_config needs a transform sensor."""
         # Standard stat_rate configs don't need a transform sensor; battery
         # directions do even with one sensor, because charging is negative
-        return (
-            "stat_rate_inverted" in power_config
-            or ("stat_rate_from" in power_config and "stat_rate_to" in power_config)
-            or any(power_key in power_config for _, power_key in BATTERY_DIRECTIONS)
-        )
+        if "stat_rate_inverted" in power_config:
+            return valid_entity_id(power_config["stat_rate_inverted"])
+        if "stat_rate_from" in power_config and "stat_rate_to" in power_config:
+            return valid_entity_id(power_config["stat_rate_from"]) and valid_entity_id(
+                power_config["stat_rate_to"]
+            )
+        if directions := [
+            power_config[power_key]
+            for _, power_key in BATTERY_DIRECTIONS
+            if power_key in power_config
+        ]:
+            return all(valid_entity_id(sensor) for sensor in directions)
+        return False
 
     async def _async_remove_fixed_cost_sensor(
         self, entity: EnergyFixedCostSensor
