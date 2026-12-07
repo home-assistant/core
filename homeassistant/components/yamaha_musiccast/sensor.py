@@ -1,0 +1,131 @@
+"""Sensor entities for MusicCast."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import override
+
+from aiomusiccast.features import DeviceFeature, ZoneFeature
+from aiomusiccast.musiccast_data import MusicCastData, MusicCastZoneData
+
+from homeassistant.components.sensor import (
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.const import PERCENTAGE, EntityCategory
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import StateType
+
+from .coordinator import MusicCastConfigEntry, MusicCastDataUpdateCoordinator
+from .entity import MusicCastDeviceEntity
+
+PARALLEL_UPDATES = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class MusicCastDeviceSensorEntityDescription(SensorEntityDescription):
+    """Describes a sensor of a MusicCast device."""
+
+    value_fn: Callable[[MusicCastData], StateType]
+
+
+@dataclass(frozen=True, kw_only=True)
+class MusicCastZoneSensorEntityDescription(SensorEntityDescription):
+    """Describes a sensor of a MusicCast zone."""
+
+    value_fn: Callable[[MusicCastZoneData], StateType]
+
+
+WIFI_SIGNAL = MusicCastDeviceSensorEntityDescription(
+    key="wifi_signal",
+    translation_key="wifi_signal",
+    native_unit_of_measurement=PERCENTAGE,
+    state_class=SensorStateClass.MEASUREMENT,
+    entity_category=EntityCategory.DIAGNOSTIC,
+    entity_registry_enabled_default=False,
+    value_fn=lambda data: data.wlan_strength,
+)
+
+SIGNAL_FORMAT = MusicCastZoneSensorEntityDescription(
+    key="signal_format",
+    translation_key="signal_format",
+    entity_category=EntityCategory.DIAGNOSTIC,
+    value_fn=lambda zone: zone.signal_info.format if zone.signal_info else None,
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: MusicCastConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up MusicCast sensor entities based on a config entry."""
+    coordinator = entry.runtime_data
+
+    entities: list[SensorEntity] = []
+    if DeviceFeature.WIRELESS_LAN in coordinator.musiccast.features:
+        entities.append(MusicCastDeviceSensor(coordinator, WIFI_SIGNAL))
+    entities.extend(
+        MusicCastZoneSensor(coordinator, SIGNAL_FORMAT, zone_id)
+        for zone_id, zone in coordinator.data.zones.items()
+        if ZoneFeature.SIGNAL_INFO in zone.features
+    )
+
+    async_add_entities(entities)
+
+
+class MusicCastDeviceSensor(MusicCastDeviceEntity, SensorEntity):
+    """Representation of a sensor of a MusicCast device."""
+
+    _attr_has_entity_name = True
+    entity_description: MusicCastDeviceSensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: MusicCastDataUpdateCoordinator,
+        description: MusicCastDeviceSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(
+            coordinator=coordinator,
+            enabled_default=description.entity_registry_enabled_default,
+        )
+        self.entity_description = description
+        self._attr_unique_id = f"{self.device_id}_{description.key}"
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the value of the sensor."""
+        return self.entity_description.value_fn(self.coordinator.data)
+
+
+class MusicCastZoneSensor(MusicCastDeviceEntity, SensorEntity):
+    """Representation of a sensor of a MusicCast zone."""
+
+    _attr_has_entity_name = True
+    entity_description: MusicCastZoneSensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: MusicCastDataUpdateCoordinator,
+        description: MusicCastZoneSensorEntityDescription,
+        zone_id: str,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(
+            coordinator=coordinator,
+            enabled_default=description.entity_registry_enabled_default,
+        )
+        self._zone_id = zone_id
+        self.entity_description = description
+        self._attr_unique_id = f"{self.device_id}_{description.key}"
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the value of the sensor."""
+        return self.entity_description.value_fn(
+            self.coordinator.data.zones[self._zone_id]
+        )

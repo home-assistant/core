@@ -18,16 +18,18 @@ class MusicCastEntity(CoordinatorEntity[MusicCastDataUpdateCoordinator]):
     def __init__(
         self,
         *,
-        name: str,
-        icon: str,
         coordinator: MusicCastDataUpdateCoordinator,
+        name: str | None = None,
+        icon: str | None = None,
         enabled_default: bool = True,
     ) -> None:
         """Initialize the MusicCast entity."""
         super().__init__(coordinator)
         self._attr_entity_registry_enabled_default = enabled_default
-        self._attr_icon = icon
-        self._attr_name = name
+        if icon is not None:
+            self._attr_icon = icon
+        if name is not None:
+            self._attr_name = name
 
 
 class MusicCastDeviceEntity(MusicCastEntity):
