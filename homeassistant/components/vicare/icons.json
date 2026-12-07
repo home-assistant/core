@@ -203,6 +203,11 @@
       "zigbee_signal_strength": {
         "default": "mdi:wifi"
       }
+    },
+    "switch": {
+      "extended_heating": {
+        "default": "mdi:radiator"
+      }
     }
   },
   "services": {

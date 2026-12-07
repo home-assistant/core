@@ -804,6 +804,9 @@
       }
     },
     "switch": {
+      "extended_heating": {
+        "name": "Extended heating"
+      },
       "quickmode_comfort": {
         "name": "Intensive"
       },
@@ -847,6 +850,9 @@
     },
     "quickmode_not_activated": {
       "message": "Unable to activate ViCare quickmode {quickmode}. Only one quickmode can be active at a time; another one may already be running."
+    },
+    "switch_not_changed": {
+      "message": "Unable to change {entity}, the ViCare device did not accept the command"
     }
   },
   "issues": {
