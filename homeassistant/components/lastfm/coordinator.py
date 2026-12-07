@@ -110,13 +110,13 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
                             "information (https://www.last.fm/settings/privacy)",
                             username,
                         )
-                else:
+                elif self.last_update_success:
                     LOGGER.error(
                         "LastFM update for %s failed: %s",
                         username,
                         format_lastfm_error(exc),
                     )
-            else:
+            elif self.last_update_success:
                 LOGGER.error(
                     "LastFM update for %s failed: %s",
                     username,
@@ -194,20 +194,12 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
             "top tracks",
             lambda: user.get_top_tracks(limit=1),
         )
-        previous_user_data = (self.data or {}).get(username)
-        now_playing_failed = False
-
-        try:
-            now_playing = self._get_read_data(
-                username,
-                "now playing",
-                user.get_now_playing,
-                allow_hidden=True,
-                skip_user_on_error=True,
-            )
-        except PyLastError:
-            now_playing = None
-            now_playing_failed = True
+        now_playing = self._get_read_data(
+            username,
+            "now playing",
+            user.get_now_playing,
+            allow_hidden=True,
+        )
         try:
             last_tracks = self._get_read_data(
                 username,
@@ -231,25 +223,17 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
             last_track = format_track(last_tracks[0].track)
 
         now_playing_image = None
-        if now_playing_failed and previous_user_data is not None:
-            now_playing_image = previous_user_data.now_playing_image
-        elif now_playing is not None:
+        if now_playing is not None:
             now_playing_image = self._get_read_data(
                 username,
                 "track artwork",
                 lambda: self._get_cover_image(now_playing),
             )
 
-        formatted_now_playing = (
-            previous_user_data.now_playing
-            if now_playing_failed and previous_user_data is not None
-            else format_track(now_playing)
-        )
-
         return LastFMUserData(
             play_count=play_count,
             image=image,
-            now_playing=formatted_now_playing,
+            now_playing=format_track(now_playing),
             top_track=top_track,
             last_track=last_track,
             now_playing_image=now_playing_image,
