@@ -14,6 +14,7 @@ from .const import (
     DOMAIN,
     EVENT_SCRIPT_STARTED,
     LOGGER,
+    ScriptEntityStateAttribute,
     ScriptService,
 )
 from .entity import BaseScriptEntity, UnavailableScriptEntity
@@ -28,6 +29,7 @@ __all__ = [
     "EVENT_SCRIPT_STARTED",
     "BaseScriptEntity",
     "ScriptConfig",
+    "ScriptEntityStateAttribute",
     "ScriptService",
     "UnavailableScriptEntity",
     "areas_in_script",
