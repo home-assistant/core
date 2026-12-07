@@ -64,9 +64,11 @@ async def test_all_entities(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test all entities."""
-    await setup_switch_platform(
-        hass, mock_config_entry, MockPyViCare(VENTILATION_FIXTURES)
-    )
+    fixtures = [
+        *VENTILATION_FIXTURES,
+        Fixture({"type:heatpump"}, "vicare/Vitocal250A.json"),
+    ]
+    await setup_switch_platform(hass, mock_config_entry, MockPyViCare(fixtures))
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
