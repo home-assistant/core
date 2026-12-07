@@ -83,6 +83,8 @@ PARALLEL_UPDATES = 0
 TELEMETRY_UPDATE_INTERVAL = timedelta(seconds=15)
 # A change this large is shown at once, so short peaks are kept
 TELEMETRY_IMMEDIATE_CHANGE = 10.0
+# Wireless uplink rates are in kbit/s; 100 Mbit/s keeps normal Wi-Fi rate jitter throttled
+WIRELESS_UPLINK_RATE_IMMEDIATE_CHANGE = 100_000.0
 
 # UniFi names the first WAN "WAN", not "WAN1".
 type WanName = Literal["WAN", "WAN2", "WAN3"]
@@ -954,7 +956,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         unique_id_fn=lambda hub, obj_id: f"device_uplink_rx_rate-{obj_id}",
         value_fn=lambda hub, device: device.uplink_rx_rate,
         min_update_interval=TELEMETRY_UPDATE_INTERVAL,
-        immediate_change=TELEMETRY_IMMEDIATE_CHANGE,
+        immediate_change=WIRELESS_UPLINK_RATE_IMMEDIATE_CHANGE,
     ),
     UnifiSensorEntityDescription[Devices, Device](
         key="Device uplink TX rate",
@@ -976,7 +978,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         unique_id_fn=lambda hub, obj_id: f"device_uplink_tx_rate-{obj_id}",
         value_fn=lambda hub, device: device.uplink_tx_rate,
         min_update_interval=TELEMETRY_UPDATE_INTERVAL,
-        immediate_change=TELEMETRY_IMMEDIATE_CHANGE,
+        immediate_change=WIRELESS_UPLINK_RATE_IMMEDIATE_CHANGE,
     ),
     UnifiSensorEntityDescription[Devices, Device](
         key="Device uplink MLO links",

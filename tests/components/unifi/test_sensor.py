@@ -3112,8 +3112,17 @@ async def test_device_wireless_uplink(
     assert hass.states.get("sensor.switch_uplink_tx_rate") is None
     assert hass.states.get("sensor.switch_uplink_mlo_links") is None
 
-    # The 6 GHz link drops, the device falls back to its 5 GHz link only
+    # Normal Wi-Fi rate jitter within the update interval is held
     device = device_payload[0]
+    device["uplink"]["rx_rate"] = 3412800
+    device["uplink"]["tx_rate"] = 3324800
+    mock_websocket_message(message=MessageKey.DEVICE, data=device)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.bridge_uplink_rx_rate").state == "3422.8"
+    assert hass.states.get("sensor.bridge_uplink_tx_rate").state == "3314.8"
+
+    # The 6 GHz link drops, the device falls back to its 5 GHz link only
     device["uplink"]["mlo_links"] = device["uplink"]["mlo_links"][1:]
     device["uplink"]["rx_rate"] = 540400
     device["uplink"]["tx_rate"] = 720600
