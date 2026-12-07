@@ -580,7 +580,7 @@ async def test_get_mesh_info_no_stale_data_after_failed_scan(
     ):
         freezer.tick(SCAN_INTERVAL)
         async_fire_time_changed(hass)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     with (
         patch.object(

@@ -530,18 +530,12 @@ async def test_update_script_config_with_error(
     assert result["message"].removeprefix("Message malformed: ") not in caplog.text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "An unexpected exception of a trigger, condition or action validator"
-        " is not handled when a script is saved"
-    ),
-)
 @pytest.mark.parametrize("script_config", [{}])
 async def test_update_script_config_validator_unexpected_error(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     hass_config_store: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test updating script config with a validator raising an unexpected error."""
     mock_integration(hass, MockModule("test"))
@@ -588,6 +582,18 @@ async def test_update_script_config_validator_unexpected_error(
         ],
     }
     assert hass_config_store["scripts.yaml"] == {"moon": {}}
+    # The config is validated again to collect all its errors
+    assert [
+        (record.name, record.getMessage(), record.exc_info[0])
+        for record in caplog.records
+        if record.exc_info
+    ] == [
+        (
+            "homeassistant.helpers.script",
+            "Unexpected error validating trigger: {'trigger': 'test'}",
+            KeyError,
+        )
+    ]
 
 
 @pytest.mark.parametrize("script_config", [{}])
