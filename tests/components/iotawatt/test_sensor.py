@@ -6,7 +6,12 @@ from unittest.mock import MagicMock
 from freezegun.api import FrozenDateTimeFactory
 from iotawattpy.sensor import Sensor
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sensor import (
     ATTR_LAST_RESET,
@@ -20,7 +25,6 @@ from homeassistant.const import (
     ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNKNOWN,
     UnitOfEnergy,
-    UnitOfPower,
     UnitOfReactivePower,
 )
 from homeassistant.core import HomeAssistant
@@ -31,6 +35,8 @@ from . import INPUT_SENSOR, OUTPUT_SENSOR, VAR_OUTPUT_SENSOR
 
 async def test_sensor_type_input(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
     freezer: FrozenDateTimeFactory,
     mock_iotawatt: MagicMock,
     entry: MockConfigEntry,
@@ -49,15 +55,7 @@ async def test_sensor_type_input(
 
     assert len(hass.states.async_entity_ids()) == 1
 
-    state = hass.states.get("sensor.test_device_my_sensor")
-    assert state is not None
-    assert state.state == "23"
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.MEASUREMENT
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Test Device My Sensor"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.POWER
-    assert state.attributes["channel"] == "1"
-    assert state.attributes["type"] == "Input"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     mock_iotawatt.getSensors.return_value["sensors"].pop("my_sensor_key")
     freezer.tick(timedelta(seconds=30))
