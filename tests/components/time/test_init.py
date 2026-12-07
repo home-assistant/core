@@ -5,7 +5,7 @@ from datetime import time
 from pytest_homeassistant.common import setup_test_component_platform
 
 from homeassistant.components.time import DOMAIN, TimeService, TimeServiceArgument
-from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_PLATFORM, TargetKey
+from homeassistant.const import CONF_PLATFORM, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -26,7 +26,7 @@ async def test_date(hass: HomeAssistant) -> None:
 
     state = hass.states.get("time.test")
     assert state.state == "01:02:03"
-    assert state.attributes == {ATTR_FRIENDLY_NAME: "test"}
+    assert state.attributes == {EntityStateAttribute.FRIENDLY_NAME: "test"}
 
     await hass.services.async_call(
         DOMAIN,

@@ -30,12 +30,10 @@ from homeassistant.components.homekit.type_air_purifiers import (
 )
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
     UnitOfTemperature,
 )
@@ -63,7 +61,7 @@ async def test_fan_auto_manual(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
             | FanEntityFeature.SET_SPEED,
             FanEntityStateAttribute.PRESET_MODE: auto_preset,
             FanEntityCapabilityAttribute.PRESET_MODES: preset_modes,
@@ -101,7 +99,7 @@ async def test_fan_auto_manual(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
             | FanEntityFeature.SET_SPEED,
             FanEntityStateAttribute.PRESET_MODE: "smart",
             FanEntityCapabilityAttribute.PRESET_MODES: preset_modes,
@@ -171,7 +169,7 @@ async def test_presets_no_auto(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
             | FanEntityFeature.SET_SPEED,
             FanEntityStateAttribute.PRESET_MODE: "smart",
             FanEntityCapabilityAttribute.PRESET_MODES: preset_modes,
@@ -205,7 +203,7 @@ async def test_presets_no_auto(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
             | FanEntityFeature.SET_SPEED,
             FanEntityStateAttribute.PRESET_MODE: "sleep",
             FanEntityCapabilityAttribute.PRESET_MODES: preset_modes,
@@ -228,7 +226,7 @@ async def test_air_purifier_single_preset_mode(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
             | FanEntityFeature.SET_SPEED,
             FanEntityStateAttribute.PERCENTAGE: 42,
             FanEntityStateAttribute.PRESET_MODE: "auto",
@@ -294,7 +292,7 @@ async def test_air_purifier_single_preset_mode(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
             | FanEntityFeature.SET_SPEED,
             FanEntityStateAttribute.PERCENTAGE: 42,
             FanEntityStateAttribute.PRESET_MODE: None,
@@ -315,7 +313,7 @@ async def test_expose_linked_sensors(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
         },
     )
 
@@ -324,7 +322,7 @@ async def test_expose_linked_sensors(
         humidity_entity_id,
         50,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
         },
     )
 
@@ -333,7 +331,7 @@ async def test_expose_linked_sensors(
         pm25_entity_id,
         10,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.PM25,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.PM25,
         },
     )
 
@@ -342,7 +340,7 @@ async def test_expose_linked_sensors(
         temperature_entity_id,
         25,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
         },
     )
 
@@ -384,7 +382,7 @@ async def test_expose_linked_sensors(
         humidity_entity_id,
         60,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
         },
     )
     await hass.async_block_till_done()
@@ -397,7 +395,7 @@ async def test_expose_linked_sensors(
         humidity_entity_id,
         60,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
         },
         force_update=True,
     )
@@ -413,7 +411,7 @@ async def test_expose_linked_sensors(
         pm25_entity_id,
         5,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.PM25,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.PM25,
         },
     )
     await hass.async_block_till_done()
@@ -427,7 +425,7 @@ async def test_expose_linked_sensors(
         pm25_entity_id,
         5,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.PM25,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.PM25,
         },
         force_update=True,
     )
@@ -443,8 +441,8 @@ async def test_expose_linked_sensors(
         temperature_entity_id,
         60,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -459,7 +457,7 @@ async def test_expose_linked_sensors(
         temperature_entity_id,
         30,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
         },
     )
     await hass.async_block_till_done()
@@ -472,7 +470,7 @@ async def test_expose_linked_sensors(
         temperature_entity_id,
         30,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
         },
         force_update=True,
     )
@@ -485,21 +483,21 @@ async def test_expose_linked_sensors(
         humidity_entity_id,
         STATE_UNAVAILABLE,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
         },
     )
     hass.states.async_set(
         pm25_entity_id,
         STATE_UNAVAILABLE,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.PM25,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.PM25,
         },
     )
     hass.states.async_set(
         temperature_entity_id,
         STATE_UNAVAILABLE,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
         },
     )
     await hass.async_block_till_done()
@@ -536,7 +534,7 @@ async def test_filter_maintenance_linked_sensors(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
         },
     )
 
@@ -633,7 +631,7 @@ async def test_filter_maintenance_only_change_indicator_sensor(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
         },
     )
 
@@ -676,7 +674,7 @@ async def test_filter_life_level_linked_sensors(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
         },
     )
 
