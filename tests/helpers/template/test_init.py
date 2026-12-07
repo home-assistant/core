@@ -1268,6 +1268,9 @@ async def test_parse_result(hass: HomeAssistant) -> None:
         ("-5.4304399162281994e-14", -5.4304399162281994e-14),
         ("42.0E2", 4200.0),
         ("6.125e2", 612.5),
+        (".5e2", 50.0),
+        ("5.e+2", 500.0),
+        ("-.5e-3", -0.0005),
         ("0xface", "0xface"),
         ("123", 123),
         ("10", 10),
@@ -1311,7 +1314,9 @@ async def test_parse_result(hass: HomeAssistant) -> None:
         assert render(hass, tpl) == result
 
 
-@pytest.mark.parametrize("value", ["-5.4304399162281994e-14", "1e-05", "42.0E2"])
+@pytest.mark.parametrize(
+    "value", ["-5.4304399162281994e-14", "1e-05", "42.0E2", ".5e2", "5.e+2"]
+)
 async def test_parse_result_scientific_notation_is_float(
     hass: HomeAssistant, value: str
 ) -> None:

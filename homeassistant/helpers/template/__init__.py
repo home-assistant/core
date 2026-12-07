@@ -102,10 +102,11 @@ _HASS_LOADER = "template.hass_loader"
 # Match "simple" ints and floats. -1.0, 1, +5, 5.0
 _IS_NUMERIC = re.compile(r"^[+-]?(?!0\d)\d*(?:\.\d*)?$", re.ASCII)
 
-# Only exponent forms that cannot be a hex string: a decimal point or a
-# signed exponent, which is what Python's str(float) emits (see #43147).
+# Only exponent forms that cannot be a hex string: a decimal point anywhere in
+# the mantissa, or a signed exponent, which is what Python's str(float) emits
+# (see #43147). A lone trailing decimal point is valid for Python floats too.
 _IS_SCIENTIFIC_NUMERIC = re.compile(
-    r"^[+-]?(?!0\d)(?:\d+\.\d+[eE][+-]?\d+|\d+[eE][+-]\d+)$", re.ASCII
+    r"^[+-]?(?!0\d)(?:(?:\d+\.\d*|\.\d+)[eE][+-]?\d+|\d+[eE][+-]\d+)$", re.ASCII
 )
 
 # One key of a value_json path: .name, ['name'] or ["name"]. Quoted keys
