@@ -113,7 +113,7 @@ def _async_migrate_ids(
 
 
 async def async_remove_config_entry_device(
-    hass: HomeAssistant, entry: HomevoltConfigEntry, device: dr.DeviceEntry
+    hass: HomeAssistant, entry: HomevoltConfigEntry, device: dr.AnyDeviceEntry
 ) -> bool:
     """Allow removing devices left behind with an old MAC based identifier."""
     prefix = f"{entry.unique_id}_"
