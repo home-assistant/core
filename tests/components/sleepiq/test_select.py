@@ -11,7 +11,7 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import ATTR_FRIENDLY_NAME, ATTR_ICON, TargetKey
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -107,9 +107,9 @@ async def test_foot_warmer(
         f"select.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_{SLEEPER_L_NAME_LOWER}_foot_warmer"
     )
     assert state.state == FootWarmingTemps.MEDIUM.name.lower()
-    assert state.attributes.get(ATTR_ICON) == "mdi:heat-wave"
+    assert state.attributes.get(EntityStateAttribute.ICON) == "mdi:heat-wave"
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == f"{BED_NAME} SleepNumber {BED_NAME} {SLEEPER_L_NAME} Foot Warmer"
     )
 
@@ -142,9 +142,9 @@ async def test_foot_warmer(
         f"select.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_{SLEEPER_R_NAME_LOWER}_foot_warmer"
     )
     assert state.state == FootWarmingTemps.OFF.name.lower()
-    assert state.attributes.get(ATTR_ICON) == "mdi:heat-wave"
+    assert state.attributes.get(EntityStateAttribute.ICON) == "mdi:heat-wave"
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == f"{BED_NAME} SleepNumber {BED_NAME} {SLEEPER_R_NAME} Foot Warmer"
     )
 
@@ -189,9 +189,9 @@ async def test_core_climate(
         f"select.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_{SLEEPER_L_NAME_LOWER}_core_climate"
     )
     assert state.state == "cooling_medium"
-    assert state.attributes.get(ATTR_ICON) == "mdi:heat-wave"
+    assert state.attributes.get(EntityStateAttribute.ICON) == "mdi:heat-wave"
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == f"{BED_NAME} SleepNumber {BED_NAME} {SLEEPER_L_NAME} Core Climate"
     )
 
@@ -224,9 +224,9 @@ async def test_core_climate(
         f"select.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_{SLEEPER_R_NAME_LOWER}_core_climate"
     )
     assert state.state == CoreTemps.OFF.name.lower()
-    assert state.attributes.get(ATTR_ICON) == "mdi:heat-wave"
+    assert state.attributes.get(EntityStateAttribute.ICON) == "mdi:heat-wave"
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == f"{BED_NAME} SleepNumber {BED_NAME} {SLEEPER_R_NAME} Core Climate"
     )
 
