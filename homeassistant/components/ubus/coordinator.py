@@ -109,8 +109,10 @@ class ClientPresence(dict[str, dict[str, ClientStamp]]):
         """Initialize the presence.
 
         Complete is True when every configured router holds a
-        successful view, at most a tick stale, so the absence of any
-        client is established.
+        successful view answered within the keep-home window, so the
+        absence of any client is established. A router which has not
+        answered within the window establishes no absence, as its
+        unqueried view may still hold the client.
 
         last_seen_by records, per client, the routers which saw it and
         when, retained past the keep-home window, and
@@ -398,9 +400,10 @@ class _RouterState:
     The host is the ubus session and lease state, the view the
     retained sightings (None while no view stands for the host),
     healthy whether the last poll under the current settings
-    succeeded, and last_failure the class of the last failure, so the
-    failure log repeats only on a new or a different error.
-    last_submitted is the submit round the router last got a poll
+    succeeded, last_success when that successful poll settled (None
+    while none has), last_failure the class of the last failure, so
+    the failure log repeats only on a new or a different error, and
+    last_submitted the submit round the router last got a poll
     started in, or None while none stands, as the order's fairness
     token: the oldest-unserved router submits first, so the cap's
     skips rotate instead of starving one router.
@@ -409,6 +412,7 @@ class _RouterState:
     host: _UbusHost
     view: ClientView | None
     healthy: bool
+    last_success: datetime | None = None
     last_failure: type[BaseException] | None = None
     last_submitted: int | None = None
 
@@ -603,22 +607,35 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         pruned to the keep-home window, so a router's staleness is
         bounded by the window, not by the tick that last polled it.
 
-        Complete is claimed when every configured router is healthy,
-        and a client's absence is established per client, against the
+        A router's last successful response is its evidence, and it
+        stands only within the keep-home window: past the window the
+        router's view is pruned empty and nothing attests what an
+        unqueried router holds, so a lapsed router establishes no
+        absence until a fresh response arrives. Complete is claimed
+        when every configured router is healthy and fresh, and a
+        client's absence is established per client, against the
         routers that stand against it: the macs whose last-seen
-        reporters are all healthy, provided some router monitors at
-        all, as an unmonitored fleet establishes no absence.
+        reporters are all healthy and fresh, provided some router
+        monitors at all, as an unmonitored fleet establishes no
+        absence.
         """
+        now = dt_util.utcnow()
+        window = self.consider_home()
+        fresh = {
+            subentry_id
+            for subentry_id, state in self._routers.items()
+            if state.last_success is not None and now - state.last_success <= window
+        }
         complete = bool(self._routers) and all(
-            state.healthy for state in self._routers.values()
+            state.healthy and subentry_id in fresh
+            for subentry_id, state in self._routers.items()
         )
         presence = ClientPresence(complete)
         # Carry the per-client reporter provenance forward, pruned to
         # the retention, as it outlives the stamps it backs.
         last_seen_by: dict[str, dict[str, datetime]] = {}
         if self._last_seen_by:
-            now = dt_util.utcnow()
-            horizon = LAST_SEEN_BY_RETENTION_MULTIPLIER * self.consider_home()
+            horizon = LAST_SEEN_BY_RETENTION_MULTIPLIER * window
             for mac, seen_by in self._last_seen_by.items():
                 if kept := {
                     subentry_id: seen
@@ -632,16 +649,21 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             for mac, stamp in state.view.items():
                 presence.setdefault(mac.lower(), {})[subentry_id] = stamp
         # The per-client established absences: the macs whose
-        # reporters all hold healthy views, provided some router
-        # monitors at all, as an unmonitored fleet establishes no
-        # absence.
+        # reporters all hold healthy, fresh views, provided some
+        # router monitors at all, as an unmonitored fleet establishes
+        # no absence.
         established: set[str] = set()
-        if any(state.healthy for state in self._routers.values()):
+        if any(
+            state.healthy and subentry_id in fresh
+            for subentry_id, state in self._routers.items()
+        ):
             established = {
                 mac
                 for mac, seen_by in last_seen_by.items()
                 if all(
-                    subentry_id in self._routers and self._routers[subentry_id].healthy
+                    subentry_id in self._routers
+                    and self._routers[subentry_id].healthy
+                    and subentry_id in fresh
                     for subentry_id in seen_by
                 )
             }
@@ -757,6 +779,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 assert view is not None
             state.view = (state.view or ClientView()).merge(view)
             state.healthy = True
+            state.last_success = dt_util.utcnow()
             state.last_failure = None
             self._record_reporter(subentry_id, view)
             self._async_delete_credentials_issue(subentry_id)
@@ -849,7 +872,9 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 # A same-host reconfigure: the retained view, and the
                 # records it backs, still stand for the host; only the
                 # settings moved.
-                routers[subentry_id] = _RouterState(host, state.view, state.healthy)
+                routers[subentry_id] = _RouterState(
+                    host, state.view, state.healthy, state.last_success
+                )
             else:
                 # A rehosted router stands nothing for the new host:
                 # the old host's sightings and records would claim an
