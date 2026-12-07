@@ -50,6 +50,14 @@ EXPIRY_SIGNAL_SLACK = timedelta(seconds=1)
 # keep-home windows, after which it is judged as never seen: the bound
 # keeps the record's memory flat, whatever the routers report.
 LAST_SEEN_BY_RETENTION_MULTIPLIER = 30
+# With polling disabled there is no interval tick to anchor a keep-home
+# window, so consider_home is a no-op for presence: a router's last
+# successful response and its clients' last sightings stand valid
+# indefinitely, until the next poll replaces them. This sentinel is the
+# effective window in that mode — far enough out that no deadline lapses
+# in practice, yet within range of the retention multiplier's and the
+# datetime arithmetic's bounds.
+INDEFINITE_CONSIDER_HOME = timedelta(days=36500)
 
 type UbusConfigEntry = ConfigEntry["UbusDataUpdateCoordinator"]
 
@@ -831,7 +839,15 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         if exc is None:
             if TYPE_CHECKING:
                 assert view is not None
-            state.view = (state.view or ClientView()).merge(view)
+            if self.config_entry.pref_disable_polling:
+                # With polling disabled the response is the current truth
+                # and consider_home is a no-op: replace the view, so a
+                # client the latest poll did not see does not stand home
+                # on a stale sighting, and the view stays bounded by the
+                # latest response.
+                state.view = view
+            else:
+                state.view = (state.view or ClientView()).merge(view)
             state.healthy = True
             state.last_success = dt_util.utcnow()
             state.last_failure = None
@@ -1121,7 +1137,16 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         return states
 
     def consider_home(self) -> timedelta:
-        """Return the configured keep-home window, defaulting to the standard one."""
+        """Return the effective keep-home window for presence claims.
+
+        A polling-disabled entry has no interval tick to anchor the
+        window, so consider_home is effectively indefinite for it:
+        clients never go not_home as time passes, and a router's last
+        response and its clients' sightings stand valid until the next
+        poll replaces them. The indefinite sentinel is that window.
+        """
+        if self.config_entry.pref_disable_polling:
+            return INDEFINITE_CONSIDER_HOME
         seconds = self.config_entry.options.get(CONF_CONSIDER_HOME)
         if seconds is None:
             return DEFAULT_CONSIDER_HOME

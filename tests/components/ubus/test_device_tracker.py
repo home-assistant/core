@@ -1770,7 +1770,6 @@ async def test_options_update_recomputes_presence_for_the_new_window(
             router_subentry_data(MOCK_HOST_CONFIG_B),
         ],
         options={CONF_CONSIDER_HOME: 3600},
-        pref_disable_polling=True,
     )
     entry.add_to_hass(hass)
     # Router B is down from the start; the phone stands on router A
@@ -3658,18 +3657,16 @@ async def test_removed_tracker_recreated_with_same_entity_id(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_removed_tracker_not_recreated_from_expired_sighting(
+async def test_removed_tracker_not_recreated_when_unavailable(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     entity_registry: er.EntityRegistry,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a deleted tracker is not recreated from an expired sighting.
+    """Test a deleted tracker is not recreated while unavailable.
 
-    With polling disabled the router's evidence lapses with the
-    window, so the client stands unavailable once the sighting is
-    gone; a deleted tracker must not be resurrected from a sighting
-    the window no longer counts.
+    A client whose only reporter goes down stands in no healthy
+    router's view, so its absence is not established and it is
+    unavailable; a deleted tracker must not be resurrected for it.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -3693,15 +3690,17 @@ async def test_removed_tracker_not_recreated_from_expired_sighting(
     assert entity_id is not None
     assert hass.states.get(entity_id).state == STATE_HOME
 
-    # The sighting ages past the keep-home window; without polling the
-    # router's last answer is older than the window too, so its evidence
-    # lapsed and the client is unavailable rather than away.
-    freezer.tick(timedelta(seconds=31))
-    async_fire_time_changed(hass)
+    # The router fails on a re-poll, so its view stops feeding the
+    # presence and the phone's absence is no longer established: the
+    # client stands unavailable rather than home.
+    ubus[MOCK_HOST].get_hostapd_clients.side_effect = ConnectionError
+    subentry = next(iter(entry.subentries.values()))
+    hass.config_entries.async_update_subentry(entry, subentry, title="reconfigured")
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
-    # Deleting the tracker must not recreate it from the stale view.
+    # Deleting the tracker must not recreate it for the unavailable
+    # client, which stands in no healthy view.
     entity_registry.async_remove(entity_id)
     await hass.async_block_till_done()
     assert (
@@ -3776,7 +3775,6 @@ async def test_restored_tracker_adopted_on_entity_add(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     entity_registry: er.EntityRegistry,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a restored tracker is adopted without a new sighting.
 
@@ -3806,12 +3804,12 @@ async def test_restored_tracker_adopted_on_entity_add(
     assert entity_id is not None
     assert hass.states.get(entity_id).state == STATE_HOME
 
-    # Age the sighting past the keep-home window and delete the
-    # tracker; with polling disabled the router's evidence lapsed with
-    # it, so the client stands unavailable, and the expired sighting
-    # does not recreate the tracker.
-    freezer.tick(timedelta(seconds=31))
-    async_fire_time_changed(hass)
+    # The router fails on a re-poll, so the phone's only reporter drops
+    # and the client stands unavailable; deleting the tracker is not
+    # recreated for it.
+    ubus[MOCK_HOST].get_hostapd_clients.side_effect = ConnectionError
+    subentry = next(iter(entry.subentries.values()))
+    hass.config_entries.async_update_subentry(entry, subentry, title="reconfigured")
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
     entity_registry.async_remove(entity_id)
@@ -4506,18 +4504,18 @@ async def test_reporter_provenance_pruned_after_the_retention(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_reporter_retention_expiry_signals_with_polling_disabled(
+async def test_reporter_retention_stands_with_polling_disabled(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test the reporter retention's own deadline signals, polling disabled.
+    """Test the reporter record does not lapse, polling disabled.
 
-    Once every stamp has expired no keep-home deadline stands, yet the
-    reporter record lapses later, when the client falls back to the
-    fleet's completeness: the retention deadline must signal it, or the
-    tracker stands not_home until an unrelated publication.
+    With polling disabled the retention is effectively indefinite, so
+    the reporter record stands past any deadline: the client stays away
+    on the established absence instead of falling back to the fleet's
+    completeness as time passes.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -4546,16 +4544,16 @@ async def test_reporter_retention_expiry_signals_with_polling_disabled(
     assert hass.states.get(entity_id).state == STATE_HOME
 
     # The client leaves the router's table, and a reconfigure's
-    # follow-up re-polls it, so the router's evidence stands into the
-    # stamp's expiry rather than latching.
+    # follow-up re-polls it; the replace drops the client from the
+    # view, and its reporter record establishes the absence.
     ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
     freezer.tick(timedelta(seconds=60))
     subentry = next(iter(entry.subentries.values()))
     hass.config_entries.async_update_subentry(entry, subentry, title="reconfigured")
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    # The stamp leaves the keep-home window: the expiry signal moves
-    # the tracker not_home, and no stamp deadline stands afterwards.
+    # The client stands away on the established absence; the keep-home
+    # window passing re-evaluates nothing.
     freezer.tick(DEFAULT_CONSIDER_HOME - timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -4563,9 +4561,10 @@ async def test_reporter_retention_expiry_signals_with_polling_disabled(
     assert state is not None
     assert state.state == STATE_NOT_HOME
 
-    # The reporter record lapses with the retention: only its own
-    # deadline can signal the fallback to the fleet's completeness,
-    # which the downed router withholds.
+    # The reporter record stands past the retention under polling
+    # disabled: it does not lapse, so the client stays away on the
+    # established absence instead of falling back to the fleet's
+    # completeness, which the downed router would withhold.
     freezer.tick(
         LAST_SEEN_BY_RETENTION_MULTIPLIER * DEFAULT_CONSIDER_HOME
         - DEFAULT_CONSIDER_HOME
@@ -4575,7 +4574,7 @@ async def test_reporter_retention_expiry_signals_with_polling_disabled(
     await hass.async_block_till_done(wait_background_tasks=True)
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.state == STATE_UNAVAILABLE
+    assert state.state == STATE_NOT_HOME
     assert "source" not in state.attributes
 
 
@@ -6729,19 +6728,18 @@ async def test_reconfigure_retains_sightings_only_for_the_same_host(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_keep_home_expiry_with_polling_disabled(
+async def test_keep_home_stands_with_polling_disabled(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a no-poll tracker leaves home when its keep-home window expires.
+    """Test a no-poll tracker stays home past its keep-home window.
 
-    With polling disabled no later tick re-signals, so the coordinator
-    signals when the freshest stamp leaves the window itself, or the
-    tracker would stay home in the state machine. It leaves home as
-    unavailable: the unqueried router's evidence lapsed with the
-    window, so it establishes no absence.
+    With polling disabled there is no interval tick to anchor a
+    window, so consider_home is effectively indefinite: the sighting
+    stands until a poll replaces it. Time passing alone re-evaluates
+    nothing, so the tracker stays home rather than lapsing.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -6763,17 +6761,16 @@ async def test_keep_home_expiry_with_polling_disabled(
     assert entity_id is not None
     assert hass.states.get(entity_id).state == STATE_HOME
 
-    # Once the sighting ages past the window, the tracker leaves home
-    # without any poll to re-evaluate it: the router's last answer is
-    # older than the window too, so its evidence lapsed and the client
-    # is unavailable rather than away.
+    # The sighting ages past the configured window, but with polling
+    # disabled no poll has replaced it, so the evidence stands and the
+    # tracker stays home instead of lapsing.
     freezer.tick(DEFAULT_CONSIDER_HOME + timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.state == STATE_UNAVAILABLE
-    assert "source" not in state.attributes
+    assert state.state == STATE_HOME
+    assert state.attributes["source"] == MOCK_HOST
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -6835,10 +6832,9 @@ async def test_keep_home_expiry_rearms_for_next_deadline(
 ) -> None:
     """Test the expiry signal re-arms for the next keep-home deadline.
 
-    With polling disabled no later tick re-signals, so each client's
-    deadline must signal on its own: the first deadline's signal must
-    re-arm the timer for the later one, or the later client stays home
-    in the state machine.
+    The first deadline's signal must re-arm the timer for the later
+    one, or the later client stays home in the state machine past its
+    deadline until a tick happens to re-signal.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -6846,7 +6842,7 @@ async def test_keep_home_expiry_rearms_for_next_deadline(
         data={},
         title=HUB_TITLE,
         subentries_data=[router_subentry_data(MOCK_CONFIG)],
-        pref_disable_polling=True,
+        options={CONF_CONSIDER_HOME: 45},
     )
     entry.add_to_hass(hass)
     ubus[MOCK_HOST].get_hostapd_clients.return_value = {
@@ -6860,23 +6856,14 @@ async def test_keep_home_expiry_rearms_for_next_deadline(
     assert phone is not None
     assert hass.states.get(phone).state == STATE_HOME
 
-    # A router added later sees the laptop, so its deadline comes after
-    # the phone's; the addition's refresh polls without any periodic
-    # tick following.
-    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
-    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+    # The phone gives way to the laptop on the next tick, staggering
+    # the two stamps and their deadlines. The merge keeps the phone's
+    # sighting, but neither client is re-confirmed from here on.
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
         "clients": {MAC_LAPTOP: {"authorized": True}}
     }
-    freezer.tick(timedelta(seconds=60))
-    hass.config_entries.async_add_subentry(
-        entry,
-        ConfigSubentry(
-            data=MappingProxyType(MOCK_HOST_CONFIG_B),
-            subentry_type=SUBENTRY_TYPE_ROUTER,
-            title=MOCK_HOST_B,
-            unique_id=MOCK_HOST_B,
-        ),
-    )
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     laptop = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_LAPTOP
@@ -6885,24 +6872,23 @@ async def test_keep_home_expiry_rearms_for_next_deadline(
     assert hass.states.get(phone).state == STATE_HOME
     assert hass.states.get(laptop).state == STATE_HOME
 
-    # The phone's deadline comes first: only it leaves home — to
-    # not_home, as the addition's follow-up re-polled the phone's
-    # router and its evidence still stands — and the signal re-arms
-    # for the laptop's later deadline. The clock reaches the phone's
-    # deadline but not the laptop's (60s later).
-    freezer.tick(DEFAULT_CONSIDER_HOME - timedelta(seconds=55))
+    # The router sees neither from here, so the phone's deadline
+    # arrives first: it leaves home on the established absence, and the
+    # signal re-arms for the laptop's later deadline.
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    freezer.tick(timedelta(seconds=16))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(phone).state == STATE_NOT_HOME
     assert hass.states.get(laptop).state == STATE_HOME
 
     # The re-armed signal reaches the laptop's own window: its stamp
-    # leaves it, and the router's last answer is older than the window
-    # too, so the laptop is unavailable rather than away.
-    freezer.tick(timedelta(seconds=65))
+    # leaves it, and the healthy router's re-polled empty view
+    # establishes the absence.
+    freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get(laptop).state == STATE_UNAVAILABLE
+    assert hass.states.get(laptop).state == STATE_NOT_HOME
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -6924,7 +6910,7 @@ async def test_options_change_reschedules_expiry_signal(
         data={},
         title=HUB_TITLE,
         subentries_data=[router_subentry_data(MOCK_CONFIG)],
-        pref_disable_polling=True,
+        options={CONF_CONSIDER_HOME: 90},
     )
     entry.add_to_hass(hass)
     ubus[MOCK_HOST].get_hostapd_clients.return_value = {
@@ -6938,22 +6924,28 @@ async def test_options_change_reschedules_expiry_signal(
     assert entity_id is not None
     assert hass.states.get(entity_id).state == STATE_HOME
 
-    # Shrink the window to the minimum, so the deadline moves earlier
-    # than the signal armed on the default window.
-    freezer.tick(timedelta(seconds=10))
+    # The router stops seeing the phone; the first tick is still inside
+    # the wide window, so the client stands home.
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    hass.config_entries.async_update_entry(entry, options={CONF_CONSIDER_HOME: 60})
-    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_HOME
 
-    # Past the shrunk deadline, well before the original one: the
-    # rescheduled signal has expired the client. The router's last
-    # answer is older than the shrunk window too, so its evidence
-    # lapsed and the client is unavailable rather than away.
-    freezer.tick(timedelta(seconds=100))
+    # Shrink the window below the deadline the pending signal was armed
+    # on. The client still stands within it, so the signal reschedules
+    # to the earlier deadline instead of expiring the client now.
+    hass.config_entries.async_update_entry(entry, options={CONF_CONSIDER_HOME: 45})
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    # Past the rescheduled deadline, well before the original: the
+    # signal fires on the earlier deadline, and the healthy router's
+    # re-polled empty view establishes the absence.
+    freezer.tick(timedelta(seconds=20))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert hass.states.get(entity_id).state == STATE_NOT_HOME
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -7270,9 +7262,9 @@ async def test_followup_chases_a_skipped_reconfigure_with_polling_disabled(
 
     # The chase polled the new settings, and no follow-up is left
     # pending, as the fresh poll polled under the settings the
-    # subentry polls. The laptop stands home on the fresh view, and
-    # the phone keeps its setup-time sighting, which the stale settle
-    # stamped nothing.
+    # subentry polls. The laptop stands home on the fresh view. The
+    # phone, which the fresh poll's replace dropped from the view, is
+    # away on the healthy router's established absence.
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 3
     assert coordinator._followup is None
     laptop_id = entity_registry.async_get_entity_id(
@@ -7285,7 +7277,7 @@ async def test_followup_chases_a_skipped_reconfigure_with_polling_disabled(
     assert state.attributes["source"] == MOCK_HOST
     state = hass.states.get(phone_id)
     assert state is not None
-    assert state.state == STATE_HOME
+    assert state.state == STATE_NOT_HOME
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
