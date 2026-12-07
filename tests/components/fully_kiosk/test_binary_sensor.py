@@ -1,15 +1,19 @@
 """Test the Fully Kiosk Browser binary sensors."""
 
-from unittest.mock import MagicMock
+from collections.abc import Generator
+from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from fullykiosk import FullyKioskError
+import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_mqtt_message,
     async_fire_time_changed,
+    snapshot_platform,
 )
 from pytest_homeassistant.typing import MqttMockHAClient
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.fully_kiosk.binary_sensor import MOTION_OFF_DELAY
@@ -21,10 +25,19 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
-    EntityCategory,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+
+@pytest.fixture(autouse=True)
+def override_platforms() -> Generator[None]:
+    """Override PLATFORMS."""
+    with patch(
+        "homeassistant.components.fully_kiosk.PLATFORMS", [Platform.BINARY_SENSOR]
+    ):
+        yield
 
 
 async def test_binary_sensors(
@@ -33,41 +46,14 @@ async def test_binary_sensors(
     device_registry: dr.DeviceRegistry,
     freezer: FrozenDateTimeFactory,
     mock_fully_kiosk: MagicMock,
+    snapshot: SnapshotAssertion,
     init_integration: MockConfigEntry,
 ) -> None:
     """Test standard Fully Kiosk binary sensors."""
-    state = hass.states.get("binary_sensor.amazon_fire_plugged_in")
-    assert state
-    assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.PLUG
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Amazon Fire Plugged in"
-
-    entry = entity_registry.async_get("binary_sensor.amazon_fire_plugged_in")
-    assert entry
-    assert entry.unique_id == "abcdef-123456-plugged"
-    assert entry.entity_category == EntityCategory.DIAGNOSTIC
-
-    state = hass.states.get("binary_sensor.amazon_fire_kiosk_mode")
-    assert state
-    assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Amazon Fire Kiosk mode"
-
-    entry = entity_registry.async_get("binary_sensor.amazon_fire_kiosk_mode")
-    assert entry
-    assert entry.unique_id == "abcdef-123456-kioskMode"
-    assert entry.entity_category == EntityCategory.DIAGNOSTIC
-
-    state = hass.states.get("binary_sensor.amazon_fire_device_admin")
-    assert state
-    assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Amazon Fire Device admin"
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
     entry = entity_registry.async_get("binary_sensor.amazon_fire_device_admin")
     assert entry
-    assert entry.unique_id == "abcdef-123456-isDeviceAdmin"
-    assert entry.entity_category == EntityCategory.DIAGNOSTIC
 
     assert entry.device_id
     device_entry = device_registry.async_get(entry.device_id)
