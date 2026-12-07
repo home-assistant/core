@@ -6,7 +6,7 @@ import pytest
 
 from homeassistant.components.energy import validate
 from homeassistant.components.energy.data import EnergyManager
-from homeassistant.const import UnitOfEnergy
+from homeassistant.const import UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.json import JSON_DUMP
 
@@ -1585,7 +1585,6 @@ async def test_validation_heat(
         "device_consumption_heat": [],
         "fixed_costs": [],
         "device_consumption_water": [],
-        "fixed_costs": [],
     }
 
 
@@ -1914,6 +1913,7 @@ async def test_validation_device_consumption_heat(
                 {"stat_consumption": "sensor.heat_kwh", "stat_rate": "sensor.heat_w"},
                 {"stat_consumption": "sensor.heat_m3"},
                 {"stat_consumption": "sensor.heat_gj", "stat_rate": "sensor.heat_flow"},
+                {"stat_consumption": "sensor.heat_l", "stat_rate": "sensor.heat_l_min"},
             ]
         }
     )
@@ -1923,6 +1923,8 @@ async def test_validation_device_consumption_heat(
         ("sensor.heat_m3", "gas", "m³", "total_increasing"),
         ("sensor.heat_gj", "energy", "GJ", "total_increasing"),
         ("sensor.heat_flow", "volume_flow_rate", "m³/h", "measurement"),
+        ("sensor.heat_l", "energy", "L", "total_increasing"),
+        ("sensor.heat_l_min", "power", "L/min", "measurement"),
     ):
         hass.states.async_set(
             entity_id,
@@ -1950,6 +1952,18 @@ async def test_validation_device_consumption_heat(
                 "type": "entity_unexpected_device_class",
                 "affected_entities": {("sensor.heat_flow", "volume_flow_rate")},
                 "translation_placeholders": None,
+            },
+        ],
+        [
+            {
+                "type": "entity_unexpected_unit_energy",
+                "affected_entities": {("sensor.heat_l", "L")},
+                "translation_placeholders": {"energy_units": ENERGY_UNITS_STRING},
+            },
+            {
+                "type": "entity_unexpected_unit_power",
+                "affected_entities": {("sensor.heat_l_min", "L/min")},
+                "translation_placeholders": {"power_units": ", ".join(UnitOfPower)},
             },
         ],
     ]

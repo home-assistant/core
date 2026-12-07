@@ -23,6 +23,7 @@ from .const import (
     BATTERY_DISCHARGE_DIRECTIONS,
     DOMAIN,
 )
+from .helpers import power_transform_sensors
 
 STORAGE_VERSION = 1
 STORAGE_MINOR_VERSION = 8
@@ -454,14 +455,23 @@ def _validate_power_config(val: dict[str, Any]) -> dict[str, Any]:
     return val
 
 
-_POWER_CONFIG_METHODS: dict[probatio.Marker, type[str]] = {
+def _power_entity_id(value: str) -> str:
+    """Validate a power sensor is an entity, since its state is transformed."""
+    if not valid_entity_id(value):
+        raise probatio.Invalid("Power sensor must be an entity")
+    return value
+
+
+_POWER_ENTITY_ID = probatio.All(str, _power_entity_id)
+
+_POWER_CONFIG_METHODS: dict[probatio.Marker, Any] = {
     probatio.Exclusive("stat_rate", "power_source"): str,
-    probatio.Exclusive("stat_rate_inverted", "power_source"): str,
+    probatio.Exclusive("stat_rate_inverted", "power_source"): _POWER_ENTITY_ID,
     # stat_rate_from/stat_rate_to: two sensors for bidirectional power
     # Battery: from=discharge (out), to=charge (in)
     # Grid: from=consumption, to=return
-    probatio.Inclusive("stat_rate_from", "two_sensors"): str,
-    probatio.Inclusive("stat_rate_to", "two_sensors"): str,
+    probatio.Inclusive("stat_rate_from", "two_sensors"): _POWER_ENTITY_ID,
+    probatio.Inclusive("stat_rate_to", "two_sensors"): _POWER_ENTITY_ID,
 }
 
 POWER_CONFIG_SCHEMA = probatio.All(
@@ -470,19 +480,12 @@ POWER_CONFIG_SCHEMA = probatio.All(
 )
 
 
-def _power_entity_id(value: str) -> str:
-    """Validate a power sensor is an entity, since its state is combined."""
-    if not valid_entity_id(value):
-        raise probatio.Invalid("Battery direction power must be an entity")
-    return value
-
-
 BATTERY_POWER_CONFIG_SCHEMA = probatio.All(
     probatio.Schema(
         {
             **_POWER_CONFIG_METHODS,
             **{
-                probatio.Optional(power_key): probatio.All(str, _power_entity_id)
+                probatio.Optional(power_key): _POWER_ENTITY_ID
                 for _, power_key in BATTERY_DIRECTIONS
             },
         }
@@ -1048,6 +1051,23 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
 
         if old_major_version == 1 and old_minor_version < 6:
             data.setdefault("fixed_costs", [])
+
+        if old_major_version == 1 and old_minor_version < 7:
+            sources = []
+            for source in data.get("energy_sources", []):
+                power_config = source.get("power_config")
+                if power_config and not all(
+                    valid_entity_id(sensor)
+                    for sensor in power_transform_sensors(power_config)
+                ):
+                    del source["power_config"]
+                    source.pop("stat_rate", None)
+                    if source["type"] == "grid" and not (
+                        source.get("stat_energy_from") or source.get("stat_energy_to")
+                    ):
+                        continue
+                sources.append(source)
+            data["energy_sources"] = sources
 
         if old_major_version == 1 and old_minor_version < 8:
             data.setdefault("device_consumption_heat", [])
