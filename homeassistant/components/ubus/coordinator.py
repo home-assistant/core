@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 import logging
-from typing import NamedTuple, override
+from typing import TYPE_CHECKING, NamedTuple, override
 
 from openwrt.ubus import Ubus
 
@@ -752,7 +752,8 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             return
         old_healthy = state.healthy
         if exc is None:
-            assert view is not None
+            if TYPE_CHECKING:
+                assert view is not None
             state.view = (state.view or ClientView()).merge(view)
             state.healthy = True
             state.last_failure = None
