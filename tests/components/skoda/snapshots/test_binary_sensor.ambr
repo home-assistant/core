@@ -356,6 +356,57 @@
     'state': 'off',
   })
 # ---
+# name: test_binary_sensors[vehicle_electric.json][binary_sensor.enyaq_coupe_moving-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('skoda', 'TMBJM7NP2M1TMP511')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.enyaq_coupe_moving',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Moving',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.MOVING: 'moving'>,
+    'original_icon': None,
+    'original_name': 'Moving',
+    'platform': 'skoda',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'TMBJM7NP2M1TMP511_moving',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_binary_sensors[vehicle_electric.json][binary_sensor.enyaq_coupe_moving-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'moving',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Enyaq Coupé Moving',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.enyaq_coupe_moving',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
 # name: test_binary_sensors[vehicle_electric.json][binary_sensor.enyaq_coupe_sunroof-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -860,6 +911,57 @@
     }),
     'context': <ANY>,
     'entity_id': 'binary_sensor.superb_lock',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
+# name: test_binary_sensors[vehicle_hybrid.json][binary_sensor.superb_moving-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('skoda', 'TMBJM7NP2M1TMP511')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.superb_moving',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Moving',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.MOVING: 'moving'>,
+    'original_icon': None,
+    'original_name': 'Moving',
+    'platform': 'skoda',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'TMBJM7NP2M1TMP511_moving',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_binary_sensors[vehicle_hybrid.json][binary_sensor.superb_moving-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'moving',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Superb Moving',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.superb_moving',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

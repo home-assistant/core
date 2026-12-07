@@ -11,18 +11,12 @@ from yeelight.enums import BulbType, LightType, PowerMode
 from yeelight.main import BulbException
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_FLASH,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
-    ATTR_TRANSITION,
     FLASH_LONG,
     FLASH_SHORT,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
@@ -645,16 +639,16 @@ class YeelightBaseLight(YeelightEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the bulb on."""
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
-        colortemp = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
-        hs_color = kwargs.get(ATTR_HS_COLOR)
-        rgb = kwargs.get(ATTR_RGB_COLOR)
-        flash = kwargs.get(ATTR_FLASH)
-        effect = kwargs.get(ATTR_EFFECT)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        colortemp = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
+        hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
+        rgb = kwargs.get(LightServiceArgument.RGB_COLOR)
+        flash = kwargs.get(LightServiceArgument.FLASH)
+        effect = kwargs.get(LightServiceArgument.EFFECT)
 
         duration = int(self.config[CONF_TRANSITION])  # in ms
-        if ATTR_TRANSITION in kwargs:  # passed kwarg overrides config
-            duration = int(kwargs[ATTR_TRANSITION] * 1000)  # kwarg in s
+        if LightServiceArgument.TRANSITION in kwargs:  # passed kwarg overrides config
+            duration = int(kwargs[LightServiceArgument.TRANSITION] * 1000)  # kwarg in s
 
         if not self.is_on:
             await self._async_turn_on(duration)
@@ -712,8 +706,8 @@ class YeelightBaseLight(YeelightEntity, LightEntity):
             return
 
         duration = int(self.config[CONF_TRANSITION])  # in ms
-        if ATTR_TRANSITION in kwargs:  # passed kwarg overrides config
-            duration = int(kwargs[ATTR_TRANSITION] * 1000)  # kwarg in s
+        if LightServiceArgument.TRANSITION in kwargs:  # passed kwarg overrides config
+            duration = int(kwargs[LightServiceArgument.TRANSITION] * 1000)  # kwarg in s
 
         await self._async_turn_off(duration)
         self._async_schedule_state_check(False)
