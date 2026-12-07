@@ -95,8 +95,8 @@ def test_provider_requires_provider_id() -> None:
 def test_provider_order() -> None:
     """Test the providers are ordered from the most reliable source to the weakest."""
     assert [provider.provider_id for provider in SUGGESTION_PROVIDERS] == [
-        "fb",
         "cfg",
+        "fb",
         "fn",
     ]
 
@@ -394,5 +394,7 @@ async def test_ws_get_entity_suggestions_overlapping(
         "other_position_cover": ["other_same_cover"],
         "other_other_cover": [],
     }
-    # a filter doesn't hide what a suggestion overlaps
-    assert by_platform["suggestions"][0]["overlapping_suggestion_ids"] == ["stub_light"]
+    # overlaps are related within the result, so every id can be resolved
+    assert {
+        s["id"]: s["overlapping_suggestion_ids"] for s in by_platform["suggestions"]
+    } == {"other_same_switch": [], "other_other_switch": []}

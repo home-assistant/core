@@ -19,8 +19,8 @@ from .const import (
 )
 from .existing_config import (
     ExistingConfigSuggestionProvider,
-    _iter_ga_configs,
-    _project_address,
+    iter_ga_configs,
+    project_address,
 )
 from .functional_blocks import FunctionalBlockSuggestionProvider
 from .functions import FunctionSuggestionProvider
@@ -29,10 +29,12 @@ if TYPE_CHECKING:
     from ...knx_module import KNXModule
 
 # the order of the sources from the most reliable to the weakest: the frontend
-# shows the providers and their groups in this order
+# shows the providers and their groups in this order, and of overlapping
+# suggestions the first one is preferred. Configured channels come first, as
+# they carry options project data can't - eg. travel times or inverted states.
 SUGGESTION_PROVIDERS: list[SuggestionProvider] = [
-    FunctionalBlockSuggestionProvider(),
     ExistingConfigSuggestionProvider(),
+    FunctionalBlockSuggestionProvider(),
     FunctionSuggestionProvider(),
 ]
 
@@ -93,14 +95,14 @@ def _key_addresses(suggestion: ProviderSuggestion) -> set[str]:
     ga_configs = [
         ga_config
         for platform, platform_suggestion in suggestion["suggestions"].items()
-        for path, ga_config in _iter_ga_configs(platform_suggestion["knx"])
+        for path, ga_config in iter_ga_configs(platform_suggestion["knx"])
         if platform not in _CHANNEL_KEYS or path[0] in _CHANNEL_KEYS[platform]
     ]
     for slot in ("write", "state"):
         if addresses := {
             address
             for ga_config in ga_configs
-            if (address := _project_address(ga_config.get(slot))) is not None
+            if (address := project_address(ga_config.get(slot))) is not None
         }:
             return addresses
     return set()
@@ -185,12 +187,9 @@ async def async_get_entity_suggestions(
                 else None,
                 "overlapping_suggestion_ids": [],
             }
-            suggestions.append(suggestion)
-    # related before filtering, so a filter doesn't hide what a suggestion overlaps
+            if _matches(suggestion, suggestion_filter):
+                suggestions.append(suggestion)
+    # related within the result, so every id can be resolved
     _set_overlapping_suggestion_ids(suggestions)
-    result["suggestions"] = [
-        suggestion
-        for suggestion in suggestions
-        if _matches(suggestion, suggestion_filter)
-    ]
+    result["suggestions"] = suggestions
     return result

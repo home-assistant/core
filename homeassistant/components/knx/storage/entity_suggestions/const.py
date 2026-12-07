@@ -121,10 +121,11 @@ class EntitySuggestion(ProviderSuggestion):
     # area of `space_id`; None if it isn't within a room or is within a
     # distribution board
     suggested_area: SuggestedArea | None
-    # ids of other suggestions sharing an address that identifies their channel -
-    # a main command like a switch, a setpoint or up/down (or, for suggestions
-    # without one, a state address); they control the same channel, so only one
-    # of them should be created; in the order of the result
+    # ids of other suggestions of the result that may control the same channel:
+    # they share an address identifying it - a main command like a switch, a
+    # setpoint or up/down (or, for suggestions without one, a state address). A
+    # heuristic, in the order of the result, so the first one is preferred. Not
+    # transitive: A overlapping B and B overlapping C doesn't relate A and C.
     overlapping_suggestion_ids: list[str]
 
 
