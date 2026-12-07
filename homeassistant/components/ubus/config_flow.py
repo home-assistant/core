@@ -7,7 +7,6 @@ import probatio
 
 from homeassistant.components.device_tracker.const import CONF_CONSIDER_HOME
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryFlow,
@@ -43,6 +42,7 @@ from .const import (
     DOMAIN,
     SUBENTRY_TYPE_ROUTER,
 )
+from .coordinator import UbusConfigEntry
 from .hub import _host_held_by_other_entry, hub_manager
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
@@ -111,7 +111,7 @@ class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_supported_subentry_types(
-        cls, config_entry: ConfigEntry
+        cls, config_entry: UbusConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return the subentry types this integration supports.
 
@@ -130,7 +130,7 @@ class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
     @staticmethod
     @override
     @callback
-    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+    def async_get_options_flow(config_entry: UbusConfigEntry) -> OptionsFlow:
         """Return the options flow."""
         return UbusOptionsFlow()
 

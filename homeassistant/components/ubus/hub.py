@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigEntryState,
     ConfigSubentry,
     ConfigSubentryData,
@@ -49,6 +48,7 @@ from .const import (
     HUB_TITLE,
     SUBENTRY_TYPE_ROUTER,
 )
+from .coordinator import UbusConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -121,7 +121,7 @@ class HubLifecycleManager:
         self._merging: set[str] = set()
 
     @property
-    def hub(self) -> ConfigEntry | None:
+    def hub(self) -> UbusConfigEntry | None:
         """Return the entry this install operates as the hub, or None.
 
         The reserved hub when it is enabled; otherwise the entry the
@@ -169,7 +169,7 @@ class HubLifecycleManager:
 
     @callback
     def async_add_router(
-        self, hub: ConfigEntry, data: dict[str, Any]
+        self, hub: UbusConfigEntry, data: dict[str, Any]
     ) -> ConfigSubentry:
         """Add a router to the hub as a subentry.
 
@@ -251,7 +251,7 @@ class HubLifecycleManager:
         # the hub's own routers, plus the routers the absorbed
         # entrants brought in while the hub polled them off.
         hub_subentries = list(hub.subentries.values())
-        absorbed: list[ConfigEntry] = []
+        absorbed: list[UbusConfigEntry] = []
         transferred_off: list[ConfigSubentry] = []
         for other in sorted(
             (e for e in entries if e is not hub), key=lambda e: e.entry_id
@@ -282,7 +282,7 @@ class HubLifecycleManager:
             dr.async_get(self._hass), er.async_get(self._hass), hub.entry_id
         )
 
-    async def async_entry_setup(self, entry: ConfigEntry) -> bool:
+    async def async_entry_setup(self, entry: UbusConfigEntry) -> bool:
         """Reserve the hub for this entry, or merge it into the reserved one.
 
         The first entry to reserve the hub keeps it; the reservation is
@@ -338,7 +338,7 @@ class HubLifecycleManager:
         return False
 
     @callback
-    def async_entry_removed(self, entry: ConfigEntry) -> None:
+    def async_entry_removed(self, entry: UbusConfigEntry) -> None:
         """Drop the hub identity when the hub entry is removed.
 
         The next entry to set up then reserves the hub itself, so an
@@ -367,7 +367,7 @@ class HubLifecycleManager:
                 )
 
     @callback
-    def _elect_hub(self, candidates: list[ConfigEntry]) -> ConfigEntry | None:
+    def _elect_hub(self, candidates: list[UbusConfigEntry]) -> UbusConfigEntry | None:
         """Return the entry which is, or becomes, the hub of the install.
 
         An entry which already holds routers as subentries wins over an
@@ -384,7 +384,7 @@ class HubLifecycleManager:
             populated_hubs or hubs or candidates, key=lambda entry: entry.entry_id
         )
 
-    async def _async_consolidate_disabled(self, hub: ConfigEntry) -> None:
+    async def _async_consolidate_disabled(self, hub: UbusConfigEntry) -> None:
         """Merge disabled entries into a first hub set up after startup.
 
         The startup consolidation requires an enabled entry, so disabled
@@ -442,7 +442,7 @@ class HubLifecycleManager:
                 name=f"{DOMAIN}_consolidation_retry_{hub.entry_id}",
             )
 
-    async def _async_consolidation_retry(self, hub: ConfigEntry) -> None:
+    async def _async_consolidation_retry(self, hub: UbusConfigEntry) -> None:
         """Re-run the disabled consolidation once a skipped unload settles.
 
         A pass which skipped a candidate mid-unload schedules this, as
@@ -466,8 +466,8 @@ class HubLifecycleManager:
 
     async def _async_migrate_other(
         self,
-        hub: ConfigEntry,
-        entry: ConfigEntry,
+        hub: UbusConfigEntry,
+        entry: UbusConfigEntry,
     ) -> tuple[list[ConfigSubentry], bool]:
         """Re-parent a legacy entry into subentries of the hub and remove it.
 
@@ -545,8 +545,8 @@ class HubLifecycleManager:
 
     async def _async_merge_entrant(
         self,
-        hub: ConfigEntry,
-        entry: ConfigEntry,
+        hub: UbusConfigEntry,
+        entry: UbusConfigEntry,
     ) -> bool | None:
         """Merge an entrant set up while the hub is reserved into the hub.
 
@@ -652,8 +652,8 @@ class HubLifecycleManager:
     @callback
     def _async_entrant_transfers(
         self,
-        hub: ConfigEntry,
-        entry: ConfigEntry,
+        hub: UbusConfigEntry,
+        entry: UbusConfigEntry,
     ) -> bool:
         """Return whether the merge moves any router from the entrant to the hub.
 
@@ -690,8 +690,8 @@ class HubLifecycleManager:
 
     async def _async_consolidate_other(
         self,
-        hub: ConfigEntry,
-        other: ConfigEntry,
+        hub: UbusConfigEntry,
+        other: UbusConfigEntry,
     ) -> None:
         """Merge one quiescent disabled entry into the hub.
 
@@ -734,7 +734,7 @@ class HubLifecycleManager:
         self._async_log_collisions(collision_subentries, entry_kept=False)
 
     @callback
-    def _async_host_of(self, entry: ConfigEntry) -> str:
+    def _async_host_of(self, entry: UbusConfigEntry) -> str:
         """Return the host an entry's migration repair points at.
 
         An entry set up before the migration converted its own data
@@ -749,7 +749,7 @@ class HubLifecycleManager:
     @callback
     def _async_create_migration_failed_issue(
         self,
-        entry: ConfigEntry,
+        entry: UbusConfigEntry,
         host: str,
     ) -> None:
         """Create the repair for an entry which could not be merged.
@@ -776,7 +776,7 @@ class HubLifecycleManager:
     @callback
     def _async_record_host_collision(
         self,
-        hub: ConfigEntry,
+        hub: UbusConfigEntry,
         kept: ConfigSubentry,
         duplicate_data: Mapping[str, Any],
     ) -> bool:
@@ -860,7 +860,7 @@ class HubLifecycleManager:
                     ", ".join(subentry.title for subentry in collision_subentries),
                 )
 
-    async def _deferred_removal(self, entry: ConfigEntry) -> None:
+    async def _deferred_removal(self, entry: UbusConfigEntry) -> None:
         """Remove a merged entry once its setup lock is released.
 
         The removal runs in a task because the setup lock is held for
@@ -878,7 +878,7 @@ class HubLifecycleManager:
     @callback
     def _async_create_polling_enabled_issue(
         self,
-        hub: ConfigEntry,
+        hub: UbusConfigEntry,
         subentry: ConfigSubentry,
     ) -> None:
         """Warn that this subentry's router starts polling on the hub.
@@ -904,8 +904,8 @@ class HubLifecycleManager:
     @callback
     def _async_transfer_to_hub(
         self,
-        hub: ConfigEntry,
-        entry: ConfigEntry,
+        hub: UbusConfigEntry,
+        entry: UbusConfigEntry,
     ) -> tuple[list[ConfigSubentry], list[ConfigSubentry]]:
         """Re-parent this entry's trackers and routers to the hub, then empty it.
 
@@ -1021,7 +1021,7 @@ class HubLifecycleManager:
 
     @callback
     def _async_reconcile_polling(
-        self, hub: ConfigEntry, entrants: list[ConfigEntry]
+        self, hub: UbusConfigEntry, entrants: list[UbusConfigEntry]
     ) -> bool:
         """Make the hub poll when any entry it absorbs polled on its own.
 
@@ -1039,7 +1039,7 @@ class HubLifecycleManager:
         return False
 
     @callback
-    def async_convert_to_subentry(self, entry: ConfigEntry) -> None:
+    def async_convert_to_subentry(self, entry: UbusConfigEntry) -> None:
         """Move this entry's own router data into a subentry, making it a pure hub.
 
         The entry is left on the hub schema version, so an older release
@@ -1063,7 +1063,9 @@ class HubLifecycleManager:
 
 
 @callback
-def _host_held_by_other_entry(hass: HomeAssistant, hub: ConfigEntry, host: str) -> bool:
+def _host_held_by_other_entry(
+    hass: HomeAssistant, hub: UbusConfigEntry, host: str
+) -> bool:
     """Return whether an entry besides this hub still holds the host."""
     return any(
         other is not hub
@@ -1286,8 +1288,8 @@ def _async_merge_duplicate_device(
 
 @callback
 def _async_reparent(
-    hub: ConfigEntry,
-    entry: ConfigEntry,
+    hub: UbusConfigEntry,
+    entry: UbusConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     entry_ids: set[str],
