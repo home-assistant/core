@@ -525,7 +525,7 @@ class NetatmoCamera(NetatmoBaseCamera):
     async def async_turn_on(self) -> None:
         """Turn on camera."""
         async with self._lock:
-            if self._is_monitoring or not self._is_power_ok:
+            if not self._is_power_ok:
                 return
             try:
                 await self.device.async_monitoring_on()
