@@ -12,7 +12,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('bluetooth', 'F6:0F:28:F2:1F:CB')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
     'entity_id': 'sensor.tilt_green_signal_strength',
