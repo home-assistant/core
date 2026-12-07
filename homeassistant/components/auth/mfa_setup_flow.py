@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowContext
 from homeassistant.util.hass_dict import HassKey
 
-from .impersonation import async_get_impersonation_token
+from .impersonation import async_is_restricted_session
 
 DATA_SETUP_FLOW_MGR: HassKey[MfaFlowManager] = HassKey("auth_mfa_setup_flow_manager")
 
@@ -78,7 +78,7 @@ def websocket_setup_mfa(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Return a setup flow for mfa auth module."""
-    if async_get_impersonation_token(hass, connection.refresh_token_id):
+    if async_is_restricted_session(hass, connection.refresh_token_id):
         connection.send_error(
             msg["id"],
             websocket_api.ERR_UNAUTHORIZED,
@@ -129,7 +129,7 @@ def websocket_depose_mfa(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Remove user from mfa module."""
-    if async_get_impersonation_token(hass, connection.refresh_token_id):
+    if async_is_restricted_session(hass, connection.refresh_token_id):
         connection.send_error(
             msg["id"],
             websocket_api.ERR_UNAUTHORIZED,

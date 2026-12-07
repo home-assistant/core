@@ -9,6 +9,7 @@ import probatio
 from homeassistant.auth import InvalidAuthError
 from homeassistant.auth.models import User
 from homeassistant.components import websocket_api
+from homeassistant.components.http.auth_util import async_user_not_allowed_do_auth
 from homeassistant.core import Context, HomeAssistant, callback
 
 _LOGGER = logging.getLogger(__name__)
@@ -239,6 +240,10 @@ async def websocket_impersonate(
         connection.send_error(
             msg["id"], "user_inactive", "Unable to impersonate inactive users"
         )
+        return
+
+    if error := async_user_not_allowed_do_auth(hass, user):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_ALLOWED, error)
         return
 
     impersonator = connection.user

@@ -23,6 +23,7 @@ from homeassistant.auth.models import (
 )
 from homeassistant.components import auth
 from homeassistant.components.auth import DOMAIN
+from homeassistant.components.auth.impersonation import async_is_restricted_session
 from homeassistant.components.http.const import MAX_UNAUTHENTICATED_BODY_SIZE
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -413,6 +414,23 @@ async def test_ws_current_user_impersonated(
         result = await client.receive_json()
         assert not result["success"], result
         assert result["error"]["code"] == code
+
+
+async def test_restricted_session(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test impersonation and revoked sessions are restricted."""
+    user = MockUser().add_to_hass(hass)
+    own_token = await hass.auth.async_create_refresh_token(user, CLIENT_ID)
+    token = await hass.auth.async_create_refresh_token(
+        user, CLIENT_ID, impersonator=hass_admin_user
+    )
+
+    assert not async_is_restricted_session(hass, None)
+    assert not async_is_restricted_session(hass, own_token.id)
+    assert async_is_restricted_session(hass, token.id)
+    hass.auth.async_remove_refresh_token(own_token)
+    assert async_is_restricted_session(hass, own_token.id)
 
 
 async def test_cors_on_token(

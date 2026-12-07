@@ -16,3 +16,14 @@ def async_get_impersonation_token(
     ):
         return token
     return None
+
+
+@callback
+def async_is_restricted_session(
+    hass: HomeAssistant, refresh_token_id: str | None
+) -> bool:
+    """Return if the session impersonates a user or no longer exists."""
+    if not refresh_token_id:
+        return False
+    token = hass.auth.async_get_refresh_token(refresh_token_id)
+    return token is None or token.impersonator_user_id is not None

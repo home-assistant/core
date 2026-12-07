@@ -167,7 +167,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from . import indieauth, login_flow, mfa_setup_flow
-from .impersonation import async_get_impersonation_token
+from .impersonation import async_get_impersonation_token, async_is_restricted_session
 
 DOMAIN = "auth"
 
@@ -524,11 +524,7 @@ class LinkUserView(HomeAssistantView):
         hass = request.app[KEY_HASS]
         user: User = request["hass_user"]
 
-        if (refresh_token_id := request.get(KEY_HASS_REFRESH_TOKEN_ID)) and (
-            (refresh_token := hass.auth.async_get_refresh_token(refresh_token_id))
-            is None
-            or refresh_token.impersonator_user_id
-        ):
+        if async_is_restricted_session(hass, request.get(KEY_HASS_REFRESH_TOKEN_ID)):
             return self.json_message(
                 "Unable to link credentials with this session",
                 status_code=HTTPStatus.FORBIDDEN,
@@ -678,7 +674,7 @@ async def websocket_create_long_lived_access_token(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Create or a long-lived access token."""
-    if async_get_impersonation_token(hass, connection.refresh_token_id):
+    if async_is_restricted_session(hass, connection.refresh_token_id):
         connection.send_error(
             msg["id"],
             websocket_api.ERR_UNAUTHORIZED,

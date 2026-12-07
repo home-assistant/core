@@ -1,5 +1,7 @@
 """Test config entries API."""
 
+from unittest.mock import patch
+
 import pytest
 from pytest_homeassistant.common import (
     CLIENT_ID,
@@ -608,6 +610,25 @@ async def test_impersonate(
     assert len(ended) == 1
     assert ended[0].data == event_data
     assert ended[0].context.user_id == hass_admin_user.id
+
+
+async def test_impersonate_local_only_user_remotely(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test impersonating a local only user is refused from a remote address."""
+    user = MockUser().add_to_hass(hass)
+    user.local_only = True
+    client = await hass_ws_client(hass)
+
+    with patch("homeassistant.components.http.auth_util.is_local", return_value=False):
+        await client.send_json(
+            {"id": 5, "type": "config/auth/impersonate", "user_id": user.id}
+        )
+        result = await client.receive_json()
+
+    assert not result["success"], result
+    assert result["error"]["code"] == "not_allowed"
+    assert not user.refresh_tokens
 
 
 async def test_impersonation_ends_with_admin_session(
