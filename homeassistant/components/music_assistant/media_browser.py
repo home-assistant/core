@@ -1,11 +1,17 @@
 """Media Source Implementation."""
 
+from collections.abc import Sequence
 import logging
 from typing import TYPE_CHECKING, Any, cast
 
 from music_assistant_client.helpers import LinkedUser
 from music_assistant_models.enums import MediaType as MASSMediaType
-from music_assistant_models.media_items import MediaItemType, SearchResults
+from music_assistant_models.media_items import (
+    BrowseFolder,
+    ItemMapping,
+    MediaItemType,
+    SearchResults,
+)
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
@@ -18,6 +24,8 @@ from homeassistant.components.media_player import (
     SearchMediaQuery,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.json import json_dumps
+from homeassistant.util.json import json_loads
 
 from .const import DEFAULT_NAME, DOMAIN
 
@@ -26,6 +34,8 @@ if TYPE_CHECKING:
 
 MEDIA_TYPE_AUDIOBOOK = "audiobook"
 MEDIA_TYPE_RADIO = "radio"
+# a folder of the browse tree of Music Assistant
+MEDIA_TYPE_FOLDER = "folder"
 
 PLAYABLE_MEDIA_TYPES = [
     MediaType.ALBUM,
@@ -117,6 +127,18 @@ SEARCH_WITHIN_MASS_MEDIA_TYPES = (
     MASSMediaType.PLAYLIST,
 )
 
+# media types missing here, such as radio and live sources, show as music
+BROWSE_MEDIA_CLASS_MAP = {
+    MASSMediaType.ARTIST: MediaClass.ARTIST,
+    MASSMediaType.ALBUM: MediaClass.ALBUM,
+    MASSMediaType.TRACK: MediaClass.TRACK,
+    MASSMediaType.PLAYLIST: MediaClass.PLAYLIST,
+    MASSMediaType.GENRE: MediaClass.GENRE,
+    MASSMediaType.PODCAST: MediaClass.PODCAST,
+    MASSMediaType.PODCAST_EPISODE: MediaClass.EPISODE,
+    MASSMediaType.AUDIOBOOK: MediaClass.DIRECTORY,
+}
+
 MEDIA_CONTENT_TYPE_FLAC = "audio/flac"
 THUMB_SIZE = 200
 SORT_NAME = "sort_name"
@@ -133,10 +155,16 @@ async def async_browse_media(
     mass: MusicAssistantClient,
     media_content_id: str | None,
     media_content_type: str | None,
+    player_id: str | None = None,
+    user: LinkedUser | None = None,
 ) -> BrowseMedia:
-    """Browse media."""
+    """Browse media.
+
+    The player scopes the live sources to the ones it can play, and the user
+    scopes the browse tree to the music sources of that user.
+    """
     if media_content_id is None:
-        return await build_main_listing(hass)
+        return await build_main_listing(hass, mass, player_id, user)
 
     assert media_content_type is not None
 
@@ -145,6 +173,8 @@ async def async_browse_media(
             hass, media_content_id, content_filter=media_source_filter
         )
 
+    if media_content_type == MEDIA_TYPE_FOLDER:
+        return await build_folder_listing(mass, media_content_id, player_id, user)
     if media_content_id == LIBRARY_ARTISTS:
         return await build_artists_listing(mass)
     if media_content_id == LIBRARY_ALBUMS:
@@ -159,16 +189,21 @@ async def async_browse_media(
         return await build_podcasts_listing(mass)
     if media_content_id == LIBRARY_AUDIOBOOKS:
         return await build_audiobooks_listing(mass)
-    if "artist" in media_content_id:
-        return await build_artist_items_listing(mass, media_content_id)
-    if "album" in media_content_id:
-        return await build_album_items_listing(mass, media_content_id)
-    if "playlist" in media_content_id:
-        return await build_playlist_items_listing(mass, media_content_id)
+    if "://artist/" in media_content_id:
+        return await build_artist_items_listing(mass, media_content_id, user)
+    if "://album/" in media_content_id:
+        return await build_album_items_listing(mass, media_content_id, user)
+    if "://playlist/" in media_content_id:
+        return await build_playlist_items_listing(mass, media_content_id, user)
     raise BrowseError(f"Media not found: {media_content_type} / {media_content_id}")
 
 
-async def build_main_listing(hass: HomeAssistant) -> BrowseMedia:
+async def build_main_listing(
+    hass: HomeAssistant,
+    mass: MusicAssistantClient,
+    player_id: str | None,
+    user: LinkedUser | None,
+) -> BrowseMedia:
     """Build main browse listing."""
     children: list[BrowseMedia] = []
     for library, media_class in LIBRARY_MEDIA_CLASS_MAP.items():
@@ -183,6 +218,12 @@ async def build_main_listing(hass: HomeAssistant) -> BrowseMedia:
             can_expand=True,
         )
         children.append(child_source)
+
+    children.extend(
+        build_browse_children(
+            mass, await mass.music.browse(player_id=player_id, user=user)
+        )
+    )
 
     try:
         item = await media_source.async_browse_media(
@@ -203,6 +244,8 @@ async def build_main_listing(hass: HomeAssistant) -> BrowseMedia:
         title=DEFAULT_NAME,
         can_play=False,
         can_expand=True,
+        # search only covers Music Assistant, not the media sources listed here
+        can_search=True,
         children=children,
     )
 
@@ -232,10 +275,10 @@ async def build_playlists_listing(mass: MusicAssistantClient) -> BrowseMedia:
 
 
 async def build_playlist_items_listing(
-    mass: MusicAssistantClient, identifier: str
+    mass: MusicAssistantClient, identifier: str, user: LinkedUser | None
 ) -> BrowseMedia:
     """Build Playlist items browse listing."""
-    playlist = await mass.music.get_item_by_uri(identifier)
+    playlist = await mass.music.get_item_by_uri(identifier, user=user)
     if TYPE_CHECKING:
         assert playlist.uri is not None
 
@@ -253,7 +296,7 @@ async def build_playlist_items_listing(
             # we only grab the first page here because the
             # HA media browser does not support paging
             for item in await mass.music.get_playlist_tracks(
-                playlist.item_id, playlist.provider
+                playlist.item_id, playlist.provider, user=user
             )
             if item.available
         ],
@@ -286,11 +329,13 @@ async def build_artists_listing(mass: MusicAssistantClient) -> BrowseMedia:
 
 
 async def build_artist_items_listing(
-    mass: MusicAssistantClient, identifier: str
+    mass: MusicAssistantClient, identifier: str, user: LinkedUser | None
 ) -> BrowseMedia:
     """Build Artist items browse listing."""
-    artist = await mass.music.get_item_by_uri(identifier)
-    albums = await mass.music.get_artist_albums(artist.item_id, artist.provider)
+    artist = await mass.music.get_item_by_uri(identifier, user=user)
+    albums = await mass.music.get_artist_albums(
+        artist.item_id, artist.provider, user=user
+    )
 
     if TYPE_CHECKING:
         assert artist.uri is not None
@@ -339,11 +384,11 @@ async def build_albums_listing(mass: MusicAssistantClient) -> BrowseMedia:
 
 
 async def build_album_items_listing(
-    mass: MusicAssistantClient, identifier: str
+    mass: MusicAssistantClient, identifier: str, user: LinkedUser | None
 ) -> BrowseMedia:
     """Build Album items browse listing."""
-    album = await mass.music.get_item_by_uri(identifier)
-    tracks = await mass.music.get_album_tracks(album.item_id, album.provider)
+    album = await mass.music.get_item_by_uri(identifier, user=user)
+    tracks = await mass.music.get_album_tracks(album.item_id, album.provider, user=user)
 
     if TYPE_CHECKING:
         assert album.uri is not None
@@ -460,9 +505,80 @@ async def build_radio_listing(mass: MusicAssistantClient) -> BrowseMedia:
     )
 
 
+async def build_folder_listing(
+    mass: MusicAssistantClient,
+    media_content_id: str,
+    player_id: str | None,
+    user: LinkedUser | None,
+) -> BrowseMedia:
+    """Build the listing of a folder of the Music Assistant browse tree."""
+    try:
+        folder = json_loads(media_content_id)
+    except ValueError as err:
+        raise BrowseError(f"Media not found: {media_content_id}") from err
+    match folder:
+        case [str() as path, str() as title]:
+            pass
+        case _:
+            raise BrowseError(f"Media not found: {media_content_id}")
+
+    return BrowseMedia(
+        media_class=MediaClass.DIRECTORY,
+        media_content_id=media_content_id,
+        media_content_type=MEDIA_TYPE_FOLDER,
+        title=title,
+        can_play=False,
+        can_expand=True,
+        children=build_browse_children(
+            mass,
+            # we only grab the first page here because the
+            # HA media browser does not support paging
+            await mass.music.browse(path, player_id=player_id, user=user),
+        ),
+    )
+
+
+def build_browse_children(
+    mass: MusicAssistantClient,
+    items: Sequence[MediaItemType | ItemMapping | BrowseFolder],
+) -> list[BrowseMedia]:
+    """Return BrowseMedia for the items of a folder of the browse tree."""
+    children: list[BrowseMedia] = []
+    for item in items:
+        if isinstance(item, BrowseFolder):
+            # the way back up is a folder of its own, the HA media browser has its own
+            if item.name == "..":
+                continue
+            children.append(
+                BrowseMedia(
+                    media_class=MediaClass.DIRECTORY,
+                    # a folder is browsed by its path, which does not hold its
+                    # name, so the id carries both
+                    media_content_id=json_dumps([item.path, item.name]),
+                    media_content_type=MEDIA_TYPE_FOLDER,
+                    title=item.name,
+                    can_play=False,
+                    can_expand=True,
+                    thumbnail=mass.get_image_url(item.image) if item.image else None,
+                )
+            )
+        elif item.available:
+            children.append(
+                build_item(
+                    mass,
+                    item,
+                    can_expand=_should_expand_media_type(item.media_type.value),
+                    media_class=BROWSE_MEDIA_CLASS_MAP.get(
+                        item.media_type, MediaClass.MUSIC
+                    ),
+                )
+            )
+    return children
+
+
 def build_item(
     mass: MusicAssistantClient,
-    item: MediaItemType,
+    item: MediaItemType | ItemMapping,
     can_expand: bool = True,
     media_class: Any = None,
 ) -> BrowseMedia:
@@ -489,11 +605,15 @@ def build_item(
 
 
 async def _search_within_album(
-    mass: MusicAssistantClient, album_uri: str, search_query: str, limit: int
+    mass: MusicAssistantClient,
+    album_uri: str,
+    search_query: str,
+    limit: int,
+    user: LinkedUser | None = None,
 ) -> SearchMedia:
     """Search for tracks within a specific album."""
-    album = await mass.music.get_item_by_uri(album_uri)
-    tracks = await mass.music.get_album_tracks(album.item_id, album.provider)
+    album = await mass.music.get_item_by_uri(album_uri, user=user)
+    tracks = await mass.music.get_album_tracks(album.item_id, album.provider, user=user)
 
     # Filter tracks by search query
     filtered_tracks = [
@@ -511,11 +631,17 @@ async def _search_within_album(
 
 
 async def _search_within_playlist(
-    mass: MusicAssistantClient, playlist_uri: str, search_query: str, limit: int
+    mass: MusicAssistantClient,
+    playlist_uri: str,
+    search_query: str,
+    limit: int,
+    user: LinkedUser | None = None,
 ) -> SearchMedia:
     """Search for tracks within a specific playlist."""
-    playlist = await mass.music.get_item_by_uri(playlist_uri)
-    tracks = await mass.music.get_playlist_tracks(playlist.item_id, playlist.provider)
+    playlist = await mass.music.get_item_by_uri(playlist_uri, user=user)
+    tracks = await mass.music.get_playlist_tracks(
+        playlist.item_id, playlist.provider, user=user
+    )
 
     # Filter tracks by search query
     filtered_tracks = [
@@ -541,7 +667,7 @@ async def _search_within_artist(
     user: LinkedUser | None = None,
 ) -> SearchResults:
     """Search for content within an artist's catalog."""
-    artist = await mass.music.get_item_by_uri(artist_uri)
+    artist = await mass.music.get_item_by_uri(artist_uri, user=user)
     search_query = f"{artist.name} - {search_query}"
     return await mass.music.search(
         search_query,
@@ -562,7 +688,7 @@ def _get_media_types_from_query(query: SearchMediaQuery) -> list[MASSMediaType]:
     # albums and tracks, whatever the rest of the query asks for
     allowed = (
         ARTIST_MASS_MEDIA_TYPES
-        if "artist/" in (query.media_content_id or "")
+        if "://artist/" in (query.media_content_id or "")
         else SEARCHABLE_MASS_MEDIA_TYPES
     )
 
@@ -702,15 +828,15 @@ async def async_search_media(
 
         # Handle media_content_id if provided (for contextual searches)
         if query.media_content_id:
-            if "album/" in query.media_content_id:
+            if "://album/" in query.media_content_id:
                 return await _search_within_album(
-                    mass, query.media_content_id, search_query, limit
+                    mass, query.media_content_id, search_query, limit, user
                 )
-            if "playlist/" in query.media_content_id:
+            if "://playlist/" in query.media_content_id:
                 return await _search_within_playlist(
-                    mass, query.media_content_id, search_query, limit
+                    mass, query.media_content_id, search_query, limit, user
                 )
-            if "artist/" in query.media_content_id:
+            if "://artist/" in query.media_content_id:
                 # For artists, we already run a search, so save the results
                 search_results = await _search_within_artist(
                     mass, query.media_content_id, search_query, limit, media_types, user

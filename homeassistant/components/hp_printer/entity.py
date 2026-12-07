@@ -32,4 +32,5 @@ class HpPrinterEntity(CoordinatorEntity[HpPrinterDataUpdateCoordinator]):
             model_id=device.product_number if device else None,
             name=model or coordinator.config_entry.title,
             serial_number=serial_number,
+            sw_version=device.firmware_revision if device else None,
         )

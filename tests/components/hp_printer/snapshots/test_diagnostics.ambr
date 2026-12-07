@@ -182,7 +182,7 @@
         'admin_password_set': None,
         'duplex_unit': None,
         'firmware_date': None,
-        'firmware_revision': None,
+        'firmware_revision': 'MANHHIPP1N005.2623A.00',
         'friendly_name': '**REDACTED**',
         'language_pack_version': None,
         'make_and_model': 'HP OfficeJet Pro 9020 series',

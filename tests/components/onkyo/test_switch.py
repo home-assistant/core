@@ -20,17 +20,15 @@ from homeassistant.components.homeassistant import (
     HomeAssistantService,
 )
 from homeassistant.components.onkyo.coordinator import POWER_ON_QUERY_DELAY, Channel
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     CommonServiceArgument,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -141,7 +139,7 @@ async def test_availability(hass: HomeAssistant, read_queue: asyncio.Queue) -> N
     ("action", "message"),
     [
         (
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             command.ChannelMuting(
                 front_left=command.ChannelMuting.Param.ON,
                 front_right=command.ChannelMuting.Param.ON,
@@ -149,7 +147,7 @@ async def test_availability(hass: HomeAssistant, read_queue: asyncio.Queue) -> N
             ),
         ),
         (
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             command.ChannelMuting(
                 front_right=command.ChannelMuting.Param.ON,
                 center=command.ChannelMuting.Param.ON,
@@ -167,7 +165,7 @@ async def test_actions(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert writes[0] == message

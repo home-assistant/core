@@ -24,11 +24,11 @@ from homeassistant.components.lock import (
 )
 from homeassistant.const import (
     ATTR_CODE,
-    ATTR_DEVICE_CLASS,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import Event, HomeAssistant
@@ -167,7 +167,7 @@ async def test_lock_with_linked_doorbell_sensor(hass: HomeAssistant, hk_driver) 
     hass.states.async_set(
         doorbell_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
     )
     await hass.async_block_till_done()
     entity_id = "lock.demo_lock"
@@ -211,7 +211,7 @@ async def test_lock_with_linked_doorbell_sensor(hass: HomeAssistant, hk_driver) 
     hass.states.async_set(
         doorbell_entity_id,
         STATE_OFF,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -225,7 +225,7 @@ async def test_lock_with_linked_doorbell_sensor(hass: HomeAssistant, hk_driver) 
     hass.states.async_set(
         doorbell_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -236,7 +236,7 @@ async def test_lock_with_linked_doorbell_sensor(hass: HomeAssistant, hk_driver) 
     hass.states.async_set(
         doorbell_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
         force_update=True,
     )
     await hass.async_block_till_done()
@@ -248,7 +248,10 @@ async def test_lock_with_linked_doorbell_sensor(hass: HomeAssistant, hk_driver) 
     hass.states.async_set(
         doorbell_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY, "other": "attr"},
+        {
+            EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY,
+            "other": "attr",
+        },
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -276,7 +279,7 @@ async def test_lock_with_linked_doorbell_event(hass: HomeAssistant, hk_driver) -
     hass.states.async_set(
         doorbell_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     entity_id = "lock.demo_lock"
@@ -320,7 +323,7 @@ async def test_lock_with_linked_doorbell_event(hass: HomeAssistant, hk_driver) -
     hass.states.async_set(
         doorbell_entity_id,
         STATE_UNKNOWN,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -335,7 +338,7 @@ async def test_lock_with_linked_doorbell_event(hass: HomeAssistant, hk_driver) -
     hass.states.async_set(
         doorbell_entity_id,
         original_time,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -346,7 +349,7 @@ async def test_lock_with_linked_doorbell_event(hass: HomeAssistant, hk_driver) -
     hass.states.async_set(
         doorbell_entity_id,
         original_time,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
         force_update=True,
     )
     await hass.async_block_till_done()
@@ -358,7 +361,7 @@ async def test_lock_with_linked_doorbell_event(hass: HomeAssistant, hk_driver) -
     hass.states.async_set(
         doorbell_entity_id,
         original_time,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL, "other": "attr"},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL, "other": "attr"},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -379,7 +382,7 @@ async def test_lock_with_linked_doorbell_event(hass: HomeAssistant, hk_driver) -
     hass.states.async_set(
         doorbell_entity_id,
         STATE_UNAVAILABLE,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     # Ensure re-adding does not fire an event
@@ -390,7 +393,7 @@ async def test_lock_with_linked_doorbell_event(hass: HomeAssistant, hk_driver) -
     hass.states.async_set(
         doorbell_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     assert not broker.mock_calls
@@ -399,7 +402,7 @@ async def test_lock_with_linked_doorbell_event(hass: HomeAssistant, hk_driver) -
     hass.states.async_set(
         doorbell_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     assert broker.mock_calls
