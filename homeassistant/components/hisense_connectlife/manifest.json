@@ -10,5 +10,5 @@
   "iot_class": "cloud_polling",
   "loggers": ["connectlife_cloud"],
   "quality_scale": "bronze",
-  "requirements": ["connectlife-cloud==0.4.0"]
+  "requirements": ["connectlife-cloud==0.4.1"]
 }
