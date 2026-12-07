@@ -8,6 +8,7 @@ import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_TYPE
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig
 
 from .const import (
@@ -40,6 +41,41 @@ def create_schema(user_input: Mapping[str, Any] | None) -> probatio.Schema:
     )
 
 
+async def _async_validate_connection(
+    hass: HomeAssistant,
+    cloud_id: str,
+    install_code: str,
+    host: str,
+    required_hardware_address: str | None = None,
+) -> tuple[dict[str, str], str | None, str | None]:
+    """Return form errors, gateway type, and meter address."""
+    try:
+        eagle_type, hardware_address = await async_get_type(
+            hass, cloud_id, install_code, host, required_hardware_address
+        )
+    except CannotConnect:
+        return {"base": "cannot_connect"}, None, None
+    except InvalidAuth:
+        return {"base": "invalid_auth"}, None, None
+    except Exception:
+        _LOGGER.exception("Unexpected exception")
+        return {"base": "unknown"}, None, None
+
+    if not eagle_type:
+        return {"base": "unknown_device_type"}, None, None
+    if eagle_type not in (TYPE_EAGLE_100, TYPE_EAGLE_200):
+        return {"base": "unsupported_device_type"}, None, None
+    if eagle_type == TYPE_EAGLE_200 and not hardware_address:
+        error = (
+            "no_meters_connected"
+            if required_hardware_address is None
+            else "meter_not_connected"
+        )
+        return {"base": error}, None, None
+
+    return {}, eagle_type, hardware_address
+
+
 class RainforestEagleConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Rainforest Eagle."""
 
@@ -57,55 +93,21 @@ class RainforestEagleConfigFlow(ConfigFlow, domain=DOMAIN):
 
         await self.async_set_unique_id(user_input[CONF_CLOUD_ID])
         self._abort_if_unique_id_configured()
-        errors = {}
-
-        try:
-            eagle_type, hardware_address = await async_get_type(
-                self.hass,
-                user_input[CONF_CLOUD_ID],
-                user_input[CONF_INSTALL_CODE],
-                user_input[CONF_HOST],
+        errors, eagle_type, hardware_address = await _async_validate_connection(
+            self.hass,
+            user_input[CONF_CLOUD_ID],
+            user_input[CONF_INSTALL_CODE],
+            user_input[CONF_HOST],
+        )
+        if not errors:
+            return self.async_create_entry(
+                title=user_input[CONF_CLOUD_ID],
+                data={
+                    **user_input,
+                    CONF_TYPE: eagle_type,
+                    CONF_HARDWARE_ADDRESS: hardware_address,
+                },
             )
-        except CannotConnect:
-            errors["base"] = "cannot_connect"
-        except InvalidAuth:
-            errors["base"] = "invalid_auth"
-        except Exception:
-            _LOGGER.exception("Unexpected exception")
-            errors["base"] = "unknown"
-        else:
-            # Verify it is a known device, first
-            if not eagle_type:
-                errors["base"] = "unknown_device_type"
-            elif eagle_type == TYPE_EAGLE_100:
-                user_input[CONF_TYPE] = eagle_type
-
-                # For EAGLE-100, there is no hardware address
-                # to select, so set it to None and move on
-                user_input[CONF_HARDWARE_ADDRESS] = None
-            elif eagle_type == TYPE_EAGLE_200:
-                user_input[CONF_TYPE] = eagle_type
-
-                # For EAGLE-200, a connected meter's hardware
-                # address is required to create the entry
-                if not hardware_address:
-                    # hardware_address will be None if there are
-                    # no meters at all or if none are
-                    # currently Connected
-                    errors["base"] = "no_meters_connected"
-                else:
-                    user_input[CONF_HARDWARE_ADDRESS] = hardware_address
-            else:
-                # This is a device that isn't supported, yet,
-                # but was detected by async_get_type
-                errors["base"] = "unsupported_device_type"
-
-            # All information gathering is done, so if there
-            # are no errors at this point, create the entry
-            if not errors:
-                return self.async_create_entry(
-                    title=user_input[CONF_CLOUD_ID], data=user_input
-                )
 
         return self.async_show_form(
             step_id="user", data_schema=create_schema(user_input), errors=errors
@@ -117,43 +119,27 @@ class RainforestEagleConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle reconfiguration of the integration."""
         entry = self._get_reconfigure_entry()
         cloud_id = entry.data[CONF_CLOUD_ID]
+        configured_hardware_address = entry.data[CONF_HARDWARE_ADDRESS]
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            try:
-                eagle_type, hardware_address = await async_get_type(
-                    self.hass,
-                    cloud_id,
-                    user_input[CONF_INSTALL_CODE],
-                    user_input[CONF_HOST],
-                    entry.data[CONF_HARDWARE_ADDRESS],
+            errors, _, hardware_address = await _async_validate_connection(
+                self.hass,
+                cloud_id,
+                user_input[CONF_INSTALL_CODE],
+                user_input[CONF_HOST],
+                configured_hardware_address,
+            )
+            if not errors and hardware_address != configured_hardware_address:
+                errors["base"] = "meter_not_connected"
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data_updates={
+                        CONF_HOST: user_input[CONF_HOST],
+                        CONF_INSTALL_CODE: user_input[CONF_INSTALL_CODE],
+                    },
                 )
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except InvalidAuth:
-                errors["base"] = "invalid_auth"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-            else:
-                if not eagle_type:
-                    errors["base"] = "unknown_device_type"
-                elif eagle_type not in (TYPE_EAGLE_100, TYPE_EAGLE_200):
-                    errors["base"] = "unsupported_device_type"
-                elif eagle_type == TYPE_EAGLE_200 and not hardware_address:
-                    errors["base"] = "no_meters_connected"
-                else:
-                    return self.async_update_reload_and_abort(
-                        entry,
-                        data_updates={
-                            CONF_HOST: user_input[CONF_HOST],
-                            CONF_INSTALL_CODE: user_input[CONF_INSTALL_CODE],
-                            CONF_TYPE: eagle_type,
-                            CONF_HARDWARE_ADDRESS: hardware_address
-                            if eagle_type == TYPE_EAGLE_200
-                            else None,
-                        },
-                    )
 
         form_data = user_input if user_input is not None else entry.data
         return self.async_show_form(

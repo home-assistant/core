@@ -32,20 +32,24 @@ from . import MOCK_200_RESPONSE_WITHOUT_PRICE
 RECONFIGURE_INPUT = {CONF_INSTALL_CODE: "654321", CONF_HOST: "192.168.1.56"}
 
 
-def _mock_reconfigure_entry(
-    hass: HomeAssistant, title: str = "abcdef"
+def _add_mock_entry(
+    hass: HomeAssistant,
+    title: str = "abcdef",
+    *,
+    eagle_type: str = TYPE_EAGLE_200,
+    hardware_address: str | None = "meter-1",
 ) -> MockConfigEntry:
-    """Add a mock config entry for reconfigure tests."""
+    """Add a mock Rainforest Eagle config entry."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         title=title,
         unique_id="abcdef",
         data={
-            CONF_TYPE: TYPE_EAGLE_200,
+            CONF_TYPE: eagle_type,
             CONF_HOST: "192.168.1.55",
             CONF_CLOUD_ID: "abcdef",
             CONF_INSTALL_CODE: "123456",
-            CONF_HARDWARE_ADDRESS: "meter-1",
+            CONF_HARDWARE_ADDRESS: hardware_address,
             "extra_data": "preserved",
         },
     )
@@ -95,7 +99,7 @@ async def _async_reconfigure_success(
     with (
         patch(
             "homeassistant.components.rainforest_eagle.config_flow.async_get_type",
-            return_value=(TYPE_EAGLE_200, "meter-2"),
+            return_value=(TYPE_EAGLE_200, "meter-1"),
         ),
         patch(
             "homeassistant.components.rainforest_eagle.async_setup_entry",
@@ -295,18 +299,7 @@ async def test_form_eagle_100(hass: HomeAssistant) -> None:
 
 async def test_form_already_configured(hass: HomeAssistant) -> None:
     """Test setup aborts when Cloud ID is already configured."""
-    MockConfigEntry(
-        domain=DOMAIN,
-        title="abcdef",
-        unique_id="abcdef",
-        data={
-            CONF_TYPE: TYPE_EAGLE_200,
-            CONF_HOST: "rainforest-eagle.local",
-            CONF_CLOUD_ID: "abcdef",
-            CONF_INSTALL_CODE: "123456",
-            CONF_HARDWARE_ADDRESS: "meter-1",
-        },
-    ).add_to_hass(hass)
+    _add_mock_entry(hass)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -485,7 +478,7 @@ async def test_form_cannot_connect(hass: HomeAssistant) -> None:
 
 async def test_reconfigure_form(hass: HomeAssistant) -> None:
     """Test reconfigure displays the saved Cloud ID as read-only."""
-    entry = _mock_reconfigure_entry(hass)
+    entry = _add_mock_entry(hass)
 
     result = await entry.start_reconfigure_flow(hass)
 
@@ -509,12 +502,12 @@ async def test_reconfigure_form(hass: HomeAssistant) -> None:
     ("eagle_type", "hardware_address", "title", "user_input"),
     [
         pytest.param(
-            TYPE_EAGLE_200, "meter-2", "abcdef", RECONFIGURE_INPUT, id="eagle_200"
+            TYPE_EAGLE_200, "meter-1", "abcdef", RECONFIGURE_INPUT, id="eagle_200"
         ),
         pytest.param(TYPE_EAGLE_100, None, "abcdef", RECONFIGURE_INPUT, id="eagle_100"),
         pytest.param(
             TYPE_EAGLE_200,
-            "meter-2",
+            "meter-1",
             "Garage eagle",
             {**RECONFIGURE_INPUT, CONF_CLOUD_ID: "different"},
             id="ignores_submitted_cloud_id_and_keeps_custom_title",
@@ -529,7 +522,9 @@ async def test_reconfigure(
     user_input: dict[str, str],
 ) -> None:
     """Test reconfigure updates the connection while preserving identity."""
-    entry = _mock_reconfigure_entry(hass, title=title)
+    entry = _add_mock_entry(
+        hass, title=title, eagle_type=eagle_type, hardware_address=hardware_address
+    )
     result = await entry.start_reconfigure_flow(hass)
 
     with (
@@ -554,7 +549,7 @@ async def test_reconfigure(
         "abcdef",
         RECONFIGURE_INPUT[CONF_INSTALL_CODE],
         RECONFIGURE_INPUT[CONF_HOST],
-        "meter-1",
+        hardware_address,
     )
     assert entry.unique_id == "abcdef"
     assert entry.title == title
@@ -570,9 +565,22 @@ async def test_reconfigure(
 @pytest.mark.parametrize(
     ("eagle_type", "hardware_address", "error"),
     [
-        (None, None, "unknown_device_type"),
-        (TYPE_EAGLE_200, None, "no_meters_connected"),
-        ("UNSUPPORTED_DEVICE_TYPE", None, "unsupported_device_type"),
+        pytest.param(None, None, "unknown_device_type", id="unknown_device_type"),
+        pytest.param(
+            TYPE_EAGLE_200,
+            None,
+            "meter_not_connected",
+            id="configured_meter_unavailable",
+        ),
+        pytest.param(
+            TYPE_EAGLE_100, None, "meter_not_connected", id="different_gateway_type"
+        ),
+        pytest.param(
+            "UNSUPPORTED_DEVICE_TYPE",
+            None,
+            "unsupported_device_type",
+            id="unsupported_device_type",
+        ),
     ],
 )
 async def test_reconfigure_device_type_errors(
@@ -582,7 +590,7 @@ async def test_reconfigure_device_type_errors(
     error: str,
 ) -> None:
     """Test reconfigure handles device type errors."""
-    entry = _mock_reconfigure_entry(hass)
+    entry = _add_mock_entry(hass)
     result = await entry.start_reconfigure_flow(hass)
 
     with patch(
@@ -605,16 +613,16 @@ async def test_reconfigure_device_type_errors(
 @pytest.mark.parametrize(
     ("side_effect", "error"),
     [
-        (CannotConnect, "cannot_connect"),
-        (InvalidAuth, "invalid_auth"),
-        (Exception, "unknown"),
+        pytest.param(CannotConnect, "cannot_connect", id="cannot_connect"),
+        pytest.param(InvalidAuth, "invalid_auth", id="invalid_auth"),
+        pytest.param(Exception, "unknown", id="unexpected_exception"),
     ],
 )
 async def test_reconfigure_connection_errors(
     hass: HomeAssistant, side_effect: type[Exception], error: str
 ) -> None:
     """Test reconfigure handles connection errors."""
-    entry = _mock_reconfigure_entry(hass)
+    entry = _add_mock_entry(hass)
     result = await entry.start_reconfigure_flow(hass)
 
     with patch(
@@ -635,38 +643,69 @@ async def test_reconfigure_connection_errors(
 
 
 @pytest.mark.parametrize(
-    ("meters", "expected_hardware_address", "new_entity_count", "power_entity_id"),
+    "meters",
     [
         pytest.param(
-            [_meter("meter-2", "Connected"), _meter("meter-1", "Connected")],
-            "meter-1",
-            0,
-            "sensor.eagle_200_power_demand",
-            id="keeps_configured_meter",
+            [
+                _meter("other-meter", "Connected"),
+                _meter("mock-hw-address", "Not Joined"),
+            ],
+            id="configured_meter_disconnected",
         ),
         pytest.param(
-            [_meter("meter-1", "Not Joined"), _meter("meter-2", "Connected")],
-            "meter-2",
-            4,
-            "sensor.eagle_200_power_demand_2",
-            id="falls_back_when_configured_meter_unavailable",
+            [_meter("other-meter", "Connected")],
+            id="configured_meter_missing",
         ),
     ],
 )
+@pytest.mark.usefixtures("setup_rainforest_200")
+async def test_reconfigure_requires_configured_meter(
+    hass: HomeAssistant, config_entry_200: MockConfigEntry, meters: list[MagicMock]
+) -> None:
+    """Test reconfigure retries the saved meter when it is unavailable."""
+    original_data = config_entry_200.data
+    result = await config_entry_200.start_reconfigure_flow(hass)
+    with patch(
+        "aioeagle.EagleHub.get_device_list",
+        side_effect=[
+            meters,
+            [_meter(config_entry_200.data[CONF_HARDWARE_ADDRESS], "Connected")],
+        ],
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], RECONFIGURE_INPUT
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "meter_not_connected"}
+        assert config_entry_200.data == original_data
+        assert config_entry_200.state is ConfigEntryState.LOADED
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], RECONFIGURE_INPUT
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry_200.data == {**original_data, **RECONFIGURE_INPUT}
+
+
 async def test_reconfigure_reloads_meter(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
-    meters: list[MagicMock],
-    expected_hardware_address: str,
-    new_entity_count: int,
-    power_entity_id: str,
 ) -> None:
-    """Test a loaded gateway reconnects and updates its entities on reconfigure."""
-    entry = _mock_reconfigure_entry(hass)
+    """Test a loaded gateway reconnects to its saved meter on reconfigure."""
+    entry = _add_mock_entry(hass)
 
     with (
-        patch("aioeagle.EagleHub.get_device_list", return_value=meters),
+        patch(
+            "aioeagle.EagleHub.get_device_list",
+            return_value=[
+                _meter("meter-2", "Connected"),
+                _meter("meter-1", "Connected"),
+            ],
+        ),
         patch(
             "aioeagle.ElectricMeter.create_instance",
             return_value=Mock(
@@ -707,7 +746,7 @@ async def test_reconfigure_reloads_meter(
     assert hub.cloud_id == "abcdef"
     assert hub.host == RECONFIGURE_INPUT[CONF_HOST]
     assert hub.install_code == RECONFIGURE_INPUT[CONF_INSTALL_CODE]
-    assert hardware_address == expected_hardware_address
+    assert hardware_address == "meter-1"
 
     (current_device,) = dr.async_entries_for_config_entry(
         device_registry, entry.entry_id
@@ -718,9 +757,6 @@ async def test_reconfigure_reloads_meter(
     )
     assert {entity.device_id for entity in current_entities} == {device.id}
     current_entity_ids = {entity.entity_id for entity in current_entities}
-    assert original_entity_ids <= current_entity_ids
-    new_entity_ids = current_entity_ids - original_entity_ids
-    assert len(new_entity_ids) == new_entity_count
-    assert new_entity_ids <= set(hass.states.async_entity_ids())
-    assert (power_state := hass.states.get(power_entity_id)) is not None
+    assert current_entity_ids == original_entity_ids
+    assert (power_state := hass.states.get("sensor.eagle_200_power_demand")) is not None
     assert power_state.state == "2.304000"

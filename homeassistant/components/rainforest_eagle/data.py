@@ -31,7 +31,7 @@ class InvalidAuth(RainforestError):
 
 
 async def async_get_type(
-    hass, cloud_id, install_code, host, preferred_hardware_address=None
+    hass, cloud_id, install_code, host, required_hardware_address: str | None = None
 ):
     """Try API call 'get_network_info' to see if target is Eagle-100 or Eagle-200."""
     hub = aioeagle.EagleHub(
@@ -48,32 +48,18 @@ async def async_get_type(
         meters = None
 
     if meters is not None:
-        if meters:
-            connected = [
-                meter
+        hardware_address = next(
+            (
+                meter.hardware_address
                 for meter in meters
                 if getattr(meter, "connection_status", None) == "Connected"
-            ]
-            # Keep the already configured meter, so a reconfigure cannot switch
-            # to another meter that happened to reconnect first
-            hardware_address = next(
-                (
-                    meter.hardware_address
-                    for meter in connected
-                    if meter.hardware_address == preferred_hardware_address
-                ),
-                None,
-            )
-            if hardware_address is None:
-                hardware_address = next(
-                    (meter.hardware_address for meter in connected), None
+                and (
+                    required_hardware_address is None
+                    or meter.hardware_address == required_hardware_address
                 )
-        else:
-            # If there are no meters (empty list, since None
-            # was already checked for), set the hardware
-            # address to None
-            hardware_address = None
-
+            ),
+            None,
+        )
         return TYPE_EAGLE_200, hardware_address
 
     reader = Eagle100Reader(cloud_id, install_code, host)
