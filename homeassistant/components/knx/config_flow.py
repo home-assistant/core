@@ -778,7 +778,8 @@ class KNXConfigFlow(ConfigFlow, domain=DOMAIN):
         ):
             return {"base": "keyfile_no_backbone_key"}, {}
         if (
-            self._selected_tunnel is not None
+            self.connection_type != CONF_KNX_TUNNELING
+            and self._selected_tunnel is not None
             and (host_ia := self._selected_tunnel.individual_address)
             and not keyring.get_tunnel_interfaces_by_host(host=host_ia)
         ):
