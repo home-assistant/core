@@ -12,13 +12,6 @@ from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_PRESET_MODE,
-    ATTR_SWING_HORIZONTAL_MODE,
-    ATTR_SWING_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_HIGH,
@@ -29,6 +22,7 @@ from homeassistant.components.climate import (
     PRESET_ECO,
     PRESET_NONE,
     PRESET_SLEEP,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
@@ -50,9 +44,8 @@ from homeassistant.components.gree.const import (
     UPDATE_INTERVAL,
 )
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
     UnitOfTemperature,
 )
@@ -440,7 +433,7 @@ async def test_send_target_temperature(
         ENTITY_ID,
         "off",
         {
-            ATTR_UNIT_OF_MEASUREMENT: units.temperature_unit,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: units.temperature_unit,
         },
     )
 
@@ -456,7 +449,10 @@ async def test_send_target_temperature(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_TEMPERATURE) == temperature
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
+        == temperature
+    )
     assert state.state == HVAC_MODES.get(fake_device.mode)
 
 
@@ -490,7 +486,10 @@ async def test_send_target_temperature_with_hvac_mode(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_TEMPERATURE) == temperature
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
+        == temperature
+    )
     assert state.state == hvac_mode
 
 
@@ -525,7 +524,10 @@ async def test_send_target_temperature_device_timeout(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_TEMPERATURE) == temperature
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
+        == temperature
+    )
 
 
 @pytest.mark.parametrize(
@@ -559,7 +561,10 @@ async def test_update_target_temperature(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_TEMPERATURE) == temperature
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
+        == temperature
+    )
 
 
 @pytest.mark.parametrize(
@@ -578,7 +583,7 @@ async def test_send_preset_mode(hass: HomeAssistant, discovery, device, preset) 
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_PRESET_MODE) == preset
+    assert state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == preset
 
 
 async def test_send_invalid_preset_mode(hass: HomeAssistant, discovery, device) -> None:
@@ -598,7 +603,7 @@ async def test_send_invalid_preset_mode(hass: HomeAssistant, discovery, device) 
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_PRESET_MODE) != "invalid"
+    assert state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) != "invalid"
 
 
 @pytest.mark.parametrize(
@@ -621,7 +626,7 @@ async def test_send_preset_mode_device_timeout(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_PRESET_MODE) == preset
+    assert state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == preset
 
 
 @pytest.mark.parametrize(
@@ -640,7 +645,7 @@ async def test_update_preset_mode(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_PRESET_MODE) == preset
+    assert state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == preset
 
 
 @pytest.mark.parametrize(
@@ -738,7 +743,7 @@ async def test_send_fan_mode(hass: HomeAssistant, discovery, device, fan_mode) -
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_FAN_MODE) == fan_mode
+    assert state.attributes.get(ClimateEntityStateAttribute.FAN_MODE) == fan_mode
 
 
 async def test_send_invalid_fan_mode(hass: HomeAssistant, discovery, device) -> None:
@@ -758,7 +763,7 @@ async def test_send_invalid_fan_mode(hass: HomeAssistant, discovery, device) -> 
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_FAN_MODE) != "invalid"
+    assert state.attributes.get(ClimateEntityStateAttribute.FAN_MODE) != "invalid"
 
 
 @pytest.mark.parametrize(
@@ -782,7 +787,7 @@ async def test_send_fan_mode_device_timeout(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_FAN_MODE) == fan_mode
+    assert state.attributes.get(ClimateEntityStateAttribute.FAN_MODE) == fan_mode
 
 
 @pytest.mark.parametrize(
@@ -799,7 +804,7 @@ async def test_update_fan_mode(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_FAN_MODE) == fan_mode
+    assert state.attributes.get(ClimateEntityStateAttribute.FAN_MODE) == fan_mode
 
 
 @pytest.mark.parametrize(
@@ -821,7 +826,7 @@ async def test_send_swing_mode(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_SWING_MODE) == swing_mode
+    assert state.attributes.get(ClimateEntityStateAttribute.SWING_MODE) == swing_mode
 
 
 async def test_send_invalid_swing_mode(hass: HomeAssistant, discovery, device) -> None:
@@ -841,7 +846,7 @@ async def test_send_invalid_swing_mode(hass: HomeAssistant, discovery, device) -
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_SWING_MODE) != "invalid"
+    assert state.attributes.get(ClimateEntityStateAttribute.SWING_MODE) != "invalid"
 
 
 @pytest.mark.parametrize(
@@ -865,7 +870,7 @@ async def test_send_swing_mode_device_timeout(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_SWING_MODE) == swing_mode
+    assert state.attributes.get(ClimateEntityStateAttribute.SWING_MODE) == swing_mode
 
 
 @pytest.mark.parametrize(
@@ -883,7 +888,7 @@ async def test_update_swing_mode(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert (
-        state.attributes.get(ATTR_SWING_MODE)
+        state.attributes.get(ClimateEntityStateAttribute.SWING_MODE)
         == VERTICAL_SWING_MODES_INVERSE[vertical_swing]
     )
 
@@ -910,7 +915,10 @@ async def test_send_swing_horizontal_mode(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_SWING_HORIZONTAL_MODE) == swing_horizontal_mode
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE)
+        == swing_horizontal_mode
+    )
 
 
 async def test_send_invalid_swing_horizontal_mode(
@@ -932,7 +940,10 @@ async def test_send_invalid_swing_horizontal_mode(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_SWING_HORIZONTAL_MODE) != "invalid"
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE)
+        != "invalid"
+    )
 
 
 @pytest.mark.parametrize(
@@ -959,7 +970,10 @@ async def test_send_swing_horizontal_mode_device_timeout(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_SWING_HORIZONTAL_MODE) == swing_horizontal_mode
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE)
+        == swing_horizontal_mode
+    )
 
 
 @pytest.mark.parametrize(
@@ -977,7 +991,7 @@ async def test_update_swing_horizontal_mode(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert (
-        state.attributes.get(ATTR_SWING_HORIZONTAL_MODE)
+        state.attributes.get(ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE)
         == HORIZONTAL_SWING_MODES_INVERSE[horizontal_swing]
     )
 
@@ -992,7 +1006,7 @@ async def test_swing_mode_unknown_device_value(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_SWING_MODE) is None
+    assert state.attributes.get(ClimateEntityStateAttribute.SWING_MODE) is None
 
 
 async def test_swing_horizontal_mode_unknown_device_value(
@@ -1005,7 +1019,9 @@ async def test_swing_horizontal_mode_unknown_device_value(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_SWING_HORIZONTAL_MODE) is None
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE) is None
+    )
 
 
 async def test_coordinator_update_handler(
@@ -1069,8 +1085,14 @@ async def test_fahrenheit_temperature_unit_sync(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == initial_state[1]
-    assert state.attributes[ATTR_TEMPERATURE] == initial_state[2]
+    assert (
+        state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE]
+        == initial_state[1]
+    )
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == initial_state[2]
+    )
 
     fake_device.temperature_units = TemperatureUnits.F
     fake_device.current_temperature = 69
@@ -1080,10 +1102,10 @@ async def test_fahrenheit_temperature_unit_sync(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == 68
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 69
-    assert state.attributes[ATTR_MIN_TEMP] == 46
-    assert state.attributes[ATTR_MAX_TEMP] == 86
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 68
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 69
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 46
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 86
     assert (
         state.attributes[ClimateEntityStateAttribute.TEMPERATURE_UNIT]
         == UnitOfTemperature.FAHRENHEIT
@@ -1099,7 +1121,7 @@ async def test_fahrenheit_temperature_unit_sync(
     assert fake_device.target_temperature == 70
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == 70
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 70
 
 
 @patch("homeassistant.components.gree.PLATFORMS", [CLIMATE_DOMAIN])

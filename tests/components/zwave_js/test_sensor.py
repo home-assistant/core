@@ -1,5 +1,6 @@
 """Test the Z-Wave JS sensor platform."""
 
+from collections import Counter
 import copy
 from datetime import timedelta
 from typing import Any
@@ -11,15 +12,22 @@ from pytest_homeassistant.common import (
     async_capture_events,
     async_fire_time_changed,
 )
-from zwave_js_server.const.command_class.meter import MeterType
+from zwave_js_server.const.command_class.meter import (
+    CoolingScale,
+    ElectricScale,
+    GasScale,
+    HeatingScale,
+    MeterType,
+    WaterScale,
+)
 from zwave_js_server.const.command_class.multilevel_sensor import MultilevelSensorType
 from zwave_js_server.event import Event
 from zwave_js_server.exceptions import FailedZWaveCommand
 from zwave_js_server.model.node import Node
 
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.components.zwave_js.const import (
@@ -37,8 +45,6 @@ from homeassistant.components.zwave_js.sensor import (
 )
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     EVENT_STATE_CHANGED,
     LIGHT_LUX,
     PERCENTAGE,
@@ -48,6 +54,7 @@ from homeassistant.const import (
     UV_INDEX,
     CommonServiceArgument,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
@@ -57,6 +64,7 @@ from homeassistant.const import (
     UnitOfRatio,
     UnitOfTemperature,
     UnitOfTime,
+    UnitOfVolume,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -91,9 +99,14 @@ async def test_battery_sensors(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "100.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.BATTERY
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.BATTERY
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -128,9 +141,9 @@ async def test_battery_sensors(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "Maintaining"
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
-    assert ATTR_STATE_CLASS not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
 
     # a value the metadata has no state for is unknown, not an error
     ring_keypad.receive_event(
@@ -162,25 +175,37 @@ async def test_battery_sensors(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     entity_id = "sensor.keypad_v2_rechargeorreplace"
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "No"
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
-    assert ATTR_STATE_CLASS not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
 
     entity_id = "sensor.keypad_v2_temperature"
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
 
 async def test_numeric_sensor(
@@ -195,17 +220,31 @@ async def test_numeric_sensor(
 
     assert state
     assert state.state == "9.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     state = hass.states.get(BATTERY_SENSOR)
 
     assert state
     assert state.state == "100.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.BATTERY
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.BATTERY
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     entity_entry = entity_registry.async_get(BATTERY_SENSOR)
     assert entity_entry
@@ -215,33 +254,51 @@ async def test_numeric_sensor(
 
     assert state
     assert state.state == "65.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.HUMIDITY
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.HUMIDITY
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     state = hass.states.get("sensor.multisensor_6_ultraviolet")
 
     assert state
     assert state.state == "0.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UV_INDEX
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UV_INDEX
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     state = hass.states.get("sensor.multisensor_6_illuminance")
 
     assert state
     assert state.state == "0.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == LIGHT_LUX
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ILLUMINANCE
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == LIGHT_LUX
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.ILLUMINANCE
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     state = hass.states.get("sensor.basement_hsm200_illuminance")
 
     assert state
     assert state.state == "61.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     event = Event(
         "value updated",
@@ -534,9 +591,12 @@ async def test_multilevel_sensor_with_device_class(
     assert state
     # The psi, inHg and °F cases are converted to the metric unit system.
     assert state.state == expected_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == expected_unit
-    assert state.attributes[ATTR_DEVICE_CLASS] == device_class
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == expected_unit
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == device_class
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -610,11 +670,17 @@ async def test_multilevel_sensor_signal_strength(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "-70.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == (
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == (
         SIGNAL_STRENGTH_DECIBELS_MILLIWATT
     )
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.SIGNAL_STRENGTH
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.SIGNAL_STRENGTH
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     event = Event(
         "value updated",
@@ -804,9 +870,12 @@ async def test_legacy_multilevel_sensor_scale_change(
 
     state = hass.states.get(entity_id)
     assert state
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert state.attributes.get(ATTR_STATE_CLASS) == old_state_class
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == old_unit
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == old_state_class
+    )
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == old_unit
 
     event = Event(
         "metadata updated",
@@ -856,10 +925,13 @@ async def test_legacy_multilevel_sensor_scale_change(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "50.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == expected_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == expected_unit
     # The cached device and state class are not updated on a scale change.
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert state.attributes.get(ATTR_STATE_CLASS) == old_state_class
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == old_state_class
+    )
 
 
 async def test_invalid_multilevel_sensor_scale(
@@ -891,9 +963,9 @@ async def test_invalid_multilevel_sensor_scale(
 
     assert state
     assert state.state == "9.0"
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert ATTR_STATE_CLASS not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
 
 
 async def test_energy_sensors(
@@ -907,24 +979,44 @@ async def test_energy_sensors(
 
     assert state
     assert state.state == "0.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.POWER
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.POWER
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        is SensorStateClass.MEASUREMENT
+    )
 
     state = hass.states.get(ENERGY_SENSOR)
 
     assert state
     assert state.state == "0.164"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfEnergy.KILO_WATT_HOUR
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENERGY
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.TOTAL_INCREASING
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENERGY
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        is SensorStateClass.TOTAL_INCREASING
+    )
 
     state = hass.states.get(VOLTAGE_SENSOR)
 
     assert state
     assert state.state == "122.963"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfElectricPotential.VOLT
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.VOLTAGE
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfElectricPotential.VOLT
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.VOLTAGE
+    )
 
     entity_entry = entity_registry.async_get(VOLTAGE_SENSOR)
 
@@ -937,8 +1029,13 @@ async def test_energy_sensors(
 
     assert state
     assert state.state == "0.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfElectricCurrent.AMPERE
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.CURRENT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfElectricCurrent.AMPERE
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.CURRENT
+    )
 
 
 async def test_basic_cc_sensor(
@@ -1156,12 +1253,11 @@ async def test_node_status_sensor_not_ready(
         pytest.param(
             "sensor.smart_switch_6_electric_consumed_a", 102, 0, id="current_ampere"
         ),
-        # kVAh still uses the legacy meter sensor class.
         pytest.param(
             "sensor.home_energy_meter_8_clamp_2_electric_consumption_kvah",
             39,
             3,
-            id="legacy_kvah",
+            id="kvah",
         ),
     ],
 )
@@ -1283,7 +1379,7 @@ async def test_reset_meter(
         pytest.param(
             "sensor.home_energy_meter_8_clamp_2_electric_consumption_power_factor",
             "0.04",
-            None,
+            SensorDeviceClass.POWER_FACTOR,
             SensorStateClass.MEASUREMENT,
             None,
             id="home_energy_meter_8_power_factor",
@@ -1306,9 +1402,9 @@ async def test_meter_attributes(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
-    assert state.attributes[ATTR_STATE_CLASS] is state_class
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == unit
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
+    assert state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS] is state_class
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == unit
     assert state.attributes[ATTR_METER_TYPE] == MeterType.ELECTRIC.value
     assert state.attributes[ATTR_METER_TYPE_NAME] == MeterType.ELECTRIC.name
 
@@ -1361,20 +1457,192 @@ async def test_invalid_meter_scale(
     assert state
     assert state.attributes[ATTR_METER_TYPE] == MeterType.ELECTRIC.value
     assert state.attributes[ATTR_METER_TYPE_NAME] == MeterType.ELECTRIC.name
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert ATTR_STATE_CLASS not in state.attributes
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
 
 
+@pytest.mark.parametrize(
+    (
+        "meter_type",
+        "scale",
+        "metadata_unit",
+        "device_class",
+        "state_class",
+        "unit",
+    ),
+    [
+        pytest.param(
+            MeterType.ELECTRIC,
+            ElectricScale.KILOVOLT_AMPERE_HOUR,
+            "kVAh",
+            None,
+            SensorStateClass.TOTAL_INCREASING,
+            "kVAh",
+            id="electric_kvah",
+        ),
+        pytest.param(
+            MeterType.ELECTRIC,
+            ElectricScale.KILOVOLT_AMPERE_REACTIVE,
+            "kVar",
+            None,
+            SensorStateClass.MEASUREMENT,
+            "kVar",
+            id="electric_kvar",
+        ),
+        pytest.param(
+            MeterType.ELECTRIC,
+            ElectricScale.KILOVOLT_AMPERE_REACTIVE_HOUR,
+            "kVarh",
+            None,
+            SensorStateClass.TOTAL_INCREASING,
+            "kVarh",
+            id="electric_kvarh",
+        ),
+        pytest.param(
+            MeterType.ELECTRIC,
+            ElectricScale.PULSE_COUNT,
+            None,
+            None,
+            SensorStateClass.TOTAL_INCREASING,
+            None,
+            id="electric_pulse_count",
+        ),
+        pytest.param(
+            MeterType.GAS,
+            GasScale.PULSE_COUNT,
+            None,
+            None,
+            SensorStateClass.TOTAL_INCREASING,
+            None,
+            id="gas_pulse_count",
+        ),
+        pytest.param(
+            MeterType.WATER,
+            WaterScale.PULSE_COUNT,
+            None,
+            None,
+            SensorStateClass.TOTAL_INCREASING,
+            None,
+            id="water_pulse_count",
+        ),
+        pytest.param(
+            MeterType.GAS,
+            GasScale.CUBIC_METER,
+            "m³",
+            None,
+            None,
+            UnitOfVolume.CUBIC_METERS,
+            id="gas_cubic_meters",
+        ),
+        pytest.param(
+            MeterType.WATER,
+            WaterScale.CUBIC_METER,
+            "m³",
+            None,
+            None,
+            UnitOfVolume.CUBIC_METERS,
+            id="water_cubic_meters",
+        ),
+        pytest.param(
+            MeterType.GAS,
+            GasScale.CUBIC_FEET,
+            "ft³",
+            None,
+            SensorStateClass.TOTAL_INCREASING,
+            UnitOfVolume.CUBIC_FEET,
+            id="gas_cubic_feet",
+        ),
+        pytest.param(
+            MeterType.WATER,
+            WaterScale.CUBIC_FEET,
+            "ft³",
+            None,
+            SensorStateClass.TOTAL_INCREASING,
+            UnitOfVolume.CUBIC_FEET,
+            id="water_cubic_feet",
+        ),
+        pytest.param(
+            MeterType.WATER,
+            WaterScale.US_GALLON,
+            "gal",
+            None,
+            None,
+            UnitOfVolume.GALLONS,
+            id="water_gallons",
+        ),
+        pytest.param(
+            MeterType.HEATING,
+            HeatingScale.KILOWATT_HOUR,
+            "kWh",
+            SensorDeviceClass.ENERGY,
+            SensorStateClass.TOTAL_INCREASING,
+            UnitOfEnergy.KILO_WATT_HOUR,
+            id="heating_kwh",
+        ),
+        pytest.param(
+            MeterType.COOLING,
+            CoolingScale.KILOWATT_HOUR,
+            "kWh",
+            SensorDeviceClass.ENERGY,
+            SensorStateClass.TOTAL_INCREASING,
+            UnitOfEnergy.KILO_WATT_HOUR,
+            id="cooling_kwh",
+        ),
+        pytest.param(
+            MeterType.GAS,
+            2,
+            None,
+            None,
+            None,
+            None,
+            id="gas_unknown_scale",
+        ),
+        pytest.param(
+            MeterType.GAS,
+            7,
+            None,
+            None,
+            None,
+            None,
+            id="gas_unknown_scale_7",
+        ),
+        pytest.param(
+            MeterType.HEATING,
+            8,
+            None,
+            None,
+            None,
+            None,
+            id="heating_unknown_scale_8",
+        ),
+        pytest.param(
+            MeterType.WATER,
+            9,
+            "L",
+            None,
+            None,
+            None,
+            id="water_unknown_scale_with_metadata_unit",
+        ),
+    ],
+)
 async def test_special_meters(
-    hass: HomeAssistant, aeon_smart_switch_6_state, client, integration
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    aeon_smart_switch_6_state: dict[str, Any],
+    client: MagicMock,
+    integration: MockConfigEntry,
+    meter_type: MeterType,
+    scale: int,
+    metadata_unit: str | None,
+    device_class: SensorDeviceClass | None,
+    state_class: SensorStateClass | None,
+    unit: str | None,
 ) -> None:
     """Test meters that have special handling."""
-    node_data = copy.deepcopy(
-        aeon_smart_switch_6_state
-    )  # Copy to allow modification in tests.
-    # Add an ElectricScale.KILOVOLT_AMPERE_HOUR value to the state so we can test that
-    # it is handled differently (no device class)
+    entity_id = "sensor.smart_switch_6_special_meter_10"
+    node_data = copy.deepcopy(aeon_smart_switch_6_state)
     node_data["values"].append(
         {
             "endpoint": 10,
@@ -1383,15 +1651,19 @@ async def test_special_meters(
             "property": "value",
             "propertyKey": 65537,
             "propertyName": "value",
-            "propertyKeyName": "Electric_kVah_Consumed",
+            "propertyKeyName": "Special_Meter",
             "ccVersion": 3,
             "metadata": {
                 "type": "number",
                 "readable": True,
                 "writeable": False,
-                "label": "Electric Consumed [kVah]",
-                "unit": "kVah",
-                "ccSpecific": {"meterType": 1, "rateType": 1, "scale": 1},
+                "label": "Special meter",
+                "unit": metadata_unit,
+                "ccSpecific": {
+                    "meterType": meter_type,
+                    "rateType": 1,
+                    "scale": scale,
+                },
             },
             "value": 659.813,
         },
@@ -1407,54 +1679,97 @@ async def test_special_meters(
             ],
         }
     )
-    # Add an ElectricScale.KILOVOLT_AMPERE_REACTIVE value to test
-    # that it is handled differently (no device class)
-    node_data["values"].append(
-        {
-            "endpoint": 11,
-            "commandClass": 50,
-            "commandClassName": "Meter",
-            "property": "value",
-            "propertyKey": 65537,
-            "propertyName": "value",
-            "propertyKeyName": "Electric_kVa_reactive_Consumed",
-            "ccVersion": 3,
-            "metadata": {
-                "type": "number",
-                "readable": True,
-                "writeable": False,
-                "label": "Electric Consumed [kVa reactive]",
-                "unit": "kVa reactive",
-                "ccSpecific": {"meterType": 1, "rateType": 1, "scale": 7},
-            },
-            "value": 659.813,
-        },
-    )
-    node_data["endpoints"].append(
-        {
-            "nodeId": 102,
-            "index": 11,
-            "installerIcon": 1792,
-            "userIcon": 1792,
-            "commandClasses": [
-                {"id": 50, "name": "Meter", "version": 3, "isSecure": False}
-            ],
-        }
-    )
     node = Node(client, node_data)
     event = {"node": node}
     client.driver.controller.emit("node added", event)
     await hass.async_block_till_done()
 
-    state = hass.states.get("sensor.smart_switch_6_electric_consumed_kvah_10")
+    state = hass.states.get(entity_id)
     assert state
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.TOTAL_INCREASING
+    assert state.state == "659.813"
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS) == state_class
+    )
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == unit
+    assert state.attributes[ATTR_METER_TYPE] == meter_type.value
+    assert state.attributes[ATTR_METER_TYPE_NAME] == meter_type.name
 
-    state = hass.states.get("sensor.smart_switch_6_electric_consumed_kva_reactive_11")
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.unique_id == (
+        f"{client.driver.controller.home_id}.102-50-10-value-65537"
+    )
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
+
+
+async def test_meter_sensor_count(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    aeotec_zwa046: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the number of meter sensors and their units for a node."""
+    unique_id_prefix = f"{client.driver.controller.home_id}.{aeotec_zwa046.node_id}-50-"
+    units = Counter(
+        entry.unit_of_measurement
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, integration.entry_id
+        )
+        if entry.domain == Platform.SENSOR
+        and entry.unique_id.startswith(unique_id_prefix)
+    )
+    assert units == {
+        UnitOfEnergy.KILO_WATT_HOUR: 10,
+        UnitOfPower.WATT: 10,
+        UnitOfElectricPotential.VOLT: 8,
+        UnitOfElectricCurrent.AMPERE: 8,
+        None: 8,
+        "kVAh": 8,
+        "kVar": 8,
+        "kVarh": 8,
+    }
+
+
+async def test_meter_sensor_state_update(
+    hass: HomeAssistant,
+    client: MagicMock,
+    aeotec_zwa046: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a meter sensor state update."""
+    entity_id = "sensor.home_energy_meter_8_clamp_2_electric_consumption_kvah"
+    state = hass.states.get(entity_id)
     assert state
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.MEASUREMENT
+    assert state.state == "4137.496"
+
+    event = Event(
+        "value updated",
+        {
+            "source": "node",
+            "event": "value updated",
+            "nodeId": aeotec_zwa046.node_id,
+            "args": {
+                "commandClassName": "Meter",
+                "commandClass": 50,
+                "endpoint": 3,
+                "property": "value",
+                "propertyKey": 65793,
+                "newValue": 4140.5,
+                "prevValue": 4137.496,
+                "propertyName": "value",
+                "propertyKeyName": "Electric_kVAh_Consumed",
+            },
+        },
+    )
+    aeotec_zwa046.receive_event(event)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "4140.5"
 
 
 async def test_unit_change(hass: HomeAssistant, zp3111, client, integration) -> None:
@@ -1463,8 +1778,14 @@ async def test_unit_change(hass: HomeAssistant, zp3111, client, integration) -> 
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "21.98"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
     event = Event(
         "metadata updated",
         {
@@ -1494,8 +1815,14 @@ async def test_unit_change(hass: HomeAssistant, zp3111, client, integration) -> 
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "21.98"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
     event = Event(
         "value updated",
         {
@@ -1518,8 +1845,14 @@ async def test_unit_change(hass: HomeAssistant, zp3111, client, integration) -> 
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "100.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
 
 
 def _air_temperature_metadata_updated_event(
@@ -1603,7 +1936,10 @@ async def test_new_sensor_scale_change_rediscovers_entity(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "9.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
     state_changed_events = async_capture_events(hass, EVENT_STATE_CHANGED)
 
     # Let a scheduled reload run, so other entities would become unavailable.
@@ -1633,7 +1969,9 @@ async def test_new_sensor_scale_change_rediscovers_entity(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == expected_unit
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == expected_unit
+    )
     # Neither the old value in the new scale nor the new value in the old scale
     # is reported in between.
     assert [
@@ -1680,7 +2018,10 @@ async def test_new_sensor_no_rediscovery_without_scale_change(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "20.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
 
 
 CONTROLLER_STATISTICS_ENTITY_PREFIX = "sensor.z_stick_gen5_usb_controller_"
@@ -2173,3 +2514,159 @@ async def test_energy_production_sensors(
 
         for attr in state_data.get("missing_attributes", []):
             assert attr not in state.attributes
+
+
+async def test_energy_production_sensor_count(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    energy_production: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the number of Energy Production sensors and their units for a node."""
+    unique_id_prefix = (
+        f"{client.driver.controller.home_id}.{energy_production.node_id}-144-"
+    )
+    units = Counter(
+        entry.unit_of_measurement
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, integration.entry_id
+        )
+        if entry.domain == Platform.SENSOR
+        and entry.unique_id.startswith(unique_id_prefix)
+    )
+    assert units == {
+        UnitOfPower.WATT: 1,
+        UnitOfEnergy.WATT_HOUR: 2,
+        UnitOfTime.SECONDS: 1,
+    }
+
+
+async def test_energy_production_sensor_state_update(
+    hass: HomeAssistant,
+    energy_production: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test an Energy Production sensor state update."""
+    entity_id = "sensor.node_2_energy_production_today"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "123.45"
+
+    event = Event(
+        "value updated",
+        {
+            "source": "node",
+            "event": "value updated",
+            "nodeId": energy_production.node_id,
+            "args": {
+                "commandClassName": "Energy Production",
+                "commandClass": 144,
+                "endpoint": 0,
+                "property": "value",
+                "propertyKey": 2,
+                "newValue": 150.5,
+                "prevValue": 123.45,
+                "propertyName": "value",
+                "propertyKeyName": "2",
+            },
+        },
+    )
+    energy_production.receive_event(event)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "150.5"
+
+
+@pytest.fixture(name="energy_production_hours")
+def energy_production_hours_fixture(
+    client: MagicMock, energy_production_state: dict[str, Any]
+) -> Node:
+    """Load the Energy Production node with the total time value in hours."""
+    node_state = copy.deepcopy(energy_production_state)
+    value = next(
+        value
+        for value in node_state["values"]
+        if value["commandClass"] == 144 and value["propertyKey"] == 3
+    )
+    value["metadata"]["ccSpecific"]["scale"] = 1
+    value["metadata"]["unit"] = "hours"
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+async def test_energy_production_time_hours(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    energy_production_hours: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the Energy Production total time sensor with the hours scale."""
+    # The hours description has no name, so the entity is named after the value.
+    entity_id = "sensor.node_2_total_time"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "123456.0"
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.DURATION
+    )
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfTime.HOURS
+    )
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
+
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.unique_id == (
+        f"{client.driver.controller.home_id}.2-144-0-value-3"
+    )
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
+
+
+@pytest.fixture(name="energy_production_unknown")
+def energy_production_unknown_fixture(
+    client: MagicMock,
+    energy_production_state: dict[str, Any],
+    request: pytest.FixtureRequest,
+) -> Node:
+    """Load the Energy Production node with an unknown total time scale or parameter."""
+    key, unknown = request.param
+    node_state = copy.deepcopy(energy_production_state)
+    value = next(
+        value
+        for value in node_state["values"]
+        if value["commandClass"] == 144 and value["propertyKey"] == 3
+    )
+    value["metadata"]["ccSpecific"][key] = unknown
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.mark.parametrize(
+    "energy_production_unknown",
+    [
+        pytest.param(("scale", 2), id="unknown_scale"),
+        pytest.param(("parameter", 9), id="unknown_parameter"),
+    ],
+    indirect=True,
+)
+async def test_energy_production_unknown_scale_or_parameter(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    energy_production_unknown: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test an unknown scale or parameter gets no entity and logs no error."""
+    assert not entity_registry.async_get_entity_id(
+        Platform.SENSOR,
+        DOMAIN,
+        f"{client.driver.controller.home_id}.2-144-0-value-3",
+    )

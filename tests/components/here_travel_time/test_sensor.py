@@ -8,6 +8,7 @@ from freezegun.api import FrozenDateTimeFactory
 from here_routing import (
     HERERoutingError,
     HERERoutingTooManyRequestsError,
+    HERERoutingUnauthorizedError,
     Place,
     Return,
     RoutingMode,
@@ -20,6 +21,7 @@ from here_transit import (
     HERETransitNoRouteFoundError,
     HERETransitNoTransitRouteFoundError,
     HERETransitTooManyRequestsError,
+    HERETransitUnauthorizedError,
 )
 import pytest
 from pytest_homeassistant.common import (
@@ -56,23 +58,23 @@ from homeassistant.components.here_travel_time.const import (
 )
 from homeassistant.components.here_travel_time.coordinator import BACKOFF_MULTIPLIER
 from homeassistant.components.sensor import (
-    ATTR_LAST_RESET,
-    ATTR_STATE_CLASS,
+    SensorEntityCapabilityAttribute,
+    SensorEntityStateAttribute,
     SensorStateClass,
 )
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    ATTR_ICON,
     ATTR_LATITUDE,
     ATTR_LONGITUDE,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_API_KEY,
     CONF_MODE,
     EVENT_HOMEASSISTANT_STARTED,
+    EntityStateAttribute,
     UnitOfLength,
     UnitOfTime,
 )
 from homeassistant.core import CoreState, HomeAssistant, State
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.setup import async_setup_component
 
 from .conftest import RESPONSE, TRANSIT_RESPONSE
@@ -92,8 +94,8 @@ async def _setup_and_start(
     data: Mapping[str, object] | None = None,
     options: Mapping[str, object] | None = None,
     already_started: bool = False,
-) -> None:
-    """Set up the entry before or after Home Assistant startup."""
+) -> MockConfigEntry:
+    """Set up and return the entry before or after Home Assistant startup."""
     hass.set_state(CoreState.running if already_started else CoreState.not_running)
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -111,6 +113,7 @@ async def _setup_and_start(
         hass.set_state(CoreState.running)
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
         await hass.async_block_till_done()
+    return entry
 
 
 @pytest.mark.parametrize(
@@ -169,28 +172,36 @@ async def test_sensor(
 
     duration = hass.states.get("sensor.test_duration")
     assert duration.attributes.get("unit_of_measurement") == UnitOfTime.MINUTES
-    assert duration.attributes.get(ATTR_ICON) == icon
+    assert duration.attributes.get(EntityStateAttribute.ICON) == icon
     assert duration.state == "26.1833333333333"
 
     assert float(hass.states.get("sensor.test_distance").state) == pytest.approx(13.682)
     assert hass.states.get("sensor.test_duration_in_traffic").state == "29.6"
     assert hass.states.get("sensor.test_origin").state == "22nd St NW"
     assert (
-        hass.states.get("sensor.test_origin").attributes.get(ATTR_LATITUDE)
+        hass.states.get("sensor.test_origin").attributes.get(
+            EntityStateAttribute.LATITUDE
+        )
         == "38.8999937"
     )
     assert (
-        hass.states.get("sensor.test_origin").attributes.get(ATTR_LONGITUDE)
+        hass.states.get("sensor.test_origin").attributes.get(
+            EntityStateAttribute.LONGITUDE
+        )
         == "-77.0479682"
     )
 
     assert hass.states.get("sensor.test_destination").state == "Service Rd S"
     assert (
-        hass.states.get("sensor.test_destination").attributes.get(ATTR_LATITUDE)
+        hass.states.get("sensor.test_destination").attributes.get(
+            EntityStateAttribute.LATITUDE
+        )
         == "38.99997"
     )
     assert (
-        hass.states.get("sensor.test_destination").attributes.get(ATTR_LONGITUDE)
+        hass.states.get("sensor.test_destination").attributes.get(
+            EntityStateAttribute.LONGITUDE
+        )
         == "-77.10014"
     )
 
@@ -243,7 +254,9 @@ async def test_public_transport(hass: HomeAssistant) -> None:
         options={**DEFAULT_OPTIONS, CONF_ARRIVAL_TIME: "08:00:00"},
     )
 
-    assert hass.states.get("sensor.test_duration").attributes.get(ATTR_ATTRIBUTION) == (
+    assert hass.states.get("sensor.test_duration").attributes.get(
+        EntityStateAttribute.ATTRIBUTION
+    ) == (
         "http://creativecommons.org/licenses/by/3.0/it/,"
         "Some line names used in this product or service were"
         " edited to align with official transportation maps."
@@ -261,7 +274,10 @@ async def test_no_attribution_response(hass: HomeAssistant) -> None:
     )
 
     assert (
-        hass.states.get("sensor.test_duration").attributes.get(ATTR_ATTRIBUTION) is None
+        hass.states.get("sensor.test_duration").attributes.get(
+            EntityStateAttribute.ATTRIBUTION
+        )
+        is None
     )
 
 
@@ -454,6 +470,69 @@ async def test_restored_reading_unavailable_after_failed_refresh(
 
 
 @pytest.mark.usefixtures("valid_response")
+@pytest.mark.parametrize(
+    ("mode", "route_method", "error"),
+    [
+        pytest.param(
+            TRAVEL_MODE_CAR,
+            "here_routing.HERERoutingApi.route",
+            HERERoutingUnauthorizedError,
+            id="routing",
+        ),
+        pytest.param(
+            TRAVEL_MODE_PUBLIC,
+            "here_transit.HERETransitApi.route",
+            HERETransitUnauthorizedError,
+            id="transit",
+        ),
+    ],
+)
+async def test_expired_api_key(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mode: str,
+    route_method: str,
+    error: type[Exception],
+) -> None:
+    """Test reauthentication after the API rejects a previously valid key."""
+    entry_data = {**DEFAULT_CONFIG, CONF_MODE: mode}
+    entry = await _setup_and_start(
+        hass,
+        data=entry_data,
+        already_started=True,
+    )
+
+    with patch(route_method, side_effect=error("Invalid API key")):
+        freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL + 1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    (flow,) = entry.async_get_active_flows(hass, {SOURCE_REAUTH})
+    assert flow["step_id"] == "reauth_confirm"
+
+    # First verify that reauthentication rejects an invalid replacement key.
+    with patch(
+        "here_routing.HERERoutingApi.route",
+        side_effect=HERERoutingUnauthorizedError("Invalid API key"),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {CONF_API_KEY: "invalid-key"}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert entry.data == entry_data
+
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {CONF_API_KEY: "replacement-key"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data == {**entry_data, CONF_API_KEY: "replacement-key"}
+
+
+@pytest.mark.usefixtures("valid_response")
 async def test_restore_state(hass: HomeAssistant) -> None:
     """Test sensor restore state."""
     # Home assistant is not running yet
@@ -467,9 +546,9 @@ async def test_restore_state(hass: HomeAssistant) -> None:
                     "sensor.test_duration",
                     "1234",
                     attributes={
-                        ATTR_LAST_RESET: last_reset,
-                        ATTR_UNIT_OF_MEASUREMENT: UnitOfTime.SECONDS,
-                        ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
+                        SensorEntityStateAttribute.LAST_RESET: last_reset,
+                        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTime.SECONDS,
+                        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
                     },
                 ),
                 {
@@ -484,9 +563,9 @@ async def test_restore_state(hass: HomeAssistant) -> None:
                     "sensor.test_duration_in_traffic",
                     "5678",
                     attributes={
-                        ATTR_LAST_RESET: last_reset,
-                        ATTR_UNIT_OF_MEASUREMENT: UnitOfTime.SECONDS,
-                        ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
+                        SensorEntityStateAttribute.LAST_RESET: last_reset,
+                        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTime.SECONDS,
+                        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
                     },
                 ),
                 {
@@ -501,9 +580,9 @@ async def test_restore_state(hass: HomeAssistant) -> None:
                     "sensor.test_distance",
                     "123",
                     attributes={
-                        ATTR_LAST_RESET: last_reset,
-                        ATTR_UNIT_OF_MEASUREMENT: UnitOfLength.KILOMETERS,
-                        ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
+                        SensorEntityStateAttribute.LAST_RESET: last_reset,
+                        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfLength.KILOMETERS,
+                        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
                     },
                 ),
                 {
@@ -518,9 +597,9 @@ async def test_restore_state(hass: HomeAssistant) -> None:
                     "sensor.test_origin",
                     "Origin Address 1",
                     attributes={
-                        ATTR_LAST_RESET: last_reset,
-                        ATTR_LATITUDE: ORIGIN_LATITUDE,
-                        ATTR_LONGITUDE: ORIGIN_LONGITUDE,
+                        SensorEntityStateAttribute.LAST_RESET: last_reset,
+                        EntityStateAttribute.LATITUDE: ORIGIN_LATITUDE,
+                        EntityStateAttribute.LONGITUDE: ORIGIN_LONGITUDE,
                     },
                 ),
                 {
@@ -537,9 +616,9 @@ async def test_restore_state(hass: HomeAssistant) -> None:
                     "sensor.test_destination",
                     "Destination Address 1",
                     attributes={
-                        ATTR_LAST_RESET: last_reset,
-                        ATTR_LATITUDE: DESTINATION_LATITUDE,
-                        ATTR_LONGITUDE: DESTINATION_LONGITUDE,
+                        SensorEntityStateAttribute.LAST_RESET: last_reset,
+                        EntityStateAttribute.LATITUDE: DESTINATION_LATITUDE,
+                        EntityStateAttribute.LONGITUDE: DESTINATION_LONGITUDE,
                     },
                 ),
                 {
@@ -570,18 +649,36 @@ async def test_restore_state(hass: HomeAssistant) -> None:
     # restore from cache
     state = hass.states.get("sensor.test_duration")
     assert state.state == "20.5666666666667"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTime.MINUTES
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTime.MINUTES
+    )
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.MEASUREMENT
+    )
 
     state = hass.states.get("sensor.test_duration_in_traffic")
     assert state.state == "94.6333333333333"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTime.MINUTES
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTime.MINUTES
+    )
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.MEASUREMENT
+    )
 
     state = hass.states.get("sensor.test_distance")
     assert state.state == "123"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfLength.KILOMETERS
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfLength.KILOMETERS
+    )
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.MEASUREMENT
+    )
 
     state = hass.states.get("sensor.test_origin")
     assert state.state == "Origin Address 1"
@@ -721,20 +818,28 @@ async def test_multiple_sections(
     )
     assert hass.states.get("sensor.test_origin").state == "Chemin de Halage"
     assert (
-        hass.states.get("sensor.test_origin").attributes.get(ATTR_LATITUDE)
+        hass.states.get("sensor.test_origin").attributes.get(
+            EntityStateAttribute.LATITUDE
+        )
         == "49.1260894"
     )
     assert (
-        hass.states.get("sensor.test_origin").attributes.get(ATTR_LONGITUDE)
+        hass.states.get("sensor.test_origin").attributes.get(
+            EntityStateAttribute.LONGITUDE
+        )
         == "6.1843356"
     )
 
     assert hass.states.get("sensor.test_destination").state == "Rue Charles Sadoul"
     assert (
-        hass.states.get("sensor.test_destination").attributes.get(ATTR_LATITUDE)
+        hass.states.get("sensor.test_destination").attributes.get(
+            EntityStateAttribute.LATITUDE
+        )
         == "49.1025668"
     )
     assert (
-        hass.states.get("sensor.test_destination").attributes.get(ATTR_LONGITUDE)
+        hass.states.get("sensor.test_destination").attributes.get(
+            EntityStateAttribute.LONGITUDE
+        )
         == "6.1768518"
     )

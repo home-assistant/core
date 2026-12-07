@@ -5,15 +5,12 @@ from collections.abc import Iterable
 from typing import Any, Final, override
 
 from homeassistant.components.remote import (
-    ATTR_ACTIVITY,
-    ATTR_DELAY_SECS,
-    ATTR_HOLD_SECS,
-    ATTR_NUM_REPEATS,
     DEFAULT_DELAY_SECS,
     DEFAULT_HOLD_SECS,
     DEFAULT_NUM_REPEATS,
     RemoteEntity,
     RemoteEntityFeature,
+    RemoteServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
@@ -99,7 +96,7 @@ class AndroidTVRemoteEntity(AndroidTVRemoteBaseEntity, RemoteEntity):
         """Turn the Android TV on."""
         if not self.is_on:
             self._send_key_command("POWER")
-        activity = kwargs.get(ATTR_ACTIVITY, "")
+        activity = kwargs.get(RemoteServiceArgument.ACTIVITY, "")
         if activity:
             activity = next(
                 (
@@ -120,9 +117,9 @@ class AndroidTVRemoteEntity(AndroidTVRemoteBaseEntity, RemoteEntity):
     @override
     async def async_send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """Send commands to one device."""
-        num_repeats = kwargs.get(ATTR_NUM_REPEATS, DEFAULT_NUM_REPEATS)
-        delay_secs = kwargs.get(ATTR_DELAY_SECS, DEFAULT_DELAY_SECS)
-        hold_secs = kwargs.get(ATTR_HOLD_SECS, DEFAULT_HOLD_SECS)
+        num_repeats = kwargs.get(RemoteServiceArgument.NUM_REPEATS, DEFAULT_NUM_REPEATS)
+        delay_secs = kwargs.get(RemoteServiceArgument.DELAY_SECS, DEFAULT_DELAY_SECS)
+        hold_secs = kwargs.get(RemoteServiceArgument.HOLD_SECS, DEFAULT_HOLD_SECS)
 
         for _ in range(num_repeats):
             for single_command in command:

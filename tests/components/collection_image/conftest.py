@@ -53,11 +53,14 @@ def config_entry() -> MockConfigEntry:
     return MockConfigEntry(
         domain=DOMAIN,
         title="Random Image",
-        data={
-            "media": {
-                "media_content_id": MOCK_MEDIA_DIR_URI_1,
-                "media_content_type": "",
-            },
+        version=2,
+        options={
+            "media": [
+                {
+                    "media_content_id": MOCK_MEDIA_DIR_URI_1,
+                    "media_content_type": "",
+                }
+            ],
         },
     )
 
@@ -149,7 +152,7 @@ def mock_media_source(
             new=AsyncMock(side_effect=browse_side_effect),
         ) as config_flow_browse,
         patch(
-            "homeassistant.components.collection_image.image.async_browse_media",
+            "homeassistant.components.collection_image.media.async_browse_media",
             new=AsyncMock(side_effect=browse_side_effect),
         ) as image_browse,
         patch(
