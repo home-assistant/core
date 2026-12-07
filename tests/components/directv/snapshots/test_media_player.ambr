@@ -1,0 +1,363 @@
+# serializer version: 1
+# name: test_check_attributes[media_player.client-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('directv', '2CA17D1CD30X')]>,
+    'disabled_by': None,
+    'domain': 'media_player',
+    'entity_category': None,
+    'entity_id': 'media_player.client',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': <MediaPlayerDeviceClass.RECEIVER: 'receiver'>,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'directv',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <MediaPlayerEntityFeature: 21041>,
+    'translation_key': None,
+    'unique_id': '2CA17D1CD30X',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_check_attributes[media_player.client-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ASSUMED_STATE: 'assumed_state'>: True,
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'receiver',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Client',
+      <MediaPlayerEntityStateAttribute.MEDIA_CHANNEL: 'media_channel'>: 'FOODHD (231)',
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: 'media_content_id'>: '4405732',
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: 'media_content_type'>: 'tvshow',
+      'media_currently_recording': False,
+      <MediaPlayerEntityStateAttribute.MEDIA_DURATION: 'media_duration'>: 1791,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION: 'media_position'>: 263,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: HAFakeDatetime(2026, 12, 7, 12, 0, tzinfo=datetime.timezone.utc),
+      'media_rating': 'No Rating',
+      'media_recorded': True,
+      <MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE: 'media_series_title'>: 'Spaghetti and Clam Sauce',
+      'media_start_time': HAFakeDatetime(2010, 7, 5, 8, 0, 8, tzinfo=zoneinfo.ZoneInfo(key='US/Pacific')),
+      <MediaPlayerEntityStateAttribute.MEDIA_TITLE: 'media_title'>: "Tyler's Ultimate",
+      <MediaPlayerEntityStateAttribute.INPUT_SOURCE: 'source'>: '231',
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 21041>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'media_player.client',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'playing',
+  })
+# ---
+# name: test_check_attributes[media_player.host-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('directv', '028877455858')]>,
+    'disabled_by': None,
+    'domain': 'media_player',
+    'entity_category': None,
+    'entity_id': 'media_player.host',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': <MediaPlayerDeviceClass.RECEIVER: 'receiver'>,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'directv',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <MediaPlayerEntityFeature: 21425>,
+    'translation_key': None,
+    'unique_id': '028877455858',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_check_attributes[media_player.host-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'receiver',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Host',
+      <MediaPlayerEntityStateAttribute.MEDIA_CHANNEL: 'media_channel'>: 'HALLHD (312)',
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: 'media_content_id'>: '17016356',
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: 'media_content_type'>: 'movie',
+      'media_currently_recording': False,
+      <MediaPlayerEntityStateAttribute.MEDIA_DURATION: 'media_duration'>: 7200,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION: 'media_position'>: 4437,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: HAFakeDatetime(2026, 12, 7, 12, 0, tzinfo=datetime.timezone.utc),
+      'media_rating': 'TV-G',
+      'media_recorded': False,
+      'media_start_time': HAFakeDatetime(2020, 3, 21, 6, 0, tzinfo=zoneinfo.ZoneInfo(key='US/Pacific')),
+      <MediaPlayerEntityStateAttribute.MEDIA_TITLE: 'media_title'>: 'Snow Bride',
+      <MediaPlayerEntityStateAttribute.INPUT_SOURCE: 'source'>: '312',
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 21425>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'media_player.host',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'playing',
+  })
+# ---
+# name: test_check_attributes[media_player.music_client-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('directv', 'A01234567890')]>,
+    'disabled_by': None,
+    'domain': 'media_player',
+    'entity_category': None,
+    'entity_id': 'media_player.music_client',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': <MediaPlayerDeviceClass.RECEIVER: 'receiver'>,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'directv',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <MediaPlayerEntityFeature: 21041>,
+    'translation_key': None,
+    'unique_id': 'A01234567890',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_check_attributes[media_player.music_client-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'receiver',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Music Client',
+      <MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME: 'media_album_name'>: 'Slam Dunk (2014)',
+      <MediaPlayerEntityStateAttribute.MEDIA_ARTIST: 'media_artist'>: 'Gerald Albright',
+      <MediaPlayerEntityStateAttribute.MEDIA_CHANNEL: 'media_channel'>: 'MCSJ (851)',
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: 'media_content_id'>: '76917562',
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: 'media_content_type'>: 'music',
+      'media_currently_recording': False,
+      <MediaPlayerEntityStateAttribute.MEDIA_DURATION: 'media_duration'>: 86400,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION: 'media_position'>: 15050,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: HAFakeDatetime(2026, 12, 7, 12, 0, tzinfo=datetime.timezone.utc),
+      'media_rating': 'TV-PG',
+      'media_recorded': False,
+      'media_start_time': HAFakeDatetime(2020, 3, 21, 3, 0, tzinfo=zoneinfo.ZoneInfo(key='US/Pacific')),
+      <MediaPlayerEntityStateAttribute.MEDIA_TITLE: 'media_title'>: 'Sparkle In Your Eyes',
+      <MediaPlayerEntityStateAttribute.INPUT_SOURCE: 'source'>: '851',
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 21041>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'media_player.music_client',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'playing',
+  })
+# ---
+# name: test_check_attributes[media_player.restricted_client-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('directv', 'C01234567890')]>,
+    'disabled_by': None,
+    'domain': 'media_player',
+    'entity_category': None,
+    'entity_id': 'media_player.restricted_client',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': <MediaPlayerDeviceClass.RECEIVER: 'receiver'>,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'directv',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <MediaPlayerEntityFeature: 21041>,
+    'translation_key': None,
+    'unique_id': 'C01234567890',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_check_attributes[media_player.restricted_client-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'receiver',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Restricted Client',
+      'media_currently_recording': None,
+      'media_rating': None,
+      'media_recorded': None,
+      'media_start_time': None,
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 21041>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'media_player.restricted_client',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'playing',
+  })
+# ---
+# name: test_check_attributes[media_player.standby_client-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('directv', 'B01234567890')]>,
+    'disabled_by': None,
+    'domain': 'media_player',
+    'entity_category': None,
+    'entity_id': 'media_player.standby_client',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': <MediaPlayerDeviceClass.RECEIVER: 'receiver'>,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'directv',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <MediaPlayerEntityFeature: 21041>,
+    'translation_key': None,
+    'unique_id': 'B01234567890',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_check_attributes[media_player.standby_client-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'receiver',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Standby Client',
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 21041>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'media_player.standby_client',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_check_attributes[media_player.unavailable_client-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('directv', '9XXXXXXXXXX9')]>,
+    'disabled_by': None,
+    'domain': 'media_player',
+    'entity_category': None,
+    'entity_id': 'media_player.unavailable_client',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': <MediaPlayerDeviceClass.RECEIVER: 'receiver'>,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'directv',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <MediaPlayerEntityFeature: 21041>,
+    'translation_key': None,
+    'unique_id': '9XXXXXXXXXX9',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_check_attributes[media_player.unavailable_client-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'receiver',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Unavailable Client',
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 21041>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'media_player.unavailable_client',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unavailable',
+  })
+# ---

@@ -462,11 +462,16 @@ async def test_get_async_get_browse_image(
 
 
 async def test_media_browse(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
 ) -> None:
     """Test browsing media."""
     await async_setup_component(hass, DOMAIN, {"media_player": {"platform": "demo"}})
     await hass.async_block_till_done()
+
+    player = hass.data[DATA_COMPONENT].get_entity("media_player.browse")
+    player.async_set_context(Context(user_id="other-user-id"))
 
     client = await hass_ws_client(hass)
 
@@ -511,6 +516,7 @@ async def test_media_browse(
         "children": [],
     }
     assert mock_browse_media.mock_calls[0][1] == ("album", "abcd")
+    assert player._context.user_id == hass_admin_user.id
 
     with patch(
         "homeassistant.components.demo.media_player.DemoBrowsePlayer.async_browse_media",
