@@ -38,8 +38,18 @@ def device_info_response(request: pytest.FixtureRequest) -> str:
 
 
 @pytest.fixture
+def flodetect_events_response(request: pytest.FixtureRequest) -> str:
+    """Flo Detect events payload, replaced when parametrized."""
+    if hasattr(request, "param"):
+        return request.param
+    return load_fixture("flo/flodetect_events_response.json")
+
+
+@pytest.fixture
 def aioclient_mock_fixture(
-    aioclient_mock: AiohttpClientMocker, device_info_response: str
+    aioclient_mock: AiohttpClientMocker,
+    device_info_response: str,
+    flodetect_events_response: str,
 ) -> None:
     """Fixture to provide a aioclient mocker."""
     now = round(time.time())
@@ -90,7 +100,7 @@ def aioclient_mock_fixture(
     # Mocks Flo Detect events for flo.
     aioclient_mock.get(
         "https://api-gw.meetflo.com/api/v2/flodetect/events",
-        text=load_fixture("flo/flodetect_events_response.json"),
+        text=flodetect_events_response,
         status=HTTPStatus.OK,
         headers={"Content-Type": CONTENT_TYPE_JSON},
     )

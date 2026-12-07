@@ -282,13 +282,20 @@ class FloDeviceDataUpdateCoordinator(DataUpdateCoordinator[None]):
         """Update Flo Detect water-flow events from the API."""
         payload = await self.api_client.flodetect.get_events(self.mac_address, limit=20)
         events = self.api_client.flodetect.parse_events(payload)
-        if events:
-            self._last_water_event = max(
-                events,
-                key=lambda event: dt_util.parse_datetime(
-                    event.get("endAt") or event["startAt"], raise_on_error=True
-                ),
-            )
-        else:
-            self._last_water_event = None
+        newest: dict[str, Any] | None = None
+        newest_at: datetime | None = None
+        for event in events:
+            raw_timestamp = event.get("endAt") or event.get("startAt")
+            if not isinstance(raw_timestamp, str):
+                continue
+            # A well-formed but impossible date raises ValueError.
+            try:
+                timestamp = dt_util.parse_datetime(raw_timestamp)
+            except ValueError:
+                continue
+            if timestamp is None or (newest_at is not None and timestamp <= newest_at):
+                continue
+            newest = event
+            newest_at = timestamp
+        self._last_water_event = newest
         LOGGER.debug("Updated Flo Detect events: %s", payload)

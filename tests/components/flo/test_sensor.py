@@ -144,6 +144,66 @@ async def test_sensors(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
     )
 
 
+def _events_payload(*events: dict[str, object]) -> str:
+    """Build a Flo Detect events response for the shutoff valve."""
+    return json.dumps(
+        {"items": [{"macAddress": "111111111111", "events": list(events)}]}
+    )
+
+
+@pytest.mark.parametrize(
+    ("flodetect_events_response", "expected_gallons"),
+    [
+        pytest.param(
+            _events_payload(
+                {"id": "evt-blank", "totalGal": 99},
+                {
+                    "id": "evt-invalid",
+                    "endAt": "not-a-timestamp",
+                    "totalGal": 50,
+                },
+                {
+                    "id": "evt-start-only",
+                    "startAt": "2026-07-12T12:00:00-04:00",
+                    "totalGal": 1.1,
+                },
+                {
+                    "id": "evt-older",
+                    "endAt": "2026-07-12T10:14:41-04:00",
+                    "totalGal": 2.4,
+                },
+            ),
+            "1.1",
+            id="skips_unusable_timestamps",
+        ),
+        pytest.param(
+            _events_payload({"id": "evt-blank", "totalGal": 99}),
+            STATE_UNKNOWN,
+            id="no_usable_timestamp",
+        ),
+    ],
+    indirect=["flodetect_events_response"],
+)
+@pytest.mark.usefixtures("aioclient_mock_fixture")
+async def test_last_event_ignores_unusable_timestamps(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    expected_gallons: str,
+) -> None:
+    """Missing or unparseable event times do not fail the update."""
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        hass.states.get("sensor.smart_water_shutoff_last_water_event").state
+        == expected_gallons
+    )
+    assert hass.states.get("sensor.smart_water_shutoff_current_system_mode").state == (
+        "home"
+    )
+
+
 @pytest.mark.usefixtures("aioclient_mock_fixture")
 async def test_manual_update_entity(
     hass: HomeAssistant,
