@@ -44,6 +44,7 @@ _DEVICE_KEYS = (
     "device_consumption",
     "device_consumption_water",
     "device_consumption_gas",
+    "device_consumption_heat",
 )
 
 # The tool parameters only declare the fields, so every LLM can fill them in.
@@ -191,6 +192,9 @@ _PARAMETERS = probatio.Schema(
             "device_consumption_gas", description=f"Gas {_DEVICE_DESCRIPTION}"
         ): [DEVICE_CONSUMPTION_SCHEMA],
         probatio.Optional(
+            "device_consumption_heat", description=f"Heat {_DEVICE_DESCRIPTION}"
+        ): [DEVICE_CONSUMPTION_SCHEMA],
+        probatio.Optional(
             "fixed_costs",
             description=(
                 "Fixed costs, like standing charges, that are charged at the start "
@@ -272,8 +276,8 @@ class GetPreferencesTool(Tool):
     description = (
         "Get the energy preferences that the energy dashboard uses: the grid, "
         "solar, battery, gas, water and home energy sources, the devices that "
-        "track their electricity, water and gas consumption, and the fixed costs, "
-        "like standing charges, of the grid, gas and water."
+        "track their electricity, water, gas and heat consumption, and the fixed "
+        "costs, like standing charges, of the grid, gas and water."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False

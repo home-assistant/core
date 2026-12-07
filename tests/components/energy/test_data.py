@@ -194,6 +194,30 @@ async def test_energy_preferences_migration_from_version_1_4(
     ]
 
 
+async def test_energy_preferences_migration_from_version_1_6(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test that device_consumption_heat is added when migrating from v1.6 to v1.7."""
+    hass_storage["energy"] = {
+        "version": 1,
+        "minor_version": 6,
+        "key": "energy",
+        "data": {
+            "energy_sources": [],
+            "device_consumption": [],
+            "device_consumption_water": [],
+            "device_consumption_gas": [],
+            "fixed_costs": [],
+        },
+    }
+
+    manager = EnergyManager(hass)
+    await manager.async_initialize()
+
+    assert manager.data is not None
+    assert manager.data["device_consumption_heat"] == []
+
+
 async def test_battery_power_config_inverted_sets_stat_rate(
     hass: HomeAssistant,
 ) -> None:

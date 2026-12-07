@@ -50,6 +50,7 @@ async def test_validation_grid_power_valid(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
         "fixed_costs": [],
     }
 
@@ -92,6 +93,7 @@ async def test_validation_grid_power_wrong_unit(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
         "fixed_costs": [],
     }
 
@@ -156,6 +158,8 @@ async def test_validation_heat_power(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
+        "fixed_costs": [],
     }
 
 
@@ -233,6 +237,7 @@ async def test_validation_home_power(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
         "fixed_costs": [],
     }
 
@@ -275,6 +280,7 @@ async def test_validation_grid_power_wrong_state_class(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
         "fixed_costs": [],
     }
 
@@ -313,6 +319,7 @@ async def test_validation_grid_power_entity_missing(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
         "fixed_costs": [],
     }
 
@@ -347,6 +354,7 @@ async def test_validation_grid_power_entity_unavailable(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
         "fixed_costs": [],
     }
 
@@ -389,6 +397,7 @@ async def test_validation_grid_power_entity_non_numeric(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
         "fixed_costs": [],
     }
 
@@ -433,6 +442,7 @@ async def test_validation_grid_power_wrong_device_class(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
         "fixed_costs": [],
     }
 
@@ -481,6 +491,7 @@ async def test_validation_grid_power_different_units(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
         "fixed_costs": [],
     }
 
@@ -516,6 +527,7 @@ async def test_validation_grid_power_external_statistics(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
         "fixed_costs": [],
     }
 
@@ -551,6 +563,7 @@ async def test_validation_grid_power_recorder_untracked(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
         "fixed_costs": [],
     }
 
