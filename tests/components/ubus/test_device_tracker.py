@@ -634,6 +634,89 @@ async def test_unique_id_normalization_defers_when_other_entry_owns_the_id(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_removed_tracker_rediscovered_after_unique_id_normalized(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a raw-case tracker is rediscovered after its unique id is normalized.
+
+    The deferred rename leaves the tracker under the router's raw-case
+    unique id while its removal tombstone is keyed by the normalized
+    one; an exact-case lookup misses the tombstone, the raw-case MAC
+    stands in the tracked set, and the rediscovery under the same
+    entity id is suppressed.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    entry.add_to_hass(hass)
+    # An entry which the consolidation leaves in place, owning the
+    # normalized unique id and deferring this entry's rename.
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        version=3,
+        entry_id="00000000000000000000000000B",
+    )
+    other.add_to_hass(hass)
+    other_tracker = entity_registry.async_get_or_create(
+        DEVICE_TRACKER_DOMAIN,
+        DOMAIN,
+        MAC_PHONE,
+        config_entry=other,
+    )
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC_PHONE.upper())},
+    )
+    raw_entry = entity_registry.async_get_or_create(
+        DEVICE_TRACKER_DOMAIN,
+        DOMAIN,
+        MAC_PHONE.upper(),
+        config_entry=entry,
+        device_id=device.id,
+    )
+
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The rename was deferred: the tracker keeps its raw-case unique id.
+    assert entity_registry.async_get(raw_entry.entity_id).unique_id == MAC_PHONE.upper()
+    assert hass.states.get(raw_entry.entity_id).state == STATE_HOME
+
+    # The deferring entry's tracker is removed, releasing the normalized
+    # unique id.
+    entity_registry.async_remove(other_tracker.entity_id)
+    await hass.async_block_till_done()
+
+    # The rename the normalizer performs on a later merge, standing in
+    # for it here: the entity is re-pointed to the lowercase unique id
+    # while the tracked set still holds the raw case.
+    entity_registry.async_update_entity(raw_entry.entity_id, new_unique_id=MAC_PHONE)
+
+    # The removal now leaves a lowercase tombstone; the rediscovery must
+    # still run and reuse the entity id.
+    entity_registry.async_remove(raw_entry.entity_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        entity_registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE)
+        == raw_entry.entity_id
+    )
+    assert hass.states.get(raw_entry.entity_id).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_migration_device_merge_removes_duplicate_tracker(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
@@ -3600,6 +3683,67 @@ async def test_removed_tracker_not_recreated_from_expired_sighting(
         entity_registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE)
         is None
     )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_tracker_adopted_when_the_owning_entry_is_removed(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a tracker is adopted when the entry owning its unique id is removed.
+
+    A client skipped because another entry owns its unique id never
+    enters the skipping entry's tracked set, so the removal handler's
+    lookup covers the presence view too: the slot the removed entry
+    released is adopted without a reload, and the unchanged later polls
+    of the continuously present client signal nothing.
+    """
+    _mock, ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(hub.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # A same-host entrant whose settings differ keeps its router on its
+    # own entry, polling the same clients.
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        data={**MOCK_CONFIG, CONF_USERNAME: "other"},
+        title=MOCK_HOST,
+        entry_id="00000000000000000000000000B",
+    )
+    other.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(other.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The hub owns the tracker; the collision-kept entry skipped the
+    # client because the unique id slot is taken.
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert entity_registry.async_get(entity_id).config_entry_id == hub.entry_id
+
+    # Removing the owning entry releases the slot; the other entry adopts
+    # the tracker without a reload.
+    await hass.config_entries.async_remove(hub.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    adopted_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert adopted_id is not None
+    assert entity_registry.async_get(adopted_id).config_entry_id == other.entry_id
+    assert hass.states.get(adopted_id).state == STATE_HOME
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

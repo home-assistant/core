@@ -250,15 +250,35 @@ async def async_setup_entry(
         if TYPE_CHECKING:
             assert event.data["action"] == "remove"
         entity_id = event.data["entity_id"]
-        for mac in list(tracked):
+        # A client another entry's unique id keeps untracked never entered
+        # this set; the presence view widens the candidates to the MACs
+        # whose slot this removal may have released.
+        candidates = set(tracked)
+        presence = coordinator.data_or_none
+        if presence is not None:
+            candidates |= presence.reportable_macs(coordinator.consider_home())
+        matched: str | None = None
+        own = False
+        for mac in candidates:
+            # The tombstone keeps the unique id's stored case: lowercase
+            # after normalization re-pointed the entity, raw case before.
             deleted = entity_registry.deleted_entities.get(
                 (DEVICE_TRACKER_DOMAIN, DOMAIN, mac)
+            ) or entity_registry.deleted_entities.get(
+                (DEVICE_TRACKER_DOMAIN, DOMAIN, mac.lower())
             )
             if deleted is not None and deleted.entity_id == entity_id:
-                tracked.discard(mac)
+                matched = mac
+                own = deleted.config_entry_id == config_entry.entry_id
                 break
-        else:
+        if matched is None:
             return
+        if own:
+            # Normalization can re-point the entity after a scan adopted
+            # its raw-case unique id, leaving both cases in the set.
+            for tracked_mac in list(tracked):
+                if tracked_mac.lower() == matched.lower():
+                    tracked.discard(tracked_mac)
         # Defer rediscovery until the old entity's removal has released its
         # entity ID; otherwise the recreated tracker gets a suffixed one.
         hass.loop.call_soon(partial(_async_update_devices, None))
