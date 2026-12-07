@@ -184,6 +184,10 @@ ENTITY_FILTER_SELECTOR_CONFIG_SCHEMA = probatio.Schema(
         probatio.Optional("supported_features"): [
             probatio.All(probatio.EnsureList(), [str], _validate_supported_features)
         ],
+        # Capability attributes of the entity
+        probatio.Optional("capabilities"): {
+            str: [probatio.All(probatio.EnsureList(), [str])]
+        },
         # Unit of measurement of the entity
         probatio.Optional(CONF_UNIT_OF_MEASUREMENT): probatio.All(
             probatio.EnsureList(), [str]
@@ -224,6 +228,7 @@ class EntityFilterSelectorConfig(TypedDict, total=False):
     domain: str | list[str]
     device_class: str | list[str]
     supported_features: list[str]
+    capabilities: dict[str, list[str | list[str]]]
     unit_of_measurement: str | list[str]
 
 

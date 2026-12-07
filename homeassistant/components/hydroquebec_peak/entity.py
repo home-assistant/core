@@ -1,12 +1,12 @@
 """Base entity for the Hydro-Québec Peak Events integration."""
 
-from urllib.parse import quote
+from hydropeak_opendata import build_events_table_url
 
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, EVENTS_TABLE_URL
+from .const import DOMAIN
 from .coordinator import HydroQuebecPeakCoordinator
 
 
@@ -29,7 +29,5 @@ class HydroQuebecPeakEntity(CoordinatorEntity[HydroQuebecPeakCoordinator]):
             name=coordinator.offer,
             manufacturer="Hydro-Québec",
             entry_type=DeviceEntryType.SERVICE,
-            configuration_url=(
-                f"{EVENTS_TABLE_URL}&refine.offre={quote(coordinator.offer)}"
-            ),
+            configuration_url=build_events_table_url(coordinator.offer),
         )

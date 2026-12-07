@@ -56,7 +56,7 @@ from homeassistant.components.switch import (
     SwitchEntityDescription,
 )
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, async_noop, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -64,7 +64,6 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import UnifiConfigEntry
 from .const import ATTR_MANUFACTURER, DOMAIN
 from .entity import (
-    SubscriptionType,
     UnifiEntity,
     UnifiEntityDescription,
     async_client_device_info_fn,
@@ -266,8 +265,8 @@ class UnifiSwitchEntityDescription[HandlerT: APIHandler, ApiItemT: ApiItem](
     is_on_fn: Callable[[UnifiHub, ApiItemT], bool | None]
 
     # Optional
-    custom_subscribe: Callable[[aiounifi.Controller], SubscriptionType] | None = None
-    """Callback for additional subscriptions to any UniFi handler."""
+    additional_handler_fn: Callable[[aiounifi.Controller], APIHandler] | None = None
+    """Provide an additional handler used to calculate the switch state."""
     only_event_for_state_change: bool = False
     """Use only UniFi events to trigger state changes."""
 
@@ -317,7 +316,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSwitchEntityDescription, ...] = (
         allowed_fn=lambda hub, obj_id: hub.config.option_dpi_restrictions,
         api_handler_fn=lambda api: api.dpi_groups,
         control_fn=async_dpi_group_control_fn,
-        custom_subscribe=lambda api: api.dpi_apps.subscribe,
+        additional_handler_fn=lambda api: api.dpi_apps,
         device_info_fn=async_dpi_group_device_info_fn,
         is_on_fn=async_dpi_group_is_on_fn,
         name_fn=lambda group: group.name,
@@ -550,9 +549,13 @@ class UnifiSwitchEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
         """Register callbacks."""
         await super().async_added_to_hass()
 
-        if self.entity_description.custom_subscribe is not None:
+        if self.entity_description.additional_handler_fn is not None:
+            handler = self.entity_description.additional_handler_fn(self.api)
             self.async_on_remove(
-                self.entity_description.custom_subscribe(self.api)(
-                    self.async_signalling_callback, ItemEvent.CHANGED
-                ),
+                handler.subscribe(self.async_signalling_callback, ItemEvent.CHANGED)
+            )
+            self.async_on_remove(
+                self.hub.entity_loader.get_data_update_coordinator(
+                    handler
+                ).async_add_listener(async_noop)
             )
