@@ -21,13 +21,12 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.bluetooth import (
     FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS,
 )
-from homeassistant.components.sensor import ATTR_STATE_CLASS
+from homeassistant.components.sensor import SensorEntityCapabilityAttribute
 from homeassistant.components.xiaomi_ble.const import CONF_SLEEPY_DEVICE, DOMAIN
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -72,10 +71,14 @@ async def test_sensors(hass: HomeAssistant) -> None:
     temp_sensor_attribtes = temp_sensor.attributes
     assert temp_sensor.state == "36.8719980616822"
     assert (
-        temp_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Baby Thermometer 6FC1 Temperature"
+        temp_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Baby Thermometer 6FC1 Temperature"
     )
-    assert temp_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "°C"
-    assert temp_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    assert temp_sensor_attribtes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°C"
+    assert (
+        temp_sensor_attribtes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -109,9 +112,12 @@ async def test_xiaomi_formaldeyhde(hass: HomeAssistant) -> None:
     sensor = hass.states.get("sensor.smart_flower_pot_3e7a_formaldehyde")
     sensor_attr = sensor.attributes
     assert sensor.state == "2.44"
-    assert sensor_attr[ATTR_FRIENDLY_NAME] == "Smart Flower Pot 3E7A Formaldehyde"
-    assert sensor_attr[ATTR_UNIT_OF_MEASUREMENT] == "mg/m³"
-    assert sensor_attr[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        sensor_attr[EntityStateAttribute.FRIENDLY_NAME]
+        == "Smart Flower Pot 3E7A Formaldehyde"
+    )
+    assert sensor_attr[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "mg/m³"
+    assert sensor_attr[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -145,9 +151,12 @@ async def test_xiaomi_consumable(hass: HomeAssistant) -> None:
     sensor = hass.states.get("sensor.smart_flower_pot_3e7a_consumable")
     sensor_attr = sensor.attributes
     assert sensor.state == "96"
-    assert sensor_attr[ATTR_FRIENDLY_NAME] == "Smart Flower Pot 3E7A Consumable"
-    assert sensor_attr[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert sensor_attr[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        sensor_attr[EntityStateAttribute.FRIENDLY_NAME]
+        == "Smart Flower Pot 3E7A Consumable"
+    )
+    assert sensor_attr[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "%"
+    assert sensor_attr[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -180,8 +189,10 @@ async def test_xiaomi_score(hass: HomeAssistant) -> None:
 
     sensor_attr = sensor.attributes
     assert sensor.state == "83"
-    assert sensor_attr[ATTR_FRIENDLY_NAME] == "Smart Toothbrush 480C Score"
-    assert sensor_attr[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        sensor_attr[EntityStateAttribute.FRIENDLY_NAME] == "Smart Toothbrush 480C Score"
+    )
+    assert sensor_attr[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -324,30 +335,53 @@ async def test_xiaomi_hhccjcy01_not_connectable(hass: HomeAssistant) -> None:
     illum_sensor = hass.states.get("sensor.plant_sensor_3e7a_illuminance")
     illum_sensor_attr = illum_sensor.attributes
     assert illum_sensor.state == "0"
-    assert illum_sensor_attr[ATTR_FRIENDLY_NAME] == "Plant Sensor 3E7A Illuminance"
-    assert illum_sensor_attr[ATTR_UNIT_OF_MEASUREMENT] == "lx"
-    assert illum_sensor_attr[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        illum_sensor_attr[EntityStateAttribute.FRIENDLY_NAME]
+        == "Plant Sensor 3E7A Illuminance"
+    )
+    assert illum_sensor_attr[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "lx"
+    assert (
+        illum_sensor_attr[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
 
     cond_sensor = hass.states.get("sensor.plant_sensor_3e7a_conductivity")
     cond_sensor_attribtes = cond_sensor.attributes
     assert cond_sensor.state == "599"
-    assert cond_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Plant Sensor 3E7A Conductivity"
-    assert cond_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "μS/cm"
-    assert cond_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        cond_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Plant Sensor 3E7A Conductivity"
+    )
+    assert cond_sensor_attribtes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "μS/cm"
+    assert (
+        cond_sensor_attribtes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     moist_sensor = hass.states.get("sensor.plant_sensor_3e7a_moisture")
     moist_sensor_attribtes = moist_sensor.attributes
     assert moist_sensor.state == "64"
-    assert moist_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Plant Sensor 3E7A Moisture"
-    assert moist_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert moist_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        moist_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Plant Sensor 3E7A Moisture"
+    )
+    assert moist_sensor_attribtes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "%"
+    assert (
+        moist_sensor_attribtes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     temp_sensor = hass.states.get("sensor.plant_sensor_3e7a_temperature")
     temp_sensor_attribtes = temp_sensor.attributes
     assert temp_sensor.state == "24.4"
-    assert temp_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Plant Sensor 3E7A Temperature"
-    assert temp_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "°C"
-    assert temp_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        temp_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Plant Sensor 3E7A Temperature"
+    )
+    assert temp_sensor_attribtes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°C"
+    assert (
+        temp_sensor_attribtes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     # No battery sensor since its not connectable
 
@@ -411,37 +445,66 @@ async def test_xiaomi_hhccjcy01_only_some_sources_connectable(
     illum_sensor = hass.states.get("sensor.plant_sensor_3e7a_illuminance")
     illum_sensor_attr = illum_sensor.attributes
     assert illum_sensor.state == "0"
-    assert illum_sensor_attr[ATTR_FRIENDLY_NAME] == "Plant Sensor 3E7A Illuminance"
-    assert illum_sensor_attr[ATTR_UNIT_OF_MEASUREMENT] == "lx"
-    assert illum_sensor_attr[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        illum_sensor_attr[EntityStateAttribute.FRIENDLY_NAME]
+        == "Plant Sensor 3E7A Illuminance"
+    )
+    assert illum_sensor_attr[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "lx"
+    assert (
+        illum_sensor_attr[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
 
     cond_sensor = hass.states.get("sensor.plant_sensor_3e7a_conductivity")
     cond_sensor_attribtes = cond_sensor.attributes
     assert cond_sensor.state == "599"
-    assert cond_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Plant Sensor 3E7A Conductivity"
-    assert cond_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "μS/cm"
-    assert cond_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        cond_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Plant Sensor 3E7A Conductivity"
+    )
+    assert cond_sensor_attribtes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "μS/cm"
+    assert (
+        cond_sensor_attribtes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     moist_sensor = hass.states.get("sensor.plant_sensor_3e7a_moisture")
     moist_sensor_attribtes = moist_sensor.attributes
     assert moist_sensor.state == "64"
-    assert moist_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Plant Sensor 3E7A Moisture"
-    assert moist_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert moist_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        moist_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Plant Sensor 3E7A Moisture"
+    )
+    assert moist_sensor_attribtes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "%"
+    assert (
+        moist_sensor_attribtes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     temp_sensor = hass.states.get("sensor.plant_sensor_3e7a_temperature")
     temp_sensor_attribtes = temp_sensor.attributes
     assert temp_sensor.state == "24.4"
-    assert temp_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Plant Sensor 3E7A Temperature"
-    assert temp_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "°C"
-    assert temp_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        temp_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Plant Sensor 3E7A Temperature"
+    )
+    assert temp_sensor_attribtes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°C"
+    assert (
+        temp_sensor_attribtes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     batt_sensor = hass.states.get("sensor.plant_sensor_3e7a_battery")
     batt_sensor_attribtes = batt_sensor.attributes
     assert batt_sensor.state == "5"
-    assert batt_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Plant Sensor 3E7A Battery"
-    assert batt_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert batt_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        batt_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Plant Sensor 3E7A Battery"
+    )
+    assert batt_sensor_attribtes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "%"
+    assert (
+        batt_sensor_attribtes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -519,36 +582,45 @@ async def test_xiaomi_xmosb01xs(hass: HomeAssistant) -> None:
     occupancy_sensor_attribtes = occupancy_sensor.attributes
     assert occupancy_sensor.state == STATE_ON
     assert (
-        occupancy_sensor_attribtes[ATTR_FRIENDLY_NAME]
+        occupancy_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
         == "Occupancy Sensor 07B7 Occupancy"
     )
 
     illum_sensor = hass.states.get("sensor.occupancy_sensor_07b7_illuminance")
     illum_sensor_attr = illum_sensor.attributes
     assert illum_sensor.state == "111.0"
-    assert illum_sensor_attr[ATTR_FRIENDLY_NAME] == "Occupancy Sensor 07B7 Illuminance"
-    assert illum_sensor_attr[ATTR_UNIT_OF_MEASUREMENT] == "lx"
-    assert illum_sensor_attr[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        illum_sensor_attr[EntityStateAttribute.FRIENDLY_NAME]
+        == "Occupancy Sensor 07B7 Illuminance"
+    )
+    assert illum_sensor_attr[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "lx"
+    assert (
+        illum_sensor_attr[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
 
     illum_sensor = hass.states.get("sensor.occupancy_sensor_07b7_duration_detected")
     illum_sensor_attr = illum_sensor.attributes
     assert illum_sensor.state == "2"
     assert (
-        illum_sensor_attr[ATTR_FRIENDLY_NAME]
+        illum_sensor_attr[EntityStateAttribute.FRIENDLY_NAME]
         == "Occupancy Sensor 07B7 Duration detected"
     )
-    assert illum_sensor_attr[ATTR_UNIT_OF_MEASUREMENT] == "min"
-    assert illum_sensor_attr[ATTR_STATE_CLASS] == "measurement"
+    assert illum_sensor_attr[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "min"
+    assert (
+        illum_sensor_attr[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
 
     illum_sensor = hass.states.get("sensor.occupancy_sensor_07b7_duration_cleared")
     illum_sensor_attr = illum_sensor.attributes
     assert illum_sensor.state == "2"
     assert (
-        illum_sensor_attr[ATTR_FRIENDLY_NAME]
+        illum_sensor_attr[EntityStateAttribute.FRIENDLY_NAME]
         == "Occupancy Sensor 07B7 Duration cleared"
     )
-    assert illum_sensor_attr[ATTR_UNIT_OF_MEASUREMENT] == "min"
-    assert illum_sensor_attr[ATTR_STATE_CLASS] == "measurement"
+    assert illum_sensor_attr[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "min"
+    assert (
+        illum_sensor_attr[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -587,11 +659,14 @@ async def test_xiaomi_cgdk2_bind_key(hass: HomeAssistant) -> None:
     temp_sensor_attribtes = temp_sensor.attributes
     assert temp_sensor.state == "22.6"
     assert (
-        temp_sensor_attribtes[ATTR_FRIENDLY_NAME]
+        temp_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
         == "Temperature/Humidity Sensor 2089 Temperature"
     )
-    assert temp_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "°C"
-    assert temp_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    assert temp_sensor_attribtes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°C"
+    assert (
+        temp_sensor_attribtes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
