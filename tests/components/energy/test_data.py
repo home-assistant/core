@@ -85,48 +85,61 @@ async def test_energy_preferences_load_resolves_renamed_power_sensor(
     assert manager.data["energy_sources"][0]["stat_rate"] == "sensor.renamed_power"
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
-        pytest.param(
-            {
-                "type": "grid",
-                "stat_energy_from": "external:grid_import",
-                "power_config": {
-                    "stat_rate_from": "external:grid_import_power",
-                    "stat_rate_to": "external:grid_export_power",
-                },
-                "stat_rate": (
-                    "sensor.energy_grid_external:grid_import_power"
-                    "_external:grid_export_power_net_power"
-                ),
-            },
-            id="grid_two_sensors_external",
-        ),
-        pytest.param(
-            {
-                "type": "battery",
-                "stat_energy_from": "sensor.battery_energy_from",
-                "stat_energy_to": "sensor.battery_energy_to",
-                "power_config": {"stat_rate_inverted": "external:battery_power"},
-                "stat_rate": "sensor.external:battery_power_inverted",
-            },
-            id="battery_inverted_external",
-        ),
-    ],
-)
-async def test_energy_preferences_load_clears_invalid_external_power_stat_rate(
-    hass: HomeAssistant,
-    hass_storage: dict[str, Any],
-    source: dict[str, Any],
+async def test_energy_preferences_migration_from_version_1_6(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
 ) -> None:
-    """Test stored external transform power_config does not generate an invalid stat_rate."""
+    """Test that power transforms of external statistics are removed."""
+    grid_external = {"type": "grid", "stat_energy_from": "external:grid_import"}
+    battery_external = {
+        "type": "battery",
+        "stat_energy_from": "sensor.battery_energy_from",
+        "stat_energy_to": "sensor.battery_energy_to",
+    }
+    grid_standard = {
+        "type": "grid",
+        "stat_energy_from": "sensor.grid_import",
+        "power_config": {"stat_rate": "external:grid_power"},
+        "stat_rate": "external:grid_power",
+    }
+    battery_entity = {
+        "type": "battery",
+        "stat_energy_from": "sensor.battery_2_energy_from",
+        "stat_energy_to": "sensor.battery_2_energy_to",
+        "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+        "stat_rate": "sensor.battery_power_inverted",
+    }
     hass_storage["energy"] = {
         "version": 1,
         "minor_version": 6,
         "key": "energy",
         "data": {
-            "energy_sources": [source],
+            "energy_sources": [
+                {
+                    **grid_external,
+                    "power_config": {
+                        "stat_rate_from": "external:grid_import_power",
+                        "stat_rate_to": "external:grid_export_power",
+                    },
+                    "stat_rate": (
+                        "sensor.energy_grid_external:grid_import_power"
+                        "_external:grid_export_power_net_power"
+                    ),
+                },
+                {
+                    **battery_external,
+                    "power_config": {"stat_rate_inverted": "external:battery_power"},
+                    "stat_rate": "sensor.external:battery_power_inverted",
+                },
+                {
+                    "type": "grid",
+                    "stat_energy_from": None,
+                    "stat_energy_to": None,
+                    "power_config": {"stat_rate_inverted": "external:grid_power"},
+                    "stat_rate": "sensor.external:grid_power_inverted",
+                },
+                grid_standard,
+                battery_entity,
+            ],
             "device_consumption": [],
             "device_consumption_water": [],
             "device_consumption_gas": [],
@@ -138,7 +151,12 @@ async def test_energy_preferences_load_clears_invalid_external_power_stat_rate(
     await manager.async_initialize()
 
     assert manager.data is not None
-    assert "stat_rate" not in manager.data["energy_sources"][0]
+    assert manager.data["energy_sources"] == [
+        grid_external,
+        battery_external,
+        grid_standard,
+        battery_entity,
+    ]
 
 
 async def test_energy_preferences_default(hass: HomeAssistant) -> None:

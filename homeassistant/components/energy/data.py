@@ -26,7 +26,7 @@ from .const import (
 from .helpers import power_transform_sensors
 
 STORAGE_VERSION = 1
-STORAGE_MINOR_VERSION = 6
+STORAGE_MINOR_VERSION = 7
 STORAGE_KEY = DOMAIN
 
 
@@ -1008,6 +1008,23 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
         if old_major_version == 1 and old_minor_version < 6:
             data.setdefault("fixed_costs", [])
 
+        if old_major_version == 1 and old_minor_version < 7:
+            sources = []
+            for source in data.get("energy_sources", []):
+                power_config = source.get("power_config")
+                if power_config and not all(
+                    valid_entity_id(sensor)
+                    for sensor in power_transform_sensors(power_config)
+                ):
+                    del source["power_config"]
+                    source.pop("stat_rate", None)
+                    if source["type"] == "grid" and not (
+                        source.get("stat_energy_from") or source.get("stat_energy_to")
+                    ):
+                        continue
+                sources.append(source)
+            data["energy_sources"] = sources
+
         return data
 
 
@@ -1155,12 +1172,6 @@ class EnergyManager:
         if "stat_rate" in config:
             return {**source, "stat_rate": config["stat_rate"]}
 
-        sensors = power_transform_sensors(config)
-        if not sensors or not all(valid_entity_id(sensor) for sensor in sensors):
-            result = source.copy()
-            result.pop("stat_rate", None)
-            return result
-
         # For inverted or two-sensor config, set stat_rate to the power sensor
         return {**source, "stat_rate": generate_entity_id("battery", config)}
 
@@ -1178,12 +1189,6 @@ class EnergyManager:
         # If power_config has stat_rate (standard), just use it directly
         if "stat_rate" in config:
             return {**source, "stat_rate": config["stat_rate"]}
-
-        sensors = power_transform_sensors(config)
-        if not sensors or not all(valid_entity_id(sensor) for sensor in sensors):
-            result = source.copy()
-            result.pop("stat_rate", None)
-            return result
 
         # For inverted or two-sensor config, set stat_rate to the power sensor
         return {**source, "stat_rate": generate_entity_id("grid", config)}

@@ -49,11 +49,7 @@ from homeassistant.util.unit_system import METRIC_SYSTEM
 
 from .const import BATTERY_CHARGE_DIRECTIONS, BATTERY_DIRECTIONS, DOMAIN
 from .data import EnergyManager, FixedCostType, PowerConfig, async_get_manager
-from .helpers import (
-    generate_power_sensor_entity_id,
-    generate_power_sensor_unique_id,
-    power_transform_sensors,
-)
+from .helpers import generate_power_sensor_entity_id, generate_power_sensor_unique_id
 
 SUPPORTED_STATE_CLASSES = {
     SensorStateClass.MEASUREMENT,
@@ -359,8 +355,11 @@ class SensorManager:
         """Check if power_config needs a transform sensor."""
         # Standard stat_rate configs don't need a transform sensor; battery
         # directions do even with one sensor, because charging is negative
-        sensors = power_transform_sensors(power_config)
-        return bool(sensors) and all(valid_entity_id(sensor) for sensor in sensors)
+        return (
+            "stat_rate_inverted" in power_config
+            or ("stat_rate_from" in power_config and "stat_rate_to" in power_config)
+            or any(power_key in power_config for _, power_key in BATTERY_DIRECTIONS)
+        )
 
     async def _async_remove_fixed_cost_sensor(
         self, entity: EnergyFixedCostSensor
