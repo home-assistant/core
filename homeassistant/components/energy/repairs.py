@@ -130,13 +130,17 @@ def _async_move_cost_sensor(hass: HomeAssistant, stat_energy_from: str) -> None:
 async def async_migrate_gas_to_heat(hass: HomeAssistant, stat_energy_from: str) -> bool:
     """Move a gas source to heat.
 
-    The last gas source also takes the gas devices and gas fixed costs along.
+    The last gas source also takes the gas devices measured in energy units and
+    the gas fixed costs along.
     """
     manager = await async_get_manager(hass)
     all_gas_devices = (
         manager.data.get("device_consumption_gas", []) if manager.data else []
     )
-    stats = {stat_energy_from}
+    stats = {
+        stat_energy_from,
+        *(device["stat_consumption"] for device in all_gas_devices),
+    }
     stats.update(
         stat_rate
         for item in (*_gas_sources(manager), *all_gas_devices)
@@ -179,10 +183,17 @@ async def async_migrate_gas_to_heat(hass: HomeAssistant, stat_energy_from: str) 
         ]
     }
     if last_gas_source:
-        update["device_consumption_gas"] = []
+        heat_devices = [
+            device
+            for device in gas_devices
+            if units.get(device["stat_consumption"]) in _ENERGY_UNITS
+        ]
+        update["device_consumption_gas"] = [
+            device for device in gas_devices if device not in heat_devices
+        ]
         update["device_consumption_heat"] = [
             *prefs.get("device_consumption_heat", []),
-            *(_without_flow_rate(device, units) for device in gas_devices),
+            *(_without_flow_rate(device, units) for device in heat_devices),
         ]
         update["fixed_costs"] = [
             {**fixed_cost, "type": "heat"}
