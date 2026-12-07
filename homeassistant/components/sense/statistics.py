@@ -1,5 +1,6 @@
 """Import correctly timestamped hourly statistics for the Sense trend sensors."""
 
+import asyncio
 from datetime import datetime, timedelta
 import logging
 
@@ -97,11 +98,11 @@ class SenseStatistics:
         self._gateway = gateway
         self._store = statistics_store(hass, entry_id)
         self._hourly: dict[datetime, dict[str, float]] = {}
-        self._day_open: set[datetime] = set()
         self._provisional: tuple[datetime, dict[str, float]] | None = None
         self._loaded = False
         self._resume: datetime | None = None
         self._not_before: datetime | None = None
+        self._lock = asyncio.Lock()
 
     async def _async_load(self, window_end: datetime) -> None:
         """Find where the imports before the last restart stopped.
@@ -123,6 +124,11 @@ class SenseStatistics:
 
     async def async_import(self) -> None:
         """Fetch any hours still missing from the window and rewrite it."""
+        async with self._lock:
+            await self._async_import()
+
+    async def _async_import(self) -> None:
+        """Fetch any hours still missing from the window and rewrite it."""
         now = dt_util.utcnow()
         window_end = _as_utc_hour(now)
         window = _hours_between(window_end - timedelta(hours=WINDOW_HOURS), window_end)
@@ -131,38 +137,32 @@ class SenseStatistics:
 
         first = window[0]
         if self._resume is not None:
-            first = min(first, self._resume)
-        day_start = self._gateway.trend_start(Scale.DAY)
-        if day_start is not None:
-            day_start = dt_util.as_utc(day_start)
+            first = max(
+                min(first, self._resume),
+                window[0] - timedelta(hours=MAX_BACKFILL_HOURS),
+            )
         for hour in _hours_between(first, window_end):
             if hour not in self._hourly and (values := await self._async_fetch(hour)):
                 self._hourly[hour] = values
-                if day_start is None or hour >= day_start:
-                    self._day_open.add(hour)
-
-        if (
-            day_start is not None
-            and now >= day_start + timedelta(minutes=TREND_UPDATE_MINUTES[0])
-            and (settled := sorted(hour for hour in self._day_open if hour < day_start))
-        ):
-            for hour in settled:
-                if values := await self._async_fetch(hour):
-                    self._hourly[hour] = values
-                    self._day_open.discard(hour)
-            first = min(first, settled[0])
 
         if self._not_before is not None:
             first = max(first, self._not_before)
         hours = _hours_between(first, window_end)
-        imported = bool(hours) and await self._async_import_hours(hours, self._hourly)
+        written_until = (
+            await self._async_import_hours(hours, self._hourly) if hours else None
+        )
         if now.minute < TREND_UPDATE_MINUTES[0]:
             self._hourly.pop(window[-1], None)
-            self._day_open.discard(window[-1])
-        if imported:
-            self._resume = None
+        if written_until is not None:
+            self._resume = (
+                None
+                if written_until >= hours[-1]
+                else written_until + timedelta(hours=1)
+            )
             # An evicted hour is still unsettled, so it is not counted as imported.
-            if settled_hours := [hour for hour in hours if hour in self._hourly]:
+            if settled_hours := [
+                hour for hour in hours if hour <= written_until and hour in self._hourly
+            ]:
                 await self._store.async_save(
                     {"last_imported": settled_hours[-1].isoformat()}
                 )
@@ -170,7 +170,6 @@ class SenseStatistics:
         cutoff = window[-1] - timedelta(hours=MAX_CACHED_HOURS)
         for hour in [hour for hour in self._hourly if hour < cutoff]:
             del self._hourly[hour]
-        self._day_open.intersection_update(self._hourly)
         if now.minute >= TREND_UPDATE_MINUTES[-1] and (
             values := await self._async_fetch(window_end)
         ):
@@ -183,14 +182,15 @@ class SenseStatistics:
         follow ours, so until the first refresh of the hour imports the final value
         the Energy dashboard shows a wrong bar for it. This makes no API calls.
         """
-        if self._provisional is None:
-            return
-        hour, values = self._provisional
-        if hour != _as_utc_hour(dt_util.utcnow()) - timedelta(hours=1):
-            return
-        if self._not_before is not None and hour < self._not_before:
-            return
-        await self._async_import_hours([hour], {hour: values})
+        async with self._lock:
+            if self._provisional is None:
+                return
+            hour, values = self._provisional
+            if hour != _as_utc_hour(dt_util.utcnow()) - timedelta(hours=1):
+                return
+            if self._not_before is not None and hour < self._not_before:
+                return
+            await self._async_import_hours([hour], {hour: values})
 
     async def _async_fetch(self, hour: datetime) -> dict[str, float] | None:
         """Fetch the energy of one hour, or None if Sense answered for another."""
@@ -206,20 +206,24 @@ class SenseStatistics:
 
     async def _async_import_hours(
         self, hours: list[datetime], hourly: dict[datetime, dict[str, float]]
-    ) -> bool:
-        """Import the given consecutive hours for every target, if there are any."""
+    ) -> datetime | None:
+        """Import the given consecutive hours for every target, if there are any.
+
+        Returns the last hour every target is done with, or None without targets.
+        """
         if not (targets := self._targets()):
-            return False
+            return None
 
         recorder = get_instance(self._hass)
+        # Read only after the recorder has committed the previous import.
+        await recorder.async_block_till_done()
         units, anchors, existing, changes = await recorder.async_add_executor_job(
             self._read_statistics,
             set(targets),
             hours[0],
             hours[-1] + timedelta(hours=1),
         )
-        self._write(targets, hours, hourly, units, anchors, existing, changes)
-        return True
+        return self._write(targets, hours, hourly, units, anchors, existing, changes)
 
     def _targets(self) -> dict[str, tuple[Scale, str]]:
         """Return the entity ID of each taken-over sensor and what it reports.
@@ -338,19 +342,26 @@ class SenseStatistics:
         anchors: dict[str, tuple[float, float]],
         existing: dict[str, dict[float, StatisticsRow]],
         changes: dict[str, dict[float, float]],
-    ) -> None:
-        """Import the window for every target, each continuing its own sum."""
+    ) -> datetime:
+        """Import the window for every target, each continuing its own sum.
+
+        Returns the last hour of the window that every target is done with.
+        """
         newest = window[-1]
+        written_until = newest
         for entity_id, (scale, variant) in targets.items():
             # After a reset the period-to-date value no longer describes the hour.
             period_start = self._gateway.trend_start(scale)
             period_reset = (
                 period_start is not None and dt_util.as_utc(period_start) > newest
             )
+            if (unit := units.get(entity_id)) is None:
+                continue
             if not (compiled := existing.get(entity_id)):
+                # The recorder has not compiled any of the window yet.
+                written_until = min(written_until, window[0] - timedelta(hours=1))
                 continue
             compiled_until = max(compiled)
-            unit = units[entity_id]
             convert = EnergyConverter.converter_factory(
                 UnitOfEnergy.KILO_WATT_HOUR, unit
             )
@@ -387,3 +398,5 @@ class SenseStatistics:
                 rows.append(row)
             if rows:
                 async_import_statistics(self._hass, _metadata(entity_id, unit), rows)
+                written_until = min(written_until, rows[-1]["start"])
+        return written_until

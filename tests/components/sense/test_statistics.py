@@ -271,46 +271,6 @@ async def test_anchor_found_past_a_newer_row(
     assert rows[0]["sum"] == pytest.approx(1000.0 + HOURLY_ENERGY["usage"])
 
 
-async def test_grid_hours_refetched_once_their_day_ends(
-    hass: HomeAssistant,
-    mock_sense: MagicMock,
-    config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-    mock_trends: MockTrends,
-) -> None:
-    """Test hours fetched during their day are rewritten from the completed day.
-
-    Sense scales the hourly grid values to the day's totals so far, so only the
-    values read after the day ends add up to its final totals.
-    """
-    freezer.move_to("2026-01-15 22:01:00+00:00")
-    mock_trends.period_start = dt_util.parse_datetime("2026-01-15 00:00:00+00:00")
-    await setup_and_import(hass, config_entry, freezer)
-    early = window("2026-01-15 22:10:00+00:00")
-
-    final_from_grid = 2.0
-    mock_trends.energy = HOURLY_ENERGY | {"from_grid": final_from_grid}
-    mock_trends.period_start = dt_util.parse_datetime("2026-01-16 00:00:00+00:00")
-    freezer.move_to("2026-01-16 00:05:00+00:00")
-    for hour in ("2026-01-15 22:00:00+00:00", "2026-01-15 23:00:00+00:00"):
-        await seed_compiled_hour(hass, dt_util.parse_datetime(hour))
-    await trigger_trend_refresh(hass, freezer)
-    await async_wait_recording_done(hass)
-
-    rows = (await get_stats(hass, [FROM_GRID], early[0]))[FROM_GRID]
-    assert [row["start"] for row in rows] == [
-        (early[0] + timedelta(hours=offset)).timestamp() for offset in range(8)
-    ]
-    assert [row["sum"] for row in rows] == pytest.approx(
-        [final_from_grid * (offset + 1) for offset in range(8)]
-    )
-
-    # A completed day is only fetched again once.
-    await trigger_trend_refresh(hass, freezer)
-    fetched = [call.args[1] for call in mock_sense.get_trend_data.call_args_list]
-    assert fetched.count(early[0]) == 2
-
-
 async def test_outage_before_window_keeps_recorder_rows(
     hass: HomeAssistant,
     mock_sense: MagicMock,
@@ -932,6 +892,57 @@ async def test_restart_backfills_hours_since_last_import(
 
     assert await get_sums(hass, USAGE) == pytest.approx(
         [1000.0, *(1000.0 + HOURLY_ENERGY["usage"] * offset for offset in range(1, 10))]
+    )
+
+
+async def test_backfill_resumes_where_the_recorder_stopped(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test backfilled hours the recorder had not compiled yet are imported later."""
+    freezer.move_to(NOW)
+    last_imported = window()[0] - timedelta(hours=4)
+    store_last_imported(hass_storage, config_entry, last_imported)
+    async_import_statistics(
+        hass,
+        seed_metadata(USAGE),
+        [
+            StatisticData(
+                start=last_imported + timedelta(hours=offset), state=1.0, sum=1000.0
+            )
+            for offset in range(4)
+        ],
+    )
+    await async_wait_recording_done(hass)
+
+    await setup_platform(hass, config_entry, Platform.SENSOR)
+    await trigger_trend_refresh(hass, freezer)
+    await async_wait_recording_done(hass)
+    assert await get_sums(hass, USAGE) == pytest.approx(
+        [1000.0 + HOURLY_ENERGY["usage"] * offset for offset in range(4)]
+    )
+
+    # The recorder catches up once the first hour it missed has left the window.
+    async_import_statistics(
+        hass,
+        seed_metadata(USAGE),
+        [
+            StatisticData(
+                start=last_imported + timedelta(hours=offset), state=1.0, sum=1000.0
+            )
+            for offset in range(4, 11)
+        ],
+    )
+    await async_wait_recording_done(hass)
+    freezer.move_to("2026-01-15 11:05:00+00:00")
+    await trigger_trend_refresh(hass, freezer)
+    await async_wait_recording_done(hass)
+
+    assert await get_sums(hass, USAGE) == pytest.approx(
+        [1000.0 + HOURLY_ENERGY["usage"] * offset for offset in range(11)]
     )
 
 

@@ -4,8 +4,8 @@
   "categories": ["energy.meters_monitoring"],
   "codeowners": ["@kbickar"],
   "config_flow": true,
-  "dependencies": ["recorder"],
   "connectivity": ["cloud"],
+  "dependencies": ["recorder"],
   "dhcp": [
     {
       "hostname": "sense-*",
