@@ -8,19 +8,13 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PLAY_PAUSE,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
     MediaPlayerEntityFeature,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, TargetKey
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -414,12 +408,12 @@ async def test_unjoin_group_is_none(
 @pytest.mark.parametrize(
     ("service", "command"),
     [
-        (SERVICE_MEDIA_PLAY, "play"),
-        (SERVICE_MEDIA_PAUSE, "pause"),
-        (SERVICE_MEDIA_PLAY_PAUSE, "playPause"),
-        (SERVICE_MEDIA_STOP, "stop"),
-        (SERVICE_MEDIA_NEXT_TRACK, "next"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "previous"),
+        (MediaPlayerService.MEDIA_PLAY, "play"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause"),
+        (MediaPlayerService.MEDIA_PLAY_PAUSE, "playPause"),
+        (MediaPlayerService.MEDIA_STOP, "stop"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "next"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "previous"),
     ],
 )
 async def test_stream_transport_controls(
@@ -449,7 +443,7 @@ async def test_stream_transport_controls(
         MEDIA_PLAYER_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: "media_player.test_client_1_snapcast_client",
+            TargetKey.ENTITY_ID: "media_player.test_client_1_snapcast_client",
         },
         blocking=True,
     )

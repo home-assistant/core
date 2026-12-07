@@ -186,6 +186,9 @@
       "music_surround_level": {
         "name": "Surround level (music)"
       },
+      "queue_playback_speed": {
+        "name": "Playback speed"
+      },
       "sub_crossover": {
         "name": "Subwoofer crossover"
       },
@@ -651,18 +654,18 @@
       }
     },
     "transfer_queue": {
-      "description": "Transfers a player's queue to another player.",
+      "description": "Moves the queue of a source player to the targeted player.",
       "fields": {
         "auto_play": {
           "description": "Start playing the queue on the target player. Omit to use the default behavior.",
           "name": "Autoplay"
         },
         "source_player": {
-          "description": "The source media player which has the queue you want to transfer. When omitted, the first playing player will be used.",
+          "description": "The source media player which has the queue you want to move. When omitted, the first playing player will be used.",
           "name": "Source media player"
         }
       },
-      "name": "Transfer queue"
+      "name": "Move queue"
     }
   }
 }

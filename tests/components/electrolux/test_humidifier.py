@@ -9,15 +9,11 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.humidifier import (
-    ATTR_HUMIDITY,
-    ATTR_MODE,
     DOMAIN as HUMIDIFIER_DOMAIN,
-    SERVICE_SET_HUMIDITY,
-    SERVICE_SET_MODE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    HumidifierService,
+    HumidifierServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -58,7 +54,7 @@ async def test_humidifier(
             "electrolux_dehumidifier",
             "humidifier.dehumidifier",
             {},
-            SERVICE_TURN_ON,
+            HumidifierService.TURN_ON,
             {},
             [{"executeCommand": "ON"}],
         ),
@@ -66,7 +62,7 @@ async def test_humidifier(
             "electrolux_dehumidifier",
             "humidifier.dehumidifier",
             {},
-            SERVICE_TURN_OFF,
+            HumidifierService.TURN_OFF,
             {},
             [{"executeCommand": "OFF"}],
         ),
@@ -75,24 +71,24 @@ async def test_humidifier(
             "electrolux_dehumidifier",
             "humidifier.dehumidifier",
             {"applianceState": "RUNNING"},
-            SERVICE_SET_HUMIDITY,
-            {ATTR_HUMIDITY: 35},
+            HumidifierService.SET_HUMIDITY,
+            {HumidifierServiceArgument.HUMIDITY: 35},
             [{"targetHumidity": 35}],
         ),
         (
             "electrolux_dehumidifier",
             "humidifier.dehumidifier",
             {"applianceState": "RUNNING"},
-            SERVICE_SET_HUMIDITY,
-            {ATTR_HUMIDITY: 45},
+            HumidifierService.SET_HUMIDITY,
+            {HumidifierServiceArgument.HUMIDITY: 45},
             [{"targetHumidity": 45}],
         ),
         (
             "electrolux_dehumidifier",
             "humidifier.dehumidifier",
             {"applianceState": "RUNNING"},
-            SERVICE_SET_HUMIDITY,
-            {ATTR_HUMIDITY: 85},
+            HumidifierService.SET_HUMIDITY,
+            {HumidifierServiceArgument.HUMIDITY: 85},
             [{"targetHumidity": 85}],
         ),
         # set mode command tests
@@ -100,32 +96,32 @@ async def test_humidifier(
             "electrolux_dehumidifier",
             "humidifier.dehumidifier",
             {"applianceState": "RUNNING"},
-            SERVICE_SET_MODE,
-            {ATTR_MODE: "AUTO"},
+            HumidifierService.SET_MODE,
+            {HumidifierServiceArgument.MODE: "AUTO"},
             [{"mode": "AUTO"}],
         ),
         (
             "electrolux_dehumidifier",
             "humidifier.dehumidifier",
             {"applianceState": "RUNNING"},
-            SERVICE_SET_MODE,
-            {ATTR_MODE: "CONTINUOUS"},
+            HumidifierService.SET_MODE,
+            {HumidifierServiceArgument.MODE: "CONTINUOUS"},
             [{"mode": "CONTINUOUS"}],
         ),
         (
             "electrolux_dehumidifier",
             "humidifier.dehumidifier",
             {"applianceState": "RUNNING"},
-            SERVICE_SET_MODE,
-            {ATTR_MODE: "DRY"},
+            HumidifierService.SET_MODE,
+            {HumidifierServiceArgument.MODE: "DRY"},
             [{"mode": "DRY"}],
         ),
         (
             "electrolux_dehumidifier",
             "humidifier.dehumidifier",
             {"applianceState": "RUNNING"},
-            SERVICE_SET_MODE,
-            {ATTR_MODE: "QUIET"},
+            HumidifierService.SET_MODE,
+            {HumidifierServiceArgument.MODE: "QUIET"},
             [{"mode": "QUIET"}],
         ),
     ],
@@ -158,7 +154,7 @@ async def test_commands(
     await hass.services.async_call(
         HUMIDIFIER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id} | data,
+        {TargetKey.ENTITY_ID: entity_id} | data,
         blocking=True,
     )
     assert appliances.send_command.mock_calls == [

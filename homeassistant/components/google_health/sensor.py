@@ -43,6 +43,7 @@ from .coordinator import (
     GoogleHealthBodyCoordinator,
     GoogleHealthDataUpdateCoordinator,
     GoogleHealthDeviceCoordinator,
+    GoogleHealthHeartRateCoordinator,
     GoogleHealthNutritionCoordinator,
     GoogleHealthNutritionData,
     GoogleHealthSleepCoordinator,
@@ -329,6 +330,58 @@ BODY_SENSORS: list[
     ),
 ]
 
+HEART_RATE_SENSORS: list[
+    GoogleHealthSensorEntityDescription[GoogleHealthHeartRateCoordinator, Any]
+] = [
+    GoogleHealthSensorEntityDescription[GoogleHealthHeartRateCoordinator, int | None](
+        key="heart_rate",
+        translation_key="heart_rate",
+        native_unit_of_measurement="bpm",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: (
+            data.heart_rate.beats_per_minute if data and data.heart_rate else None
+        ),
+    ),
+    GoogleHealthSensorEntityDescription[GoogleHealthHeartRateCoordinator, float | None](
+        key="average_heart_rate",
+        translation_key="average_heart_rate",
+        native_unit_of_measurement="bpm",
+        suggested_display_precision=0,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: (
+            data.heart_rate_rollup.beats_per_minute_avg
+            if data and data.heart_rate_rollup
+            else None
+        ),
+    ),
+    GoogleHealthSensorEntityDescription[GoogleHealthHeartRateCoordinator, float | None](
+        key="minimum_heart_rate",
+        translation_key="minimum_heart_rate",
+        native_unit_of_measurement="bpm",
+        suggested_display_precision=0,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_registry_enabled_default=False,
+        value_fn=lambda data: (
+            data.heart_rate_rollup.beats_per_minute_min
+            if data and data.heart_rate_rollup
+            else None
+        ),
+    ),
+    GoogleHealthSensorEntityDescription[GoogleHealthHeartRateCoordinator, float | None](
+        key="maximum_heart_rate",
+        translation_key="maximum_heart_rate",
+        native_unit_of_measurement="bpm",
+        suggested_display_precision=0,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_registry_enabled_default=False,
+        value_fn=lambda data: (
+            data.heart_rate_rollup.beats_per_minute_max
+            if data and data.heart_rate_rollup
+            else None
+        ),
+    ),
+]
+
 SLEEP_SENSORS: list[
     GoogleHealthSensorEntityDescription[GoogleHealthSleepCoordinator, Any]
 ] = [
@@ -597,6 +650,11 @@ async def async_setup_entry(
         entities.extend(
             GoogleHealthSensor(body_coordinator, entry.entry_id, description)
             for description in BODY_SENSORS
+        )
+    if (heart_rate_coordinator := data.heart_rate_coordinator) is not None:
+        entities.extend(
+            GoogleHealthSensor(heart_rate_coordinator, entry.entry_id, description)
+            for description in HEART_RATE_SENSORS
         )
     if (sleep_coordinator := data.sleep_coordinator) is not None:
         entities.extend(
