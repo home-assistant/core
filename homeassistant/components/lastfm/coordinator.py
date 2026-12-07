@@ -86,6 +86,7 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
         callback: Callable[[], _T],
         *,
         allow_hidden: bool = False,
+        skip_user_on_error: bool = False,
     ) -> _T | None:
         """Fetch data from a Last.fm read method."""
         if self._pro_restricted:
@@ -102,7 +103,7 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
                     if username not in self._warned_pro_users:
                         self._warned_pro_users.add(username)
                         LOGGER.warning(
-                            "Last.fm read access for %s requires a Pro subscription. "
+                            "LastFM read access for %s requires a Pro subscription. "
                             "Scrobbling will remain available",
                             username,
                         )
@@ -110,24 +111,31 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
                     if username not in self._warned_hidden_users:
                         self._warned_hidden_users.add(username)
                         LOGGER.warning(
-                            "Last.fm user %s has hidden their recent listening "
+                            "LastFM user %s has hidden their recent listening "
                             "information (https://www.last.fm/settings/privacy)",
                             username,
                         )
-                elif self.last_update_success:
+                else:
                     LOGGER.error(
-                        "Last.fm %s for %s failed: %s",
-                        description,
+                        "LastFM update for %s failed: %s",
                         username,
                         format_lastfm_error(exc),
                     )
-            elif self.last_update_success:
+            else:
                 LOGGER.error(
-                    "Last.fm %s for %s failed: %s",
-                    description,
+                    "LastFM update for %s failed: %s",
                     username,
                     format_lastfm_error(exc),
                 )
+
+            if skip_user_on_error and not (
+                isinstance(exc, WSError)
+                and (
+                    exc.status == ERROR_CODE_PRO_REQUIRED
+                    or (allow_hidden and exc.status == ERROR_CODE_LOGIN_REQUIRED)
+                )
+            ):
+                raise
 
             return None
 
@@ -159,15 +167,28 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
                 res[username] = data
         return res
 
-    def _get_user_data(self, username: str) -> LastFMUserData:
+    def _get_user_data(self, username: str) -> LastFMUserData | None:
         """Fetch the data of a Last.fm user."""
-        user = self._client.get_user(username)
+        try:
+            user = self._client.get_user(username)
+        except PyLastError as exc:
+            self._raise_if_auth_failed(exc)
+            LOGGER.error(
+                "Last.fm user lookup for %s failed: %s",
+                username,
+                format_lastfm_error(exc),
+            )
+            return None
 
-        play_count = self._get_read_data(
-            username,
-            "play count",
-            lambda: int(user.get_playcount()),
-        )
+        try:
+            play_count = self._get_read_data(
+                username,
+                "play count",
+                lambda: int(user.get_playcount()),
+                skip_user_on_error=True,
+            )
+        except PyLastError:
+            return None
         image = self._get_read_data(
             username,
             "profile image",
@@ -184,12 +205,16 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
             user.get_now_playing,
             allow_hidden=True,
         )
-        last_tracks = self._get_read_data(
-            username,
-            "recent tracks",
-            lambda: user.get_recent_tracks(limit=1),
-            allow_hidden=True,
-        )
+        try:
+            last_tracks = self._get_read_data(
+                username,
+                "recent tracks",
+                lambda: user.get_recent_tracks(limit=1),
+                allow_hidden=True,
+                skip_user_on_error=True,
+            )
+        except PyLastError:
+            return None
 
         if now_playing is not None and last_tracks is not None:
             self._warned_hidden_users.discard(username)
