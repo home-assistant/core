@@ -6,13 +6,13 @@ from unittest.mock import Mock
 from dynalite_devices_lib.cover import DynaliteTimeCoverWithTiltDevice
 from dynalite_devices_lib.dynalitebase import DynaliteBaseDevice
 import pytest
+from pytest_homeassistant.common import mock_restore_cache
 
 from homeassistant.components.cover import (
     ATTR_CURRENT_POSITION,
     ATTR_CURRENT_TILT_POSITION,
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
+    CoverServiceArgument,
     CoverState,
 )
 from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_FRIENDLY_NAME
@@ -27,8 +27,6 @@ from .common import (
     create_mock_device,
     run_service_tests,
 )
-
-from tests.common import mock_restore_cache
 
 
 @pytest.fixture
@@ -75,7 +73,7 @@ async def test_cover_setup(hass: HomeAssistant, mock_device: Mock) -> None:
             {
                 ATTR_SERVICE: "set_cover_position",
                 ATTR_METHOD: "async_set_cover_position",
-                ATTR_ARGS: {ATTR_POSITION: 50},
+                ATTR_ARGS: {CoverServiceArgument.POSITION: 50},
             },
             {ATTR_SERVICE: "open_cover_tilt", ATTR_METHOD: "async_open_cover_tilt"},
             {ATTR_SERVICE: "close_cover_tilt", ATTR_METHOD: "async_close_cover_tilt"},
@@ -83,7 +81,7 @@ async def test_cover_setup(hass: HomeAssistant, mock_device: Mock) -> None:
             {
                 ATTR_SERVICE: "set_cover_tilt_position",
                 ATTR_METHOD: "async_set_cover_tilt_position",
-                ATTR_ARGS: {ATTR_TILT_POSITION: 50},
+                ATTR_ARGS: {CoverServiceArgument.TILT_POSITION: 50},
             },
         ],
     )

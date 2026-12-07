@@ -6,6 +6,7 @@ from typing import Any
 
 from aiohttp.test_utils import TestClient
 from freezegun.api import FrozenDateTimeFactory
+from pytest_homeassistant.common import async_capture_events, async_fire_time_changed
 
 from homeassistant.components.mobile_app.const import (
     DATA_LIVE_ACTIVITY_TOKENS,
@@ -15,8 +16,6 @@ from homeassistant.components.mobile_app.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
-
-from tests.common import async_capture_events, async_fire_time_changed
 
 
 async def test_webhook_update_live_activity_token(

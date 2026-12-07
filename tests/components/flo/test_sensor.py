@@ -3,19 +3,21 @@
 import json
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
-from homeassistant.components.sensor import ATTR_STATE_CLASS, SensorStateClass
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
+)
+from homeassistant.const import STATE_UNKNOWN, CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
-
-from tests.common import MockConfigEntry
-from tests.test_util.aiohttp import AiohttpClientMocker
 
 
 @pytest.mark.usefixtures("aioclient_mock_fixture")
@@ -37,7 +39,7 @@ async def test_sensors(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
     )
     assert (
         hass.states.get("sensor.smart_water_shutoff_today_s_water_usage").attributes[
-            ATTR_STATE_CLASS
+            SensorEntityCapabilityAttribute.STATE_CLASS
         ]
         == SensorStateClass.TOTAL_INCREASING
     )
@@ -45,7 +47,7 @@ async def test_sensors(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
     assert hass.states.get("sensor.smart_water_shutoff_water_flow_rate").state == "0"
     assert (
         hass.states.get("sensor.smart_water_shutoff_water_flow_rate").attributes[
-            ATTR_STATE_CLASS
+            SensorEntityCapabilityAttribute.STATE_CLASS
         ]
         == SensorStateClass.MEASUREMENT
     )
@@ -53,7 +55,7 @@ async def test_sensors(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
     assert hass.states.get("sensor.smart_water_shutoff_water_pressure").state == "54.2"
     assert (
         hass.states.get("sensor.smart_water_shutoff_water_pressure").attributes[
-            ATTR_STATE_CLASS
+            SensorEntityCapabilityAttribute.STATE_CLASS
         ]
         == SensorStateClass.MEASUREMENT
     )
@@ -61,7 +63,7 @@ async def test_sensors(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
     assert hass.states.get("sensor.smart_water_shutoff_water_temperature").state == "70"
     assert (
         hass.states.get("sensor.smart_water_shutoff_water_temperature").attributes[
-            ATTR_STATE_CLASS
+            SensorEntityCapabilityAttribute.STATE_CLASS
         ]
         == SensorStateClass.MEASUREMENT
     )
@@ -69,19 +71,25 @@ async def test_sensors(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
     # and 3 entities for the detector
     assert hass.states.get("sensor.kitchen_sink_temperature").state == "61"
     assert (
-        hass.states.get("sensor.kitchen_sink_temperature").attributes[ATTR_STATE_CLASS]
+        hass.states.get("sensor.kitchen_sink_temperature").attributes[
+            SensorEntityCapabilityAttribute.STATE_CLASS
+        ]
         == SensorStateClass.MEASUREMENT
     )
 
     assert hass.states.get("sensor.kitchen_sink_humidity").state == "43"
     assert (
-        hass.states.get("sensor.kitchen_sink_humidity").attributes[ATTR_STATE_CLASS]
+        hass.states.get("sensor.kitchen_sink_humidity").attributes[
+            SensorEntityCapabilityAttribute.STATE_CLASS
+        ]
         == SensorStateClass.MEASUREMENT
     )
 
     assert hass.states.get("sensor.kitchen_sink_battery").state == "100"
     assert (
-        hass.states.get("sensor.kitchen_sink_battery").attributes[ATTR_STATE_CLASS]
+        hass.states.get("sensor.kitchen_sink_battery").attributes[
+            SensorEntityCapabilityAttribute.STATE_CLASS
+        ]
         == SensorStateClass.MEASUREMENT
     )
 
@@ -102,8 +110,12 @@ async def test_manual_update_entity(
     call_count = aioclient_mock.call_count
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ["sensor.smart_water_shutoff_current_system_mode"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {
+            CommonServiceArgument.ENTITY_ID: [
+                "sensor.smart_water_shutoff_current_system_mode"
+            ]
+        },
         blocking=True,
     )
     assert aioclient_mock.call_count == call_count + 3

@@ -7,13 +7,10 @@ import switchbot
 from switchbot import ColorMode as SwitchBotColorMode
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_RGB_COLOR,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
@@ -42,6 +39,8 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     if isinstance(coordinator.device, switchbot.SwitchbotAirPurifier):
         async_add_entities([SwitchbotAirPurifierLightEntity(coordinator)])
+    elif isinstance(coordinator.device, switchbot.SwitchbotCirculatorFanPro):
+        async_add_entities([SwitchbotCirculatorFanProLightEntity(coordinator)])
     else:
         async_add_entities([SwitchbotLightEntity(coordinator)])
 
@@ -58,6 +57,7 @@ class SwitchbotAirPurifierLightEntity(SwitchbotEntity, LightEntity, RestoreEntit
     def __init__(self, coordinator: SwitchbotDataUpdateCoordinator) -> None:
         """Initialize the entity."""
         super().__init__(coordinator)
+        # Legacy format, kept as migrating existing unique IDs is not worth the risk
         self._attr_unique_id = f"{coordinator.base_unique_id}_light"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
 
     @override
@@ -92,13 +92,15 @@ class SwitchbotAirPurifierLightEntity(SwitchbotEntity, LightEntity, RestoreEntit
         """Instruct the light to turn on."""
         _LOGGER.debug("Turning on light %s, address %s", kwargs, self._address)
         brightness = round(
-            cast(int, kwargs.get(ATTR_BRIGHTNESS, self.brightness)) / 255 * 100
+            cast(int, kwargs.get(LightServiceArgument.BRIGHTNESS, self.brightness))
+            / 255
+            * 100
         )
-        if ATTR_RGB_COLOR in kwargs:
-            rgb = kwargs[ATTR_RGB_COLOR]
+        if LightServiceArgument.RGB_COLOR in kwargs:
+            rgb = kwargs[LightServiceArgument.RGB_COLOR]
             await self._device.set_rgb(brightness, rgb[0], rgb[1], rgb[2])
             return
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             await self._device.set_brightness(brightness)
             return
         await self._device.turn_led_on()
@@ -196,26 +198,30 @@ class SwitchbotLightEntity(SwitchbotEntity, LightEntity):
         """Instruct the light to turn on."""
         _LOGGER.debug("Turning on light %s, address %s", kwargs, self._address)
         brightness = round(
-            cast(int, kwargs.get(ATTR_BRIGHTNESS, self.brightness)) / 255 * 100
+            cast(int, kwargs.get(LightServiceArgument.BRIGHTNESS, self.brightness))
+            / 255
+            * 100
         )
 
         if (
             self.supported_color_modes
             and ColorMode.COLOR_TEMP in self.supported_color_modes
-            and ATTR_COLOR_TEMP_KELVIN in kwargs
+            and LightServiceArgument.COLOR_TEMP_KELVIN in kwargs
         ):
-            kelvin = max(2700, min(6500, kwargs[ATTR_COLOR_TEMP_KELVIN]))
+            kelvin = max(
+                2700, min(6500, kwargs[LightServiceArgument.COLOR_TEMP_KELVIN])
+            )
             await self._device.set_color_temp(brightness, kelvin)
             return
-        if ATTR_EFFECT in kwargs:
-            effect = kwargs[ATTR_EFFECT]
+        if LightServiceArgument.EFFECT in kwargs:
+            effect = kwargs[LightServiceArgument.EFFECT]
             await self._device.set_effect(effect)
             return
-        if ATTR_RGB_COLOR in kwargs:
-            rgb = kwargs[ATTR_RGB_COLOR]
+        if LightServiceArgument.RGB_COLOR in kwargs:
+            rgb = kwargs[LightServiceArgument.RGB_COLOR]
             await self._device.set_rgb(brightness, rgb[0], rgb[1], rgb[2])
             return
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             await self._device.set_brightness(brightness)
             return
         await self._device.turn_on()
@@ -226,3 +232,57 @@ class SwitchbotLightEntity(SwitchbotEntity, LightEntity):
         """Instruct the light to turn off."""
         _LOGGER.debug("Turning off light %s, address %s", kwargs, self._address)
         await self._device.turn_off()
+
+
+class SwitchbotCirculatorFanProLightEntity(SwitchbotEntity, LightEntity):
+    """Two-level night light of a Circulator Fan Pro.
+
+    The night light has two brightness levels (high / low), mapped onto HA
+    brightness: values up to 128 select the low level.
+    """
+
+    _device: switchbot.SwitchbotCirculatorFanPro
+    _attr_translation_key = "circulator_fan_pro_light"
+    _attr_supported_color_modes = {ColorMode.BRIGHTNESS}
+    _attr_color_mode = ColorMode.BRIGHTNESS
+
+    def __init__(self, coordinator: SwitchbotDataUpdateCoordinator) -> None:
+        """Initialize the Circulator Fan Pro night light."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.base_unique_id}_light"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return true if the night light is on."""
+        return self._device.is_night_light_on()
+
+    @property
+    @override
+    def brightness(self) -> int | None:
+        """Return HA brightness for the night light's two hardware levels.
+
+        The device reports level 1 (high) or level 2 (low); these map to HA
+        brightness 255 and 128 respectively. Returns None when unavailable.
+        """
+        level = self._device.get_night_light_level()
+        if not level:
+            return None
+        return 128 if level == 2 else 255
+
+    @exception_handler
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the night light on (picking high/low from the requested brightness)."""
+        _LOGGER.debug("Turning on night light %s, address %s", kwargs, self._address)
+        low = (
+            requested := kwargs.get(LightServiceArgument.BRIGHTNESS)
+        ) is not None and requested <= 128
+        await self._device.turn_on_light(low=low)
+
+    @exception_handler
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the night light off."""
+        _LOGGER.debug("Turning off night light %s, address %s", kwargs, self._address)
+        await self._device.turn_off_light()

@@ -4,8 +4,8 @@ from datetime import datetime
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.dremel_3d_printer.const import DOMAIN
 from homeassistant.components.sensor import (
     ATTR_STATE_CLASS,
     SensorDeviceClass,
@@ -20,10 +20,7 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import UTC
-
-from tests.common import MockConfigEntry
 
 
 @pytest.mark.usefixtures("connection", "entity_registry_enabled_by_default")
@@ -35,7 +32,6 @@ async def test_sensors(
     """Test we get sensor data."""
     freezer.move_to(datetime(2023, 5, 31, 13, 30, tzinfo=UTC))
     await hass.config_entries.async_setup(config_entry.entry_id)
-    assert await async_setup_component(hass, DOMAIN, {})
     state = hass.states.get("sensor.dremel_3d45_job_phase")
     assert state.state == "building"
     state = hass.states.get("sensor.dremel_3d45_completion_time")

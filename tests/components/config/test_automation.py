@@ -1,21 +1,42 @@
 """Test Automation config panel."""
 
+from collections.abc import Iterator
 from http import HTTPStatus
 import json
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
+import probatio
 import pytest
+from pytest_homeassistant.common import MockModule, mock_integration, mock_platform
+from pytest_homeassistant.typing import ClientSessionGenerator
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import config
+from homeassistant.components.automation import (
+    async_get_blueprints,
+    config as automation_validation,
+)
 from homeassistant.components.config import DOMAIN, automation
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.validation_errors import ValidationErrors
 from homeassistant.setup import async_setup_component
 from homeassistant.util import yaml as yaml_util
 
-from tests.typing import ClientSessionGenerator
+from .common import (
+    BlockKind,
+    assert_block_schema_errors_match,
+    assert_error_paths_resolve,
+    patch_blueprint,
+)
+
+_BLOCK_KINDS: dict[str, BlockKind] = {
+    "triggers": "triggers",
+    "conditions": "conditions",
+    "actions": "actions",
+}
 
 
 @pytest.fixture
@@ -94,62 +115,402 @@ async def test_update_automation_config(
     }
 
 
+_EVENT_TRIGGER = {"trigger": "event", "event_type": "test_event"}
+_UNKNOWN_ENTITY_CONDITION = {
+    "condition": "state",
+    # The UUID will fail being resolved to an entity_id
+    "entity_id": "abcdabcdabcdabcdabcdabcdabcdabcd",
+    "state": "blah",
+}
+_BLUEPRINT_INPUT = {
+    "trigger_event": "test_event",
+    "service_to_call": "test.automation",
+    "a_number": 5,
+}
+
+_INVALID_CONFIGS = [
+    pytest.param({"action": []}, id="missing_key"),
+    pytest.param(
+        {"trigger": {"trigger": "automation"}, "action": []},
+        id="singular_key_single_trigger",
+    ),
+    pytest.param(
+        {
+            "trigger": _EVENT_TRIGGER,
+            "condition": _UNKNOWN_ENTITY_CONDITION,
+            "action": [],
+        },
+        id="singular_key_single_condition",
+    ),
+    pytest.param(
+        {"trigger": _EVENT_TRIGGER, "action": _UNKNOWN_ENTITY_CONDITION},
+        id="singular_key_single_action",
+    ),
+    pytest.param(
+        {
+            "triggers": [_EVENT_TRIGGER],
+            "actions": [{"delay": "abc"}, {"delay": 1, "bogus": 2}],
+            "mode": "bogus",
+        },
+        id="schema_errors",
+    ),
+    pytest.param(
+        {
+            "triggers": [{"trigger": 5}, {"triggers": [{"trigger": 5}]}],
+            "actions": [{"wait_for_trigger": [{"trigger": 5}]}],
+        },
+        id="trigger_not_string",
+    ),
+    pytest.param(
+        {
+            "triggers": [
+                _EVENT_TRIGGER,
+                {"trigger": "state"},
+                {"trigger": "automation"},
+            ],
+            "conditions": [_UNKNOWN_ENTITY_CONDITION],
+            "actions": [_UNKNOWN_ENTITY_CONDITION],
+        },
+        id="platform_errors",
+    ),
+    pytest.param(
+        {
+            "triggers": [_EVENT_TRIGGER],
+            "conditions": [{"or": [_UNKNOWN_ENTITY_CONDITION]}],
+            "actions": [
+                {
+                    "if": [_UNKNOWN_ENTITY_CONDITION],
+                    "then": [{"wait_for_trigger": [{"trigger": "state"}]}],
+                    "else": {
+                        "choose": [
+                            {
+                                "conditions": _UNKNOWN_ENTITY_CONDITION,
+                                "sequence": [{"delay": "abc"}],
+                            }
+                        ]
+                    },
+                }
+            ],
+        },
+        id="nested_blocks",
+    ),
+    pytest.param(
+        {
+            "trigger": [{"trigger": "event"}],
+            "condition": {"condition": "state", "entity_id": "light.kitchen"},
+            "action": [{"delay": "abc"}],
+        },
+        id="singular_keys_schema_errors",
+    ),
+    pytest.param(
+        {
+            "trigger": {"trigger": "state"},
+            "condition": [_UNKNOWN_ENTITY_CONDITION],
+            "action": [{"delay": 1}, _UNKNOWN_ENTITY_CONDITION],
+        },
+        id="singular_keys_platform_errors",
+    ),
+    pytest.param(
+        {
+            "triggers": [{"trigger": "event"}, {"trigger": "state"}],
+            "actions": [
+                {"delay": "abc"},
+                _UNKNOWN_ENTITY_CONDITION,
+                {"wait_for_trigger": [{"trigger": "automation"}]},
+            ],
+        },
+        id="schema_and_platform_errors",
+    ),
+    pytest.param(
+        {
+            "triggers": [{"trigger": "state"}],
+            "conditions": [_UNKNOWN_ENTITY_CONDITION],
+            "actions": [{"delay": "abc"}],
+        },
+        id="schema_error_and_platform_errors_in_other_sections",
+    ),
+    pytest.param(
+        {
+            "trigger": {"trigger": "state"},
+            "action": [],
+            "mode": "bogus",
+        },
+        id="schema_error_at_root_and_platform_error_singular_key",
+    ),
+    pytest.param(
+        {"actions": [_UNKNOWN_ENTITY_CONDITION]},
+        id="missing_key_and_platform_error",
+    ),
+    pytest.param(
+        {
+            "triggers": [_EVENT_TRIGGER, 5],
+            "conditions": [{"condition": "state", "entity_id": "light.kitchen"}],
+            "actions": [{"delay": "abc"}],
+        },
+        id="schema_errors_in_all_sections",
+    ),
+    pytest.param(
+        {
+            "trigger": _EVENT_TRIGGER,
+            "triggers": [{"trigger": "state"}],
+            "actions": [],
+        },
+        id="singular_and_plural_trigger_keys",
+    ),
+    pytest.param(
+        {
+            "triggers": [_EVENT_TRIGGER],
+            "condition": {"condition": "state", "entity_id": "light.kitchen"},
+            "conditions": [_UNKNOWN_ENTITY_CONDITION],
+            "actions": [],
+        },
+        id="singular_and_plural_condition_keys",
+    ),
+    pytest.param(
+        {
+            "triggers": [_EVENT_TRIGGER],
+            "action": [],
+            "actions": [_UNKNOWN_ENTITY_CONDITION],
+        },
+        id="singular_and_plural_action_keys",
+    ),
+    pytest.param(
+        {
+            "trigger": {"trigger": "state"},
+            "action": [],
+            "actions": [_UNKNOWN_ENTITY_CONDITION],
+        },
+        id="singular_trigger_key_and_singular_and_plural_action_keys",
+    ),
+    pytest.param(
+        {
+            "trigger": _EVENT_TRIGGER,
+            "triggers": [{"trigger": "state"}],
+            "condition": [_UNKNOWN_ENTITY_CONDITION],
+            "action": [{"delay": "abc"}],
+        },
+        id="singular_and_plural_trigger_keys_and_singular_blocks",
+    ),
+    pytest.param(
+        {"trigger": [], "triggers": [], "actions": [], "mode": "bogus"},
+        id="singular_and_plural_trigger_keys_and_invalid_mode",
+    ),
+]
+_INVALID_BLUEPRINT_CONFIGS = [
+    pytest.param(
+        {
+            "use_blueprint": {
+                "path": "test_event_service.yaml",
+                "input": _BLUEPRINT_INPUT | {"service_to_call": 5},
+            },
+        },
+        id="blueprint_generated_config_error",
+    ),
+    pytest.param(
+        {
+            "alias": "Blueprint automation",
+            "mode": "bogus",
+            "use_blueprint": {
+                "path": "test_event_service.yaml",
+                "input": _BLUEPRINT_INPUT,
+            },
+        },
+        id="blueprint_instance_key_error",
+    ),
+    pytest.param(
+        {
+            "mode": "bogus",
+            "use_blueprint": {
+                "path": "test_event_service.yaml",
+                "input": _BLUEPRINT_INPUT | {"service_to_call": 5},
+            },
+        },
+        id="blueprint_instance_key_and_generated_config_errors",
+    ),
+]
+_INPUT_PATHS_BLUEPRINT = """
+blueprint:
+  name: Input paths
+  domain: automation
+  input:
+    my_triggers:
+      default: []
+    my_entity:
+      default: light.kitchen
+    my_conditions:
+      default: []
+    my_actions:
+      default: []
+    my_branch:
+      default:
+        - device_id: ""
+          domain: light
+    first:
+      default: test.first
+    second:
+      default: test.second
+    my_name:
+      default: test.name
+triggers:
+  - triggers: !input my_triggers
+  - trigger: state
+    entity_id: !input my_entity
+conditions:
+  - or: !input my_conditions
+  - condition: state
+    entity_id: !input my_entity
+    state: "on"
+actions:
+  - choose:
+      conditions: "{{ true }}"
+      sequence: !input my_actions
+  - parallel:
+      - !input my_branch
+      - delay: 1
+  - action: !input first
+  - action: !input second
+  - condition: state
+    entity_id: !input my_name
+    state: "on"
+  - action: !input my_name
+"""
+_UNKNOWN_TRIGGER = {"trigger": "non_existing"}
+_HIDDEN_INPUT_BLUEPRINT = """
+blueprint:
+  name: Hidden input
+  domain: automation
+  input:
+    advanced:
+      default: false
+    my_actions:
+      default:
+        - delay: 1
+        - delay: abc
+      visible:
+        field: advanced
+        value: true
+triggers:
+  - trigger: event
+    event_type: test_event
+actions: !input my_actions
+"""
+_INVALID_DEVICE_ACTION = {"device_id": "", "domain": "light"}
+
+
+def _input_paths_instance(
+    blueprint_input: dict[str, Any], **instance_keys: Any
+) -> dict[str, Any]:
+    """Return an instance of the input paths blueprint, with a valid my_branch."""
+    return instance_keys | {
+        "use_blueprint": {
+            "path": "input_paths.yaml",
+            "input": {"my_branch": [{"delay": 1}]} | blueprint_input,
+        }
+    }
+
+
+_INVALID_BLUEPRINT_INPUT_CONFIGS = [
+    pytest.param(
+        _input_paths_instance({"my_triggers": [_EVENT_TRIGGER, _UNKNOWN_TRIGGER]}),
+        id="blueprint_list_input",
+    ),
+    pytest.param(
+        _input_paths_instance({"my_triggers": _UNKNOWN_TRIGGER}),
+        id="blueprint_single_item_input",
+    ),
+    pytest.param(
+        _input_paths_instance({"my_conditions": {"or": [_UNKNOWN_ENTITY_CONDITION]}}),
+        id="blueprint_input_below_shorthand",
+    ),
+    pytest.param(
+        _input_paths_instance({"my_actions": [{"delay": 1}, {"delay": "abc"}]}),
+        id="blueprint_input_schema_error",
+    ),
+    pytest.param(
+        _input_paths_instance({"my_branch": [{"delay": 1}, _INVALID_DEVICE_ACTION]}),
+        id="blueprint_input_used_as_parallel_branch",
+    ),
+    pytest.param(
+        {"use_blueprint": {"path": "input_paths.yaml", "input": {}}},
+        id="blueprint_default",
+    ),
+    pytest.param(
+        # The error is at the condition, the input is its entity_id
+        _input_paths_instance({"my_entity": "abcdabcdabcdabcdabcdabcdabcdabcd"}),
+        id="blueprint_error_above_input",
+    ),
+    pytest.param(
+        _input_paths_instance({"my_entity": "not an entity"}),
+        id="blueprint_input_used_in_two_places",
+    ),
+    pytest.param(
+        # An entity ID in one place and an action in the other
+        _input_paths_instance({"my_name": 5}),
+        id="blueprint_input_with_two_different_errors",
+    ),
+    pytest.param(
+        _input_paths_instance({"first": 5}),
+        id="blueprint_scalar_input",
+    ),
+    pytest.param(
+        _input_paths_instance({"first": 5, "second": 5}),
+        id="blueprint_two_inputs_with_same_error",
+    ),
+    pytest.param(
+        _input_paths_instance({"first": 5}, mode="bogus"),
+        id="blueprint_instance_key_and_input_errors",
+    ),
+    pytest.param(
+        # The default replaces the value of an input which is hidden
+        {"use_blueprint": {"path": "hidden_input.yaml", "input": {"my_actions": []}}},
+        id="blueprint_default_of_hidden_input",
+    ),
+]
+
+
+@pytest.fixture
+def input_paths_blueprint() -> Iterator[None]:
+    """Add the input paths and hidden input blueprints."""
+    with (
+        patch_blueprint(
+            "input_paths.yaml",
+            _INPUT_PATHS_BLUEPRINT,
+            automation_validation.AUTOMATION_BLUEPRINT_SCHEMA,
+        ),
+        patch_blueprint(
+            "hidden_input.yaml",
+            _HIDDEN_INPUT_BLUEPRINT,
+            automation_validation.AUTOMATION_BLUEPRINT_SCHEMA,
+        ),
+    ):
+        yield
+
+
 @pytest.mark.parametrize("automation_config", [{}])
 @pytest.mark.parametrize(
-    ("updated_config", "validation_error"),
+    "updated_config",
     [
-        (
-            {"action": []},
-            "required key not provided at 'triggers'",
+        *_INVALID_CONFIGS,
+        *_INVALID_BLUEPRINT_CONFIGS,
+        *_INVALID_BLUEPRINT_INPUT_CONFIGS,
+        pytest.param(
+            {"use_blueprint": {"path": "test_event_service.yaml", "input": {}}},
+            id="blueprint_missing_input",
         ),
-        (
-            {
-                "trigger": {"trigger": "automation"},
-                "action": [],
-            },
-            "Integration 'automation' does not provide trigger support",
-        ),
-        (
-            {
-                "trigger": {"trigger": "event", "event_type": "test_event"},
-                "condition": {
-                    "condition": "state",
-                    # The UUID will fail being resolved to en entity_id
-                    "entity_id": "abcdabcdabcdabcdabcdabcdabcdabcd",
-                    "state": "blah",
-                },
-                "action": [],
-            },
-            "Unknown entity registry entry abcdabcdabcdabcdabcdabcdabcdabcd",
-        ),
-        (
-            {
-                "trigger": {"trigger": "event", "event_type": "test_event"},
-                "action": {
-                    "condition": "state",
-                    # The UUID will fail being resolved to en entity_id
-                    "entity_id": "abcdabcdabcdabcdabcdabcdabcdabcd",
-                    "state": "blah",
-                },
-            },
-            "Unknown entity registry entry abcdabcdabcdabcdabcdabcdabcdabcd",
-        ),
-        (
-            {
-                "use_blueprint": {"path": "test_event_service.yaml", "input": {}},
-            },
-            "Missing input a_number, service_to_call, trigger_event",
+        pytest.param(
+            {"use_blueprint": {"path": "not_found.yaml", "input": {}}},
+            id="blueprint_not_found",
         ),
     ],
 )
-@pytest.mark.usefixtures("setup_automation")
+@pytest.mark.usefixtures("setup_automation", "input_paths_blueprint")
 async def test_update_automation_config_with_error(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     hass_config_store: dict[str, Any],
     caplog: pytest.LogCaptureFixture,
-    updated_config: Any,
-    validation_error: str,
+    snapshot: SnapshotAssertion,
+    updated_config: dict[str, Any],
 ) -> None:
     """Test updating automation config with errors."""
     with patch.object(config, "SECTIONS", [automation]):
@@ -169,11 +530,161 @@ async def test_update_automation_config_with_error(
     await hass.async_block_till_done()
     assert sorted(hass.states.async_entity_ids("automation")) == []
 
-    assert resp.status != HTTPStatus.OK
+    assert resp.status == HTTPStatus.BAD_REQUEST
     result = await resp.json()
-    assert result == {"message": f"Message malformed: {validation_error}"}
+    assert result == snapshot
+    assert_error_paths_resolve(updated_config, result["errors"])
+    assert hass_config_store["automations.yaml"] == [{"id": "sun"}, {"id": "moon"}]
     # Assert the validation error is not logged
-    assert validation_error not in caplog.text
+    assert result["message"].removeprefix("Message malformed: ") not in caplog.text
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "An unexpected exception of a trigger, condition or action validator"
+        " is not handled when an automation is saved"
+    ),
+)
+@pytest.mark.parametrize("automation_config", [{}])
+@pytest.mark.usefixtures("setup_automation")
+async def test_update_automation_config_validator_unexpected_error(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_config_store: dict[str, Any],
+) -> None:
+    """Test updating automation config with a validator raising an unexpected error."""
+    mock_integration(hass, MockModule("test"))
+    mock_platform(
+        hass,
+        "test.trigger",
+        Mock(
+            spec=["async_validate_trigger_config"],
+            async_validate_trigger_config=AsyncMock(side_effect=KeyError("subtype")),
+        ),
+    )
+    with patch.object(config, "SECTIONS", [automation]):
+        await async_setup_component(hass, DOMAIN, {})
+    client = await hass_client()
+    hass_config_store["automations.yaml"] = [{"id": "moon"}]
+
+    resp = await client.post(
+        "/api/config/automation/config/moon",
+        data=json.dumps(
+            {
+                "triggers": [
+                    {"trigger": "event", "event_type": "test_event"},
+                    {"trigger": "test"},
+                ],
+                "actions": [],
+            }
+        ),
+    )
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    assert await resp.json() == {
+        "message": (
+            "Message malformed: Unexpected error during validation:"
+            " KeyError('subtype') at 'triggers[1]'"
+        ),
+        "errors": [
+            {
+                "message": "Unexpected error during validation: KeyError('subtype')",
+                "path": ["triggers", 1],
+                "code": None,
+                "translation_key": None,
+                "translation_domain": None,
+                "translation_placeholders": {},
+            }
+        ],
+    }
+    assert hass_config_store["automations.yaml"] == [{"id": "moon"}]
+
+
+_LEGACY_SERVICE_XFAIL = pytest.mark.xfail(
+    raises=AssertionError,
+    strict=True,
+    reason=(
+        "An error at the legacy key service is reported at action until "
+        "SERVICE_SCHEMA reports it at service"
+    ),
+)
+
+
+@pytest.mark.parametrize("automation_config", [{}])
+@pytest.mark.parametrize(
+    ("updated_config", "expected_path"),
+    [
+        pytest.param(
+            _input_paths_instance({"my_actions": [{"service": 5}]}),
+            ["use_blueprint", "input", "my_actions", 0, "service"],
+            id="input_with_legacy_service_action",
+            marks=_LEGACY_SERVICE_XFAIL,
+        ),
+        pytest.param(
+            {
+                "use_blueprint": {
+                    "path": "test_event_service.yaml",
+                    "input": _BLUEPRINT_INPUT | {"service_to_call": 5},
+                },
+            },
+            ["use_blueprint", "input", "service_to_call"],
+            id="input_at_legacy_service_key",
+            marks=_LEGACY_SERVICE_XFAIL,
+        ),
+    ],
+)
+@pytest.mark.usefixtures("setup_automation", "input_paths_blueprint")
+async def test_update_automation_config_with_legacy_service_error(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_config_store: dict[str, Any],
+    updated_config: dict[str, Any],
+    expected_path: list[str | int],
+) -> None:
+    """Test an error at the legacy key service is reported at the key or its input."""
+    with patch.object(config, "SECTIONS", [automation]):
+        await async_setup_component(hass, DOMAIN, {})
+
+    client = await hass_client()
+    hass_config_store["automations.yaml"] = [{"id": "sun"}, {"id": "moon"}]
+
+    resp = await client.post(
+        "/api/config/automation/config/moon",
+        data=json.dumps(updated_config),
+    )
+    await hass.async_block_till_done()
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    result = await resp.json()
+    assert [(error["path"], error["message"]) for error in result["errors"]] == [
+        (expected_path, "Service 5 does not match format <domain>.<name>")
+    ]
+
+
+@pytest.mark.parametrize("config", _INVALID_CONFIGS)
+def test_block_schema_errors_match_automation_schema(config: dict[str, Any]) -> None:
+    """Test the schema of a block gives the errors the automation schema gives for it.
+
+    The errors of a block are reported once because they are the same.
+    """
+    assert_block_schema_errors_match(
+        automation_validation.PLATFORM_SCHEMA, _BLOCK_KINDS, config
+    )
+
+
+@pytest.mark.parametrize("config", _INVALID_BLUEPRINT_CONFIGS)
+async def test_block_schema_errors_match_automation_schema_blueprint(
+    hass: HomeAssistant, config: dict[str, Any]
+) -> None:
+    """Test the same for the config which is generated from a blueprint."""
+    blueprint_inputs = await async_get_blueprints(hass).async_inputs_from_config(config)
+
+    assert_block_schema_errors_match(
+        automation_validation.PLATFORM_SCHEMA,
+        _BLOCK_KINDS,
+        blueprint_inputs.async_substitute(),
+    )
 
 
 @pytest.mark.parametrize("automation_config", [{}])
@@ -228,9 +739,85 @@ async def test_update_automation_config_with_blueprint_substitution_error(
 
     assert resp.status != HTTPStatus.OK
     result = await resp.json()
-    assert result == {"message": f"Message malformed: {validation_error}"}
+    assert result == {
+        "message": f"Message malformed: {validation_error}",
+        "errors": [
+            {
+                "message": validation_error,
+                "path": [],
+                "code": None,
+                "translation_key": None,
+                "translation_domain": None,
+                "translation_placeholders": {},
+            }
+        ],
+    }
     # Assert the validation error is not logged
     assert validation_error not in caplog.text
+
+
+@pytest.mark.parametrize("automation_config", [{}])
+@pytest.mark.usefixtures("setup_automation")
+async def test_update_automation_config_error_not_found_again(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_config_store: dict[str, Any],
+) -> None:
+    """Test the error is kept if validating again does not give any error."""
+    with patch.object(config, "SECTIONS", [automation]):
+        await async_setup_component(hass, DOMAIN, {})
+
+    client = await hass_client()
+
+    hass_config_store["automations.yaml"] = [{"id": "sun"}, {"id": "moon"}]
+
+    with patch(
+        "homeassistant.components.automation.config._async_collect_errors",
+        return_value=[],
+    ):
+        resp = await client.post(
+            "/api/config/automation/config/moon",
+            data=json.dumps({"trigger": {"trigger": "automation"}, "action": []}),
+        )
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    # The path is the one in the validated config, except for a renamed key
+    assert await resp.json() == {
+        "message": (
+            "Message malformed: Integration 'automation' does not provide trigger support at 'trigger[0]'"
+        ),
+        "errors": [
+            {
+                "message": "Integration 'automation' does not provide trigger support",
+                "path": ["trigger", 0],
+                "code": None,
+                "translation_key": None,
+                "translation_domain": None,
+                "translation_placeholders": {},
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize("automation_config", [{}])
+@pytest.mark.usefixtures("setup_automation")
+async def test_validate_config_item_clears_traceback(hass: HomeAssistant) -> None:
+    """Test the traceback of the first error is cleared when other errors are raised."""
+    fail_fast_error = probatio.Invalid("fail fast")
+
+    with (
+        patch(
+            "homeassistant.components.automation.config._async_validate_config_item",
+            side_effect=fail_fast_error,
+        ),
+        pytest.raises(ValidationErrors) as exc_info,
+    ):
+        await automation_validation.async_validate_config_item(
+            hass, "moon", {"triggers": [{"trigger": "state"}], "actions": []}
+        )
+
+    assert fail_fast_error not in [info.exception for info in exc_info.value.errors]
+    assert fail_fast_error.__traceback__ is None
 
 
 @pytest.mark.parametrize("automation_config", [{}])

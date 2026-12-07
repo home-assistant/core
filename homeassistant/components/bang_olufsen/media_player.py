@@ -36,21 +36,21 @@ from mozart_api.models import (
     VolumeMute,
     VolumeState,
 )
-from mozart_api.mozart_client import MozartClient, get_highest_resolution_artwork
+from mozart_api.mozart_client import MozartClient
+from mozart_api.util import get_highest_resolution_artwork
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_EXTRA,
     BrowseMedia,
     MediaPlayerDeviceClass,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
     async_process_play_media_url,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_MODEL, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -126,7 +126,7 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
     _attr_name = None
     _attr_device_class = MediaPlayerDeviceClass.SPEAKER
 
-    def __init__(self, entry: ConfigEntry, client: MozartClient) -> None:
+    def __init__(self, entry: BeoConfigEntry, client: MozartClient) -> None:
         """Initialize the media player."""
         super().__init__(entry, client)
 
@@ -196,6 +196,17 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
                 )
             )
 
+    @callback
+    @override
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Replace the own entity_id in the group members."""
+        super().async_entity_id_changed(old_entity_id)
+        if self._attr_group_members and old_entity_id in self._attr_group_members:
+            self._attr_group_members = [
+                self.entity_id if member == old_entity_id else member
+                for member in self._attr_group_members
+            ]
+
     async def _initialize(self) -> None:
         """Initialize connection dependent variables."""
 
@@ -243,11 +254,7 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
 
         # Use a fallback list of sources
         except ValueError:
-            # Try to get software version from device
-            if self.device_info:
-                sw_version = self.device_info.get("sw_version")
-            if not sw_version:
-                sw_version = self._software_status.software_version
+            sw_version = self._software_status.software_version
 
             _LOGGER.warning(
                 "The API is outdated compared to the device"
@@ -830,7 +837,7 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
                 )
 
         if announce:
-            extra = kwargs.get(ATTR_MEDIA_EXTRA, {})
+            extra = kwargs.get(MediaPlayerServiceArgument.EXTRA, {})
 
             absolute_volume = extra.get("overlay_absolute_volume", None)
             offset_volume = extra.get("overlay_offset_volume", None)
@@ -897,8 +904,8 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
                 if media_id == "flow" and media_type == BeoMediaType.DEEZER:
                     deezer_id = None
 
-                    if "id" in kwargs[ATTR_MEDIA_EXTRA]:
-                        deezer_id = kwargs[ATTR_MEDIA_EXTRA]["id"]
+                    if "id" in kwargs[MediaPlayerServiceArgument.EXTRA]:
+                        deezer_id = kwargs[MediaPlayerServiceArgument.EXTRA]["id"]
 
                     await self._client.start_deezer_flow(
                         user_flow=UserFlow(user_id=deezer_id)
@@ -907,8 +914,10 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
                 # Play a playlist or album.
                 elif any(match in media_id for match in ("playlist", "album")):
                     start_from = 0
-                    if "start_from" in kwargs[ATTR_MEDIA_EXTRA]:
-                        start_from = kwargs[ATTR_MEDIA_EXTRA]["start_from"]
+                    if "start_from" in kwargs[MediaPlayerServiceArgument.EXTRA]:
+                        start_from = kwargs[MediaPlayerServiceArgument.EXTRA][
+                            "start_from"
+                        ]
 
                     await self._client.add_to_queue(
                         play_queue_item=PlayQueueItem(

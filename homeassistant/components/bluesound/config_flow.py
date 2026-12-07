@@ -1,7 +1,7 @@
 """Config flow for bluesound."""
 
 import logging
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 import probatio
 from pyblu import Player, SyncStatus
@@ -12,8 +12,7 @@ from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
-from .const import DOMAIN
-from .media_player import DEFAULT_PORT
+from .const import DEFAULT_PORT, DOMAIN
 from .utils import format_unique_id
 
 _LOGGER = logging.getLogger(__name__)
@@ -67,8 +66,42 @@ class BluesoundConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=probatio.Schema(
                 {
                     probatio.Required(CONF_HOST): str,
-                    probatio.Optional(CONF_PORT, default=11000): int,
+                    probatio.Optional(CONF_PORT, default=DEFAULT_PORT): int,
                 }
+            ),
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of the player host."""
+        reconfigure_entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            port = reconfigure_entry.data[CONF_PORT]
+            session = async_get_clientsession(self.hass)
+            async with Player(user_input[CONF_HOST], port, session=session) as player:
+                try:
+                    sync_status = await player.sync_status(timeout=1)
+                except PlayerUnreachableError:
+                    errors["base"] = "cannot_connect"
+                else:
+                    await self.async_set_unique_id(
+                        format_unique_id(sync_status.mac, port)
+                    )
+                    self._abort_if_unique_id_mismatch(reason="wrong_device")
+
+                    return self.async_update_reload_and_abort(
+                        reconfigure_entry,
+                        data_updates={CONF_HOST: user_input[CONF_HOST]},
+                    )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            errors=errors,
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema({probatio.Required(CONF_HOST): str}),
+                user_input or reconfigure_entry.data,
             ),
         )
 
@@ -115,8 +148,9 @@ class BluesoundConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Confirm the zeroconf setup."""
-        assert self._sync_status is not None
-        assert self._host is not None
+        if TYPE_CHECKING:
+            assert self._sync_status is not None
+            assert self._host is not None
 
         if user_input is not None:
             return self.async_create_entry(

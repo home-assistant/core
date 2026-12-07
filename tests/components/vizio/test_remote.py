@@ -4,22 +4,15 @@ from collections.abc import Generator
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.remote import (
-    ATTR_COMMAND,
-    ATTR_DELAY_SECS,
-    ATTR_NUM_REPEATS,
     DOMAIN as REMOTE_DOMAIN,
-    SERVICE_SEND_COMMAND,
+    RemoteService,
+    RemoteServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    Platform,
-)
+from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -27,8 +20,6 @@ from homeassistant.util import slugify
 
 from .conftest import setup_integration
 from .const import NAME
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 REMOTE_ENTITY_ID = f"{REMOTE_DOMAIN}.{slugify(NAME)}"
 
@@ -79,8 +70,8 @@ async def test_remote_is_off_when_device_off(
 @pytest.mark.parametrize(
     ("service", "mock_method"),
     [
-        (SERVICE_TURN_ON, "power_on"),
-        (SERVICE_TURN_OFF, "power_off"),
+        (RemoteService.TURN_ON, "power_on"),
+        (RemoteService.TURN_OFF, "power_off"),
     ],
 )
 @pytest.mark.usefixtures("vizio_connect", "vizio_update")
@@ -98,7 +89,7 @@ async def test_turn_on_off(
         await hass.services.async_call(
             REMOTE_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: REMOTE_ENTITY_ID},
+            {TargetKey.ENTITY_ID: REMOTE_ENTITY_ID},
             blocking=True,
         )
         mock_power.assert_called_once_with()
@@ -132,10 +123,10 @@ async def test_send_command_tv_valid(
     ) as mock_remote:
         await hass.services.async_call(
             REMOTE_DOMAIN,
-            SERVICE_SEND_COMMAND,
+            RemoteService.SEND_COMMAND,
             {
-                ATTR_ENTITY_ID: REMOTE_ENTITY_ID,
-                ATTR_COMMAND: [command],
+                TargetKey.ENTITY_ID: REMOTE_ENTITY_ID,
+                RemoteServiceArgument.COMMAND: [command],
             },
             blocking=True,
         )
@@ -154,10 +145,10 @@ async def test_send_command_tv_invalid(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             REMOTE_DOMAIN,
-            SERVICE_SEND_COMMAND,
+            RemoteService.SEND_COMMAND,
             {
-                ATTR_ENTITY_ID: REMOTE_ENTITY_ID,
-                ATTR_COMMAND: [command],
+                TargetKey.ENTITY_ID: REMOTE_ENTITY_ID,
+                RemoteServiceArgument.COMMAND: [command],
             },
             blocking=True,
         )
@@ -189,10 +180,10 @@ async def test_send_command_speaker_valid(
     ) as mock_remote:
         await hass.services.async_call(
             REMOTE_DOMAIN,
-            SERVICE_SEND_COMMAND,
+            RemoteService.SEND_COMMAND,
             {
-                ATTR_ENTITY_ID: REMOTE_ENTITY_ID,
-                ATTR_COMMAND: [command],
+                TargetKey.ENTITY_ID: REMOTE_ENTITY_ID,
+                RemoteServiceArgument.COMMAND: [command],
             },
             blocking=True,
         )
@@ -221,10 +212,10 @@ async def test_send_command_speaker_invalid(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             REMOTE_DOMAIN,
-            SERVICE_SEND_COMMAND,
+            RemoteService.SEND_COMMAND,
             {
-                ATTR_ENTITY_ID: REMOTE_ENTITY_ID,
-                ATTR_COMMAND: [command],
+                TargetKey.ENTITY_ID: REMOTE_ENTITY_ID,
+                RemoteServiceArgument.COMMAND: [command],
             },
             blocking=True,
         )
@@ -241,10 +232,10 @@ async def test_send_command_multiple(
     ) as mock_remote:
         await hass.services.async_call(
             REMOTE_DOMAIN,
-            SERVICE_SEND_COMMAND,
+            RemoteService.SEND_COMMAND,
             {
-                ATTR_ENTITY_ID: REMOTE_ENTITY_ID,
-                ATTR_COMMAND: ["UP", "OK"],
+                TargetKey.ENTITY_ID: REMOTE_ENTITY_ID,
+                RemoteServiceArgument.COMMAND: ["UP", "OK"],
             },
             blocking=True,
         )
@@ -267,10 +258,10 @@ async def test_send_command_invalid_skips_valid(
     ):
         await hass.services.async_call(
             REMOTE_DOMAIN,
-            SERVICE_SEND_COMMAND,
+            RemoteService.SEND_COMMAND,
             {
-                ATTR_ENTITY_ID: REMOTE_ENTITY_ID,
-                ATTR_COMMAND: ["UP", "INVALID_KEY"],
+                TargetKey.ENTITY_ID: REMOTE_ENTITY_ID,
+                RemoteServiceArgument.COMMAND: ["UP", "INVALID_KEY"],
             },
             blocking=True,
         )
@@ -293,12 +284,12 @@ async def test_send_command_delay_between_repeats(
     ):
         await hass.services.async_call(
             REMOTE_DOMAIN,
-            SERVICE_SEND_COMMAND,
+            RemoteService.SEND_COMMAND,
             {
-                ATTR_ENTITY_ID: REMOTE_ENTITY_ID,
-                ATTR_COMMAND: ["UP"],
-                ATTR_NUM_REPEATS: 3,
-                ATTR_DELAY_SECS: 0.5,
+                TargetKey.ENTITY_ID: REMOTE_ENTITY_ID,
+                RemoteServiceArgument.COMMAND: ["UP"],
+                RemoteServiceArgument.NUM_REPEATS: 3,
+                RemoteServiceArgument.DELAY_SECS: 0.5,
             },
             blocking=True,
         )
