@@ -1735,6 +1735,7 @@ async def test_provision_smart_start_node(
     assert msg["success"]
 
     assert len(client.async_send_command.call_args_list) == 1
+    # The entry must contain every field from the QR code
     assert client.async_send_command.call_args[0][0] == {
         "command": "controller.provision_smart_start_node",
         "entry": {
@@ -1793,6 +1794,7 @@ async def test_provision_smart_start_node(
         "productType": 1,
         "productId": 1,
     }
+    # The entry must keep supportedProtocols next to the protocol the user picked
     assert client.async_send_command.call_args_list[1][0][0] == {
         "command": "controller.provision_smart_start_node",
         "entry": {
