@@ -19,9 +19,17 @@ from .const import CONF_MEDIA, DOMAIN
 
 
 async def _async_browse_source(
-    hass: HomeAssistant, media_content_id: str
+    hass: HomeAssistant, item: dict[str, Any]
 ) -> dict[str, Any]:
     """Browse a configured media source and describe its contents."""
+    media_content_id = item["media_content_id"]
+    media_content_type = item.get("media_content_type", "")
+    if media_content_type.startswith("image/"):
+        return {
+            "media_content_id": media_content_id,
+            "media_content_type": media_content_type,
+        }
+
     try:
         media = await async_browse_media(hass, media_content_id)
     except BrowseError as err:
@@ -71,8 +79,7 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    media = entry.data[CONF_MEDIA]
-    items = [media] if isinstance(media, dict) else media
+    items = entry.options[CONF_MEDIA]
 
     current_image: dict[str, Any] | None = None
     entity_registry = er.async_get(hass)
@@ -94,9 +101,7 @@ async def async_get_config_entry_diagnostics(
         }
 
     return {
-        "entry": {"title": entry.title, "data": dict(entry.data)},
+        "entry": {"title": entry.title, "options": dict(entry.options)},
         "current_image": current_image,
-        "media_sources": [
-            await _async_browse_source(hass, item["media_content_id"]) for item in items
-        ],
+        "media_sources": [await _async_browse_source(hass, item) for item in items],
     }

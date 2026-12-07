@@ -21,6 +21,9 @@ from .const import (
     EVENT_AUTOMATION_RELOADED,
     EVENT_AUTOMATION_TRIGGERED,
     LOGGER,
+    AutomationEntityCapabilityAttribute,
+    AutomationEntityStateAttribute,
+    AutomationService,
 )
 from .entity import AutomationEntity, BaseAutomationEntity, UnavailableAutomationEntity
 from .helpers import async_get_blueprints
@@ -43,6 +46,9 @@ __all__ = [
     "SERVICE_TURN_OFF",
     "SERVICE_TURN_ON",
     "AutomationEntity",
+    "AutomationEntityCapabilityAttribute",
+    "AutomationEntityStateAttribute",
+    "AutomationService",
     "BaseAutomationEntity",
     "UnavailableAutomationEntity",
     "areas_in_automation",

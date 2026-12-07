@@ -13,6 +13,7 @@ from midealocal.devices.da import DeviceAttributes as DAAttributes
 from midealocal.devices.db import DeviceAttributes as DBAttributes
 from midealocal.devices.dc import DeviceAttributes as DCAttributes
 from midealocal.devices.e2 import DeviceAttributes as E2Attributes
+from midealocal.devices.fc import DeviceAttributes as FCAttributes
 from midealocal.exceptions import SocketException
 import pytest
 from pytest_homeassistant.common import (
@@ -22,19 +23,15 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityCategory,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
@@ -57,7 +54,7 @@ async def _assert_service_call(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     assert device.calls == expected_calls
@@ -126,7 +123,10 @@ def _set_attribute_calls(device: DummyDevice) -> list[tuple]:
         pytest.param(
             DummyDevice(
                 DeviceType.A1,
-                attributes={A1Attributes.pump: False},
+                attributes={
+                    A1Attributes.anion: True,
+                    A1Attributes.pump: False,
+                },
                 capabilities={"pump": True},
             ),
             id="a1",
@@ -195,6 +195,17 @@ def _set_attribute_calls(device: DummyDevice) -> list[tuple]:
             ),
             id="e2",
         ),
+        pytest.param(
+            DummyDevice(
+                DeviceType.FC,
+                attributes={
+                    FCAttributes.power: True,
+                    FCAttributes.mode: "auto",
+                    FCAttributes.child_lock: False,
+                },
+            ),
+            id="fc",
+        ),
     ],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -213,44 +224,84 @@ async def test_switch_state_snapshot(
         await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
-async def test_ac_switch_services(
+@pytest.mark.parametrize(
+    ("device", "attribute", "expected_state"),
+    [
+        pytest.param(
+            DummyDevice(
+                DeviceType.AC,
+                attributes={
+                    ACAttributes.power: True,
+                    ACAttributes.mode: 1,
+                    ACAttributes.target_temperature: 22.0,
+                    ACAttributes.indoor_temperature: 21.0,
+                    ACAttributes.aux_heating: False,
+                },
+            ),
+            ACAttributes.aux_heating,
+            STATE_OFF,
+            id="ac",
+        ),
+        pytest.param(
+            DummyDevice(
+                DeviceType.FC,
+                attributes={FCAttributes.power: False, FCAttributes.mode: "auto"},
+            ),
+            FCAttributes.power,
+            STATE_OFF,
+            id="fc_off",
+        ),
+        pytest.param(
+            DummyDevice(
+                DeviceType.FC,
+                attributes={FCAttributes.power: True, FCAttributes.mode: "auto"},
+            ),
+            FCAttributes.power,
+            STATE_ON,
+            id="fc_on",
+        ),
+    ],
+)
+async def test_switch_services(
     hass: HomeAssistant,
     mock_config_entry: Callable[[DummyDevice], MockConfigEntry],
+    device: DummyDevice,
+    attribute: str,
+    expected_state: str,
 ) -> None:
-    """Test AC switch service calls reach the device."""
-    device = DummyDevice(
-        DeviceType.AC,
-        attributes={
-            ACAttributes.power: True,
-            ACAttributes.mode: 1,
-            ACAttributes.target_temperature: 22.0,
-            ACAttributes.indoor_temperature: 21.0,
-            ACAttributes.aux_heating: False,
-        },
-    )
+    """Test switch services update only the selected device attribute."""
+    original_attributes = device.attributes.copy()
     config_entry = mock_config_entry(device)
     with patch("homeassistant.components.midea._PLATFORMS", [Platform.SWITCH]):
         await setup_integration(hass, config_entry, device)
 
-    entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_aux_heating"]
-
+    entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_{attribute}"]
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
-    assert state.state == "off"
+    assert state.state == expected_state
 
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
-        [("set_attribute", ACAttributes.aux_heating, True)],
+        SwitchService.TURN_ON,
+        [("set_attribute", attribute, True)],
         device,
     )
+    await hass.async_block_till_done()
+    assert device.attributes == {**original_attributes, attribute: True}
+    assert (state := hass.states.get(entity_entry.entity_id)) is not None
+    assert state.state == STATE_ON
+
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_OFF,
-        [("set_attribute", ACAttributes.aux_heating, False)],
+        SwitchService.TURN_OFF,
+        [("set_attribute", attribute, False)],
         device,
     )
+    await hass.async_block_till_done()
+    assert device.attributes == {**original_attributes, attribute: False}
+    assert (state := hass.states.get(entity_entry.entity_id)) is not None
+    assert state.state == STATE_OFF
 
 
 @pytest.mark.parametrize(
@@ -279,7 +330,7 @@ async def test_prompt_tone_switch_services(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_OFF,
+        SwitchService.TURN_OFF,
         [("set_attribute", "prompt_tone", False)],
         device,
     )
@@ -290,7 +341,7 @@ async def test_prompt_tone_switch_services(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
+        SwitchService.TURN_ON,
         [("set_attribute", "prompt_tone", True)],
         device,
     )
@@ -385,7 +436,7 @@ async def test_prompt_tone_restored_after_reload(
         await _assert_service_call(
             hass,
             entity_id,
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             [("set_attribute", "prompt_tone", False)],
             device,
         )
@@ -465,14 +516,14 @@ async def test_dc_ai_switch_services(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
+        SwitchService.TURN_ON,
         [("set_attribute", DCAttributes.ai_switch, True)],
         device,
     )
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_OFF,
+        SwitchService.TURN_OFF,
         [("set_attribute", DCAttributes.ai_switch, False)],
         device,
     )
@@ -510,14 +561,14 @@ async def test_child_lock_switch_created_and_services(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_OFF,
+        SwitchService.TURN_OFF,
         [("set_attribute", "child_lock", False)],
         device,
     )
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
+        SwitchService.TURN_ON,
         [("set_attribute", "child_lock", True)],
         device,
     )
@@ -558,7 +609,7 @@ async def test_washing_machine_switch_services(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
+        SwitchService.TURN_ON,
         [("set_attribute", switch, True)],
         device,
     )
@@ -569,13 +620,26 @@ async def test_washing_machine_switch_services(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_OFF,
+        SwitchService.TURN_OFF,
         [("set_attribute", switch, False)],
         device,
     )
     await hass.async_block_till_done()
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert state.state == STATE_OFF
+
+
+async def test_air_purifier_power_switch_requires_attribute(
+    hass: HomeAssistant,
+    mock_config_entry: Callable[[DummyDevice], MockConfigEntry],
+) -> None:
+    """Test a purifier without a power attribute gets no power switch."""
+    device = DummyDevice(DeviceType.FC, attributes={FCAttributes.mode: "auto"})
+    config_entry = mock_config_entry(device)
+    with patch("homeassistant.components.midea._PLATFORMS", [Platform.SWITCH]):
+        await setup_integration(hass, config_entry, device)
+
+    assert f"{TEST_DEVICE_ID}_power" not in entity_entries(hass, config_entry)
 
 
 async def test_a1_pump_services(
@@ -600,7 +664,7 @@ async def test_a1_pump_services(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
+        SwitchService.TURN_ON,
         [("set_attribute", A1Attributes.pump, True)],
         device,
     )
@@ -611,8 +675,48 @@ async def test_a1_pump_services(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_OFF,
+        SwitchService.TURN_OFF,
         [("set_attribute", A1Attributes.pump, False)],
+        device,
+    )
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(entity_entry.entity_id)) is not None
+    assert state.state == STATE_OFF
+
+
+async def test_a1_anion_services(
+    hass: HomeAssistant,
+    mock_config_entry: Callable[[DummyDevice], MockConfigEntry],
+) -> None:
+    """Test the A1 dehumidifier anion switch."""
+    device = DummyDevice(
+        DeviceType.A1,
+        attributes={A1Attributes.anion: False},
+    )
+    config_entry = mock_config_entry(device)
+    with patch("homeassistant.components.midea._PLATFORMS", [Platform.SWITCH]):
+        await setup_integration(hass, config_entry, device)
+    entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_anion"]
+
+    assert (state := hass.states.get(entity_entry.entity_id)) is not None
+    assert state.state == STATE_OFF
+
+    await _assert_service_call(
+        hass,
+        entity_entry.entity_id,
+        SwitchService.TURN_ON,
+        [("set_attribute", A1Attributes.anion, True)],
+        device,
+    )
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(entity_entry.entity_id)) is not None
+    assert state.state == STATE_ON
+
+    await _assert_service_call(
+        hass,
+        entity_entry.entity_id,
+        SwitchService.TURN_OFF,
+        [("set_attribute", A1Attributes.anion, False)],
         device,
     )
     await hass.async_block_till_done()
@@ -686,7 +790,7 @@ async def test_e2_switch_services(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_OFF,
+        SwitchService.TURN_OFF,
         [("set_attribute", attribute, False)],
         device,
     )
@@ -698,7 +802,7 @@ async def test_e2_switch_services(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
+        SwitchService.TURN_ON,
         [("set_attribute", attribute, True)],
         device,
     )
@@ -773,8 +877,8 @@ async def test_switch_turn_on_raises_on_device_communication_error(
     ):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: entity_entry.entity_id},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_entry.entity_id},
             blocking=True,
         )
 

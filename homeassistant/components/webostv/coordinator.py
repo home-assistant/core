@@ -1,18 +1,32 @@
 """Coordinator for the LG webOS TV integration."""
 
 from datetime import timedelta
-from typing import override
+from typing import cast, override
 
-from aiowebostv import WebOsClient, WebOsTvPairError, WebOsTvState
+from aiowebostv import (
+    WebOsClient,
+    WebOsTvConnectionError,
+    WebOsTvPairError,
+    WebOsTvState,
+)
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import CONF_CLIENT_SECRET, CONF_HOST
-from homeassistant.core import HomeAssistant
+from homeassistant.const import (
+    CONF_BROADCAST_ADDRESS,
+    CONF_CLIENT_SECRET,
+    CONF_HOST,
+    CONF_MAC,
+)
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.trigger import PluggableAction
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailedUnreachable,
+)
 
-from .const import DOMAIN, LOGGER, WEBOSTV_EXCEPTIONS
+from .const import CONF_WAKE_ON_LAN, DOMAIN, LOGGER
 
 SCAN_INTERVAL = timedelta(seconds=10)
 
@@ -40,7 +54,31 @@ class WebOsTvDataUpdateCoordinator(DataUpdateCoordinator[None]):
         )
 
         self.client = client
-        self.turn_on = PluggableAction(self.async_update_listeners)
+        self.turn_on = PluggableAction(self._async_turn_on_changed)
+
+    @property
+    def mac_addresses(self) -> list[str]:
+        """Return the configured MAC address or persisted TV MAC addresses."""
+        if mac := self.config_entry.options.get(CONF_WAKE_ON_LAN, {}).get(CONF_MAC):
+            return [mac]
+        device = dr.async_get(self.hass).async_get_device_by_identifier(
+            (DOMAIN, cast(str, self.config_entry.unique_id)), self.config_entry.entry_id
+        )
+        return [
+            value
+            for kind, value in (device.connections if device else ())
+            if kind == dr.CONNECTION_NETWORK_MAC
+        ]
+
+    @property
+    def broadcast_address(self) -> str | None:
+        """Return the configured Wake-on-LAN destination."""
+        return cast(
+            str | None,
+            self.config_entry.options.get(CONF_WAKE_ON_LAN, {}).get(
+                CONF_BROADCAST_ADDRESS
+            ),
+        )
 
     @override
     async def _async_update_data(self) -> None:
@@ -50,13 +88,18 @@ class WebOsTvDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
         try:
             await self.client.connect()
-        except WEBOSTV_EXCEPTIONS as error:
-            if not self.turn_on and self.config_entry.state is ConfigEntryState.LOADED:
-                # can't recover if the TV is disconnected and no turn_on action
-                raise UpdateFailed(
+        except WebOsTvConnectionError as error:
+            # can't recover if the TV is disconnected and no turn_on action,
+            # automation triggers are attached only when Home Assistant is running
+            if (
+                not self.turn_on
+                and not self.mac_addresses
+                and self.config_entry.state is ConfigEntryState.LOADED
+                and self.hass.state is CoreState.running
+            ):
+                raise UpdateFailedUnreachable(
                     translation_domain=DOMAIN,
-                    translation_key="device_unavailable",
-                    translation_placeholders={"device": self.name},
+                    translation_key="device_unreachable",
                 ) from error
         except WebOsTvPairError as error:
             raise ConfigEntryAuthFailed(
@@ -66,13 +109,53 @@ class WebOsTvDataUpdateCoordinator(DataUpdateCoordinator[None]):
             ) from error
         else:
             update_client_key(self.hass, self.config_entry, self.client)
+            dr.async_get(self.hass).async_get_or_create_from_info(
+                config_entry_id=self.config_entry.entry_id,
+                device_info=self.device_info,
+            )
+
+    @property
+    def device_info(self) -> dr.DeviceInfo:
+        """Return the device info from the TV info received on connect."""
+        tv_info = self.client.tv_info
+        device_info = dr.DeviceInfo(
+            identifiers={(DOMAIN, cast(str, self.config_entry.unique_id))},
+            manufacturer="LG",
+            name=self.config_entry.title,
+        )
+
+        maj_v = tv_info.software.get("major_ver")
+        min_v = tv_info.software.get("minor_ver")
+        if maj_v and min_v:
+            device_info.sw_version = f"{maj_v}.{min_v}"
+
+        if model := tv_info.system.get("modelName"):
+            device_info.model = model
+
+        if serial_number := tv_info.system.get("serialNumber"):
+            device_info.serial_number = serial_number
+
+        if connections := {
+            (dr.CONNECTION_NETWORK_MAC, mac)
+            for mac in self.client.mac_addresses.values()
+        }:
+            device_info.connections = connections
+
+        return device_info
+
+    @callback
+    def _async_turn_on_changed(self) -> None:
+        """Handle turn_on action attached or removed."""
+        if self.turn_on and not self.last_update_success:
+            # recover availability without waiting for the next poll
+            self.config_entry.async_create_background_task(
+                self.hass, self.async_request_refresh(), "webostv turn_on refresh"
+            )
+        self.async_update_listeners()
 
     async def async_handle_update(self, tv_state: WebOsTvState) -> None:
         """Handle state update from TV."""
-        if self.last_update_success:
-            # client.connect() trigger an update on failure,
-            # avoid marking the device as available
-            self.async_set_updated_data(None)
+        self.async_update_listeners()
 
 
 def update_client_key(

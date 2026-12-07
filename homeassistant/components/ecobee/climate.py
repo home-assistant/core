@@ -4,8 +4,6 @@ import collections
 from typing import Any, override
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     FAN_AUTO,
     FAN_ON,
     PRESET_AWAY,
@@ -14,11 +12,11 @@ from homeassistant.components.climate import (
     PRESET_SLEEP,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
     PRECISION_HALVES,
     PRECISION_TENTHS,
     STATE_OFF,
@@ -42,18 +40,7 @@ from .const import (
     LOGGER,
     MANUFACTURER,
 )
-from .services import (
-    ATTR_COOL_TEMP,
-    ATTR_END_DATE,
-    ATTR_END_TIME,
-    ATTR_FAN_MIN_ON_TIME,
-    ATTR_FAN_MODE,
-    ATTR_HEAT_TEMP,
-    ATTR_START_DATE,
-    ATTR_START_TIME,
-    ATTR_VACATION_NAME,
-    _async_get_thermostats,
-)
+from .services import EcobeeServiceArgument, _async_get_thermostats
 from .util import is_indefinite_hold
 
 PRESET_AWAY_INDEFINITELY = "away_indefinitely"
@@ -640,9 +627,9 @@ class Thermostat(ClimateEntity):
     @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        low_temp = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        high_temp = kwargs.get(ATTR_TARGET_TEMP_HIGH)
-        temp = kwargs.get(ATTR_TEMPERATURE)
+        low_temp = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        high_temp = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
+        temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
 
         if self.hvac_mode == HVACMode.HEAT_COOL and (
             low_temp is not None or high_temp is not None
@@ -828,23 +815,23 @@ class Thermostat(ClimateEntity):
 
     def create_vacation(self, service_data):
         """Create a vacation with user-specified parameters."""
-        vacation_name = service_data[ATTR_VACATION_NAME]
+        vacation_name = service_data[EcobeeServiceArgument.VACATION_NAME]
         cool_temp = TemperatureConverter.convert(
-            service_data[ATTR_COOL_TEMP],
+            service_data[EcobeeServiceArgument.COOL_TEMP],
             self.hass.config.units.temperature_unit,
             UnitOfTemperature.FAHRENHEIT,
         )
         heat_temp = TemperatureConverter.convert(
-            service_data[ATTR_HEAT_TEMP],
+            service_data[EcobeeServiceArgument.HEAT_TEMP],
             self.hass.config.units.temperature_unit,
             UnitOfTemperature.FAHRENHEIT,
         )
-        start_date = service_data.get(ATTR_START_DATE)
-        start_time = service_data.get(ATTR_START_TIME)
-        end_date = service_data.get(ATTR_END_DATE)
-        end_time = service_data.get(ATTR_END_TIME)
-        fan_mode = service_data[ATTR_FAN_MODE]
-        fan_min_on_time = service_data[ATTR_FAN_MIN_ON_TIME]
+        start_date = service_data.get(EcobeeServiceArgument.START_DATE)
+        start_time = service_data.get(EcobeeServiceArgument.START_TIME)
+        end_date = service_data.get(EcobeeServiceArgument.END_DATE)
+        end_time = service_data.get(EcobeeServiceArgument.END_TIME)
+        fan_mode = service_data[EcobeeServiceArgument.FAN_MODE]
+        fan_min_on_time = service_data[EcobeeServiceArgument.FAN_MIN_ON_TIME]
 
         kwargs = {
             key: value

@@ -4,12 +4,12 @@ from pytest_homeassistant.common import async_fire_mqtt_message
 from pytest_homeassistant.typing import MqttMockHAClient
 
 from homeassistant.components.select import (
-    ATTR_OPTION,
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
+    SelectEntityCapabilityAttribute,
+    SelectService,
+    SelectServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 
 from .common import (
@@ -29,7 +29,9 @@ async def test_selects_hub(hass: HomeAssistant, mqtt_mock: MqttMockHAClient) -> 
     protect_mode_select_name = "select.hub_drop_1_c0ffee_protect_mode"
     protect_mode_select = hass.states.get(protect_mode_select_name)
     assert protect_mode_select
-    assert protect_mode_select.attributes.get(ATTR_OPTIONS) == [
+    assert protect_mode_select.attributes.get(
+        SelectEntityCapabilityAttribute.OPTIONS
+    ) == [
         "away",
         "home",
         "schedule",
@@ -39,7 +41,9 @@ async def test_selects_hub(hass: HomeAssistant, mqtt_mock: MqttMockHAClient) -> 
     await hass.async_block_till_done()
     protect_mode_select = hass.states.get(protect_mode_select_name)
     assert protect_mode_select
-    assert protect_mode_select.attributes.get(ATTR_OPTIONS) == [
+    assert protect_mode_select.attributes.get(
+        SelectEntityCapabilityAttribute.OPTIONS
+    ) == [
         "away",
         "home",
         "schedule",
@@ -55,8 +59,11 @@ async def test_selects_hub(hass: HomeAssistant, mqtt_mock: MqttMockHAClient) -> 
     mqtt_mock.async_publish.reset_mock()
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_OPTION: "away", ATTR_ENTITY_ID: protect_mode_select_name},
+        SelectService.SELECT_OPTION,
+        {
+            SelectServiceArgument.OPTION: "away",
+            TargetKey.ENTITY_ID: protect_mode_select_name,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()

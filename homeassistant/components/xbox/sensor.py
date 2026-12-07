@@ -16,7 +16,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import CONF_NAME, EntityCategory, UnitOfInformation
+from homeassistant.const import EntityCategory, UnitOfInformation
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -366,7 +366,7 @@ class XboxStorageDeviceSensorEntity(
             f"{console.id}_{storage_device.storage_device_id}_{entity_description.key}"
         )
         self._attr_translation_placeholders = {
-            CONF_NAME: storage_device.storage_device_name
+            "name": storage_device.storage_device_name
         }
 
         self._attr_device_info = DeviceInfo(
@@ -391,6 +391,15 @@ class XboxStorageDeviceSensorEntity(
                 if d.storage_device_id == self._storage_device.storage_device_id
             ),
             None,
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the entity is available."""
+        return (
+            super().available
+            and self.coordinator.data.get(self._console.id) is not None
         )
 
     @property

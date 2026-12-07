@@ -19,7 +19,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, state as state_helper
 from homeassistant.helpers.event import async_track_time_interval
 
-from . import config_flow as config_flow
 from .const import (
     CONF_RATE,
     CONF_RESEND_UNCHANGED,

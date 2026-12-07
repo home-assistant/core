@@ -89,7 +89,7 @@ class OverkizConfigFlow(
 
     DOMAIN = DOMAIN
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     _verify_ssl: bool = True
     _api_type: APIType = APIType.CLOUD
@@ -598,8 +598,9 @@ class OverkizConfigFlow(
         self, discovery_info: ZeroconfServiceInfo
     ) -> ConfigFlowResult:
         """Handle ZeroConf discovery."""
-        properties = discovery_info.properties
-        gateway_id = properties["gateway_pin"]
+        if (gateway_id := discovery_info.properties.get("gateway_pin")) is None:
+            return self.async_abort(reason="no_gateway_pin")
+
         hostname = discovery_info.hostname
 
         LOGGER.debug(
