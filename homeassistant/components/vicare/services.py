@@ -1,5 +1,6 @@
 """Services for the Viessmann ViCare integration."""
 
+from collections.abc import Callable, Iterable
 from datetime import time
 from enum import StrEnum
 from typing import Any
@@ -12,14 +13,16 @@ from homeassistant.const import ATTR_MODE
 from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.helpers import config_validation as cv, service
 
-from .const import DOMAIN
+from .const import DOMAIN, HA_TO_VICARE_HOT_WATER_MODE
 
 
 class ViCareService(StrEnum):
     """Store keys for ViCare services."""
 
     GET_CIRCULATION_SCHEDULE = "get_circulation_schedule"
+    GET_HOT_WATER_SCHEDULE = "get_hot_water_schedule"
     SET_CIRCULATION_SCHEDULE = "set_circulation_schedule"
+    SET_HOT_WATER_SCHEDULE = "set_hot_water_schedule"
     SET_VICARE_MODE = "set_vicare_mode"
 
 
@@ -49,12 +52,20 @@ HA_TO_VICARE_CIRCULATION_MODE = {
 }
 
 
-def _slot_time(value: Any) -> time:
-    """Parse a slot time on a 10-minute grid, 24:00 is the end of the day."""
+def _whole_minute_time(value: Any) -> time:
+    """Parse a slot time in whole minutes, 24:00 is the end of the day."""
     if value in ("24:00", "24:00:00"):
         return time.max
     parsed = cv.time(value)
-    if parsed.second or parsed.microsecond or parsed.minute % 10:
+    if parsed.second or parsed.microsecond:
+        raise probatio.Invalid(f"Time must be in whole minutes: {value}")
+    return parsed
+
+
+def _slot_time(value: Any) -> time:
+    """Parse a slot time on a 10-minute grid, 24:00 is the end of the day."""
+    parsed = _whole_minute_time(value)
+    if parsed.minute % 10 and parsed != time.max:
         raise probatio.Invalid(f"Time must be on a 10-minute grid: {value}")
     return parsed
 
@@ -70,16 +81,24 @@ def _validate_slot(slot: dict[str, Any]) -> dict[str, Any]:
     return slot
 
 
-CIRCULATION_SCHEDULE_SLOT_SCHEMA = probatio.All(
-    probatio.Schema(
-        {
-            probatio.Required(ATTR_FROM): _slot_time,
-            probatio.Required(ATTR_TO): _slot_time,
-            probatio.Required(ATTR_MODE): probatio.In(HA_TO_VICARE_CIRCULATION_MODE),
-        }
-    ),
-    _validate_slot,
-)
+def _schedule_schema(
+    slot_time: Callable[[Any], time], modes: Iterable[str]
+) -> dict[str | probatio.Marker, Any]:
+    """Return the weekday fields of a set schedule action."""
+    slot_schema = probatio.All(
+        probatio.Schema(
+            {
+                probatio.Required(ATTR_FROM): slot_time,
+                probatio.Required(ATTR_TO): slot_time,
+                probatio.Required(ATTR_MODE): probatio.In(list(modes)),
+            }
+        ),
+        _validate_slot,
+    )
+    return {
+        probatio.Optional(day): probatio.All(probatio.EnsureList(), [slot_schema])
+        for day in WEEKDAYS
+    }
 
 
 @callback
@@ -108,11 +127,23 @@ def async_setup_services(hass: HomeAssistant) -> None:
         DOMAIN,
         ViCareService.SET_CIRCULATION_SCHEDULE,
         entity_domain=WATER_HEATER_DOMAIN,
-        schema={
-            probatio.Optional(day): probatio.All(
-                probatio.EnsureList(), [CIRCULATION_SCHEDULE_SLOT_SCHEMA]
-            )
-            for day in WEEKDAYS
-        },
+        schema=_schedule_schema(_slot_time, HA_TO_VICARE_CIRCULATION_MODE),
         func="set_circulation_schedule",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        ViCareService.GET_HOT_WATER_SCHEDULE,
+        entity_domain=WATER_HEATER_DOMAIN,
+        schema=None,
+        func="get_hot_water_schedule",
+        supports_response=SupportsResponse.ONLY,
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        ViCareService.SET_HOT_WATER_SCHEDULE,
+        entity_domain=WATER_HEATER_DOMAIN,
+        schema=_schedule_schema(_whole_minute_time, HA_TO_VICARE_HOT_WATER_MODE),
+        func="set_hot_water_schedule",
     )

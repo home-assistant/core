@@ -20,9 +20,16 @@ from homeassistant.core import HomeAssistant, ServiceResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN, VICARE_API_ERRORS
+from .const import DOMAIN, HA_TO_VICARE_HOT_WATER_MODE, VICARE_API_ERRORS
 from .entity import ViCareEntity
-from .schedule import read_schedule_data, to_ha_schedule, to_vicare_schedule
+from .schedule import (
+    ScheduleConstraints,
+    read_schedule_data,
+    to_ha_schedule,
+    to_vicare_schedule,
+    validate_slots,
+    write_schedule,
+)
 from .services import HA_TO_VICARE_CIRCULATION_MODE
 from .types import ViCareConfigEntry, ViCareDevice
 from .utils import get_circuits
@@ -61,6 +68,10 @@ HA_TO_VICARE_HVAC_DHW = {
 
 VICARE_TO_HA_CIRCULATION_MODE = {
     value: key for key, value in HA_TO_VICARE_CIRCULATION_MODE.items()
+}
+
+VICARE_TO_HA_HOT_WATER_MODE = {
+    value: key for key, value in HA_TO_VICARE_HOT_WATER_MODE.items()
 }
 
 
@@ -204,4 +215,41 @@ class ViCareWater(ViCareEntity, WaterHeaterEntity):
         return read_schedule_data(
             self._api.getDomesticHotWaterCirculationSchedule,
             "circulation_schedule_not_supported",
+        )
+
+    def get_hot_water_schedule(self) -> ServiceResponse:
+        """Return the domestic hot water schedule."""
+        return to_ha_schedule(
+            read_schedule_data(
+                self._api.getDomesticHotWaterSchedule,
+                "hot_water_schedule_not_supported",
+            ),
+            VICARE_TO_HA_HOT_WATER_MODE,
+        )
+
+    def set_hot_water_schedule(self, **slots_by_day: list[dict[str, Any]]) -> None:
+        """Set the domestic hot water schedule, keeping days not passed."""
+        schedule = read_schedule_data(
+            self._api.getDomesticHotWaterSchedule, "hot_water_schedule_not_supported"
+        )
+        constraints = read_schedule_data(
+            self._get_hot_water_schedule_constraints,
+            "hot_water_schedule_not_supported",
+        )
+        validate_slots(slots_by_day, constraints, HA_TO_VICARE_HOT_WATER_MODE)
+        new_schedule = to_vicare_schedule(
+            schedule, slots_by_day, HA_TO_VICARE_HOT_WATER_MODE
+        )
+        write_schedule(
+            lambda: self._api.setDomesticHotWaterSchedule(new_schedule),
+            "hot_water_schedule_not_set",
+        )
+
+    def _get_hot_water_schedule_constraints(self) -> ScheduleConstraints:
+        """Return the limits the device sets for the hot water schedule."""
+        return ScheduleConstraints(
+            modes=self._api.getDomesticHotWaterScheduleModes(),
+            max_entries=self._api.getDomesticHotWaterScheduleMaxEntries(),
+            overlap_allowed=self._api.getDomesticHotWaterScheduleOverlapAllowed(),
+            resolution=self._api.getDomesticHotWaterScheduleResolution(),
         )

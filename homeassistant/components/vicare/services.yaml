@@ -59,3 +59,47 @@ set_vicare_mode:
             - "forcedReduced"
             - "heating"
             - "standby"
+.hot_water_slots: &hot_water_slots
+  selector:
+    object:
+      multiple: true
+      label_field: from
+      description_field: to
+      fields:
+        from:
+          required: true
+          selector:
+            time:
+        to:
+          required: true
+          selector:
+            time:
+        mode:
+          required: true
+          selector:
+            select:
+              options:
+                - "on"
+                - "normal"
+                - "top"
+                - "temp_2"
+              translation_key: hot_water_mode
+
+get_hot_water_schedule:
+  target:
+    entity:
+      integration: vicare
+      domain: water_heater
+set_hot_water_schedule:
+  target:
+    entity:
+      integration: vicare
+      domain: water_heater
+  fields:
+    monday: *hot_water_slots
+    tuesday: *hot_water_slots
+    wednesday: *hot_water_slots
+    thursday: *hot_water_slots
+    friday: *hot_water_slots
+    saturday: *hot_water_slots
+    sunday: *hot_water_slots
