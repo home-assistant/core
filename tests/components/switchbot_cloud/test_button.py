@@ -155,7 +155,7 @@ async def test_others_mode_bot_no_other_entity(
 async def test_loaded_buttons(
     hass: HomeAssistant, mock_list_devices, mock_get_status, buttons
 ) -> None:
-    """Test press, also for a bot in customize mode."""
+    """Test press."""
     mock_list_devices.return_value = [
         Device(
             version="V1.0",
