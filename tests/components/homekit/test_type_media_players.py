@@ -30,16 +30,13 @@ from homeassistant.components.homekit.type_media_players import (
 )
 from homeassistant.components.homekit.util import validate_entity_config
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     MediaPlayerDeviceClass,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_SUPPORTED_FEATURES,
     CONF_TYPE,
     EVENT_HOMEASSISTANT_START,
     STATE_IDLE,
@@ -48,6 +45,7 @@ from homeassistant.const import (
     STATE_PAUSED,
     STATE_PLAYING,
     STATE_STANDBY,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
@@ -67,7 +65,10 @@ async def test_media_player_set_state(
         }
     }
     entity_id = "media_player.test"
-    base_attrs = {ATTR_SUPPORTED_FEATURES: 20873, ATTR_MEDIA_VOLUME_MUTED: False}
+    base_attrs = {
+        EntityStateAttribute.SUPPORTED_FEATURES: 20873,
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+    }
 
     hass.states.async_set(
         entity_id,
@@ -92,7 +93,9 @@ async def test_media_player_set_state(
     assert acc.chars[FEATURE_TOGGLE_MUTE].value is False
 
     hass.states.async_set(
-        entity_id, STATE_ON, {**base_attrs, ATTR_MEDIA_VOLUME_MUTED: True}
+        entity_id,
+        STATE_ON,
+        {**base_attrs, MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: True},
     )
     await hass.async_block_till_done()
     assert acc.chars[FEATURE_ON_OFF].value is True
@@ -202,10 +205,15 @@ async def test_media_player_television(
     # Supports 'select_source', 'volume_step', 'turn_on', 'turn_off',
     #       'volume_mute', 'volume_set', 'pause'
     base_attrs = {
-        ATTR_DEVICE_CLASS: MediaPlayerDeviceClass.TV,
-        ATTR_SUPPORTED_FEATURES: 3469,
-        ATTR_MEDIA_VOLUME_MUTED: False,
-        ATTR_INPUT_SOURCE_LIST: ["HDMI 1", "HDMI 2", "HDMI 3", "HDMI 4"],
+        EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
+        EntityStateAttribute.SUPPORTED_FEATURES: 3469,
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: [
+            "HDMI 1",
+            "HDMI 2",
+            "HDMI 3",
+            "HDMI 4",
+        ],
     }
     hass.states.async_set(
         entity_id,
@@ -226,7 +234,9 @@ async def test_media_player_television(
     assert acc.char_mute.value is False
 
     hass.states.async_set(
-        entity_id, STATE_ON, {**base_attrs, ATTR_MEDIA_VOLUME_MUTED: True}
+        entity_id,
+        STATE_ON,
+        {**base_attrs, MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: True},
     )
     await hass.async_block_till_done()
     assert acc.char_active.value == 1
@@ -245,19 +255,25 @@ async def test_media_player_television(
     assert acc.char_active.value == 0
 
     hass.states.async_set(
-        entity_id, STATE_ON, {**base_attrs, ATTR_INPUT_SOURCE: "HDMI 2"}
+        entity_id,
+        STATE_ON,
+        {**base_attrs, MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 2"},
     )
     await hass.async_block_till_done()
     assert acc.char_input_source.value == 1
 
     hass.states.async_set(
-        entity_id, STATE_ON, {**base_attrs, ATTR_INPUT_SOURCE: "HDMI 3"}
+        entity_id,
+        STATE_ON,
+        {**base_attrs, MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 3"},
     )
     await hass.async_block_till_done()
     assert acc.char_input_source.value == 2
 
     hass.states.async_set(
-        entity_id, STATE_ON, {**base_attrs, ATTR_INPUT_SOURCE: "HDMI 5"}
+        entity_id,
+        STATE_ON,
+        {**base_attrs, MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 5"},
     )
     await hass.async_block_till_done()
     assert acc.char_input_source.value == 0
@@ -390,8 +406,8 @@ async def test_media_player_television_basic(
     """Test if basic television accessory and HA are updated accordingly."""
     entity_id = "media_player.television"
     base_attrs = {
-        ATTR_DEVICE_CLASS: MediaPlayerDeviceClass.TV,
-        ATTR_SUPPORTED_FEATURES: 384,
+        EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
+        EntityStateAttribute.SUPPORTED_FEATURES: 384,
     }
     # Supports turn_on', 'turn_off'
     hass.states.async_set(
@@ -409,7 +425,9 @@ async def test_media_player_television_basic(
     assert acc.support_select_source is False
 
     hass.states.async_set(
-        entity_id, STATE_ON, {**base_attrs, ATTR_MEDIA_VOLUME_MUTED: True}
+        entity_id,
+        STATE_ON,
+        {**base_attrs, MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: True},
     )
     await hass.async_block_till_done()
     assert acc.char_active.value == 1
@@ -419,7 +437,9 @@ async def test_media_player_television_basic(
     assert acc.char_active.value == 0
 
     hass.states.async_set(
-        entity_id, STATE_ON, {**base_attrs, ATTR_INPUT_SOURCE: "HDMI 3"}
+        entity_id,
+        STATE_ON,
+        {**base_attrs, MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 3"},
     )
     await hass.async_block_till_done()
     assert acc.char_active.value == 1
@@ -437,7 +457,10 @@ async def test_media_player_television_supports_source_select_no_sources(
     hass.states.async_set(
         entity_id,
         None,
-        {ATTR_DEVICE_CLASS: MediaPlayerDeviceClass.TV, ATTR_SUPPORTED_FEATURES: 3469},
+        {
+            EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
+            EntityStateAttribute.SUPPORTED_FEATURES: 3469,
+        },
     )
     await hass.async_block_till_done()
     acc = TelevisionMediaPlayer(hass, hk_driver, "MediaPlayer", entity_id, 2, None)
@@ -466,7 +489,12 @@ async def test_tv_restore(
         "9012",
         suggested_object_id="all_info_set",
         capabilities={
-            ATTR_INPUT_SOURCE_LIST: ["HDMI 1", "HDMI 2", "HDMI 3", "HDMI 4"],
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: [
+                "HDMI 1",
+                "HDMI 2",
+                "HDMI 3",
+                "HDMI 4",
+            ],
         },
         supported_features=3469,
         original_device_class=MediaPlayerDeviceClass.TV,
@@ -510,11 +538,11 @@ async def test_media_player_television_max_sources(
         entity_id,
         None,
         {
-            ATTR_DEVICE_CLASS: MediaPlayerDeviceClass.TV,
-            ATTR_SUPPORTED_FEATURES: 3469,
-            ATTR_MEDIA_VOLUME_MUTED: False,
-            ATTR_INPUT_SOURCE: "HDMI 3",
-            ATTR_INPUT_SOURCE_LIST: sources,
+            EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
+            EntityStateAttribute.SUPPORTED_FEATURES: 3469,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 3",
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: sources,
         },
     )
     await hass.async_block_till_done()
@@ -534,11 +562,11 @@ async def test_media_player_television_max_sources(
         entity_id,
         None,
         {
-            ATTR_DEVICE_CLASS: MediaPlayerDeviceClass.TV,
-            ATTR_SUPPORTED_FEATURES: 3469,
-            ATTR_MEDIA_VOLUME_MUTED: False,
-            ATTR_INPUT_SOURCE: "HDMI 90",
-            ATTR_INPUT_SOURCE_LIST: sources,
+            EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
+            EntityStateAttribute.SUPPORTED_FEATURES: 3469,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 90",
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: sources,
         },
     )
     await hass.async_block_till_done()
@@ -548,11 +576,11 @@ async def test_media_player_television_max_sources(
         entity_id,
         None,
         {
-            ATTR_DEVICE_CLASS: MediaPlayerDeviceClass.TV,
-            ATTR_SUPPORTED_FEATURES: 3469,
-            ATTR_MEDIA_VOLUME_MUTED: False,
-            ATTR_INPUT_SOURCE: "HDMI 91",
-            ATTR_INPUT_SOURCE_LIST: sources,
+            EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
+            EntityStateAttribute.SUPPORTED_FEATURES: 3469,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 91",
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: sources,
         },
     )
     await hass.async_block_till_done()
@@ -569,11 +597,11 @@ async def test_media_player_television_duplicate_sources(
         entity_id,
         None,
         {
-            ATTR_DEVICE_CLASS: MediaPlayerDeviceClass.TV,
-            ATTR_SUPPORTED_FEATURES: 3469,
-            ATTR_MEDIA_VOLUME_MUTED: False,
-            ATTR_INPUT_SOURCE: "HDMI",
-            ATTR_INPUT_SOURCE_LIST: sources,
+            EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
+            EntityStateAttribute.SUPPORTED_FEATURES: 3469,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI",
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: sources,
         },
     )
     await hass.async_block_till_done()
@@ -593,11 +621,11 @@ async def test_media_player_television_duplicate_sources(
         entity_id,
         None,
         {
-            ATTR_DEVICE_CLASS: MediaPlayerDeviceClass.TV,
-            ATTR_SUPPORTED_FEATURES: 3469,
-            ATTR_MEDIA_VOLUME_MUTED: False,
-            ATTR_INPUT_SOURCE: "MUSIC",
-            ATTR_INPUT_SOURCE_LIST: sources,
+            EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
+            EntityStateAttribute.SUPPORTED_FEATURES: 3469,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE: "MUSIC",
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: sources,
         },
     )
     await hass.async_block_till_done()
@@ -614,11 +642,11 @@ async def test_media_player_television_unsafe_chars(
         entity_id,
         None,
         {
-            ATTR_DEVICE_CLASS: MediaPlayerDeviceClass.TV,
-            ATTR_SUPPORTED_FEATURES: 3469,
-            ATTR_MEDIA_VOLUME_MUTED: False,
-            ATTR_INPUT_SOURCE: "HDMI 2/MHL",
-            ATTR_INPUT_SOURCE_LIST: sources,
+            EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
+            EntityStateAttribute.SUPPORTED_FEATURES: 3469,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 2/MHL",
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: sources,
         },
     )
     await hass.async_block_till_done()
@@ -638,11 +666,11 @@ async def test_media_player_television_unsafe_chars(
         entity_id,
         None,
         {
-            ATTR_DEVICE_CLASS: MediaPlayerDeviceClass.TV,
-            ATTR_SUPPORTED_FEATURES: 3469,
-            ATTR_MEDIA_VOLUME_MUTED: False,
-            ATTR_INPUT_SOURCE: "HDMI 3/ARC",
-            ATTR_INPUT_SOURCE_LIST: sources,
+            EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
+            EntityStateAttribute.SUPPORTED_FEATURES: 3469,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 3/ARC",
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: sources,
         },
     )
     await hass.async_block_till_done()
@@ -681,11 +709,11 @@ async def test_media_player_receiver(
         entity_id,
         None,
         {
-            ATTR_DEVICE_CLASS: MediaPlayerDeviceClass.TV,
-            ATTR_SUPPORTED_FEATURES: 3469,
-            ATTR_MEDIA_VOLUME_MUTED: False,
-            ATTR_INPUT_SOURCE: "HDMI 2/MHL",
-            ATTR_INPUT_SOURCE_LIST: sources,
+            EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
+            EntityStateAttribute.SUPPORTED_FEATURES: 3469,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 2/MHL",
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: sources,
         },
     )
     await hass.async_block_till_done()
@@ -747,10 +775,13 @@ async def test_media_player_type_sets_category(
         entity_id,
         STATE_ON,
         {
-            ATTR_DEVICE_CLASS: device_class,
-            ATTR_SUPPORTED_FEATURES: 3469,
-            ATTR_INPUT_SOURCE: "HDMI 2",
-            ATTR_INPUT_SOURCE_LIST: ["HDMI 1", "HDMI 2"],
+            EntityStateAttribute.DEVICE_CLASS: device_class,
+            EntityStateAttribute.SUPPORTED_FEATURES: 3469,
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 2",
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: [
+                "HDMI 1",
+                "HDMI 2",
+            ],
         },
     )
     await hass.async_block_till_done()

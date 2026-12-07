@@ -9,15 +9,13 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_BOOST,
     PRESET_ECO,
     PRESET_NONE,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -98,7 +96,7 @@ async def test_climate_features(
 
     attributes = hass.states.get(entity_id).attributes
     assert attributes["supported_features"] == features
-    assert attributes[ATTR_HVAC_MODES] == hvac_modes
+    assert attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == hvac_modes
 
 
 async def test_climate_preset_modes(
@@ -112,7 +110,7 @@ async def test_climate_preset_modes(
     )
 
     attributes = hass.states.get("climate.test_thermostat_4").attributes
-    assert attributes[ATTR_PRESET_MODES] == [
+    assert attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
         PRESET_NONE,
         PRESET_ECO,
         PRESET_BOOST,
@@ -148,7 +146,7 @@ async def test_hvac_action(
     await setup_integration(hass, mock_config_entry)
 
     attributes = hass.states.get("climate.test_thermostat_3").attributes
-    assert attributes[ATTR_HVAC_ACTION] == expected
+    assert attributes[ClimateEntityStateAttribute.HVAC_ACTION] == expected
 
 
 @pytest.mark.parametrize(
@@ -176,7 +174,7 @@ async def test_current_preset_mode(
     await setup_integration(hass, mock_config_entry)
 
     attributes = hass.states.get("climate.test_thermostat_4").attributes
-    assert attributes[ATTR_PRESET_MODE] == expected
+    assert attributes[ClimateEntityStateAttribute.PRESET_MODE] == expected
 
 
 @pytest.mark.parametrize(
@@ -202,7 +200,7 @@ async def test_current_preset_mode_alternate(
     await setup_integration(hass, mock_config_entry)
 
     attributes = hass.states.get("climate.test_thermostat_5").attributes
-    assert attributes[ATTR_PRESET_MODE] == expected
+    assert attributes[ClimateEntityStateAttribute.PRESET_MODE] == expected
 
 
 @pytest.mark.parametrize(

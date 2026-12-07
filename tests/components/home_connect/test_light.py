@@ -29,6 +29,7 @@ from homeassistant.components.light import (
     ATTR_HS_COLOR,
     ATTR_RGB_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -429,8 +430,8 @@ async def test_light_color_different_than_custom(
     entity_state = hass.states.get(entity_id)
     assert entity_state is not None
     assert entity_state.state == STATE_ON
-    assert entity_state.attributes[ATTR_RGB_COLOR] is not None
-    assert entity_state.attributes[ATTR_HS_COLOR] is not None
+    assert entity_state.attributes[LightEntityStateAttribute.RGB_COLOR] is not None
+    assert entity_state.attributes[LightEntityStateAttribute.HS_COLOR] is not None
 
     await client.add_events(
         [
@@ -458,8 +459,8 @@ async def test_light_color_different_than_custom(
     entity_state = hass.states.get(entity_id)
     assert entity_state is not None
     assert entity_state.state == STATE_ON
-    assert entity_state.attributes[ATTR_RGB_COLOR] is None
-    assert entity_state.attributes[ATTR_HS_COLOR] is None
+    assert entity_state.attributes[LightEntityStateAttribute.RGB_COLOR] is None
+    assert entity_state.attributes[LightEntityStateAttribute.HS_COLOR] is None
 
 
 @pytest.mark.parametrize(

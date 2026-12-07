@@ -3,16 +3,17 @@
 from datetime import timedelta
 from typing import Any
 
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from requests_mock import Mocker
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
     ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_DURATION,
     ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_TRACK,
     ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     MediaPlayerServiceArgument,
@@ -26,6 +27,7 @@ from homeassistant.components.soundtouch.services import SoundTouchService
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
 from homeassistant.const import STATE_OFF, STATE_PAUSED, STATE_PLAYING
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -60,17 +62,13 @@ async def test_playing_media(
     hass: HomeAssistant,
     device1_config: MockConfigEntry,
     device1_requests_mock_upnp,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test playing media info."""
     await setup_soundtouch(hass, device1_config)
 
-    entity_state = hass.states.get(DEVICE_1_ENTITY_ID)
-    assert entity_state.state == STATE_PLAYING
-    assert entity_state.attributes[ATTR_MEDIA_TITLE] == "MockArtist - MockTrack"
-    assert entity_state.attributes[ATTR_MEDIA_TRACK] == "MockTrack"
-    assert entity_state.attributes[ATTR_MEDIA_ARTIST] == "MockArtist"
-    assert entity_state.attributes[ATTR_MEDIA_ALBUM_NAME] == "MockAlbum"
-    assert entity_state.attributes[ATTR_MEDIA_DURATION] == 42
+    await snapshot_platform(hass, entity_registry, snapshot, device1_config.entry_id)
 
 
 async def test_playing_radio(
@@ -103,16 +101,13 @@ async def test_playing_bluetooth(
     hass: HomeAssistant,
     device1_config: MockConfigEntry,
     device1_requests_mock_bluetooth,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test playing Bluetooth info."""
     await setup_soundtouch(hass, device1_config)
 
-    entity_state = hass.states.get(DEVICE_1_ENTITY_ID)
-    assert entity_state.state == STATE_PLAYING
-    assert entity_state.attributes[ATTR_INPUT_SOURCE] == "BLUETOOTH"
-    assert entity_state.attributes[ATTR_MEDIA_TRACK] == "MockTrack"
-    assert entity_state.attributes[ATTR_MEDIA_ARTIST] == "MockArtist"
-    assert entity_state.attributes[ATTR_MEDIA_ALBUM_NAME] == "MockAlbum"
+    await snapshot_platform(hass, entity_registry, snapshot, device1_config.entry_id)
 
 
 async def test_get_volume_level(
