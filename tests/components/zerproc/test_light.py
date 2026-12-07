@@ -3,8 +3,13 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 import pyzerproc
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
@@ -31,6 +36,7 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 
@@ -69,7 +75,12 @@ async def mock_light(hass: HomeAssistant, mock_entry: MockConfigEntry) -> MagicM
     return light
 
 
-async def test_init(hass: HomeAssistant, mock_entry) -> None:
+async def test_init(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    mock_entry: MockConfigEntry,
+) -> None:
     """Test platform setup."""
 
     mock_entry.add_to_hass(hass)
@@ -97,31 +108,7 @@ async def test_init(hass: HomeAssistant, mock_entry) -> None:
         await hass.config_entries.async_setup(mock_entry.entry_id)
         await hass.async_block_till_done()
 
-    state = hass.states.get("light.ledblue_ccddeeff")
-    assert state.state == STATE_OFF
-    assert state.attributes == {
-        ATTR_FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
-        ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS],
-        ATTR_SUPPORTED_FEATURES: 0,
-        ATTR_COLOR_MODE: None,
-        ATTR_BRIGHTNESS: None,
-        ATTR_HS_COLOR: None,
-        ATTR_RGB_COLOR: None,
-        ATTR_XY_COLOR: None,
-    }
-
-    state = hass.states.get("light.ledblue_33445566")
-    assert state.state == STATE_ON
-    assert state.attributes == {
-        ATTR_FRIENDLY_NAME: "LEDBlue-33445566",
-        ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS],
-        ATTR_SUPPORTED_FEATURES: 0,
-        ATTR_COLOR_MODE: ColorMode.HS,
-        ATTR_BRIGHTNESS: 255,
-        ATTR_HS_COLOR: (221.176, 100.0),
-        ATTR_RGB_COLOR: (0, 80, 255),
-        ATTR_XY_COLOR: (0.138, 0.08),
-    }
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
     with patch.object(hass.loop, "stop"):
         await hass.async_stop()

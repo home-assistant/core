@@ -9,15 +9,13 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.p1_monitor.const import DOMAIN
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
     CURRENCY_EURO,
+    EntityStateAttribute,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
@@ -69,12 +67,22 @@ async def test_phases(
     assert state
     assert entry.unique_id == f"{entry_id}_phases_voltage_phase_l1"
     assert state.state == "233.6"
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Phases Voltage phase L1"
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.MEASUREMENT
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfElectricPotential.VOLT
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "Phases Voltage phase L1"
     )
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.VOLTAGE
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.MEASUREMENT
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfElectricPotential.VOLT
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.VOLTAGE
+    )
 
     state = hass.states.get("sensor.phases_current_phase_l1")
     entry = entity_registry.async_get("sensor.phases_current_phase_l1")
@@ -82,12 +90,22 @@ async def test_phases(
     assert state
     assert entry.unique_id == f"{entry_id}_phases_current_phase_l1"
     assert state.state == "1.6"
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Phases Current phase L1"
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.MEASUREMENT
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfElectricCurrent.AMPERE
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "Phases Current phase L1"
     )
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.CURRENT
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.MEASUREMENT
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfElectricCurrent.AMPERE
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.CURRENT
+    )
 
     state = hass.states.get("sensor.phases_power_consumed_phase_l1")
     entry = entity_registry.async_get("sensor.phases_power_consumed_phase_l1")
@@ -95,10 +113,22 @@ async def test_phases(
     assert state
     assert entry.unique_id == f"{entry_id}_phases_power_consumed_phase_l1"
     assert state.state == "315"
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Phases Power consumed phase L1"
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.MEASUREMENT
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfPower.WATT
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.POWER
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "Phases Power consumed phase L1"
+    )
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.MEASUREMENT
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfPower.WATT
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.POWER
+    )
 
     assert entry.device_id
     device_entry = device_registry.async_get(entry.device_id)
@@ -127,12 +157,15 @@ async def test_settings(
     assert entry.unique_id == f"{entry_id}_settings_energy_consumption_price_low"
     assert state.state == "0.20522"
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == "Settings Energy consumption price - Low"
     )
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.MEASUREMENT
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.MEASUREMENT
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         == f"{CURRENCY_EURO}/{UnitOfEnergy.KILO_WATT_HOUR}"
     )
 
@@ -143,12 +176,15 @@ async def test_settings(
     assert entry.unique_id == f"{entry_id}_settings_energy_production_price_low"
     assert state.state == "0.20522"
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == "Settings Energy production price - Low"
     )
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.MEASUREMENT
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.MEASUREMENT
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         == f"{CURRENCY_EURO}/{UnitOfEnergy.KILO_WATT_HOUR}"
     )
 
@@ -177,9 +213,18 @@ async def test_watermeter(
     assert state
     assert entry.unique_id == f"{entry_id}_watermeter_consumption_day"
     assert state.state == "112.0"
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "WaterMeter Consumption day"
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.TOTAL_INCREASING
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfVolume.LITERS
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "WaterMeter Consumption day"
+    )
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.TOTAL_INCREASING
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfVolume.LITERS
+    )
 
     assert entry.device_id
     device_entry = device_registry.async_get(entry.device_id)
