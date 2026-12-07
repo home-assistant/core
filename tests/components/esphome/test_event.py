@@ -15,6 +15,8 @@ import pytest
 from homeassistant.components.event import (
     ATTR_EVENT_TYPE,
     ATTR_EVENT_TYPES,
+    ATTR_PRESS_COUNT,
+    ButtonEventType,
     EventDeviceClass,
 )
 from homeassistant.const import (
@@ -88,9 +90,9 @@ async def test_event_entity_values_per_event_type(
             object_id="dimmer",
             key=1,
             name="dimmer",
-            event_types=["press", "rotate_left"],
+            event_types=[ButtonEventType.MULTI_PRESS, "rotate_left"],
             variables=[
-                EventVariable(name="number_of_presses", type=EventVariableType.INT),
+                EventVariable(name=ATTR_PRESS_COUNT, type=EventVariableType.INT),
                 EventVariable(name="steps", type=EventVariableType.INT),
             ],
         )
@@ -98,19 +100,19 @@ async def test_event_entity_values_per_event_type(
     device = await mock_esphome_device(
         mock_client=mock_client,
         entity_info=entity_info,
-        # pressed twice, index 0 is number_of_presses
+        # pressed twice, index 0 is press_count
         states=[
             Event(
                 key=1,
-                event_type="press",
+                event_type=ButtonEventType.MULTI_PRESS,
                 values=[EventVariableValue(index=0, int_=2)],
             )
         ],
     )
     await hass.async_block_till_done()
     state = hass.states.get("event.test_dimmer")
-    assert state.attributes[ATTR_EVENT_TYPE] == "press"
-    assert state.attributes["number_of_presses"] == 2
+    assert state.attributes[ATTR_EVENT_TYPE] == ButtonEventType.MULTI_PRESS
+    assert state.attributes[ATTR_PRESS_COUNT] == 2
     assert "steps" not in state.attributes
 
     # three steps to the left, index 1 is steps
@@ -125,7 +127,7 @@ async def test_event_entity_values_per_event_type(
     state = hass.states.get("event.test_dimmer")
     assert state.attributes[ATTR_EVENT_TYPE] == "rotate_left"
     assert state.attributes["steps"] == 3
-    assert "number_of_presses" not in state.attributes
+    assert ATTR_PRESS_COUNT not in state.attributes
 
 
 async def test_event_entity_several_values(
@@ -322,10 +324,10 @@ async def test_event_entity_skips_reserved_variable_names(
             object_id="dimmer",
             key=1,
             name="dimmer",
-            event_types=["press", "rotate_left"],
+            event_types=[ButtonEventType.MULTI_PRESS, "rotate_left"],
             variables=[
                 EventVariable(name=name, type=EventVariableType.STRING),
-                EventVariable(name="number_of_presses", type=EventVariableType.INT),
+                EventVariable(name=ATTR_PRESS_COUNT, type=EventVariableType.INT),
             ],
         )
     ]
@@ -336,7 +338,7 @@ async def test_event_entity_skips_reserved_variable_names(
         states=[
             Event(
                 key=1,
-                event_type="press",
+                event_type=ButtonEventType.MULTI_PRESS,
                 values=[
                     EventVariableValue(index=0, string_="rotate_left"),
                     EventVariableValue(index=1, int_=2),
@@ -346,10 +348,13 @@ async def test_event_entity_skips_reserved_variable_names(
     )
     await hass.async_block_till_done()
     state = hass.states.get("event.test_dimmer")
-    assert state.attributes[ATTR_EVENT_TYPE] == "press"
-    assert state.attributes[ATTR_EVENT_TYPES] == ["press", "rotate_left"]
+    assert state.attributes[ATTR_EVENT_TYPE] == ButtonEventType.MULTI_PRESS
+    assert state.attributes[ATTR_EVENT_TYPES] == [
+        ButtonEventType.MULTI_PRESS,
+        "rotate_left",
+    ]
     # the other values still arrive
-    assert state.attributes["number_of_presses"] == 2
+    assert state.attributes[ATTR_PRESS_COUNT] == 2
 
 
 @pytest.mark.parametrize(
