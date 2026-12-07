@@ -208,7 +208,7 @@ async def test_last_event_ignores_unusable_timestamps(
     "flodetect_events_response",
     [
         _events_payload(
-            {"id": "naive", "endAt": "2026-07-12T00:00:00", "totalGal": 9},
+            {"id": "naive", "endAt": "2026-07-14T00:00:00", "totalGal": 9},
             {
                 "id": "aware",
                 "endAt": "2026-07-13T00:00:00Z",
@@ -220,10 +220,10 @@ async def test_last_event_ignores_unusable_timestamps(
     indirect=True,
 )
 @pytest.mark.usefixtures("aioclient_mock_fixture")
-async def test_last_event_mixed_timezones_do_not_crash(
+async def test_last_event_skips_naive_timestamp(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
-    """Naive and unparsable timestamps do not fail the device update."""
+    """A timestamp with no timezone is ignored, even when it is later."""
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
