@@ -11,13 +11,12 @@ from pysqueezebox import Server, async_discover
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ENQUEUE,
-    ATTR_MEDIA_EXTRA,
     BrowseError,
     BrowseMedia,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
@@ -554,7 +553,9 @@ class SqueezeBoxMediaPlayerEntity(SqueezeboxEntity, MediaPlayerEntity):
         if media_type:
             media_type = media_type.lower()
 
-        enqueue: MediaPlayerEnqueue | None = kwargs.get(ATTR_MEDIA_ENQUEUE)
+        enqueue: MediaPlayerEnqueue | None = kwargs.get(
+            MediaPlayerServiceArgument.ENQUEUE
+        )
 
         if enqueue == MediaPlayerEnqueue.ADD:
             cmd = "add"
@@ -580,7 +581,7 @@ class SqueezeBoxMediaPlayerEntity(SqueezeboxEntity, MediaPlayerEntity):
                     translation_placeholders={"media_type": str(media_type)},
                 )
 
-            extra = kwargs.get(ATTR_MEDIA_EXTRA, {})
+            extra = kwargs.get(MediaPlayerServiceArgument.EXTRA, {})
             cmd = "announce"
             try:
                 announce_volume = get_announce_volume(extra)

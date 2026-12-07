@@ -31,6 +31,8 @@ from homeassistant.components.light import (
     LightEntityCapabilityAttribute,
     LightEntityFeature,
     LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
 from homeassistant.components.template.config import async_validate_config
 from homeassistant.components.template.const import (
@@ -46,13 +48,11 @@ from homeassistant.components.template.light import (
     DEPRECATED_TEMPERATURE_ISSUE_ID,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
@@ -227,7 +227,7 @@ async def _call_and_assert_action(
     await hass.services.async_call(
         light.DOMAIN,
         service,
-        {**(service_data or {}), ATTR_ENTITY_ID: TEST_LIGHT.entity_id},
+        {**(service_data or {}), TargetKey.ENTITY_ID: TEST_LIGHT.entity_id},
         blocking=True,
     )
     assert_action(
@@ -549,7 +549,7 @@ async def test_on_action(hass: HomeAssistant, calls: list[ServiceCall]) -> None:
     assert state.attributes["supported_color_modes"] == [ColorMode.BRIGHTNESS]
     assert state.attributes["supported_features"] == 0
 
-    await _call_and_assert_action(hass, calls, SERVICE_TURN_ON)
+    await _call_and_assert_action(hass, calls, LightService.TURN_ON)
 
     assert state.state == STATE_OFF
     assert state.attributes["color_mode"] is None
@@ -593,7 +593,11 @@ async def test_on_action_with_transition(
     assert state.attributes["supported_features"] == LightEntityFeature.TRANSITION
 
     await _call_and_assert_action(
-        hass, calls, SERVICE_TURN_ON, {ATTR_TRANSITION: 5}, {ATTR_TRANSITION: 5}
+        hass,
+        calls,
+        LightService.TURN_ON,
+        {LightServiceArgument.TRANSITION: 5},
+        {ATTR_TRANSITION: 5},
     )
 
     assert state.state == STATE_OFF
@@ -620,7 +624,7 @@ async def test_on_action_optimistic(
     assert state.attributes["supported_color_modes"] == [ColorMode.BRIGHTNESS]
     assert state.attributes["supported_features"] == 0
 
-    await _call_and_assert_action(hass, calls, SERVICE_TURN_ON)
+    await _call_and_assert_action(hass, calls, LightService.TURN_ON)
 
     state = hass.states.get(TEST_LIGHT.entity_id)
     assert state.state == STATE_ON
@@ -631,8 +635,8 @@ async def test_on_action_optimistic(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_BRIGHTNESS: 100},
+        LightService.TURN_ON,
+        {LightServiceArgument.BRIGHTNESS: 100},
         {ATTR_BRIGHTNESS: 100},
         "set_level",
     )
@@ -662,7 +666,7 @@ async def test_off_action(hass: HomeAssistant, calls: list[ServiceCall]) -> None
     assert state.attributes["supported_color_modes"] == [ColorMode.BRIGHTNESS]
     assert state.attributes["supported_features"] == 0
 
-    await _call_and_assert_action(hass, calls, SERVICE_TURN_OFF)
+    await _call_and_assert_action(hass, calls, LightService.TURN_OFF)
 
     assert state.state == STATE_ON
     assert state.attributes["color_mode"] == ColorMode.BRIGHTNESS
@@ -705,7 +709,11 @@ async def test_off_action_with_transition(
     assert state.attributes["supported_features"] == LightEntityFeature.TRANSITION
 
     await _call_and_assert_action(
-        hass, calls, SERVICE_TURN_OFF, {ATTR_TRANSITION: 2}, {ATTR_TRANSITION: 2}
+        hass,
+        calls,
+        LightService.TURN_OFF,
+        {LightServiceArgument.TRANSITION: 2},
+        {ATTR_TRANSITION: 2},
     )
 
     assert state.state == STATE_ON
@@ -731,7 +739,7 @@ async def test_off_action_optimistic(
     assert state.attributes["supported_color_modes"] == [ColorMode.BRIGHTNESS]
     assert state.attributes["supported_features"] == 0
 
-    await _call_and_assert_action(hass, calls, SERVICE_TURN_OFF)
+    await _call_and_assert_action(hass, calls, LightService.TURN_OFF)
 
     state = hass.states.get(TEST_LIGHT.entity_id)
     assert state.state == STATE_OFF
@@ -763,8 +771,8 @@ async def test_level_action_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_BRIGHTNESS: brightness},
+        LightService.TURN_ON,
+        {LightServiceArgument.BRIGHTNESS: brightness},
         {ATTR_BRIGHTNESS: brightness, ATTR_BRIGHTNESS_PCT: brightness_pct},
         "set_level",
     )
@@ -1232,8 +1240,8 @@ async def test_temperature_action_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_COLOR_TEMP_KELVIN: 2898},
+        LightService.TURN_ON,
+        {LightServiceArgument.COLOR_TEMP_KELVIN: 2898},
         {ATTR_COLOR_TEMP_KELVIN: 2898},
         "set_temperature",
     )
@@ -1388,7 +1396,7 @@ async def test_color_actions_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {attribute: attribute_value},
         expected_data,
         expected_action,
@@ -1649,8 +1657,8 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_HS_COLOR: (40, 50)},
+        LightService.TURN_ON,
+        {LightServiceArgument.HS_COLOR: (40, 50)},
         {"h": 40, "s": 50},
         "set_hs",
     )
@@ -1665,8 +1673,8 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_COLOR_TEMP_KELVIN: 8130},
+        LightService.TURN_ON,
+        {LightServiceArgument.COLOR_TEMP_KELVIN: 8130},
         {ATTR_COLOR_TEMP_KELVIN: 8130, "color_temp": 123},
         "set_temperature",
     )
@@ -1681,8 +1689,8 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_RGB_COLOR: (160, 78, 192)},
+        LightService.TURN_ON,
+        {LightServiceArgument.RGB_COLOR: (160, 78, 192)},
         {"r": 160, "g": 78, "b": 192},
         "set_rgb",
     )
@@ -1697,8 +1705,8 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_RGBW_COLOR: (160, 78, 192, 25)},
+        LightService.TURN_ON,
+        {LightServiceArgument.RGBW_COLOR: (160, 78, 192, 25)},
         {"r": 160, "g": 78, "b": 192, "w": 25},
         "set_rgbw",
     )
@@ -1713,8 +1721,8 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_RGBWW_COLOR: (160, 78, 192, 25, 55)},
+        LightService.TURN_ON,
+        {LightServiceArgument.RGBWW_COLOR: (160, 78, 192, 25, 55)},
         {"r": 160, "g": 78, "b": 192, "cw": 25, "ww": 55},
         "set_rgbww",
     )
@@ -1729,8 +1737,8 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_HS_COLOR: (10, 20)},
+        LightService.TURN_ON,
+        {LightServiceArgument.HS_COLOR: (10, 20)},
         {"h": 10, "s": 20},
         "set_hs",
     )
@@ -1745,8 +1753,8 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_COLOR_TEMP_KELVIN: 4273},
+        LightService.TURN_ON,
+        {LightServiceArgument.COLOR_TEMP_KELVIN: 4273},
         {ATTR_COLOR_TEMP_KELVIN: 4273, "color_temp": 234},
         "set_temperature",
     )
@@ -1761,8 +1769,8 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_XY_COLOR: (0.2, 0.5)},
+        LightService.TURN_ON,
+        {LightServiceArgument.XY_COLOR: (0.2, 0.5)},
         {"x": 0.2, "y": 0.5},
         "set_xy",
     )
@@ -1800,8 +1808,8 @@ async def test_effect_action(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_EFFECT: effect},
+        LightService.TURN_ON,
+        {LightServiceArgument.EFFECT: effect},
         {ATTR_EFFECT: effect},
         "set_effect",
     )
@@ -2428,8 +2436,8 @@ async def test_empty_color_mode_action_config(
 
     await hass.services.async_call(
         light.DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: TEST_LIGHT.entity_id},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: TEST_LIGHT.entity_id},
         blocking=True,
     )
 
@@ -2438,8 +2446,8 @@ async def test_empty_color_mode_action_config(
 
     await hass.services.async_call(
         light.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: TEST_LIGHT.entity_id},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: TEST_LIGHT.entity_id},
         blocking=True,
     )
 
@@ -3219,7 +3227,12 @@ async def test_optimistic_effect(
     assert state.state == STATE_UNKNOWN
 
     await _call_and_assert_action(
-        hass, calls, SERVICE_TURN_ON, {"effect": mode}, {"effect": mode}, "set_effect"
+        hass,
+        calls,
+        LightService.TURN_ON,
+        {"effect": mode},
+        {"effect": mode},
+        "set_effect",
     )
 
     state = hass.states.get(TEST_LIGHT.entity_id)

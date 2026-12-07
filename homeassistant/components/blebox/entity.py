@@ -1,4 +1,4 @@
-"""Base entity for the BleBox devices integration."""
+"""Base entity for the BleBox integration."""
 
 from blebox_uniapi.feature import Feature
 

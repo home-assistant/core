@@ -5,15 +5,27 @@ import logging
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
+import probatio
 import pytest
 from pytest_homeassistant.common import get_test_config_dir
 
 from homeassistant.components.blueprint import BLUEPRINT_SCHEMA, errors, models
 from homeassistant.config import _get_annotation
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.validation_errors import ValidationErrorInfo
 from homeassistant.util import yaml as yaml_util
 from homeassistant.util.yaml import Input
 from homeassistant.util.yaml.objects import NodeDictClass, NodeListClass, NodeStrClass
+
+
+def _error_info(
+    message: str, path: tuple[str | int, ...], code: str | None = None
+) -> ValidationErrorInfo:
+    """Return a validation error at path."""
+    return ValidationErrorInfo(probatio.Invalid(message, code=code), path)
+
+
+VISIBLE_ADVANCED = {"field": "advanced", "value": True}
 
 # A real blueprint in the test config dir, loaded from disk by DomainBlueprints.
 BLUEPRINT_PATH = "test_event_sensor.yaml"
@@ -319,6 +331,184 @@ def test_blueprint_inputs_override_default(blueprint_2: models.Blueprint) -> Non
         "test-input-default": "custom",
     }
     assert inputs.async_substitute() == {"example": 1, "example-default": "custom"}
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        pytest.param(
+            ("actions",),
+            ("use_blueprint", "input", "given"),
+            id="at_input",
+        ),
+        pytest.param(
+            ("actions", 1, "delay"),
+            ("use_blueprint", "input", "given", 1, "delay"),
+            id="below_input",
+        ),
+        pytest.param(
+            ("triggers", 0, "entity_id", 0),
+            ("use_blueprint", "input", "given", 0),
+            id="below_nested_input",
+        ),
+        pytest.param(
+            ("triggers", 1, "entity_id"),
+            ("use_blueprint", "input", "given", "entity_id"),
+            id="below_input_used_as_item",
+        ),
+        pytest.param(
+            ("conditions", "or", 0),
+            ("use_blueprint", "input", "in_section", "or", 0),
+            id="below_input_in_section",
+        ),
+        pytest.param(("triggers", 0), ("use_blueprint",), id="above_input"),
+        pytest.param(
+            ("triggers", 2, "triggers", 0),
+            ("use_blueprint",),
+            id="below_default_of_blueprint",
+        ),
+        pytest.param(
+            ("trigger_variables", "given", 1),
+            ("use_blueprint",),
+            id="below_hidden_input",
+        ),
+        pytest.param(
+            ("trigger_variables", "not_given"),
+            ("use_blueprint",),
+            id="below_default_of_hidden_input",
+        ),
+        pytest.param(("mode",), ("use_blueprint",), id="blueprint_key"),
+        pytest.param(("mode", 0), ("use_blueprint",), id="below_scalar"),
+        pytest.param(("triggers", 0, "for"), ("use_blueprint",), id="missing_key"),
+        pytest.param(("triggers", 3), ("use_blueprint",), id="missing_index"),
+        pytest.param(("triggers", "for"), ("use_blueprint",), id="key_of_list"),
+        pytest.param(("bogus",), ("use_blueprint",), id="unknown_key"),
+        pytest.param((), ("use_blueprint",), id="root"),
+        pytest.param(("alias",), ("alias",), id="instance_key"),
+        pytest.param(
+            ("variables", "var"),
+            ("variables", "var"),
+            id="instance_key_overriding_input",
+        ),
+    ],
+)
+def test_blueprint_inputs_instance_path(
+    path: tuple[str | int, ...], expected: tuple[str | int, ...]
+) -> None:
+    """Test mapping a path in the substituted config to the blueprint instance."""
+    blueprint = models.Blueprint(
+        {
+            "blueprint": {
+                "name": "Hello",
+                "domain": "automation",
+                "input": {
+                    "given": None,
+                    "with_default": {"default": []},
+                    "section": {"input": {"in_section": None}},
+                    "advanced": {"default": False},
+                    "hidden_given": {"default": [], "visible": VISIBLE_ADVANCED},
+                    "hidden_not_given": {"default": [], "visible": VISIBLE_ADVANCED},
+                },
+            },
+            "mode": "single",
+            "variables": Input("given"),
+            "trigger_variables": {
+                "given": Input("hidden_given"),
+                "not_given": Input("hidden_not_given"),
+            },
+            "triggers": [
+                {"trigger": "state", "entity_id": Input("given")},
+                Input("given"),
+                {"triggers": Input("with_default")},
+            ],
+            "conditions": Input("in_section"),
+            "actions": Input("given"),
+        },
+        schema=BLUEPRINT_SCHEMA,
+    )
+    inputs = models.BlueprintInputs(
+        blueprint,
+        {
+            "alias": "Instance",
+            "variables": {"var": 1},
+            "use_blueprint": {
+                "path": "hello.yaml",
+                "input": {
+                    "given": "value",
+                    "in_section": "value",
+                    "hidden_given": ["value", "value"],
+                },
+            },
+        },
+    )
+    _, hidden = inputs._resolve_inputs()
+
+    assert hidden == {"hidden_given", "hidden_not_given"}
+    assert inputs._instance_path(path, hidden) == expected
+
+
+def test_blueprint_inputs_instance_errors() -> None:
+    """Test locating errors in the blueprint instance drops identical errors."""
+    blueprint = models.Blueprint(
+        {
+            "blueprint": {
+                "name": "Hello",
+                "domain": "automation",
+                "input": {
+                    "given": None,
+                    "advanced": {"default": False},
+                    "hidden_given": {"default": [], "visible": VISIBLE_ADVANCED},
+                    "hidden_not_given": {"default": [], "visible": VISIBLE_ADVANCED},
+                },
+            },
+            "mode": "single",
+            "actions": [
+                {"action": Input("given")},
+                {"action": Input("given")},
+                {"delay": Input("given")},
+                {"sequence": Input("hidden_given")},
+                {"sequence": Input("hidden_not_given")},
+            ],
+        },
+        schema=BLUEPRINT_SCHEMA,
+    )
+    inputs = models.BlueprintInputs(
+        blueprint,
+        {
+            "alias": "Instance",
+            "use_blueprint": {
+                "path": "hello.yaml",
+                "input": {"given": "value", "hidden_given": ["value"]},
+            },
+        },
+    )
+    at_input = ("use_blueprint", "input", "given")
+    errors_and_expected: list[tuple[ValidationErrorInfo, tuple[str, ...] | None]] = [
+        (_error_info("bad", ("actions", 0, "action")), at_input),
+        # Same message at the same input
+        (_error_info("bad", ("actions", 1, "action")), None),
+        # Another message at the same input
+        (_error_info("other", ("actions", 2, "delay")), at_input),
+        # Same message, another code
+        (_error_info("bad", ("actions", 1, "action"), code="invalid"), at_input),
+        # Same message at a key of the instance
+        (_error_info("bad", ("alias",)), ("alias",)),
+        (_error_info("bad", ("alias",)), None),
+        (_error_info("bad", ("mode",)), ("use_blueprint",)),
+        # In the default which replaces the value of a hidden input
+        (_error_info("hidden", ("actions", 3, "sequence", 0)), ("use_blueprint",)),
+        (_error_info("hidden", ("actions", 4, "sequence", 0)), None),
+        # Same message, also in the blueprint
+        (_error_info("bad", ("actions", 0)), None),
+    ]
+
+    located = inputs.async_instance_errors(
+        [info for info, _ in errors_and_expected], {"alias", "use_blueprint"}
+    )
+
+    assert [(info.exception, info.path) for info in located] == [
+        (info.exception, path) for info, path in errors_and_expected if path is not None
+    ]
 
 
 def test_yaml_blueprint_keeps_annotations_through_the_schema(
