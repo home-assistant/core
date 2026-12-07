@@ -8,12 +8,11 @@ from aioshelly.block_device import Block
 from aioshelly.const import RPC_GENERATIONS
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityDescription,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -199,7 +198,7 @@ class BlockShellyCover(ShellyBlockAttributeEntity, CoverEntity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         self.control_result = await self.set_state(
-            go="to_pos", roller_pos=kwargs[ATTR_POSITION]
+            go="to_pos", roller_pos=kwargs[CoverServiceArgument.POSITION]
         )
         self.async_write_ha_state()
 
@@ -347,7 +346,7 @@ class RpcShellyCover(ShellyRpcAttributeEntity, CoverEntity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         await self.coordinator.device.cover_set_position(
-            self._id, pos=kwargs[ATTR_POSITION]
+            self._id, pos=kwargs[CoverServiceArgument.POSITION]
         )
 
     @rpc_call
@@ -373,7 +372,7 @@ class RpcShellyCover(ShellyRpcAttributeEntity, CoverEntity):
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover tilt to a specific position."""
         await self.coordinator.device.cover_set_position(
-            self._id, slat_pos=kwargs[ATTR_TILT_POSITION]
+            self._id, slat_pos=kwargs[CoverServiceArgument.TILT_POSITION]
         )
 
     @rpc_call

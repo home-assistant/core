@@ -13,13 +13,11 @@ from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_LOW,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -106,7 +104,7 @@ async def test_set_temperature(
 
 
 @pytest.mark.usefixtures("mock_get")
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [ClimateService.TURN_ON, ClimateService.TURN_OFF])
 async def test_turn_on_off(
     hass: HomeAssistant,
     mock_update: AsyncMock,
@@ -119,7 +117,7 @@ async def test_turn_on_off(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ["climate.myzone"]},
+        {TargetKey.ENTITY_ID: ["climate.myzone"]},
         blocking=True,
     )
     mock_update.assert_called_once()

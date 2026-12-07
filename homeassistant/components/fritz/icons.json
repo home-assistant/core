@@ -14,6 +14,9 @@
       }
     },
     "sensor": {
+      "connection_type": {
+        "default": "mdi:wan"
+      },
       "external_ip": {
         "default": "mdi:earth"
       },
