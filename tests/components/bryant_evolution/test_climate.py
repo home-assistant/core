@@ -7,25 +7,24 @@ from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bryant_evolution.climate import SCAN_INTERVAL
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACAction,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,11 +66,11 @@ async def test_set_temperature_mode_cool(
     # Make the call, modifting the mock client to throw an exception on
     # read to ensure that the update is visible iff we call
     # async_update_ha_state.
-    data = {ATTR_TEMPERATURE: 70}
-    data[ATTR_ENTITY_ID] = "climate.system_1_zone_1"
+    data = {ClimateServiceArgument.TEMPERATURE: 70}
+    data[TargetKey.ENTITY_ID] = "climate.system_1_zone_1"
     client.read_cooling_setpoint.side_effect = Exception("fake failure")
     await hass.services.async_call(
-        CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE, data, blocking=True
+        CLIMATE_DOMAIN, ClimateService.SET_TEMPERATURE, data, blocking=True
     )
 
     # Verify effect.
@@ -98,10 +97,10 @@ async def test_set_temperature_mode_heat(
     # read to ensure that the update is visible iff we call
     # async_update_ha_state.
     data = {"temperature": 65}
-    data[ATTR_ENTITY_ID] = "climate.system_1_zone_1"
+    data[TargetKey.ENTITY_ID] = "climate.system_1_zone_1"
     client.read_heating_setpoint.side_effect = Exception("fake failure")
     await hass.services.async_call(
-        CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE, data, blocking=True
+        CLIMATE_DOMAIN, ClimateService.SET_TEMPERATURE, data, blocking=True
     )
     # Verify effect.
     state = hass.states.get("climate.system_1_zone_1")
@@ -133,9 +132,9 @@ async def test_set_temperature_mode_heat_cool(
     mock_client.read_heating_setpoint.side_effect = Exception("fake failure")
     mock_client.read_cooling_setpoint.side_effect = Exception("fake failure")
     data = {"target_temp_low": 70, "target_temp_high": 80}
-    data[ATTR_ENTITY_ID] = "climate.system_1_zone_1"
+    data[TargetKey.ENTITY_ID] = "climate.system_1_zone_1"
     await hass.services.async_call(
-        CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE, data, blocking=True
+        CLIMATE_DOMAIN, ClimateService.SET_TEMPERATURE, data, blocking=True
     )
     state = hass.states.get("climate.system_1_zone_1")
     assert state.attributes["target_temp_low"] == 70, state.attributes
@@ -157,13 +156,16 @@ async def test_set_fan_mode(
         # read to ensure that the update is visible iff we call
         # async_update_ha_state.
         mock_client.read_fan_mode.side_effect = Exception("fake failure")
-        data = {ATTR_FAN_MODE: mode}
-        data[ATTR_ENTITY_ID] = "climate.system_1_zone_1"
+        data = {ClimateServiceArgument.FAN_MODE: mode}
+        data[TargetKey.ENTITY_ID] = "climate.system_1_zone_1"
         await hass.services.async_call(
-            CLIMATE_DOMAIN, SERVICE_SET_FAN_MODE, data, blocking=True
+            CLIMATE_DOMAIN, ClimateService.SET_FAN_MODE, data, blocking=True
         )
         assert (
-            hass.states.get("climate.system_1_zone_1").attributes[ATTR_FAN_MODE] == mode
+            hass.states.get("climate.system_1_zone_1").attributes[
+                ClimateEntityStateAttribute.FAN_MODE
+            ]
+            == mode
         )
         mock_client.set_fan_mode.assert_called_with(mode)
 
@@ -185,11 +187,11 @@ async def test_set_hvac_mode(
     # Make the call, modifting the mock client to throw an exception on
     # read to ensure that the update is visible iff we call
     # async_update_ha_state.
-    data = {ATTR_HVAC_MODE: hvac_mode}
-    data[ATTR_ENTITY_ID] = "climate.system_1_zone_1"
+    data = {ClimateServiceArgument.HVAC_MODE: hvac_mode}
+    data[TargetKey.ENTITY_ID] = "climate.system_1_zone_1"
     mock_client.read_hvac_mode.side_effect = Exception("fake failure")
     await hass.services.async_call(
-        CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE, data, blocking=True
+        CLIMATE_DOMAIN, ClimateService.SET_HVAC_MODE, data, blocking=True
     )
     await hass.async_block_till_done()
     assert hass.states.get("climate.system_1_zone_1").state == evolution_mode
@@ -220,7 +222,7 @@ async def test_read_hvac_action_heat_cool(
     mock_client.read_current_temperature.return_value = curr_temp
     await trigger_polling(hass, freezer)
     state = hass.states.get("climate.system_1_zone_1")
-    assert state.attributes[ATTR_HVAC_ACTION] == expected_action
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == expected_action
 
 
 @pytest.mark.parametrize(
@@ -245,7 +247,9 @@ async def test_read_hvac_action(
     """Test that we can read the current HVAC action."""
     # Initial state should be no action.
     assert (
-        hass.states.get("climate.system_1_zone_1").attributes[ATTR_HVAC_ACTION]
+        hass.states.get("climate.system_1_zone_1").attributes[
+            ClimateEntityStateAttribute.HVAC_ACTION
+        ]
         == HVACAction.OFF
     )
     # Perturb the system and verify we see an action.
@@ -254,6 +258,8 @@ async def test_read_hvac_action(
     mock_client.read_hvac_mode.return_value = (mode, active)
     await trigger_polling(hass, freezer)
     assert (
-        hass.states.get("climate.system_1_zone_1").attributes[ATTR_HVAC_ACTION]
+        hass.states.get("climate.system_1_zone_1").attributes[
+            ClimateEntityStateAttribute.HVAC_ACTION
+        ]
         == expected_action
     )

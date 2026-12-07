@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pyvera as pv
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ATTR_HS_COLOR
+from homeassistant.components.light import LightServiceArgument
 from homeassistant.core import HomeAssistant
 
 from .common import ComponentFactory, new_simple_controller_config
@@ -24,7 +24,7 @@ async def test_light(
     vera_device.get_brightness = MagicMock(return_value=0)
     vera_device.get_color = MagicMock(return_value=[0, 0, 0])
     vera_device.is_dimmable = True
-    entity_id = "light.dev1_1"
+    entity_id = "light.dev1"
 
     component_data = await vera_component_factory.configure_component(
         hass=hass,
@@ -49,7 +49,7 @@ async def test_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_HS_COLOR: [300, 70]},
+        {"entity_id": entity_id, LightServiceArgument.HS_COLOR: [300, 70]},
     )
     await hass.async_block_till_done()
     vera_device.set_color.assert_called_with((255, 77, 255))
@@ -63,7 +63,7 @@ async def test_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_BRIGHTNESS: 55},
+        {"entity_id": entity_id, LightServiceArgument.BRIGHTNESS: 55},
     )
     await hass.async_block_till_done()
     vera_device.set_brightness.assert_called_with(55)

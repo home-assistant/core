@@ -34,16 +34,18 @@ from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     ClimateEntityCapabilityAttribute,
 )
-from homeassistant.components.cover import DOMAIN as COVER_DOMAIN
+from homeassistant.components.cover import DOMAIN as COVER_DOMAIN, CoverServiceArgument
 from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
 from homeassistant.components.fan import (
     DOMAIN as FAN_DOMAIN,
     FanEntityCapabilityAttribute,
+    FanServiceArgument,
 )
 from homeassistant.components.group import DOMAIN as GROUP_DOMAIN
 from homeassistant.components.humidifier import (
     DOMAIN as HUMIDIFIER_DOMAIN,
     HumidifierEntityCapabilityAttribute,
+    HumidifierServiceArgument,
 )
 from homeassistant.components.image_processing import DOMAIN as IMAGE_PROCESSING_DOMAIN
 from homeassistant.components.input_boolean import DOMAIN as INPUT_BOOLEAN_DOMAIN
@@ -62,17 +64,22 @@ from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
 from homeassistant.components.remote import (
     DOMAIN as REMOTE_DOMAIN,
     RemoteEntityStateAttribute,
+    RemoteServiceArgument,
 )
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN
 from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.timer import DOMAIN as TIMER_DOMAIN
-from homeassistant.components.vacuum import DOMAIN as VACUUM_DOMAIN
-from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN
+from homeassistant.components.vacuum import (
+    DOMAIN as VACUUM_DOMAIN,
+    VacuumServiceArgument,
+)
+from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN, ValveServiceArgument
 from homeassistant.components.water_heater import (
     DOMAIN as WATER_HEATER_DOMAIN,
     WaterHeaterCapabilityAttribute,
+    WaterHeaterServiceArgument,
 )
 from homeassistant.const import (
     CONF_DESCRIPTION,
@@ -85,6 +92,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import entity_registry as er, intent, network
 from homeassistant.helpers.entity import entity_sources
+from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.util.decorator import Registry
 
 from .capabilities import (
@@ -109,6 +117,7 @@ from .capabilities import (
     AlexaPlaybackStateReporter,
     AlexaPowerController,
     AlexaRangeController,
+    AlexaRTCSessionController,
     AlexaSceneController,
     AlexaSecurityPanelController,
     AlexaSeekController,
@@ -414,6 +423,17 @@ class AlexaEntity:
 
 
 @callback
+def async_get_camera_entity(
+    hass: HomeAssistant, entity_id: str
+) -> camera.Camera | None:
+    """Return the camera entity, regardless of whether it is turned on."""
+    if (component := hass.data.get(DATA_INSTANCES, {}).get(CAMERA_DOMAIN)) is None:
+        return None
+    entity = component.get_entity(entity_id)
+    return entity if isinstance(entity, camera.Camera) else None
+
+
+@callback
 def async_get_entities(
     hass: HomeAssistant, config: AbstractConfig
 ) -> list[AlexaEntity]:
@@ -574,7 +594,7 @@ class ClimateCapabilities(AlexaEntity):
         ):
             yield AlexaModeController(
                 self.entity,
-                instance=f"{WATER_HEATER_DOMAIN}.{water_heater.ATTR_OPERATION_MODE}",
+                instance=f"{WATER_HEATER_DOMAIN}.{WaterHeaterServiceArgument.OPERATION_MODE}",
             )
         yield AlexaEndpointHealth(self.hass, self.entity)
         yield Alexa(self.entity)
@@ -622,13 +642,13 @@ class CoverCapabilities(AlexaEntity):
         )
         if supported & cover.CoverEntityFeature.SET_POSITION:
             yield AlexaRangeController(
-                self.entity, instance=f"{COVER_DOMAIN}.{cover.ATTR_POSITION}"
+                self.entity, instance=f"{COVER_DOMAIN}.{CoverServiceArgument.POSITION}"
             )
         elif supported & (
             cover.CoverEntityFeature.CLOSE | cover.CoverEntityFeature.OPEN
         ):
             yield AlexaModeController(
-                self.entity, instance=f"{COVER_DOMAIN}.{cover.ATTR_POSITION}"
+                self.entity, instance=f"{COVER_DOMAIN}.{CoverServiceArgument.POSITION}"
             )
         if supported & cover.CoverEntityFeature.SET_TILT_POSITION:
             yield AlexaRangeController(self.entity, instance=f"{COVER_DOMAIN}.tilt")
@@ -711,19 +731,19 @@ class FanCapabilities(AlexaEntity):
         )
         if supported & fan.FanEntityFeature.OSCILLATE:
             yield AlexaToggleController(
-                self.entity, instance=f"{FAN_DOMAIN}.{fan.ATTR_OSCILLATING}"
+                self.entity, instance=f"{FAN_DOMAIN}.{FanServiceArgument.OSCILLATING}"
             )
             force_range_controller = False
         if supported & fan.FanEntityFeature.PRESET_MODE and self.entity.attributes.get(
             FanEntityCapabilityAttribute.PRESET_MODES
         ):
             yield AlexaModeController(
-                self.entity, instance=f"{FAN_DOMAIN}.{fan.ATTR_PRESET_MODE}"
+                self.entity, instance=f"{FAN_DOMAIN}.{FanServiceArgument.PRESET_MODE}"
             )
             force_range_controller = False
         if supported & fan.FanEntityFeature.DIRECTION:
             yield AlexaModeController(
-                self.entity, instance=f"{FAN_DOMAIN}.{fan.ATTR_DIRECTION}"
+                self.entity, instance=f"{FAN_DOMAIN}.{FanServiceArgument.DIRECTION}"
             )
             force_range_controller = False
 
@@ -734,7 +754,7 @@ class FanCapabilities(AlexaEntity):
         # can only be set to 0% or 100%.
         if force_range_controller or supported & fan.FanEntityFeature.SET_SPEED:
             yield AlexaRangeController(
-                self.entity, instance=f"{FAN_DOMAIN}.{fan.ATTR_PERCENTAGE}"
+                self.entity, instance=f"{FAN_DOMAIN}.{FanServiceArgument.PERCENTAGE}"
             )
 
         yield AlexaEndpointHealth(self.hass, self.entity)
@@ -766,7 +786,8 @@ class RemoteCapabilities(AlexaEntity):
             and self.entity.attributes.get(RemoteEntityStateAttribute.ACTIVITY_LIST)
         ):
             yield AlexaModeController(
-                self.entity, instance=f"{REMOTE_DOMAIN}.{remote.ATTR_ACTIVITY}"
+                self.entity,
+                instance=f"{REMOTE_DOMAIN}.{RemoteServiceArgument.ACTIVITY}",
             )
         yield AlexaEndpointHealth(self.hass, self.entity)
         yield Alexa(self.entity)
@@ -794,10 +815,12 @@ class HumidifierCapabilities(AlexaEntity):
             HumidifierEntityCapabilityAttribute.AVAILABLE_MODES
         ):
             yield AlexaModeController(
-                self.entity, instance=f"{HUMIDIFIER_DOMAIN}.{humidifier.ATTR_MODE}"
+                self.entity,
+                instance=f"{HUMIDIFIER_DOMAIN}.{HumidifierServiceArgument.MODE}",
             )
         yield AlexaRangeController(
-            self.entity, instance=f"{HUMIDIFIER_DOMAIN}.{humidifier.ATTR_HUMIDITY}"
+            self.entity,
+            instance=f"{HUMIDIFIER_DOMAIN}.{HumidifierServiceArgument.HUMIDITY}",
         )
 
         yield AlexaEndpointHealth(self.hass, self.entity)
@@ -1131,18 +1154,15 @@ class VacuumCapabilities(AlexaEntity):
         supported = self.entity.attributes.get(
             EntityStateAttribute.SUPPORTED_FEATURES, 0
         )
-        if (
-            (supported & vacuum.VacuumEntityFeature.TURN_ON)
-            or (supported & vacuum.VacuumEntityFeature.START)
-        ) and (
-            (supported & vacuum.VacuumEntityFeature.TURN_OFF)
-            or (supported & vacuum.VacuumEntityFeature.RETURN_HOME)
+        if supported & vacuum.VacuumEntityFeature.START and (
+            supported & vacuum.VacuumEntityFeature.RETURN_HOME
         ):
             yield AlexaPowerController(self.entity)
 
         if supported & vacuum.VacuumEntityFeature.FAN_SPEED:
             yield AlexaRangeController(
-                self.entity, instance=f"{VACUUM_DOMAIN}.{vacuum.ATTR_FAN_SPEED}"
+                self.entity,
+                instance=f"{VACUUM_DOMAIN}.{VacuumServiceArgument.FAN_SPEED}",
             )
 
         if supported & vacuum.VacuumEntityFeature.PAUSE:
@@ -1172,7 +1192,7 @@ class ValveCapabilities(AlexaEntity):
         )
         if supported & valve.ValveEntityFeature.SET_POSITION:
             yield AlexaRangeController(
-                self.entity, instance=f"{VALVE_DOMAIN}.{valve.ATTR_POSITION}"
+                self.entity, instance=f"{VALVE_DOMAIN}.{ValveServiceArgument.POSITION}"
             )
         elif supported & (
             valve.ValveEntityFeature.CLOSE | valve.ValveEntityFeature.OPEN
@@ -1196,15 +1216,34 @@ class CameraCapabilities(AlexaEntity):
     @override
     def interfaces(self) -> Generator[AlexaCapability]:
         """Yield the supported interfaces."""
-        if self._check_requirements():
-            supported = self.entity.attributes.get(
-                EntityStateAttribute.SUPPORTED_FEATURES, 0
-            )
-            if supported & camera.CameraEntityFeature.STREAM:
+        supported = self.entity.attributes.get(
+            EntityStateAttribute.SUPPORTED_FEATURES, 0
+        )
+        if supported & camera.CameraEntityFeature.STREAM:
+            if self._supports_webrtc():
+                yield AlexaRTCSessionController(self.entity)
+            if self._check_requirements():
                 yield AlexaCameraStreamController(self.entity)
 
         yield AlexaEndpointHealth(self.hass, self.entity)
         yield Alexa(self.entity)
+
+    def _supports_webrtc(self) -> bool:
+        """Check if the camera can negotiate a WebRTC stream.
+
+        Evaluated at discovery time only. A WebRTC provider such as go2rtc that
+        registers later is not picked up until Alexa discovers devices again.
+        """
+        if (
+            camera_entity := async_get_camera_entity(self.hass, self.entity_id)
+        ) is None:
+            _LOGGER.debug("%s not found for AlexaRTCSessionController", self.entity_id)
+            return False
+
+        return (
+            camera.StreamType.WEB_RTC
+            in camera_entity.camera_capabilities.frontend_stream_types
+        )
 
     def _check_requirements(self) -> bool:
         """Check the hass URL for HTTPS scheme."""

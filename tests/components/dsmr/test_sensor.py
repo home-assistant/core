@@ -6,7 +6,8 @@ Entity to be updated with new values.
 """
 
 import asyncio
-import datetime
+from collections.abc import Callable
+import datetime as dt
 from decimal import Decimal
 from itertools import chain, repeat
 from unittest.mock import DEFAULT, MagicMock
@@ -14,6 +15,7 @@ from unittest.mock import DEFAULT, MagicMock
 from dsmr_parser import obis_references
 from dsmr_parser.obis_references import (
     BELGIUM_CURRENT_AVERAGE_DEMAND,
+    BELGIUM_MAXIMUM_DEMAND_13_MONTHS,
     BELGIUM_MAXIMUM_DEMAND_MONTH,
     CURRENT_ELECTRICITY_USAGE,
     ELECTRICITY_ACTIVE_TARIFF,
@@ -25,13 +27,21 @@ from dsmr_parser.obis_references import (
     MBUS_EQUIPMENT_IDENTIFIER,
     MBUS_METER_READING,
 )
-from dsmr_parser.objects import CosemObject, MBusObject, Telegram
+from dsmr_parser.objects import CosemObject, MBusObject, MBusObjectPeak, Telegram
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, patch, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.dsmr.sensor import SENSORS, SENSORS_MBUS_DEVICE_TYPE
+from homeassistant.components.dsmr.sensor import (
+    SENSORS,
+    SENSORS_MBUS_DEVICE_TYPE,
+    DSMRBelgiumDemandHistory,
+    DSMREntity,
+)
 from homeassistant.components.sensor import (
     ATTR_OPTIONS,
     ATTR_STATE_CLASS,
+    DATA_COMPONENT as SENSOR_DATA_COMPONENT,
     SensorDeviceClass,
     SensorStateClass,
 )
@@ -47,14 +57,14 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import MockConfigEntry, patch
+from homeassistant.helpers.entity import Entity
 
 
 async def test_default_setup(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the default setup."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -88,7 +98,7 @@ async def test_default_setup(
         MBusObject(
             (0, 0),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642213)},
+                {"value": dt.datetime.fromtimestamp(1551642213)},
                 {"value": Decimal("745.695"), "unit": UnitOfVolume.CUBIC_METERS},
             ],
         ),
@@ -112,25 +122,7 @@ async def test_default_setup(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    entry = entity_registry.async_get("sensor.electricity_meter_power_consumption")
-    assert entry
-    assert entry.unique_id == "1234_current_electricity_usage"
-
-    entry = entity_registry.async_get("sensor.gas_meter_gas_consumption")
-    assert entry
-    assert entry.unique_id == "5678_gas_meter_reading"
-
-    # make sure entities are initialized
-    power_consumption = hass.states.get("sensor.electricity_meter_power_consumption")
-    assert power_consumption.state == "0.0"
-    assert (
-        power_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.POWER
-    )
-    assert (
-        power_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.MEASUREMENT
-    )
-    assert power_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "W"
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
     telegram = Telegram()
     telegram.add(
@@ -151,7 +143,7 @@ async def test_default_setup(
         MBusObject(
             (0, 0),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642214)},
+                {"value": dt.datetime.fromtimestamp(1551642214)},
                 {"value": Decimal("745.701"), "unit": UnitOfVolume.CUBIC_METERS},
             ],
         ),
@@ -199,10 +191,93 @@ async def test_default_setup(
     )
 
 
+POWER_CONSUMPTION = "sensor.electricity_meter_power_consumption"
+
+
+def _power_telegram(value: str) -> Telegram:
+    """Return a telegram with only the current electricity usage."""
+    telegram = Telegram()
+    telegram.add(
+        CURRENT_ELECTRICITY_USAGE,
+        CosemObject((0, 0), [{"value": Decimal(value), "unit": UnitOfPower.WATT}]),
+        "CURRENT_ELECTRICITY_USAGE",
+    )
+    return telegram
+
+
+async def _async_setup_power_entry(
+    hass: HomeAssistant, connection_factory: MagicMock
+) -> Callable[[Telegram], None]:
+    """Set up an entry with electricity sensors and return its telegram callback."""
+    mock_entry = MockConfigEntry(
+        domain="dsmr",
+        unique_id="/dev/ttyUSB0",
+        data={"port": "/dev/ttyUSB0", "dsmr_version": "2.2", "serial_id": "1234"},
+        options={"time_between_update": 0},
+    )
+    mock_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(mock_entry.entry_id)
+    await hass.async_block_till_done()
+
+    return connection_factory.call_args_list[0][0][2]
+
+
+async def test_entity_added_after_newer_telegram(
+    hass: HomeAssistant,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+) -> None:
+    """Test an entity added after a newer telegram arrived uses that telegram."""
+    (connection_factory, _transport, _protocol) = dsmr_connection_fixture
+    telegram_callback = await _async_setup_power_entry(hass, connection_factory)
+
+    original_added_to_hass = Entity.async_added_to_hass
+    added = asyncio.Event()
+
+    async def _wait_while_adding(entity: Entity) -> None:
+        await added.wait()
+        await original_added_to_hass(entity)
+
+    # Hold the entities in async_added_to_hass, so the second telegram arrives
+    # after they were created from the first one, but before they subscribe.
+    with patch.object(Entity, "async_added_to_hass", _wait_while_adding):
+        telegram_callback(_power_telegram("10.0"))
+        telegram_callback(_power_telegram("35.0"))
+        added.set()
+        await hass.async_block_till_done()
+
+    assert hass.states.get(POWER_CONSUMPTION).state == "35.0"
+
+
+async def test_removed_entity_stops_receiving_telegrams(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+) -> None:
+    """Test a removed entity is no longer updated by new telegrams."""
+    (connection_factory, _transport, _protocol) = dsmr_connection_fixture
+    telegram_callback = await _async_setup_power_entry(hass, connection_factory)
+
+    telegram_callback(_power_telegram("10.0"))
+    await hass.async_block_till_done()
+    entity = hass.data[SENSOR_DATA_COMPONENT].get_entity(POWER_CONSUMPTION)
+    assert entity is not None
+
+    entity_registry.async_remove(POWER_CONSUMPTION)
+    await hass.async_block_till_done()
+    assert hass.states.get(POWER_CONSUMPTION) is None
+
+    telegram_callback(_power_telegram("35.0"))
+    await hass.async_block_till_done()
+
+    assert entity.native_value == Decimal("10.0")
+
+
 async def test_setup_only_energy(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the default setup."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -248,16 +323,14 @@ async def test_setup_only_energy(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    entry = entity_registry.async_get("sensor.electricity_meter_power_consumption")
-    assert entry
-    assert entry.unique_id == "1234_current_electricity_usage"
-
-    entry = entity_registry.async_get("sensor.gas_meter_gas_consumption")
-    assert not entry
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
 async def test_v4_meter(
-    hass: HomeAssistant, dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock]
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test if v4 meter is correctly parsed."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -278,7 +351,7 @@ async def test_v4_meter(
         MBusObject(
             (0, 0),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642213)},
+                {"value": dt.datetime.fromtimestamp(1551642213)},
                 {"value": Decimal("745.695"), "unit": "m3"},
             ],
         ),
@@ -307,45 +380,23 @@ async def test_v4_meter(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    # tariff should be translated in human readable and have no unit
-    active_tariff = hass.states.get("sensor.electricity_meter_active_tariff")
-    assert active_tariff.state == "low"
-    assert active_tariff.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENUM
-    assert active_tariff.attributes.get(ATTR_OPTIONS) == ["low", "normal"]
-    assert active_tariff.attributes.get(ATTR_STATE_CLASS) is None
-    assert active_tariff.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
-
-    # check if gas consumption is parsed correctly
-    gas_consumption = hass.states.get("sensor.gas_meter_gas_consumption")
-    assert gas_consumption.state == "745.695"
-    assert gas_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.GAS
-    assert (
-        gas_consumption.attributes.get("unit_of_measurement")
-        == UnitOfVolume.CUBIC_METERS
-    )
-    assert (
-        gas_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        gas_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfVolume.CUBIC_METERS
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
 @pytest.mark.parametrize(
-    ("value", "state"),
+    "value",
     [
-        (Decimal("745.690"), "745.69"),
-        (Decimal("745.695"), "745.695"),
-        (Decimal("0.000"), STATE_UNKNOWN),
+        pytest.param(Decimal("745.690"), id="745.69"),
+        pytest.param(Decimal("745.695"), id="745.695"),
+        pytest.param(Decimal("0.000"), id="unknown"),
     ],
 )
 async def test_v5_meter(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
     dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
     value: Decimal,
-    state: str,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test if v5 meter is correctly parsed."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -366,7 +417,7 @@ async def test_v5_meter(
         MBusObject(
             (0, 0),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642213)},
+                {"value": dt.datetime.fromtimestamp(1551642213)},
                 {"value": value, "unit": "m3"},
             ],
         ),
@@ -395,30 +446,14 @@ async def test_v5_meter(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    # tariff should be translated in human readable and have no unit
-    active_tariff = hass.states.get("sensor.electricity_meter_active_tariff")
-    assert active_tariff.state == "low"
-    assert active_tariff.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENUM
-    assert active_tariff.attributes.get(ATTR_OPTIONS) == ["low", "normal"]
-    assert active_tariff.attributes.get(ATTR_STATE_CLASS) is None
-    assert active_tariff.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
-
-    # check if gas consumption is parsed correctly
-    gas_consumption = hass.states.get("sensor.gas_meter_gas_consumption")
-    assert gas_consumption.state == state
-    assert gas_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.GAS
-    assert (
-        gas_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        gas_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfVolume.CUBIC_METERS
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
 async def test_luxembourg_meter(
-    hass: HomeAssistant, dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock]
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test if v5 meter is correctly parsed."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -439,7 +474,7 @@ async def test_luxembourg_meter(
         MBusObject(
             (0, 0),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642213)},
+                {"value": dt.datetime.fromtimestamp(1551642213)},
                 {"value": Decimal("745.695"), "unit": "m3"},
             ],
         ),
@@ -479,41 +514,14 @@ async def test_luxembourg_meter(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    active_tariff = hass.states.get("sensor.electricity_meter_energy_consumption_total")
-    assert active_tariff.state == "123.456"
-    assert active_tariff.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENERGY
-    assert (
-        active_tariff.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        active_tariff.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfEnergy.KILO_WATT_HOUR
-    )
-
-    active_tariff = hass.states.get("sensor.electricity_meter_energy_production_total")
-    assert active_tariff.state == "654.321"
-    assert (
-        active_tariff.attributes.get("unit_of_measurement")
-        == UnitOfEnergy.KILO_WATT_HOUR
-    )
-
-    # check if gas consumption is parsed correctly
-    gas_consumption = hass.states.get("sensor.gas_meter_gas_consumption")
-    assert gas_consumption.state == "745.695"
-    assert gas_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.GAS
-    assert (
-        gas_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        gas_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfVolume.CUBIC_METERS
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
 async def test_luxembourg_smarty_encrypted_meter(
-    hass: HomeAssistant, dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock]
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test if an encrypted Luxembourg Smarty (MSn) meter is correctly parsed."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -535,7 +543,7 @@ async def test_luxembourg_smarty_encrypted_meter(
         MBusObject(
             (0, 0),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642213)},
+                {"value": dt.datetime.fromtimestamp(1551642213)},
                 {"value": Decimal("745.695"), "unit": "m3"},
             ],
         ),
@@ -582,24 +590,14 @@ async def test_luxembourg_smarty_encrypted_meter(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    consumption = hass.states.get("sensor.electricity_meter_energy_consumption_total")
-    assert consumption.state == "123.456"
-    assert consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENERGY
-    assert (
-        consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfEnergy.KILO_WATT_HOUR
-    )
-
-    production = hass.states.get("sensor.electricity_meter_energy_production_total")
-    assert production.state == "654.321"
-
-    gas_consumption = hass.states.get("sensor.gas_meter_gas_consumption")
-    assert gas_consumption.state == "745.695"
-    assert gas_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.GAS
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
 async def test_austrian_sagemcom_encrypted_meter(
-    hass: HomeAssistant, dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock]
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test if an encrypted Austrian Sagemcom (T210-D-R) meter is correctly parsed."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -642,7 +640,11 @@ async def test_austrian_sagemcom_encrypted_meter(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        entry_id="01JF0000000000000000000000",
+        domain="dsmr",
+        unique_id="/dev/ttyUSB0",
+        data=entry_data,
+        options=entry_options,
     )
 
     mock_entry.add_to_hass(hass)
@@ -665,20 +667,14 @@ async def test_austrian_sagemcom_encrypted_meter(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    consumption = hass.states.get("sensor.electricity_meter_energy_consumption_total")
-    assert consumption.state == "123.456"
-    assert consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENERGY
-
-    production = hass.states.get("sensor.electricity_meter_energy_production_total")
-    assert production.state == "654.321"
-
-    tariff_1 = hass.states.get("sensor.electricity_meter_energy_consumption_tarif_1")
-    assert tariff_1.state == "11.111"
-    assert tariff_1.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENERGY
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
 async def test_eonhu_meter(
-    hass: HomeAssistant, dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock]
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test if v5 meter is correctly parsed."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -727,28 +723,15 @@ async def test_eonhu_meter(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    active_tariff = hass.states.get("sensor.electricity_meter_energy_consumption_total")
-    assert active_tariff.state == "123.456"
-    assert active_tariff.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENERGY
-    assert (
-        active_tariff.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        active_tariff.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfEnergy.KILO_WATT_HOUR
-    )
-
-    active_tariff = hass.states.get("sensor.electricity_meter_energy_production_total")
-    assert active_tariff.state == "654.321"
-    assert (
-        active_tariff.attributes.get("unit_of_measurement")
-        == UnitOfEnergy.KILO_WATT_HOUR
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_belgian_meter(
-    hass: HomeAssistant, dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock]
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test if Belgian meter is correctly parsed."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -777,7 +760,7 @@ async def test_belgian_meter(
         MBusObject(
             (0, 0),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642218)},
+                {"value": dt.datetime.fromtimestamp(1551642218)},
                 {"value": Decimal("4.11"), "unit": "kW"},
             ],
         ),
@@ -801,7 +784,7 @@ async def test_belgian_meter(
         MBusObject(
             (0, 1),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642213)},
+                {"value": dt.datetime.fromtimestamp(1551642213)},
                 {"value": Decimal("745.695"), "unit": "m3"},
             ],
         ),
@@ -825,7 +808,7 @@ async def test_belgian_meter(
         MBusObject(
             (0, 2),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642214)},
+                {"value": dt.datetime.fromtimestamp(1551642214)},
                 {"value": Decimal("678.695"), "unit": "m3"},
             ],
         ),
@@ -849,7 +832,7 @@ async def test_belgian_meter(
         MBusObject(
             (0, 3),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642215)},
+                {"value": dt.datetime.fromtimestamp(1551642215)},
                 {"value": Decimal("12.12"), "unit": "m3"},
             ],
         ),
@@ -873,7 +856,7 @@ async def test_belgian_meter(
         MBusObject(
             (0, 4),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642216)},
+                {"value": dt.datetime.fromtimestamp(1551642216)},
                 {"value": Decimal("13.13"), "unit": "m3"},
             ],
         ),
@@ -902,87 +885,15 @@ async def test_belgian_meter(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    # tariff should be translated in human readable and have no unit
-    active_tariff = hass.states.get("sensor.electricity_meter_active_tariff")
-    assert active_tariff.state == "normal"
-    assert active_tariff.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENUM
-    assert active_tariff.attributes.get(ATTR_OPTIONS) == ["low", "normal"]
-    assert active_tariff.attributes.get(ATTR_STATE_CLASS) is None
-    assert active_tariff.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
-
-    # check current average demand is parsed correctly
-    avg_demand = hass.states.get("sensor.electricity_meter_current_average_demand")
-    assert avg_demand.state == "1.75"
-    assert avg_demand.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfPower.KILO_WATT
-    assert avg_demand.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
-
-    # check max average demand is parsed correctly
-    max_demand = hass.states.get(
-        "sensor.electricity_meter_maximum_demand_current_month"
-    )
-    assert max_demand.state == "4.11"
-    assert max_demand.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfPower.KILO_WATT
-    assert max_demand.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
-
-    # check if gas consumption mbus1 is parsed correctly
-    gas_consumption = hass.states.get("sensor.gas_meter_gas_consumption")
-    assert gas_consumption.state == "745.695"
-    assert gas_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.GAS
-    assert (
-        gas_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        gas_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfVolume.CUBIC_METERS
-    )
-
-    # check if water usage mbus2 is parsed correctly
-    water_consumption = hass.states.get("sensor.water_meter_water_consumption")
-    assert water_consumption.state == "678.695"
-    assert (
-        water_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.WATER
-    )
-    assert (
-        water_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        water_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfVolume.CUBIC_METERS
-    )
-
-    # check if gas consumption mbus1 is parsed correctly
-    gas_consumption = hass.states.get("sensor.gas_meter_gas_consumption_2")
-    assert gas_consumption.state == "12.12"
-    assert gas_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.GAS
-    assert (
-        gas_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        gas_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfVolume.CUBIC_METERS
-    )
-
-    # check if water usage mbus2 is parsed correctly
-    water_consumption = hass.states.get("sensor.water_meter_water_consumption_2")
-    assert water_consumption.state == "13.13"
-    assert (
-        water_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.WATER
-    )
-    assert (
-        water_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        water_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfVolume.CUBIC_METERS
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_belgian_meter_alt(
-    hass: HomeAssistant, dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock]
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test if Belgian meter is correctly parsed."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -1016,7 +927,7 @@ async def test_belgian_meter_alt(
         MBusObject(
             (0, 1),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642215)},
+                {"value": dt.datetime.fromtimestamp(1551642215)},
                 {"value": Decimal("123.456"), "unit": "m3"},
             ],
         ),
@@ -1040,7 +951,7 @@ async def test_belgian_meter_alt(
         MBusObject(
             (0, 2),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642216)},
+                {"value": dt.datetime.fromtimestamp(1551642216)},
                 {"value": Decimal("678.901"), "unit": "m3"},
             ],
         ),
@@ -1064,7 +975,7 @@ async def test_belgian_meter_alt(
         MBusObject(
             (0, 3),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642217)},
+                {"value": dt.datetime.fromtimestamp(1551642217)},
                 {"value": Decimal("12.12"), "unit": "m3"},
             ],
         ),
@@ -1088,7 +999,7 @@ async def test_belgian_meter_alt(
         MBusObject(
             (0, 4),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642218)},
+                {"value": dt.datetime.fromtimestamp(1551642218)},
                 {"value": Decimal("13.13"), "unit": "m3"},
             ],
         ),
@@ -1112,65 +1023,15 @@ async def test_belgian_meter_alt(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    # check if water usage mbus1 is parsed correctly
-    water_consumption = hass.states.get("sensor.water_meter_water_consumption")
-    assert water_consumption.state == "123.456"
-    assert (
-        water_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.WATER
-    )
-    assert (
-        water_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        water_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfVolume.CUBIC_METERS
-    )
-
-    # check if gas consumption mbus2 is parsed correctly
-    gas_consumption = hass.states.get("sensor.gas_meter_gas_consumption")
-    assert gas_consumption.state == "678.901"
-    assert gas_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.GAS
-    assert (
-        gas_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        gas_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfVolume.CUBIC_METERS
-    )
-
-    # check if water usage mbus3 is parsed correctly
-    water_consumption = hass.states.get("sensor.water_meter_water_consumption_2")
-    assert water_consumption.state == "12.12"
-    assert (
-        water_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.WATER
-    )
-    assert (
-        water_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        water_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfVolume.CUBIC_METERS
-    )
-
-    # check if gas consumption mbus4 is parsed correctly
-    gas_consumption = hass.states.get("sensor.gas_meter_gas_consumption_2")
-    assert gas_consumption.state == "13.13"
-    assert gas_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.GAS
-    assert (
-        gas_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        gas_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfVolume.CUBIC_METERS
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_belgian_meter_mbus(
-    hass: HomeAssistant, dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock]
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test if Belgian meter is correctly parsed."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -1235,7 +1096,7 @@ async def test_belgian_meter_mbus(
         MBusObject(
             (0, 3),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642217)},
+                {"value": dt.datetime.fromtimestamp(1551642217)},
                 {"value": Decimal("12.12"), "unit": "m3"},
             ],
         ),
@@ -1251,7 +1112,7 @@ async def test_belgian_meter_mbus(
         MBusObject(
             (0, 4),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642218)},
+                {"value": dt.datetime.fromtimestamp(1551642218)},
                 {"value": Decimal("13.13"), "unit": "m3"},
             ],
         ),
@@ -1275,52 +1136,14 @@ async def test_belgian_meter_mbus(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    # tariff should be translated in human readable and have no unit
-    active_tariff = hass.states.get("sensor.electricity_meter_active_tariff")
-    assert active_tariff.state == "unknown"
-
-    # check if gas consumption mbus1 is parsed correctly
-    gas_consumption = hass.states.get("sensor.gas_meter_gas_consumption")
-    assert gas_consumption is None
-
-    # check if gas consumption mbus2 is parsed correctly
-    gas_consumption = hass.states.get("sensor.gas_meter_gas_consumption_2")
-    assert gas_consumption is None
-
-    # check if water usage mbus3 is parsed correctly
-    water_consumption = hass.states.get("sensor.water_meter_water_consumption")
-    assert water_consumption
-    assert water_consumption.state == "12.12"
-    assert (
-        water_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.WATER
-    )
-    assert (
-        water_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        water_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfVolume.CUBIC_METERS
-    )
-
-    # check if gas consumption mbus4 is parsed correctly
-    water_consumption = hass.states.get("sensor.water_meter_water_consumption_2")
-    assert water_consumption.state == "13.13"
-    assert (
-        water_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.WATER
-    )
-    assert (
-        water_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        water_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfVolume.CUBIC_METERS
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
 async def test_belgian_meter_low(
-    hass: HomeAssistant, dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock]
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test if Belgian meter is correctly parsed."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -1359,17 +1182,14 @@ async def test_belgian_meter_low(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    # tariff should be translated in human readable and have no unit
-    active_tariff = hass.states.get("sensor.electricity_meter_active_tariff")
-    assert active_tariff.state == "low"
-    assert active_tariff.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENUM
-    assert active_tariff.attributes.get(ATTR_OPTIONS) == ["low", "normal"]
-    assert active_tariff.attributes.get(ATTR_STATE_CLASS) is None
-    assert active_tariff.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
 async def test_swedish_meter(
-    hass: HomeAssistant, dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock]
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test if v5 meter is correctly parsed."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -1403,7 +1223,11 @@ async def test_swedish_meter(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        entry_id="01JF0000000000000000000000",
+        domain="dsmr",
+        unique_id="/dev/ttyUSB0",
+        data=entry_data,
+        options=entry_options,
     )
 
     mock_entry.add_to_hass(hass)
@@ -1419,32 +1243,14 @@ async def test_swedish_meter(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    active_tariff = hass.states.get("sensor.electricity_meter_energy_consumption_total")
-    assert active_tariff.state == "123.456"
-    assert active_tariff.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENERGY
-    assert (
-        active_tariff.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        active_tariff.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfEnergy.KILO_WATT_HOUR
-    )
-
-    active_tariff = hass.states.get("sensor.electricity_meter_energy_production_total")
-    assert active_tariff.state == "654.321"
-    assert (
-        active_tariff.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        active_tariff.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfEnergy.KILO_WATT_HOUR
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
 async def test_easymeter(
-    hass: HomeAssistant, dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock]
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test if Q3D meter is correctly parsed."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -1478,6 +1284,7 @@ async def test_easymeter(
     )
 
     mock_entry = MockConfigEntry(
+        entry_id="01JF0000000000000000000000",
         domain="dsmr",
         unique_id="/dev/ttyUSB0",
         data=entry_data,
@@ -1497,28 +1304,7 @@ async def test_easymeter(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    active_tariff = hass.states.get("sensor.electricity_meter_energy_consumption_total")
-    assert active_tariff.state == "54184.632"
-    assert active_tariff.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENERGY
-    assert (
-        active_tariff.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        active_tariff.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfEnergy.KILO_WATT_HOUR
-    )
-
-    active_tariff = hass.states.get("sensor.electricity_meter_energy_production_total")
-    assert active_tariff.state == "19981.107"
-    assert (
-        active_tariff.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        active_tariff.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfEnergy.KILO_WATT_HOUR
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
 async def test_tcp(
@@ -1764,7 +1550,10 @@ async def test_reconnect(
 
 
 async def test_gas_meter_providing_energy_reading(
-    hass: HomeAssistant, dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock]
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test that gas providing energy readings use the correct device class."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -1785,7 +1574,7 @@ async def test_gas_meter_providing_energy_reading(
         MBusObject(
             (0, 0),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642213)},
+                {"value": dt.datetime.fromtimestamp(1551642213)},
                 {"value": Decimal("123.456"), "unit": UnitOfEnergy.GIGA_JOULE},
             ],
         ),
@@ -1805,21 +1594,14 @@ async def test_gas_meter_providing_energy_reading(
     telegram_callback(telegram)
     await hass.async_block_till_done()
 
-    gas_consumption = hass.states.get("sensor.gas_meter_gas_consumption")
-    assert gas_consumption.state == "123.456"
-    assert gas_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENERGY
-    assert (
-        gas_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
-    assert (
-        gas_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfEnergy.GIGA_JOULE
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
 async def test_heat_meter_mbus(
-    hass: HomeAssistant, dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock]
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test if heat meter reading is correctly parsed."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -1845,7 +1627,7 @@ async def test_heat_meter_mbus(
         MBusObject(
             (0, 1),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642213)},
+                {"value": dt.datetime.fromtimestamp(1551642213)},
                 {"value": Decimal("745.695"), "unit": "GJ"},
             ],
         ),
@@ -1870,24 +1652,14 @@ async def test_heat_meter_mbus(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    # check if gas consumption is parsed correctly
-    heat_consumption = hass.states.get("sensor.heat_meter_energy")
-    assert heat_consumption.state == "745.695"
-    assert (
-        heat_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENERGY
-    )
-    assert (
-        heat_consumption.attributes.get("unit_of_measurement")
-        == UnitOfEnergy.GIGA_JOULE
-    )
-    assert (
-        heat_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
 async def test_heat_cool_meter_mbus(
-    hass: HomeAssistant, dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock]
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test if heat/cool meter reading is correctly parsed."""
     (connection_factory, _transport, _protocol) = dsmr_connection_fixture
@@ -1913,7 +1685,7 @@ async def test_heat_cool_meter_mbus(
         MBusObject(
             (0, 1),
             [
-                {"value": datetime.datetime.fromtimestamp(1551642213)},
+                {"value": dt.datetime.fromtimestamp(1551642213)},
                 {"value": Decimal("745.695"), "unit": "GJ"},
             ],
         ),
@@ -1938,20 +1710,7 @@ async def test_heat_cool_meter_mbus(
     # after receiving telegram entities need to have the chance to be created
     await hass.async_block_till_done()
 
-    # check if gas consumption is parsed correctly
-    heat_consumption = hass.states.get("sensor.heat_meter_energy")
-    assert heat_consumption.state == "745.695"
-    assert (
-        heat_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENERGY
-    )
-    assert (
-        heat_consumption.attributes.get("unit_of_measurement")
-        == UnitOfEnergy.GIGA_JOULE
-    )
-    assert (
-        heat_consumption.attributes.get(ATTR_STATE_CLASS)
-        == SensorStateClass.TOTAL_INCREASING
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
 
 def test_all_obis_references_exists() -> None:
@@ -1962,3 +1721,256 @@ def test_all_obis_references_exists() -> None:
     for sensors in SENSORS_MBUS_DEVICE_TYPE.values():
         for sensor in sensors:
             assert hasattr(obis_references, sensor.obis_reference)
+
+
+def test_belgian_diagnostic_descriptions() -> None:
+    """Belgian diagnostic descriptions are limited to DSMR 5B."""
+    keys = {
+        "belgium_version_information",
+        "belgium_equipment_identifier",
+        "belgium_switch_position",
+        "belgium_text_message",
+        "belgium_maximum_demand_history",
+    }
+    descriptions = {description.key: description for description in SENSORS}
+    assert keys <= descriptions.keys()
+    for key in keys:
+        assert descriptions[key].dsmr_versions == {"5B"}
+    gas_keys = {
+        "belgium_gas_device_type",
+        "belgium_gas_equipment_identifier",
+        "belgium_gas_valve_position",
+    }
+    gas_descriptions = {
+        description.key: description for description in SENSORS_MBUS_DEVICE_TYPE[3]
+    }
+    assert gas_keys <= gas_descriptions.keys()
+
+
+def test_belgian_monthly_demand_history() -> None:
+    """Expose completed months, ignoring malformed placeholder peak records."""
+    description = next(
+        item for item in SENSORS if item.key == "belgium_maximum_demand_history"
+    )
+    telegram = Telegram()
+    peaks = [
+        MBusObjectPeak(
+            (0, 0),
+            [
+                {"value": None},
+                {"value": None},
+                {"value": Decimal(0), "unit": "kW"},
+            ],
+        ),
+        MBusObjectPeak(
+            (0, 0),
+            [
+                {"value": dt.datetime(2026, 11, 1, tzinfo=dt.UTC)},
+                {"value": dt.datetime(2026, 10, 29, 16, 30, tzinfo=dt.UTC)},
+                {"value": Decimal("3.277"), "unit": "kW"},
+            ],
+        ),
+    ]
+    telegram.add(
+        BELGIUM_MAXIMUM_DEMAND_13_MONTHS,
+        peaks,
+        "BELGIUM_MAXIMUM_DEMAND_13_MONTHS",
+    )
+    entry = MockConfigEntry(
+        domain="dsmr",
+        data={"serial_id": "test-meter", "dsmr_version": "5B"},
+    )
+    entity = DSMRBelgiumDemandHistory(description, entry, telegram)
+    assert entity.native_value == 3.277
+    assert entity.extra_state_attributes == {
+        "monthly_peaks": [
+            {
+                "month": "2026-10",
+                "peak": 3.277,
+                "occurred": "2026-10-29T16:30:00+00:00",
+            }
+        ]
+    }
+
+
+def test_belgian_diagnostics_preserve_text_and_gas_unique_ids() -> None:
+    """Diagnostics must not overwrite consumption IDs or convert text."""
+    entry = MockConfigEntry(
+        domain="dsmr",
+        data={"serial_id": "1234", "serial_id_gas": "5678", "dsmr_version": "5B"},
+    )
+    for key, value in (
+        ("belgium_version_information", "0050221"),
+        ("belgium_equipment_identifier", "000A0123"),
+        ("belgium_text_message", "Meter message"),
+    ):
+        description = next(item for item in SENSORS if item.key == key)
+        telegram = Telegram()
+        telegram.add(
+            (0, 0),
+            CosemObject((0, 0), [{"value": value, "unit": None}]),
+            description.obis_reference,
+        )
+        entity = DSMREntity(description, entry, telegram, None, None)
+        assert entity.native_value == value
+
+    telegram = Telegram()
+    telegram.add(
+        (0, 1),
+        CosemObject((0, 1), [{"value": "0000000088", "unit": None}]),
+        "MBUS_EQUIPMENT_IDENTIFIER",
+    )
+    ids = set()
+    for description in SENSORS_MBUS_DEVICE_TYPE[3]:
+        entity = DSMREntity(description, entry, telegram, None, None, "5678", 1)
+        assert entity.unique_id not in ids
+        ids.add(entity.unique_id)
+        if description.key == "gas_reading":
+            assert entity.unique_id == "5678"
+        if description.key == "belgium_gas_equipment_identifier":
+            assert entity.native_value == "0000000088"
+
+
+def test_belgian_monthly_history_newest_first_and_empty() -> None:
+    """Use the newest completed month and clear state when history is empty."""
+    description = next(
+        item for item in SENSORS if item.key == "belgium_maximum_demand_history"
+    )
+    telegram = Telegram()
+    telegram.add(
+        BELGIUM_MAXIMUM_DEMAND_13_MONTHS,
+        [
+            MBusObjectPeak(
+                (0, 0),
+                [
+                    {"value": month},
+                    {"value": month - dt.timedelta(days=5)},
+                    {"value": value, "unit": "kW"},
+                ],
+            )
+            for month, value in (
+                (dt.datetime(2026, 11, 1, tzinfo=dt.UTC), Decimal("3.277")),
+                (dt.datetime(2026, 10, 1, tzinfo=dt.UTC), Decimal("3.175")),
+            )
+        ],
+        "BELGIUM_MAXIMUM_DEMAND_13_MONTHS",
+    )
+    entry = MockConfigEntry(
+        domain="dsmr", data={"serial_id": "test-meter", "dsmr_version": "5B"}
+    )
+    entity = DSMRBelgiumDemandHistory(description, entry, telegram)
+    assert entity.native_value == 3.277
+    assert len(entity.extra_state_attributes["monthly_peaks"]) == 2
+    empty_telegram = Telegram()
+    empty_telegram.add(
+        BELGIUM_MAXIMUM_DEMAND_13_MONTHS, [], "BELGIUM_MAXIMUM_DEMAND_13_MONTHS"
+    )
+    entity.hass = MagicMock()
+    with patch.object(entity, "async_write_ha_state") as write_state:
+        entity.update_data(empty_telegram)
+        write_state.assert_called_once()
+    assert entity.native_value is None
+    assert entity.extra_state_attributes == {"monthly_peaks": []}
+
+
+def test_belgian_long_text_message_state() -> None:
+    """Truncate message states but retain complete messages in attributes."""
+    description = next(item for item in SENSORS if item.key == "belgium_text_message")
+    entry = MockConfigEntry(
+        domain="dsmr", data={"serial_id": "test-meter", "dsmr_version": "5B"}
+    )
+    telegram = Telegram()
+    message = "Important message. " * 20
+    telegram.add(
+        obis_references.TEXT_MESSAGE,
+        CosemObject((0, 0), [{"value": message, "unit": None}]),
+        "TEXT_MESSAGE",
+    )
+    entity = DSMREntity(description, entry, telegram, None, None)
+    assert entity.native_value == message[:255]
+    assert entity.extra_state_attributes == {"full_message": message}
+
+
+@pytest.mark.parametrize("newest_first", [True, False])
+async def test_belgian_history_sensor_integration(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    newest_first: bool,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Create the history entity and update its published state through telegrams."""
+    connection_factory, _transport, _protocol = dsmr_connection_fixture
+    entry = MockConfigEntry(
+        domain="dsmr",
+        unique_id="/dev/ttyUSB0",
+        data={
+            "port": "/dev/ttyUSB0",
+            "dsmr_version": "5B",
+            "serial_id": "1234",
+        },
+        options={"time_between_update": 0},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    def history_telegram(
+        monthly_peaks: tuple[tuple[dt.datetime, str], ...],
+    ) -> Telegram:
+        """Construct a DSMR telegram with its historical demand buffer."""
+        telegram = Telegram()
+        telegram.add(
+            BELGIUM_MAXIMUM_DEMAND_13_MONTHS,
+            [
+                MBusObjectPeak(
+                    (0, 0),
+                    [
+                        {"value": month},
+                        {"value": month - dt.timedelta(days=5)},
+                        {"value": Decimal(peak), "unit": "kW"},
+                    ],
+                )
+                for month, peak in monthly_peaks
+            ],
+            "BELGIUM_MAXIMUM_DEMAND_13_MONTHS",
+        )
+        return telegram
+
+    october = (dt.datetime(2026, 11, 1, tzinfo=dt.UTC), "3.277")
+    september = (dt.datetime(2026, 10, 1, tzinfo=dt.UTC), "3.175")
+    months = (october, september) if newest_first else (september, october)
+
+    telegram_callback = connection_factory.call_args_list[0][0][2]
+    telegram_callback(history_telegram(months))
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor", "dsmr", "1234_belgium_maximum_demand_history"
+    )
+    assert entity_id is not None
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
+
+    telegram_callback(
+        history_telegram(((dt.datetime(2026, 12, 1, tzinfo=dt.UTC), "4.125"),))
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "4.125"
+    assert state.attributes["monthly_peaks"] == [
+        {
+            "month": "2026-11",
+            "peak": 4.125,
+            "occurred": "2026-11-26T00:00:00+00:00",
+        }
+    ]
+
+    telegram_callback(history_telegram(()))
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes["monthly_peaks"] == []

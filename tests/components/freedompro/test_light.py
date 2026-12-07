@@ -1,20 +1,29 @@
 """Tests for the Freedompro light."""
 
+from collections.abc import Generator
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_HS_COLOR,
     DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_ON,
+    LightService,
+    LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from tests.common import MockConfigEntry
+
+@pytest.fixture(autouse=True)
+def platforms_only_light() -> Generator[None]:
+    """Only set up the light platform."""
+    with patch("homeassistant.components.freedompro.PLATFORMS", [Platform.LIGHT]):
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -27,22 +36,11 @@ def mock_freedompro_put_state():
 async def test_light_get_state(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
     init_integration: MockConfigEntry,
 ) -> None:
     """Test states of the light."""
-
-    entity_id = "light.lightbulb"
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == STATE_ON
-    assert state.attributes.get("friendly_name") == "lightbulb"
-
-    entry = entity_registry.async_get(entity_id)
-    assert entry
-    assert (
-        entry.unique_id == "3WRRJR6RCZQZSND8VP0YTO3YXCSOFPKBMW8T51TU"
-        "-LQ*JHJZIZ9ORJNHB7DZNBNAOSEDECVTTZ48SABTCA3WA3M"
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
 
 async def test_light_set_on(
@@ -67,8 +65,8 @@ async def test_light_set_on(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [entity_id]},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: [entity_id]},
         blocking=True,
     )
 
@@ -99,8 +97,8 @@ async def test_light_set_off(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: [entity_id]},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: [entity_id]},
         blocking=True,
     )
 
@@ -131,8 +129,8 @@ async def test_light_set_brightness(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [entity_id], ATTR_BRIGHTNESS: 255},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: [entity_id], LightServiceArgument.BRIGHTNESS: 255},
         blocking=True,
     )
 
@@ -164,11 +162,11 @@ async def test_light_set_hue(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: [entity_id],
-            ATTR_BRIGHTNESS: 255,
-            ATTR_HS_COLOR: (352.32, 100.0),
+            TargetKey.ENTITY_ID: [entity_id],
+            LightServiceArgument.BRIGHTNESS: 255,
+            LightServiceArgument.HS_COLOR: (352.32, 100.0),
         },
         blocking=True,
     )

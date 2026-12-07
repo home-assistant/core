@@ -5,16 +5,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from neopool_modbus.decoders import decode_device_time
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, MockUser
 
 from homeassistant.components.neopool.const import DOMAIN
 from homeassistant.components.neopool.helpers import prepare_device_time
-from homeassistant.components.neopool.services import (
-    SERVICE_GET_DEVICE_TIME,
-    SERVICE_SET_DEVICE_TIME,
-    _get_coordinator,
-)
+from homeassistant.components.neopool.services import NeoPoolService, _get_coordinator
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_DEVICE_ID
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import Context, HomeAssistant, ServiceCall
 from homeassistant.exceptions import (
     HomeAssistantError,
@@ -22,12 +19,9 @@ from homeassistant.exceptions import (
     Unauthorized,
 )
 from homeassistant.helpers import device_registry as dr
-from homeassistant.setup import async_setup_component
 import homeassistant.util.dt as dt_util
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry, MockUser
 
 
 def _device_id(hass: HomeAssistant, entry: MockConfigEntry) -> str:
@@ -49,7 +43,7 @@ async def test_falls_back_to_single_loaded_entry(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_DEVICE_TIME,
+        NeoPoolService.SET_DEVICE_TIME,
         {},
         blocking=True,
     )
@@ -67,7 +61,7 @@ async def test_unknown_device_id_raises(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SET_DEVICE_TIME,
+            NeoPoolService.SET_DEVICE_TIME,
             {"device_id": "nonexistent"},
             blocking=True,
         )
@@ -90,7 +84,7 @@ async def test_empty_device_id_raises(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SET_DEVICE_TIME,
+            NeoPoolService.SET_DEVICE_TIME,
             {"device_id": ""},
             blocking=True,
         )
@@ -116,27 +110,27 @@ async def test_explicit_device_id_must_be_loaded(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SET_DEVICE_TIME,
+            NeoPoolService.SET_DEVICE_TIME,
             {"device_id": device_id},
             blocking=True,
         )
     assert exc_info.value.translation_key == "device_not_found"
 
 
+@pytest.mark.usefixtures("mock_neopool_client")
 async def test_no_loaded_entry_raises(
     hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Calling the service before any entry is loaded raises."""
-    # async_setup is invoked by HA before any entry, so the service is
-    # registered globally, but no LOADED entry exists yet.
-
-    assert await async_setup_component(hass, DOMAIN, {})
+    """Calling the service when no entry is loaded raises."""
+    await setup_integration(hass, mock_config_entry)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SET_DEVICE_TIME,
+            NeoPoolService.SET_DEVICE_TIME,
             {},
             blocking=True,
         )
@@ -204,8 +198,8 @@ async def test_get_coordinator_resolves_by_device_id(
     fake_call = ServiceCall(
         hass,
         DOMAIN,
-        SERVICE_SET_DEVICE_TIME,
-        {ATTR_DEVICE_ID: _device_id(hass, mock_config_entry)},
+        NeoPoolService.SET_DEVICE_TIME,
+        {CommonServiceArgument.DEVICE_ID: _device_id(hass, mock_config_entry)},
     )
 
     assert await _get_coordinator(hass, fake_call) is mock_config_entry.runtime_data
@@ -230,7 +224,7 @@ async def test_get_device_time_reads_fresh_from_device(
 
     response = await hass.services.async_call(
         DOMAIN,
-        SERVICE_GET_DEVICE_TIME,
+        NeoPoolService.GET_DEVICE_TIME,
         {"device_id": _device_id(hass, mock_config_entry)},
         blocking=True,
         return_response=True,
@@ -259,7 +253,7 @@ async def test_get_device_time_read_error_translates(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_DEVICE_TIME,
+            NeoPoolService.GET_DEVICE_TIME,
             {"device_id": _device_id(hass, mock_config_entry)},
             blocking=True,
             return_response=True,
@@ -279,7 +273,7 @@ async def test_get_device_time_short_read_translates(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_DEVICE_TIME,
+            NeoPoolService.GET_DEVICE_TIME,
             {"device_id": _device_id(hass, mock_config_entry)},
             blocking=True,
             return_response=True,
@@ -305,7 +299,7 @@ async def test_get_device_time_undecodable_translates(
     ):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_DEVICE_TIME,
+            NeoPoolService.GET_DEVICE_TIME,
             {"device_id": _device_id(hass, mock_config_entry)},
             blocking=True,
             return_response=True,
@@ -324,7 +318,7 @@ async def test_set_device_time_writes_ha_now(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_DEVICE_TIME,
+        NeoPoolService.SET_DEVICE_TIME,
         {"device_id": _device_id(hass, mock_config_entry)},
         blocking=True,
     )
@@ -346,7 +340,7 @@ async def test_set_device_time_none_response_raises(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SET_DEVICE_TIME,
+            NeoPoolService.SET_DEVICE_TIME,
             {"device_id": _device_id(hass, mock_config_entry)},
             blocking=True,
         )
@@ -367,7 +361,7 @@ async def test_set_device_time_error_translates(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SET_DEVICE_TIME,
+            NeoPoolService.SET_DEVICE_TIME,
             {"device_id": _device_id(hass, mock_config_entry)},
             blocking=True,
         )
@@ -386,7 +380,7 @@ async def test_set_device_time_denied_for_non_admin(
     with pytest.raises(Unauthorized):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SET_DEVICE_TIME,
+            NeoPoolService.SET_DEVICE_TIME,
             {"device_id": _device_id(hass, mock_config_entry)},
             blocking=True,
             context=Context(user_id=hass_read_only_user.id),

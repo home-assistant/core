@@ -11,15 +11,15 @@ from homeassistant.components.climate import (
     PRESET_ECO,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import StiebelEltronConfigEntry
-from .coordinator import StiebelEltronDataCoordinator
+from .coordinator import StiebelEltronConfigEntry, StiebelEltronDataCoordinator
 from .entity import StiebelEltronEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -96,7 +96,7 @@ class StiebelEltron(StiebelEltronEntity, ClimateEntity):
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.TURN_ON
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = PRECISION_TENTHS
     _attr_min_temp = 10.0
     _attr_max_temp = 30.0
@@ -109,6 +109,7 @@ class StiebelEltron(StiebelEltronEntity, ClimateEntity):
         )
         self._set_attr()
 
+    @callback
     @override
     def _handle_coordinator_update(self) -> None:
         """Handle entity update."""
@@ -118,8 +119,8 @@ class StiebelEltron(StiebelEltronEntity, ClimateEntity):
     def _set_attr(self) -> None:
         lwz_api_client = self.coordinator.api_client
 
-        self._attr_target_temperature = lwz_api_client.get_target_temp()
-        self._attr_current_temperature = lwz_api_client.get_current_temp()
+        self._attr_native_target_temperature = lwz_api_client.get_target_temp()
+        self._attr_native_current_temperature = lwz_api_client.get_current_temp()
         self._attr_current_humidity = lwz_api_client.get_current_humidity()
         operation = lwz_api_client.get_operation()
         self._attr_hvac_mode = LWZ_TO_HA_HVAC.get(operation)
@@ -136,20 +137,18 @@ class StiebelEltron(StiebelEltronEntity, ClimateEntity):
         try:
             await self.coordinator.api_client.set_operation(new_mode)
         except ModbusError as e:
-            _LOGGER.error("Error setting HVAC mode: %s", e)
-            raise HomeAssistantError("Failed to set HVAC mode") from e
+            raise HomeAssistantError(f"Failed to set HVAC mode: {e}") from e
         await self.coordinator.async_request_refresh()
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        target_temperature = kwargs[ATTR_TEMPERATURE]
+        target_temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
         _LOGGER.debug("async_set_temperature: %s", target_temperature)
         try:
             await self.coordinator.api_client.set_target_temp(target_temperature)
         except ModbusError as e:
-            _LOGGER.error("Error setting target temperature: %s", e)
-            raise HomeAssistantError("Failed to set target temperature") from e
+            raise HomeAssistantError(f"Failed to set target temperature: {e}") from e
         await self.coordinator.async_request_refresh()
 
     @override
@@ -162,6 +161,5 @@ class StiebelEltron(StiebelEltronEntity, ClimateEntity):
         try:
             await self.coordinator.api_client.set_operation(new_preset)
         except ModbusError as e:
-            _LOGGER.error("Error setting preset mode: %s", e)
-            raise HomeAssistantError("Failed to set preset mode") from e
+            raise HomeAssistantError(f"Failed to set preset mode: {e}") from e
         await self.coordinator.async_request_refresh()

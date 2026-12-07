@@ -4,6 +4,14 @@ from collections.abc import Generator
 from typing import Any
 
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockModule,
+    MockPlatform,
+    mock_config_flow,
+    mock_integration,
+    mock_platform,
+)
 
 from homeassistant.components import conversation
 from homeassistant.components.climate import (
@@ -11,13 +19,14 @@ from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.intent import DOMAIN
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntry, ConfigFlow
-from homeassistant.const import ATTR_DEVICE_CLASS, Platform, UnitOfTemperature
+from homeassistant.const import EntityStateAttribute, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -27,15 +36,6 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.setup import async_setup_component
-
-from tests.common import (
-    MockConfigEntry,
-    MockModule,
-    MockPlatform,
-    mock_config_flow,
-    mock_integration,
-    mock_platform,
-)
 
 TEST_DOMAIN = "test"
 
@@ -59,19 +59,17 @@ def mock_setup_integration(hass: HomeAssistant) -> None:
 
     async def async_setup_entry_init(
         hass: HomeAssistant, config_entry: ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Set up test config entry."""
         await hass.config_entries.async_forward_entry_setups(
             config_entry, [Platform.CLIMATE]
         )
-        return True
 
     async def async_unload_entry_init(
         hass: HomeAssistant,
         config_entry: ConfigEntry,
-    ) -> bool:
+    ) -> None:
         await hass.config_entries.async_unload_platforms(config_entry, [Platform.TODO])
-        return True
 
     mock_platform(hass, f"{TEST_DOMAIN}.config_flow")
     mock_integration(
@@ -115,21 +113,21 @@ async def create_mock_platform(
 class MockClimateEntity(ClimateEntity):
     """Mock Climate device to use in tests."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_mode = HVACMode.OFF
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
     _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the thermostat temperature."""
-        value = kwargs[ATTR_TEMPERATURE]
-        self._attr_target_temperature = value
+        value = kwargs[ClimateServiceArgument.TEMPERATURE]
+        self._attr_native_target_temperature = value
 
 
 class MockClimateEntityNoSetTemperature(ClimateEntity):
     """Mock Climate device to use in tests."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_mode = HVACMode.OFF
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
 
@@ -147,7 +145,7 @@ async def test_get_temperature(
     climate_1 = MockClimateEntity()
     climate_1._attr_name = "Climate 1"
     climate_1._attr_unique_id = "1234"
-    climate_1._attr_current_temperature = 10.0
+    climate_1._attr_native_current_temperature = 10.0
     entity_registry.async_get_or_create(
         CLIMATE_DOMAIN, "test", "1234", suggested_object_id="climate_1"
     )
@@ -155,7 +153,7 @@ async def test_get_temperature(
     climate_2 = MockClimateEntity()
     climate_2._attr_name = "Climate 2"
     climate_2._attr_unique_id = "5678"
-    climate_2._attr_current_temperature = 22.0
+    climate_2._attr_native_current_temperature = 22.0
     entity_registry.async_get_or_create(
         CLIMATE_DOMAIN, "test", "5678", suggested_object_id="climate_2"
     )
@@ -214,7 +212,7 @@ async def test_get_temperature(
             "10.0",
             {
                 ATTR_TEMPERATURE: "Temperature",
-                ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
             },
         )
         entity_registry.async_update_entity(
@@ -229,7 +227,7 @@ async def test_get_temperature(
         "15.5",
         {
             ATTR_TEMPERATURE: "Temperature",
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
         },
     )
     office_area = area_registry.async_update(
@@ -241,7 +239,7 @@ async def test_get_temperature(
         "18.1",
         {
             ATTR_TEMPERATURE: "Temperature",
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
         },
     )
     attic_area = area_registry.async_update(
@@ -448,7 +446,7 @@ async def test_not_exposed(
     climate_1 = MockClimateEntity()
     climate_1._attr_name = "Climate 1"
     climate_1._attr_unique_id = "1234"
-    climate_1._attr_current_temperature = 10.0
+    climate_1._attr_native_current_temperature = 10.0
     entity_registry.async_get_or_create(
         CLIMATE_DOMAIN, "test", "1234", suggested_object_id="climate_1"
     )
@@ -456,7 +454,7 @@ async def test_not_exposed(
     climate_2 = MockClimateEntity()
     climate_2._attr_name = "Climate 2"
     climate_2._attr_unique_id = "5678"
-    climate_2._attr_current_temperature = 22.0
+    climate_2._attr_native_current_temperature = 22.0
     entity_registry.async_get_or_create(
         CLIMATE_DOMAIN, "test", "5678", suggested_object_id="climate_2"
     )

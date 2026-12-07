@@ -126,6 +126,7 @@ async def async_setup_entry(
             "",
         )
         for sensor_description in BINARY_SENSOR_TYPES
+        if not coordinator.battery_missing
     )
     async_add_entities(entities)
 
@@ -164,7 +165,7 @@ class SystemMonitorSensor(
         """When added to hass."""
         self.coordinator.update_subscribers[
             self.entity_description.add_to_update(self)
-        ].add(self.entity_id)
+        ].add(self._attr_unique_id)
         return await super().async_added_to_hass()
 
     @override
@@ -172,7 +173,7 @@ class SystemMonitorSensor(
         """When removed from hass."""
         self.coordinator.update_subscribers[
             self.entity_description.add_to_update(self)
-        ].remove(self.entity_id)
+        ].remove(self._attr_unique_id)
         return await super().async_will_remove_from_hass()
 
     @property

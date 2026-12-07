@@ -8,7 +8,10 @@ import pytest
 from uiprotect.data import DeviceState, Light, ModelType, Permission, WSAction
 from uiprotect.websocket import WebsocketState
 
-from homeassistant.components.light import ATTR_BRIGHTNESS
+from homeassistant.components.light import (
+    LightEntityStateAttribute,
+    LightServiceArgument,
+)
 from homeassistant.components.unifiprotect.const import (
     DEFAULT_ATTRIBUTION,
     DEFAULT_BRAND,
@@ -16,12 +19,12 @@ from homeassistant.components.unifiprotect.const import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -89,7 +92,7 @@ async def test_light_setup(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_light_update(
@@ -109,7 +112,7 @@ async def test_light_update(
     state = hass.states.get("light.test_light")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
 
 
 async def test_light_unavailable_without_public(
@@ -159,7 +162,7 @@ async def test_light_brightness_none(
     state = hass.states.get("light.test_light")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] is None
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] is None
 
 
 async def test_light_turn_on(
@@ -172,7 +175,7 @@ async def test_light_turn_on(
     assert_entity_counts(hass, Platform.LIGHT, 1, 1)
 
     await hass.services.async_call(
-        "light", "turn_on", {ATTR_ENTITY_ID: "light.test_light"}, blocking=True
+        "light", "turn_on", {TargetKey.ENTITY_ID: "light.test_light"}, blocking=True
     )
 
     ufp.api.public_bootstrap.lights[light.id].set_light.assert_awaited_once_with(
@@ -192,7 +195,7 @@ async def test_light_turn_on_with_brightness(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {ATTR_ENTITY_ID: "light.test_light", ATTR_BRIGHTNESS: 128},
+        {TargetKey.ENTITY_ID: "light.test_light", LightServiceArgument.BRIGHTNESS: 128},
         blocking=True,
     )
 
@@ -212,7 +215,7 @@ async def test_light_turn_off(
     assert_entity_counts(hass, Platform.LIGHT, 1, 1)
 
     await hass.services.async_call(
-        "light", "turn_off", {ATTR_ENTITY_ID: "light.test_light"}, blocking=True
+        "light", "turn_off", {TargetKey.ENTITY_ID: "light.test_light"}, blocking=True
     )
 
     ufp.api.public_bootstrap.lights[light.id].set_light.assert_awaited_once_with(False)
@@ -300,8 +303,7 @@ async def test_light_added_during_gap_public_only(
 ) -> None:
     """A light added while the websocket was down enumerates on reconnect.
 
-    No add frame arrives for a light that appeared during the gap, so the
-    reconnect resync must dispatch it for enumeration itself.
+    The library's reconnect resync announces it with a synthetic add frame.
     """
 
     first = make_public_light(light)
@@ -309,24 +311,27 @@ async def test_light_added_during_gap_public_only(
 
     await init_entry(hass, ufp, [])
     assert_entity_counts(hass, Platform.LIGHT, 1, 1)
+    ufp.api.update_public.reset_mock()
 
-    # A second light appears during the gap; the reconnect resync includes it.
+    # A second light appears during the gap; the library resync adds it.
     second = make_public_light(light)
     second.id = "gap-light"
     second.mac = "FFEEDDCCBB02"
     second.name = "Gap Light"
     second.display_name = "Gap Light"
 
-    _use_public_only_bootstrap(ufp, first, second)
     ufp.devices_ws_state_subscription(WebsocketState.DISCONNECTED)
     await hass.async_block_till_done()
     ufp.devices_ws_state_subscription(WebsocketState.CONNECTED)
+    ufp.api.public_bootstrap.lights[second.id] = second
+    ufp.public_resync(added=[second])
     await hass.async_block_till_done()
 
     assert_entity_counts(hass, Platform.LIGHT, 2, 2)
     assert hass.states.get("light.gap_light") is not None
-    # The resync re-offers the first light too; the dedup must drop it.
     assert "already exists" not in caplog.text
+    # The library owns the resync; the integration does not refresh again.
+    ufp.api.update_public.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -334,7 +339,11 @@ async def test_light_added_during_gap_public_only(
     [
         pytest.param("turn_off", {}, id="turn_off"),
         pytest.param("turn_on", {}, id="turn_on"),
-        pytest.param("turn_on", {ATTR_BRIGHTNESS: 128}, id="turn_on_with_brightness"),
+        pytest.param(
+            "turn_on",
+            {LightServiceArgument.BRIGHTNESS: 128},
+            id="turn_on_with_brightness",
+        ),
     ],
 )
 async def test_light_command_when_public_object_vanishes(
@@ -390,7 +399,7 @@ async def test_light_command_when_public_object_vanishes(
             "light",
             service,
             {
-                ATTR_ENTITY_ID: ["light.test_light", "light.vanishing_light"],
+                TargetKey.ENTITY_ID: ["light.test_light", "light.vanishing_light"],
                 **service_data,
             },
             blocking=True,
@@ -458,7 +467,7 @@ async def test_light_command_when_public_object_vanishes_hybrid(
         await hass.services.async_call(
             "light",
             "turn_off",
-            {ATTR_ENTITY_ID: ["light.test_light", "light.vanishing_light"]},
+            {TargetKey.ENTITY_ID: ["light.test_light", "light.vanishing_light"]},
             blocking=True,
         )
 
@@ -485,7 +494,7 @@ async def test_light_turn_on_with_brightness_public_only(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {ATTR_ENTITY_ID: "light.test_light", ATTR_BRIGHTNESS: 128},
+        {TargetKey.ENTITY_ID: "light.test_light", LightServiceArgument.BRIGHTNESS: 128},
         blocking=True,
     )
 
@@ -493,17 +502,41 @@ async def test_light_turn_on_with_brightness_public_only(
     public.set_light.assert_awaited_once_with(True, 3)
 
 
-async def test_light_setup_no_perm(
-    hass: HomeAssistant, ufp: MockUFPFixture, light: Light
+async def test_light_setup_read_only_user(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ufp: MockUFPFixture,
+    light: Light,
 ) -> None:
-    """A light the auth user cannot write to gets no entity in hybrid mode."""
+    """A read-only local user keeps the light and its public controls.
 
+    They write through the API key, so the local user's write bit must not gate
+    them; the SSH switch and the paired camera still use private setters.
+    """
     ufp.api.bootstrap.auth_user.all_permissions = [
         Permission.unifi_dict_to_dict({"rawPermission": "light:read:*"})
     ]
-
+    setup_public_light(ufp)
     await init_entry(hass, ufp, [light])
-    assert_entity_counts(hass, Platform.LIGHT, 0, 0)
+
+    assert_entity_counts(hass, Platform.LIGHT, 1, 1)
+    for platform, key in (
+        (Platform.SWITCH, "status_light"),
+        (Platform.NUMBER, "sensitivity"),
+        (Platform.NUMBER, "duration"),
+        (Platform.SELECT, "light_motion"),
+    ):
+        assert entity_registry.async_get_entity_id(
+            platform, DOMAIN, f"{light.mac}_{key}"
+        ), key
+    for platform, key in (
+        (Platform.SWITCH, "ssh"),
+        (Platform.SELECT, "paired_camera"),
+    ):
+        assert (
+            entity_registry.async_get_entity_id(platform, DOMAIN, f"{light.mac}_{key}")
+            is None
+        ), key
 
 
 async def test_light_setup_defers_to_adopt_without_private(
@@ -512,9 +545,13 @@ async def test_light_setup_defers_to_adopt_without_private(
     """Hybrid: a public light without its private object waits for the adopt.
 
     Creating it public-only would collide on unique_id with the entity the
-    adopt dispatch creates once the private object arrives.
+    adopt dispatch creates once the private object arrives. A read-only local
+    user still gets it, since the light writes through the API key.
     """
 
+    ufp.api.bootstrap.auth_user.all_permissions = [
+        Permission.unifi_dict_to_dict({"rawPermission": "light:read:*"})
+    ]
     light._api = ufp.api
     ufp.api.public_bootstrap.lights = {light.id: make_public_light(light)}
 
@@ -557,7 +594,7 @@ async def test_public_only_light_end_to_end(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
 
     # The light hangs off the NVR device the public-only setup registered.
     device = device_registry.async_get(entity.device_id)
@@ -572,7 +609,7 @@ async def test_public_only_light_end_to_end(
     await hass.services.async_call(
         "light",
         "turn_off",
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     public.set_light.assert_awaited_once_with(False)

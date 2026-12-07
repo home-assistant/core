@@ -4,6 +4,9 @@ from http import HTTPStatus
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import ClientSessionGenerator
 from yolink.const import OAUTH2_AUTHORIZE, OAUTH2_TOKEN
 
 from homeassistant import config_entries, setup
@@ -12,10 +15,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_entry_oauth2_flow
-
-from tests.common import MockConfigEntry
-from tests.test_util.aiohttp import AiohttpClientMocker
-from tests.typing import ClientSessionGenerator
 
 CLIENT_ID = "12345"
 CLIENT_SECRET = "6789"
@@ -48,11 +47,7 @@ async def test_full_flow(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Check full flow."""
-    assert await setup.async_setup_component(
-        hass,
-        DOMAIN,
-        {},
-    )
+    assert await setup.async_setup_component(hass, "application_credentials", {})
     await application_credentials.async_import_client_credential(
         hass,
         DOMAIN,
@@ -93,7 +88,7 @@ async def test_full_flow(
     with (
         patch("homeassistant.components.yolink.api.ConfigEntryAuth"),
         patch(
-            "homeassistant.components.yolink.async_setup_entry", return_value=True
+            "homeassistant.components.yolink.async_setup_entry", return_value=None
         ) as mock_setup,
     ):
         result = await hass.config_entries.flow.async_configure(result["flow_id"])
@@ -119,11 +114,7 @@ async def test_full_flow(
 @pytest.mark.usefixtures("current_request_with_host")
 async def test_abort_if_authorization_timeout(hass: HomeAssistant) -> None:
     """Check yolink authorization timeout."""
-    assert await setup.async_setup_component(
-        hass,
-        DOMAIN,
-        {},
-    )
+    assert await setup.async_setup_component(hass, "application_credentials", {})
     await application_credentials.async_import_client_credential(
         hass,
         DOMAIN,
@@ -148,11 +139,7 @@ async def test_reauthentication(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Test yolink reauthentication."""
-    await setup.async_setup_component(
-        hass,
-        DOMAIN,
-        {},
-    )
+    assert await setup.async_setup_component(hass, "application_credentials", {})
 
     await application_credentials.async_import_client_credential(
         hass,
@@ -201,7 +188,7 @@ async def test_reauthentication(
     with (
         patch("homeassistant.components.yolink.api.ConfigEntryAuth"),
         patch(
-            "homeassistant.components.yolink.async_setup_entry", return_value=True
+            "homeassistant.components.yolink.async_setup_entry", return_value=None
         ) as mock_setup,
     ):
         result = await hass.config_entries.flow.async_configure(result["flow_id"])
