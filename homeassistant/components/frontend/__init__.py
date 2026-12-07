@@ -191,6 +191,9 @@ class Panel:
     # If the panel is a configuration panel for a integration
     config_panel_domain: str | None = None
 
+    # Config dashboard section the panel is listed in (e.g. "connectivity")
+    config_panel_section: str | None = None
+
     def __init__(
         self,
         component_name: str,
@@ -201,6 +204,7 @@ class Panel:
         config: dict[str, Any] | None,
         require_admin: bool,
         config_panel_domain: str | None,
+        config_panel_section: str | None,
         show_in_sidebar: bool,
     ) -> None:
         """Initialize a built-in panel."""
@@ -211,6 +215,7 @@ class Panel:
         self.config = config
         self.require_admin = require_admin
         self.config_panel_domain = config_panel_domain
+        self.config_panel_section = config_panel_section
         self.show_in_sidebar = show_in_sidebar
         self.sidebar_default_visible = sidebar_default_visible
 
@@ -228,6 +233,7 @@ class Panel:
             "url_path": self.frontend_url_path,
             "require_admin": self.require_admin,
             "config_panel_domain": self.config_panel_domain,
+            "config_panel_section": self.config_panel_section,
             "show_in_sidebar": self.show_in_sidebar,
         }
         if config_override:
@@ -255,6 +261,7 @@ def async_register_built_in_panel(
     *,
     update: bool = False,
     config_panel_domain: str | None = None,
+    config_panel_section: str | None = None,
     show_in_sidebar: bool = True,
 ) -> None:
     """Register a built-in panel."""
@@ -267,6 +274,7 @@ def async_register_built_in_panel(
         config,
         require_admin,
         config_panel_domain,
+        config_panel_section,
         show_in_sidebar,
     )
 
@@ -925,4 +933,5 @@ class PanelResponse(TypedDict):
     url_path: str
     require_admin: bool
     config_panel_domain: str | None
+    config_panel_section: str | None
     show_in_sidebar: bool

@@ -779,7 +779,12 @@ async def test_get_panels(
     assert resp.status == HTTPStatus.NOT_FOUND
 
     async_register_built_in_panel(
-        hass, "map", "Map", "mdi:tooltip-account", require_admin=True
+        hass,
+        "map",
+        "Map",
+        "mdi:tooltip-account",
+        require_admin=True,
+        config_panel_section="connectivity",
     )
 
     resp = await mock_http_client.get("/map")
@@ -801,6 +806,7 @@ async def test_get_panels(
     assert msg["result"]["map"]["title"] == "Map"
     assert msg["result"]["map"]["require_admin"] is True
     assert msg["result"]["map"]["default_visible"] is True
+    assert msg["result"]["map"]["config_panel_section"] == "connectivity"
 
     async_remove_panel(hass, "map")
 

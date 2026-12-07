@@ -173,6 +173,7 @@ async def test_register_config_panel(hass: HomeAssistant) -> None:
         embed_iframe=True,
         require_admin=True,
         config_panel_domain="test",
+        config_panel_section="connectivity",
         handle_safe_area=True,
     )
 
@@ -193,3 +194,4 @@ async def test_register_config_panel(hass: HomeAssistant) -> None:
     }
     assert panel.frontend_url_path == "config_panel"
     assert panel.config_panel_domain == "test"
+    assert panel.config_panel_section == "connectivity"

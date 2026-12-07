@@ -101,6 +101,8 @@ async def async_register_panel(
     # If your panel is used to configure an integration,
     # needs the domain of the integration
     config_panel_domain: str | None = None,
+    # Config dashboard section the panel is listed in (e.g. "connectivity")
+    config_panel_section: str | None = None,
     # If your panel handles the safe area insets itself, opting out of the
     # padding Home Assistant would otherwise add around it
     handle_safe_area: bool = DEFAULT_HANDLE_SAFE_AREA,
@@ -141,6 +143,7 @@ async def async_register_panel(
         config=config,
         require_admin=require_admin,
         config_panel_domain=config_panel_domain,
+        config_panel_section=config_panel_section,
     )
 
 
