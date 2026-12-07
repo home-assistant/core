@@ -21,10 +21,6 @@ from yolink.http_client import YoLinkHttpClient
 from yolink.model import BRDP
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_PRESET_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_ON,
@@ -101,12 +97,11 @@ async def mock_execute(
 
 @pytest.mark.parametrize("mock_execute", [THERMOSTAT], indirect=True)
 @pytest.mark.parametrize(
-    ("action", "argument", "attribute", "initial", "value", "method", "params"),
+    ("action", "argument", "initial", "value", "method", "params"),
     [
         pytest.param(
             ClimateService.SET_FAN_MODE,
             ClimateServiceArgument.FAN_MODE,
-            ATTR_FAN_MODE,
             FAN_AUTO,
             FAN_ON,
             "Thermostat.setState",
@@ -116,7 +111,6 @@ async def mock_execute(
         pytest.param(
             ClimateService.SET_PRESET_MODE,
             ClimateServiceArgument.PRESET_MODE,
-            ATTR_PRESET_MODE,
             PRESET_NONE,
             PRESET_ECO,
             "Thermostat.setECO",
@@ -130,7 +124,6 @@ async def test_thermostat_action(
     mock_execute: AsyncMock,
     action: ClimateService,
     argument: ClimateServiceArgument,
-    attribute: str,
     initial: str,
     value: str,
     method: str,
@@ -138,7 +131,7 @@ async def test_thermostat_action(
 ) -> None:
     """Test thermostat actions send the expected command and update the entity."""
     assert (state := hass.states.get(CLIMATE_ENTITY)) is not None
-    assert state.attributes[attribute] == initial
+    assert state.attributes[argument] == initial
     mock_execute.return_value = BRDP(code="000000", data={})
 
     await hass.services.async_call(
@@ -154,7 +147,7 @@ async def test_thermostat_action(
     assert request["method"] == method
     assert request["params"] == params
     assert (state := hass.states.get(CLIMATE_ENTITY)) is not None
-    assert state.attributes[attribute] == value
+    assert state.attributes[argument] == value
 
 
 @pytest.mark.parametrize("mock_execute", [THERMOSTAT], indirect=True)
@@ -179,7 +172,10 @@ async def test_thermostat_action(
             [{"lowTemp": 19}, {"highTemp": 23}],
             {"mode": "heat", "lowTemp": 20, "highTemp": 23},
             HVACMode.HEAT,
-            {ATTR_TARGET_TEMP_LOW: 20, ATTR_TARGET_TEMP_HIGH: 23},
+            {
+                ClimateServiceArgument.TARGET_TEMP_LOW: 20,
+                ClimateServiceArgument.TARGET_TEMP_HIGH: 23,
+            },
             id="temperature-range",
         ),
     ],
@@ -192,7 +188,7 @@ async def test_thermostat_action_refresh(
     commands: list[dict[str, str | int]],
     report: dict[str, str | int],
     expected_mode: HVACMode,
-    attributes: dict[str, int],
+    attributes: dict[ClimateServiceArgument, int],
 ) -> None:
     """Test thermostat commands followed by a refresh from the device."""
     assert (state := hass.states.get(CLIMATE_ENTITY)) is not None
