@@ -11,6 +11,7 @@ from homeassistant.components.intesis_modbus.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_TYPE, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from . import (
@@ -104,6 +105,31 @@ async def test_wrong_model_is_setup_error(
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+
+async def test_connection_in_use_with_other_settings_is_setup_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_get_unit: MagicMock,
+) -> None:
+    """A connection another entry holds with other link settings is a setup error."""
+    placeholders = {
+        "endpoint": "/dev/ttyUSB0",
+        "existing_params": "19200 8E1",
+        "params": "9600 8N2",
+    }
+    mock_get_unit.side_effect = HomeAssistantError(
+        translation_domain="modbus",
+        translation_key="device_in_use",
+        translation_placeholders=placeholders,
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.error_reason_translation_key == "device_in_use"
+    assert mock_config_entry.error_reason_translation_placeholders == placeholders
+    assert mock_config_entry.reason is not None
+    assert "/dev/ttyUSB0" in mock_config_entry.reason
 
 
 async def test_entry_from_before_the_connection_type_is_migrated(

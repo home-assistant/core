@@ -2,6 +2,7 @@
 
 from collections import deque
 from collections.abc import Callable, Coroutine
+import copy
 import functools as ft
 import inspect
 import logging
@@ -607,6 +608,7 @@ async def async_validate_condition_config(
     condition_key: str = config[CONF_CONDITION]
 
     if condition_key in ("and", "not", "or"):
+        config = copy.copy(config)
         try:
             config["conditions"] = await async_validate_conditions_config(
                 hass, config["conditions"]

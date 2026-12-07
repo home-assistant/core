@@ -5,6 +5,7 @@ from intesis_gw_modbus import MODELS, IntesisSingleUnitGateway, TemperatureForma
 from homeassistant.components.modbus import async_get_unit
 from homeassistant.const import CONF_TYPE, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from .const import (
@@ -36,9 +37,16 @@ PLATFORMS: list[Platform] = [
 
 async def async_setup_entry(hass: HomeAssistant, entry: IntesisConfigEntry) -> None:
     """Set up Intesis Modbus from a config entry."""
-    unit = async_get_unit(
-        hass, entry, create_modbus_params(entry.data), entry.data[CONF_UNIT_ID]
-    )
+    try:
+        unit = async_get_unit(
+            hass, entry, create_modbus_params(entry.data), entry.data[CONF_UNIT_ID]
+        )
+    except HomeAssistantError as err:
+        raise ConfigEntryError(
+            translation_domain=err.translation_domain,
+            translation_key=err.translation_key,
+            translation_placeholders=err.translation_placeholders,
+        ) from err
     device = IntesisSingleUnitGateway(
         unit,
         brand=MODELS[entry.data[CONF_MODEL]].brand,
