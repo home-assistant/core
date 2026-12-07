@@ -46,7 +46,7 @@ class DateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return None
         return self.native_value.isoformat()
 
-    @cached_property
+    @property
     def native_value(self) -> date | None:
         """Return the value reported by the date."""
         return self._attr_native_value

@@ -4,8 +4,6 @@ from collections.abc import Callable
 import functools as ft
 from typing import Any, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.helpers.entity import Entity, EntityDescription
 
 from .const import (
@@ -69,7 +67,7 @@ class CoverEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         }
     )
 
-    @cached_property
+    @property
     def current_cover_position(self) -> int | None:
         """Return current position of cover.
 
@@ -77,7 +75,7 @@ class CoverEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self._attr_current_cover_position
 
-    @cached_property
+    @property
     def current_cover_tilt_position(self) -> int | None:
         """Return current position of cover tilt.
 
@@ -86,7 +84,7 @@ class CoverEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self._attr_current_cover_tilt_position
 
-    @cached_property
+    @property
     @override
     def device_class(self) -> CoverDeviceClass | None:
         """Return the class of this entity."""
@@ -164,22 +162,22 @@ class CoverEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
         return supported_features
 
-    @cached_property
+    @property
     def is_opening(self) -> bool | None:
         """Return if the cover is opening or not."""
         return self._attr_is_opening
 
-    @cached_property
+    @property
     def is_closing(self) -> bool | None:
         """Return if the cover is closing or not."""
         return self._attr_is_closing
 
-    @cached_property
+    @property
     def is_closed(self) -> bool | None:
         """Return if the cover is closed or not."""
         return self._attr_is_closed
 
-    @cached_property
+    @property
     def supported_speeds(self) -> list[str] | None:
         """Return the list of speeds supported for open/close/set_position operations.
 
@@ -187,7 +185,7 @@ class CoverEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self._attr_supported_speeds
 
-    @cached_property
+    @property
     def open_tilt_position(self) -> int | None:
         """Return the tilt position where the slats are open.
 
@@ -197,7 +195,7 @@ class CoverEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self._attr_open_tilt_position
 
-    @cached_property
+    @property
     def closed_tilt_positions(self) -> list[int] | None:
         """Return the tilt positions where the slats are closed: 0, 100 or both.
 
@@ -207,12 +205,12 @@ class CoverEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self._attr_closed_tilt_positions
 
-    @cached_property
+    @property
     def tilt_start_angle(self) -> int | None:
         """Return the angle of the slats at tilt 0, from -90 to 90 degrees."""
         return self._attr_tilt_start_angle
 
-    @cached_property
+    @property
     def tilt_end_angle(self) -> int | None:
         """Return the angle of the slats at tilt 100, from -90 to 90 degrees."""
         return self._attr_tilt_end_angle

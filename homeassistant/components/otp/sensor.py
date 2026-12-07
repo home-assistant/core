@@ -49,7 +49,7 @@ class TOTPSensor(SensorEntity):
         self._attr_unique_id = entry_id
         self._otp = pyotp.TOTP(token)
 
-        self.device_info = DeviceInfo(
+        self._attr_device_info = DeviceInfo(
             name=name,
             entry_type=DeviceEntryType.SERVICE,
             identifiers={(DOMAIN, entry_id)},

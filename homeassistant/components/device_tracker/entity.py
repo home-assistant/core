@@ -217,7 +217,7 @@ class TrackerEntity(
         """All updates need to be written to the state machine if we're not polling."""
         return not self.should_poll
 
-    @cached_property
+    @property
     def in_zones(self) -> list[str] | None:
         """Return the entity_id of zones the device is currently in.
 
@@ -228,7 +228,7 @@ class TrackerEntity(
         """
         return self._attr_in_zones
 
-    @cached_property
+    @property
     def location_accuracy(self) -> float:
         """Return the location accuracy of the device.
 
@@ -236,7 +236,7 @@ class TrackerEntity(
         """
         return self._attr_location_accuracy
 
-    @cached_property
+    @property
     def location_name(self) -> str | None:
         """Return a location name for the current location of the device.
 
@@ -266,12 +266,12 @@ class TrackerEntity(
             return location_name
         return self._attr_location_name
 
-    @cached_property
+    @property
     def latitude(self) -> float | None:
         """Return latitude value of the device."""
         return self._attr_latitude
 
-    @cached_property
+    @property
     def longitude(self) -> float | None:
         """Return longitude value of the device."""
         return self._attr_longitude
@@ -582,17 +582,17 @@ class ScannerEntity(
     _attr_entity_registry_enabled_default = False
     _attr_source_type: SourceType = SourceType.ROUTER
 
-    @cached_property
+    @property
     def ip_address(self) -> str | None:
         """Return the primary ip address of the device."""
         return self._attr_ip_address
 
-    @cached_property
+    @property
     def mac_address(self) -> str | None:
         """Return the mac address of the device."""
         return self._attr_mac_address
 
-    @cached_property
+    @property
     def hostname(self) -> str | None:
         """Return hostname of the device."""
         return self._attr_hostname
