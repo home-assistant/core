@@ -5,6 +5,12 @@ from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    async_capture_events,
+    async_fire_time_changed,
+    mock_restore_cache_with_extra_data,
+)
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.knx.const import (
     ATTR_SOURCE,
@@ -13,29 +19,21 @@ from homeassistant.components.knx.const import (
 )
 from homeassistant.components.knx.schema import SensorSchema
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_NAME,
     CONF_TYPE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant, State
 
 from . import KnxEntityGenerator
 from .conftest import KNXTestKit
-
-from tests.common import (
-    async_capture_events,
-    async_fire_time_changed,
-    mock_restore_cache_with_extra_data,
-)
-from tests.typing import WebSocketGenerator
 
 
 async def test_sensor(hass: HomeAssistant, knx: KNXTestKit) -> None:
@@ -119,9 +117,9 @@ async def test_sensor_restore_ignores_stale_attributes(
         "ignored in favour of native_value",
         {
             ATTR_SOURCE: knx.INDIVIDUAL_ADDRESS,
-            ATTR_DEVICE_CLASS: SensorDeviceClass.POWER,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
-            ATTR_UNIT_OF_MEASUREMENT: "W",
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.POWER,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: "W",
         },
     )
     extra_data = {"native_value": "42", "native_unit_of_measurement": None}
@@ -388,6 +386,17 @@ async def test_sensor_ui_load(knx: KNXTestKit) -> None:
                     "dpt": "9.001",  # temperature 2 byte float
                 },
                 "state_class": "measurement_angle",  # requires degree unit
+                "sync_state": True,
+            }
+        ),
+        (
+            {
+                "ga_sensor": {
+                    "state": "1/1/1",
+                    "passive": [],
+                    "dpt": "9.001",  # temperature 2 byte float
+                },
+                "device_class": "enum",  # options can not be configured
                 "sync_state": True,
             }
         ),

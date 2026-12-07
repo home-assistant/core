@@ -6,25 +6,24 @@ from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import pytest
+from pytest_homeassistant.typing import WebSocketGenerator
 from todoist_api_python.models import Task
 
 from homeassistant.components.todo import (
-    ATTR_DESCRIPTION,
-    ATTR_DUE_DATE,
-    ATTR_DUE_DATETIME,
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
+    TodoServiceArgument,
     TodoServices,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.components.todoist.const import DOMAIN
+from homeassistant.components.todoist.services import (
+    TodoistService,
+    TodoistServiceArgument,
+)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_component import async_update_entity
 
 from .conftest import PROJECT_ID, make_api_due, make_api_response, make_api_task
-
-from tests.typing import WebSocketGenerator
 
 
 @pytest.fixture(autouse=True)
@@ -104,7 +103,7 @@ async def test_todo_item_state(
         ),
         (
             [],
-            {ATTR_DUE_DATE: "2023-11-18"},
+            {TodoServiceArgument.DUE_DATE: "2023-11-18"},
             [
                 make_api_task(
                     id="task-id-1",
@@ -125,7 +124,7 @@ async def test_todo_item_state(
         ),
         (
             [],
-            {ATTR_DUE_DATETIME: "2023-11-18T06:30:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2023-11-18T06:30:00"},
             [
                 make_api_task(
                     id="task-id-1",
@@ -153,7 +152,7 @@ async def test_todo_item_state(
         ),
         (
             [],
-            {ATTR_DESCRIPTION: "6-pack"},
+            {TodoServiceArgument.DESCRIPTION: "6-pack"},
             [
                 make_api_task(
                     id="task-id-1",
@@ -195,8 +194,8 @@ async def test_add_todo_list_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "Soda", **item_data},
-        target={ATTR_ENTITY_ID: "todo.name"},
+        {TodoServiceArgument.ITEM: "Soda", **item_data},
+        target={TargetKey.ENTITY_ID: "todo.name"},
         blocking=True,
     )
 
@@ -213,11 +212,43 @@ async def test_add_todo_list_item(
         TODO_DOMAIN,
         TodoServices.GET_ITEMS,
         {},
-        target={ATTR_ENTITY_ID: "todo.name"},
+        target={TargetKey.ENTITY_ID: "todo.name"},
         blocking=True,
         return_response=True,
     )
     assert result == {"todo.name": {"items": [expected_item]}}
+
+
+@pytest.mark.parametrize("tasks", [[]])
+@pytest.mark.usefixtures("setup_integration")
+async def test_new_task_action_refreshes_todo_list(
+    hass: HomeAssistant, api: AsyncMock
+) -> None:
+    """Test the To-do list reflects a task created by the new_task action."""
+    state = hass.states.get("todo.name")
+    assert state
+    assert state.state == "0"
+
+    # Fake API response when state is refreshed after create
+    api.get_tasks.side_effect = make_api_response(
+        [make_api_task(id="task-id-1", content="Soda", completed_at=None)]
+    )
+
+    await hass.services.async_call(
+        DOMAIN,
+        TodoistService.NEW_TASK,
+        {
+            TodoistServiceArgument.CONTENT: "Soda",
+            TodoistServiceArgument.PROJECT: "Name",
+        },
+        blocking=True,
+    )
+
+    api.add_task.assert_called_once_with("Soda", project_id=PROJECT_ID)
+
+    state = hass.states.get("todo.name")
+    assert state
+    assert state.state == "1"
 
 
 @pytest.mark.parametrize(
@@ -249,8 +280,11 @@ async def test_update_todo_item_status(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "task-id-1", ATTR_STATUS: "completed"},
-        target={ATTR_ENTITY_ID: "todo.name"},
+        {
+            TodoServiceArgument.ITEM: "task-id-1",
+            TodoServiceArgument.STATUS: "completed",
+        },
+        target={TargetKey.ENTITY_ID: "todo.name"},
         blocking=True,
     )
     assert api.complete_task.called
@@ -272,8 +306,11 @@ async def test_update_todo_item_status(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "task-id-1", ATTR_STATUS: "needs_action"},
-        target={ATTR_ENTITY_ID: "todo.name"},
+        {
+            TodoServiceArgument.ITEM: "task-id-1",
+            TodoServiceArgument.STATUS: "needs_action",
+        },
+        target={TargetKey.ENTITY_ID: "todo.name"},
         blocking=True,
     )
     assert api.uncomplete_task.called
@@ -299,7 +336,7 @@ async def test_update_todo_item_status(
                     description="desc",
                 )
             ],
-            {ATTR_RENAME: "Milk"},
+            {TodoServiceArgument.RENAME: "Milk"},
             [
                 make_api_task(
                     id="task-id-1",
@@ -323,7 +360,7 @@ async def test_update_todo_item_status(
         ),
         (
             [make_api_task(id="task-id-1", content="Soda", completed_at=None)],
-            {ATTR_DUE_DATE: "2023-11-18"},
+            {TodoServiceArgument.DUE_DATE: "2023-11-18"},
             [
                 make_api_task(
                     id="task-id-1",
@@ -349,7 +386,7 @@ async def test_update_todo_item_status(
         ),
         (
             [make_api_task(id="task-id-1", content="Soda", completed_at=None)],
-            {ATTR_DUE_DATETIME: "2023-11-18T06:30:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2023-11-18T06:30:00"},
             [
                 make_api_task(
                     id="task-id-1",
@@ -379,7 +416,7 @@ async def test_update_todo_item_status(
         ),
         (
             [make_api_task(id="task-id-1", content="Soda", completed_at=None)],
-            {ATTR_DESCRIPTION: "6-pack"},
+            {TodoServiceArgument.DESCRIPTION: "6-pack"},
             [
                 make_api_task(
                     id="task-id-1",
@@ -410,7 +447,7 @@ async def test_update_todo_item_status(
                     completed_at=None,
                 )
             ],
-            {ATTR_DESCRIPTION: None},
+            {TodoServiceArgument.DESCRIPTION: None},
             [
                 make_api_task(
                     id="task-id-1",
@@ -445,7 +482,7 @@ async def test_update_todo_item_status(
                     ),
                 )
             ],
-            {ATTR_DUE_DATE: "2024-02-01"},
+            {TodoServiceArgument.DUE_DATE: "2024-02-01"},
             [
                 make_api_task(
                     id="task-id-1",
@@ -505,8 +542,8 @@ async def test_update_todo_items(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "task-id-1", **update_data},
-        target={ATTR_ENTITY_ID: "todo.name"},
+        {TodoServiceArgument.ITEM: "task-id-1", **update_data},
+        target={TargetKey.ENTITY_ID: "todo.name"},
         blocking=True,
     )
     assert api.update_task.called
@@ -518,7 +555,7 @@ async def test_update_todo_items(
         TODO_DOMAIN,
         TodoServices.GET_ITEMS,
         {},
-        target={ATTR_ENTITY_ID: "todo.name"},
+        target={TargetKey.ENTITY_ID: "todo.name"},
         blocking=True,
         return_response=True,
     )
@@ -552,8 +589,8 @@ async def test_remove_todo_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: ["task-id-1", "task-id-2"]},
-        target={ATTR_ENTITY_ID: "todo.name"},
+        {TodoServiceArgument.ITEM: ["task-id-1", "task-id-2"]},
+        target={TargetKey.ENTITY_ID: "todo.name"},
         blocking=True,
     )
     assert api.delete_task.call_count == 2
@@ -608,8 +645,8 @@ async def test_subscribe(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "Cheese", ATTR_RENAME: "Wine"},
-        target={ATTR_ENTITY_ID: "todo.name"},
+        {TodoServiceArgument.ITEM: "Cheese", TodoServiceArgument.RENAME: "Wine"},
+        target={TargetKey.ENTITY_ID: "todo.name"},
         blocking=True,
     )
 

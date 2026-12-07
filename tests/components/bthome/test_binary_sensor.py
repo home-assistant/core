@@ -5,28 +5,27 @@ import logging
 import time
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.components.bluetooth import (
+    inject_bluetooth_service_info,
+    patch_all_discovered_devices,
+    patch_bluetooth_time,
+)
 
 from homeassistant.components.bluetooth import (
     FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS,
 )
 from homeassistant.components.bthome.const import DOMAIN
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from . import make_bthome_v1_adv, make_bthome_v2_adv
-
-from tests.common import MockConfigEntry, async_fire_time_changed
-from tests.components.bluetooth import (
-    inject_bluetooth_service_info,
-    patch_all_discovered_devices,
-    patch_bluetooth_time,
-)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -112,7 +111,10 @@ async def test_v1_binary_sensors(
         binary_sensor = hass.states.get(meas["binary_sensor_entity"])
         binary_sensor_attr = binary_sensor.attributes
         assert binary_sensor.state == meas["expected_state"]
-        assert binary_sensor_attr[ATTR_FRIENDLY_NAME] == meas["friendly_name"]
+        assert (
+            binary_sensor_attr[EntityStateAttribute.FRIENDLY_NAME]
+            == meas["friendly_name"]
+        )
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
@@ -198,7 +200,10 @@ async def test_v2_binary_sensors(
         binary_sensor = hass.states.get(meas["binary_sensor_entity"])
         binary_sensor_attr = binary_sensor.attributes
         assert binary_sensor.state == meas["expected_state"]
-        assert binary_sensor_attr[ATTR_FRIENDLY_NAME] == meas["friendly_name"]
+        assert (
+            binary_sensor_attr[EntityStateAttribute.FRIENDLY_NAME]
+            == meas["friendly_name"]
+        )
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 

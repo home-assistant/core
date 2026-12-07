@@ -1,20 +1,19 @@
 """Tests for HomematicIP Cloud climate."""
 
-import datetime
+import datetime as dt
 from unittest.mock import patch
 
 from homematicip.base.enums import AbsenceType
+from homematicip.connection.rest_connection import RestResult
 from homematicip.functionalHomes import IndoorClimateHome
 import pytest
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_ACTION,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     PRESET_AWAY,
     PRESET_BOOST,
     PRESET_ECO,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     HVACAction,
     HVACMode,
 )
@@ -28,7 +27,7 @@ from homeassistant.components.homematicip_cloud.entity import (
 )
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from .helper import (
     HAPID,
@@ -60,8 +59,8 @@ async def test_hmip_heating_group_heat(
     assert ha_state.attributes["max_temp"] == 30.0
     assert ha_state.attributes["temperature"] == 5.0
     assert ha_state.attributes["current_humidity"] == 47
-    assert ha_state.attributes[ATTR_PRESET_MODE] == "STD"
-    assert ha_state.attributes[ATTR_PRESET_MODES] == [
+    assert ha_state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "STD"
+    assert ha_state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
         PRESET_BOOST,
         PRESET_ECO,
         "STD",
@@ -81,7 +80,25 @@ async def test_hmip_heating_group_heat(
     assert hmip_device.mock_calls[-1][1] == (22.5,)
     await async_manipulate_test_data(hass, hmip_device, "actualTemperature", 22.5)
     ha_state = hass.states.get(entity_id)
-    assert ha_state.attributes[ATTR_CURRENT_TEMPERATURE] == 22.5
+    assert ha_state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 22.5
+
+    # Temperature is below the minimum.
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            "climate",
+            "set_temperature",
+            {"entity_id": entity_id, "temperature": 4.0},
+            blocking=True,
+        )
+
+    # Temperature is above the maximum.
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            "climate",
+            "set_temperature",
+            {"entity_id": entity_id, "temperature": 31.0},
+            blocking=True,
+        )
 
     await hass.services.async_call(
         "climate",
@@ -120,7 +137,7 @@ async def test_hmip_heating_group_heat(
     assert hmip_device.mock_calls[-1][1] == ()
     await async_manipulate_test_data(hass, hmip_device, "boostMode", True)
     ha_state = hass.states.get(entity_id)
-    assert ha_state.attributes[ATTR_PRESET_MODE] == PRESET_BOOST
+    assert ha_state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_BOOST
 
     await hass.services.async_call(
         "climate",
@@ -133,7 +150,7 @@ async def test_hmip_heating_group_heat(
     assert hmip_device.mock_calls[-1][1] == (0,)
     await async_manipulate_test_data(hass, hmip_device, "boostMode", False)
     ha_state = hass.states.get(entity_id)
-    assert ha_state.attributes[ATTR_PRESET_MODE] == "STD"
+    assert ha_state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "STD"
 
     # No new service call should be in mock_calls.
     assert len(hmip_device.mock_calls) == service_call_counter + 12
@@ -149,7 +166,7 @@ async def test_hmip_heating_group_heat(
         fire_device=hmip_device,
     )
     ha_state = hass.states.get(entity_id)
-    assert ha_state.attributes[ATTR_PRESET_MODE] == PRESET_AWAY
+    assert ha_state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_AWAY
 
     await async_manipulate_test_data(hass, hmip_device, "controlMode", "ECO")
     await async_manipulate_test_data(
@@ -160,7 +177,7 @@ async def test_hmip_heating_group_heat(
         fire_device=hmip_device,
     )
     ha_state = hass.states.get(entity_id)
-    assert ha_state.attributes[ATTR_PRESET_MODE] == PRESET_ECO
+    assert ha_state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_ECO
 
     await hass.services.async_call(
         "climate",
@@ -234,19 +251,24 @@ async def test_hmip_heating_group_heat(
     assert hmip_device.mock_calls[-1][1] == ("ECO",)
     await async_manipulate_test_data(hass, hmip_device, "controlMode", "ECO")
     ha_state = hass.states.get(entity_id)
-    assert ha_state.attributes[ATTR_PRESET_MODE] == PRESET_ECO
+    assert ha_state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_ECO
     assert ha_state.state == HVACMode.AUTO
 
     await async_manipulate_test_data(hass, hmip_device, "floorHeatingMode", "RADIATOR")
     await async_manipulate_test_data(hass, hmip_device, "valvePosition", 0.1)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == HVACMode.AUTO
-    assert ha_state.attributes[ATTR_HVAC_ACTION] == HVACAction.HEATING
+    assert (
+        ha_state.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
+        == HVACAction.HEATING
+    )
     await async_manipulate_test_data(hass, hmip_device, "floorHeatingMode", "RADIATOR")
     await async_manipulate_test_data(hass, hmip_device, "valvePosition", 0.0)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == HVACMode.AUTO
-    assert ha_state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert (
+        ha_state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
+    )
 
 
 async def test_hmip_heating_group_cool(
@@ -276,8 +298,11 @@ async def test_hmip_heating_group_cool(
     assert ha_state.attributes["max_temp"] == 30.0
     assert ha_state.attributes["temperature"] == 5.0
     assert ha_state.attributes["current_humidity"] == 47
-    assert ha_state.attributes[ATTR_PRESET_MODE] == "Cool1"
-    assert ha_state.attributes[ATTR_PRESET_MODES] == ["Cool1", "Cool2"]
+    assert ha_state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "Cool1"
+    assert ha_state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
+        "Cool1",
+        "Cool2",
+    ]
 
     service_call_counter = len(hmip_device.mock_calls)
 
@@ -325,8 +350,8 @@ async def test_hmip_heating_group_cool(
     ha_state = hass.states.get(entity_id)
 
     assert ha_state.state == HVACMode.OFF
-    assert ha_state.attributes[ATTR_PRESET_MODE] == "none"
-    assert ha_state.attributes[ATTR_PRESET_MODES] == []
+    assert ha_state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "none"
+    assert ha_state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == []
 
     hmip_device.activeProfile = hmip_device.profiles[4]
     await async_manipulate_test_data(hass, hmip_device, "cooling", True)
@@ -335,8 +360,8 @@ async def test_hmip_heating_group_cool(
     ha_state = hass.states.get(entity_id)
 
     assert ha_state.state == HVACMode.OFF
-    assert ha_state.attributes[ATTR_PRESET_MODE] == "none"
-    assert ha_state.attributes[ATTR_PRESET_MODES] == []
+    assert ha_state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "none"
+    assert ha_state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == []
 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
@@ -357,8 +382,11 @@ async def test_hmip_heating_group_cool(
     ha_state = hass.states.get(entity_id)
 
     assert ha_state.state == HVACMode.AUTO
-    assert ha_state.attributes[ATTR_PRESET_MODE] == "Cool2"
-    assert ha_state.attributes[ATTR_PRESET_MODES] == ["Cool1", "Cool2"]
+    assert ha_state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "Cool2"
+    assert ha_state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
+        "Cool1",
+        "Cool2",
+    ]
 
     await hass.services.async_call(
         "climate",
@@ -394,8 +422,8 @@ async def test_hmip_heating_group_heat_with_switch(
     assert ha_state.attributes["max_temp"] == 30.0
     assert ha_state.attributes["temperature"] == 5.0
     assert ha_state.attributes["current_humidity"] == 43
-    assert ha_state.attributes[ATTR_PRESET_MODE] == "STD"
-    assert ha_state.attributes[ATTR_PRESET_MODES] == [
+    assert ha_state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "STD"
+    assert ha_state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
         PRESET_BOOST,
         PRESET_ECO,
         "STD",
@@ -424,12 +452,54 @@ async def test_hmip_heating_group_heat_with_radiator(
     assert ha_state.attributes["min_temp"] == 5.0
     assert ha_state.attributes["max_temp"] == 30.0
     assert ha_state.attributes["temperature"] == 5.0
-    assert ha_state.attributes[ATTR_PRESET_MODE] == "Default"
-    assert ha_state.attributes[ATTR_PRESET_MODES] == [
+    assert ha_state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "Default"
+    assert ha_state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
         PRESET_BOOST,
         PRESET_ECO,
         "Default",
     ]
+
+
+async def test_hmip_heating_group_set_hvac_mode_error(
+    hass: HomeAssistant, default_mock_hap_factory: HomeFactory
+) -> None:
+    """Test error when setting the heating control mode."""
+    entity_id = "climate.badezimmer"
+    entity_name = "Badezimmer"
+
+    mock_hap = await default_mock_hap_factory.async_get_mock_hap(
+        test_devices=["Wandthermostat", "Heizkörperthermostat3"],
+        test_groups=[entity_name],
+    )
+
+    ha_state, hmip_device = get_and_check_entity_basics(
+        hass, mock_hap, entity_id, entity_name, None
+    )
+
+    assert ha_state.state == HVACMode.AUTO
+
+    with (
+        patch.object(
+            hmip_device,
+            "set_control_mode_async",
+            return_value=RestResult(
+                status=400,
+                text='{"errorCode": "INVALID_REQUEST"}',
+            ),
+        ) as mock_set_control_mode,
+        pytest.raises(HomeAssistantError, match="INVALID_REQUEST"),
+    ):
+        await hass.services.async_call(
+            "climate",
+            "set_hvac_mode",
+            {"entity_id": entity_id, "hvac_mode": HVACMode.HEAT},
+            blocking=True,
+        )
+
+    assert mock_set_control_mode.await_count == 1
+
+    ha_state = hass.states.get(entity_id)
+    assert ha_state.state == HVACMode.AUTO
 
 
 async def test_hmip_heating_group_availability(
@@ -473,7 +543,7 @@ async def test_hmip_heating_profile_default_name(
 
     assert hmip_device
     assert ha_state.state == HVACMode.AUTO
-    assert ha_state.attributes[ATTR_PRESET_MODES] == [
+    assert ha_state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
         PRESET_BOOST,
         PRESET_ECO,
         "Default",
@@ -498,7 +568,7 @@ async def test_hmip_heating_profile_naming(
 
     assert hmip_device
     assert ha_state.state == HVACMode.AUTO
-    assert ha_state.attributes[ATTR_PRESET_MODES] == [
+    assert ha_state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
         PRESET_BOOST,
         PRESET_ECO,
         "Testprofile",
@@ -534,7 +604,9 @@ async def test_hmip_heating_profile_name_not_in_list(
         )
 
     ha_state = hass.states.get(entity_id)
-    assert ha_state.attributes[ATTR_PRESET_MODE] == expected_profile
+    assert (
+        ha_state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == expected_profile
+    )
 
 
 async def test_hmip_climate_services(
@@ -571,7 +643,7 @@ async def test_hmip_climate_services(
         blocking=True,
     )
     assert home.mock_calls[-1][0] == "activate_absence_with_period_async"
-    assert home.mock_calls[-1][1] == (datetime.datetime(2019, 2, 17, 14, 0),)
+    assert home.mock_calls[-1][1] == (dt.datetime(2019, 2, 17, 14, 0),)
     assert len(home._connection.mock_calls) == 3
 
     await hass.services.async_call(
@@ -581,7 +653,7 @@ async def test_hmip_climate_services(
         blocking=True,
     )
     assert home.mock_calls[-1][0] == "activate_absence_with_period_async"
-    assert home.mock_calls[-1][1] == (datetime.datetime(2019, 2, 17, 14, 0),)
+    assert home.mock_calls[-1][1] == (dt.datetime(2019, 2, 17, 14, 0),)
     assert len(home._connection.mock_calls) == 4
 
     await hass.services.async_call(
@@ -591,7 +663,7 @@ async def test_hmip_climate_services(
         blocking=True,
     )
     assert home.mock_calls[-1][0] == "activate_vacation_async"
-    assert home.mock_calls[-1][1] == (datetime.datetime(2019, 2, 17, 14, 0), 18.5)
+    assert home.mock_calls[-1][1] == (dt.datetime(2019, 2, 17, 14, 0), 18.5)
     assert len(home._connection.mock_calls) == 5
 
     await hass.services.async_call(
@@ -601,7 +673,7 @@ async def test_hmip_climate_services(
         blocking=True,
     )
     assert home.mock_calls[-1][0] == "activate_vacation_async"
-    assert home.mock_calls[-1][1] == (datetime.datetime(2019, 2, 17, 14, 0), 18.5)
+    assert home.mock_calls[-1][1] == (dt.datetime(2019, 2, 17, 14, 0), 18.5)
     assert len(home._connection.mock_calls) == 6
 
     await hass.services.async_call(

@@ -67,7 +67,7 @@ class FloDailyUsageSensor(FloEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.WATER
     _attr_translation_key = "daily_consumption"
 
-    def __init__(self, device):
+    def __init__(self, device) -> None:
         """Initialize the daily water usage sensor."""
         super().__init__("daily_consumption", device)
 
@@ -87,7 +87,7 @@ class FloLastEventUsageSensor(FloEntity, SensorEntity):
     _attr_state_class: SensorStateClass = SensorStateClass.MEASUREMENT
     _attr_translation_key = "last_event_usage"
 
-    def __init__(self, device):
+    def __init__(self, device) -> None:
         """Initialize the last event usage sensor."""
         super().__init__("last_event_usage", device)
 
@@ -98,7 +98,7 @@ class FloLastEventUsageSensor(FloEntity, SensorEntity):
         event = self._device.last_water_event
         if event is None or event.get("totalGal") is None:
             return None
-        return round(event["totalGal"], 1)
+        return float(event["totalGal"])
 
 
 class FloLastEventFixtureSensor(FloEntity, SensorEntity):
@@ -106,7 +106,7 @@ class FloLastEventFixtureSensor(FloEntity, SensorEntity):
 
     _attr_translation_key = "last_event_fixture"
 
-    def __init__(self, device):
+    def __init__(self, device) -> None:
         """Initialize the last event fixture sensor."""
         super().__init__("last_event_fixture", device)
 
@@ -129,7 +129,7 @@ class FloLastEventDurationSensor(FloEntity, SensorEntity):
     _attr_state_class: SensorStateClass = SensorStateClass.MEASUREMENT
     _attr_translation_key = "last_event_duration"
 
-    def __init__(self, device):
+    def __init__(self, device) -> None:
         """Initialize the last event duration sensor."""
         super().__init__("last_event_duration", device)
 
@@ -149,7 +149,7 @@ class FloLastEventStartSensor(FloEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_translation_key = "last_event_start"
 
-    def __init__(self, device):
+    def __init__(self, device) -> None:
         """Initialize the last event start sensor."""
         super().__init__("last_event_start", device)
 
@@ -169,7 +169,7 @@ class FloLastEventEndSensor(FloEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_translation_key = "last_event_end"
 
-    def __init__(self, device):
+    def __init__(self, device) -> None:
         """Initialize the last event end sensor."""
         super().__init__("last_event_end", device)
 
@@ -188,7 +188,7 @@ class FloSystemModeSensor(FloEntity, SensorEntity):
 
     _attr_translation_key = "current_system_mode"
 
-    def __init__(self, device):
+    def __init__(self, device) -> None:
         """Initialize the system mode sensor."""
         super().__init__("current_system_mode", device)
 
@@ -209,7 +209,7 @@ class FloCurrentFlowRateSensor(FloEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.VOLUME_FLOW_RATE
     _attr_translation_key = "current_flow_rate"
 
-    def __init__(self, device):
+    def __init__(self, device) -> None:
         """Initialize the flow rate sensor."""
         super().__init__("current_flow_rate", device)
 
@@ -229,7 +229,7 @@ class FloTemperatureSensor(FloEntity, SensorEntity):
     _attr_native_unit_of_measurement = UnitOfTemperature.FAHRENHEIT
     _attr_state_class: SensorStateClass = SensorStateClass.MEASUREMENT
 
-    def __init__(self, device, is_water):
+    def __init__(self, device, is_water) -> None:
         """Initialize the temperature sensor."""
         super().__init__("temperature", device)
         if is_water:
@@ -251,7 +251,7 @@ class FloHumiditySensor(FloEntity, SensorEntity):
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class: SensorStateClass = SensorStateClass.MEASUREMENT
 
-    def __init__(self, device):
+    def __init__(self, device) -> None:
         """Initialize the humidity sensor."""
         super().__init__("humidity", device)
 
@@ -272,7 +272,7 @@ class FloPressureSensor(FloEntity, SensorEntity):
     _attr_state_class: SensorStateClass = SensorStateClass.MEASUREMENT
     _attr_translation_key = "water_pressure"
 
-    def __init__(self, device):
+    def __init__(self, device) -> None:
         """Initialize the pressure sensor."""
         super().__init__("water_pressure", device)
 
@@ -292,7 +292,7 @@ class FloBatterySensor(FloEntity, SensorEntity):
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class: SensorStateClass = SensorStateClass.MEASUREMENT
 
-    def __init__(self, device):
+    def __init__(self, device) -> None:
         """Initialize the battery sensor."""
         super().__init__("battery", device)
 

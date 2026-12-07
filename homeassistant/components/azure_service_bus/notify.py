@@ -14,16 +14,17 @@ from azure.servicebus.exceptions import (
 import probatio
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
-    ATTR_TITLE,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONTENT_TYPE_JSON
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+
+DOMAIN = "azure_service_bus"
 
 CONF_CONNECTION_STRING = "connection_string"
 CONF_QUEUE_NAME = "queue"
@@ -34,7 +35,7 @@ ATTR_ASB_TITLE = "title"
 ATTR_ASB_TARGET = "target"
 
 PLATFORM_SCHEMA = probatio.All(
-    cv.has_at_least_one_key(CONF_QUEUE_NAME, CONF_TOPIC_NAME),
+    probatio.AtLeastOne(CONF_QUEUE_NAME, CONF_TOPIC_NAME),
     NOTIFY_PLATFORM_SCHEMA.extend(
         {
             probatio.Required(CONF_CONNECTION_STRING): cv.string,
@@ -96,12 +97,12 @@ class ServiceBusNotificationService(BaseNotificationService):
         """Send a message."""
         dto = {ATTR_ASB_MESSAGE: message}
 
-        if ATTR_TITLE in kwargs:
-            dto[ATTR_ASB_TITLE] = kwargs[ATTR_TITLE]
-        if ATTR_TARGET in kwargs:
-            dto[ATTR_ASB_TARGET] = kwargs[ATTR_TARGET]
+        if NotifyServiceArgument.TITLE in kwargs:
+            dto[ATTR_ASB_TITLE] = kwargs[NotifyServiceArgument.TITLE]
+        if NotifyServiceArgument.TARGET in kwargs:
+            dto[ATTR_ASB_TARGET] = kwargs[NotifyServiceArgument.TARGET]
 
-        if data := kwargs.get(ATTR_DATA):
+        if data := kwargs.get(NotifyServiceArgument.DATA):
             dto.update(data)
 
         queue_message = ServiceBusMessage(
@@ -109,10 +110,9 @@ class ServiceBusNotificationService(BaseNotificationService):
         )
         try:
             await self._client.send_messages(queue_message)
-        # pylint: disable-next=home-assistant-action-swallowed-exception
         except ServiceBusError as err:
-            _LOGGER.error(
-                "Could not send service bus notification to %s. %s",
-                self._client.name,
-                err,
-            )
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="send_message_failed",
+                translation_placeholders={"target": self._client.name},
+            ) from err

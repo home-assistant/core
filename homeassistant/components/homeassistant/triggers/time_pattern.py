@@ -44,7 +44,7 @@ class TimePattern:
 
             if not (0 <= number <= self.maximum):
                 raise probatio.Invalid(f"must be a value between 0 and {self.maximum}")
-        except ValueError as err:
+        except (TypeError, ValueError) as err:
             raise probatio.Invalid("invalid time_pattern value") from err
 
         return value  # type: ignore[no-any-return]
@@ -59,7 +59,7 @@ TRIGGER_SCHEMA = probatio.All(
             CONF_SECONDS: TimePattern(maximum=59),
         }
     ),
-    cv.has_at_least_one_key(CONF_HOURS, CONF_MINUTES, CONF_SECONDS),
+    probatio.AtLeastOne(CONF_HOURS, CONF_MINUTES, CONF_SECONDS),
 )
 
 

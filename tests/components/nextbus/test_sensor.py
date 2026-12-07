@@ -8,6 +8,7 @@ from urllib.error import HTTPError
 from freezegun.api import FrozenDateTimeFactory
 from py_nextbus.client import NextBusFormatError, NextBusHTTPError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.nextbus import NEXTBUS_KEY
 from homeassistant.components.nextbus.const import CONF_AGENCY, CONF_ROUTE, DOMAIN
@@ -16,7 +17,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_NAME, CONF_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import assert_setup_sensor
@@ -33,8 +33,6 @@ from .const import (
     VALID_ROUTE_TITLE,
     VALID_STOP_TITLE,
 )
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 async def test_predictions(
@@ -202,7 +200,8 @@ async def test_concurrent_setup_shares_coordinator(
         entry.add_to_hass(hass)
         entries.append(entry)
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    # Setting up one entry sets up the integration, which sets up all entries.
+    assert await hass.config_entries.async_setup(entries[0].entry_id)
     await hass.async_block_till_done()
 
     assert entries[0].state is ConfigEntryState.LOADED

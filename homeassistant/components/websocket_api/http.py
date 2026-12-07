@@ -3,6 +3,7 @@
 import asyncio
 from collections import deque
 from collections.abc import Callable, Coroutine
+import contextlib
 import datetime as dt
 from functools import partial
 import logging
@@ -12,15 +13,20 @@ from aiohttp import WSMsgType, web
 from aiohttp.http_websocket import WebSocketWriter
 
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
-from homeassistant.components.http.const import is_supervisor_unix_socket_request
+from homeassistant.components.http.const import (
+    MAX_UNAUTHENTICATED_BODY_SIZE,
+    is_supervisor_unix_socket_request,
+)
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, EVENT_LOGGING_CHANGED
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.redact import async_redact_data
 from homeassistant.util.async_ import create_eager_task
 from homeassistant.util.json import json_loads
 
 from .auth import AUTH_REQUIRED_MESSAGE, AuthPhase
+from .connection import REDACT_KEYS
 from .const import (
     DATA_CONNECTIONS,
     MAX_PENDING_MSG,
@@ -40,6 +46,7 @@ if TYPE_CHECKING:
 
 CLOSE_MSG_TYPES = {WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.CLOSING}
 AUTH_MESSAGE_TIMEOUT = 10  # seconds
+CLOSE_TIMEOUT_AT_STOP = 0.25  # seconds
 
 
 _WS_LOGGER: Final = logging.getLogger(f"{__name__}.connection")
@@ -364,6 +371,9 @@ class WebSocketHandler:
                 disconnect_warn = disconnect_msg
 
             logger.debug("%s: Connection closed by client: %s", self.description, ex)
+        except ConnectionResetError:
+            # The client went away while a message was being written to it
+            disconnect_warn = "Connection reset by peer"
         except Exception:
             logger.exception(
                 "%s: Unexpected error inside websocket API", self.description
@@ -422,13 +432,19 @@ class WebSocketHandler:
                     f"Received non-Text message of type {msg.type} during auth phase"
                 )
 
+            if len(msg.data) > MAX_UNAUTHENTICATED_BODY_SIZE:
+                raise Disconnect("Received too large message during auth phase")
             try:
                 auth_msg_data = json_loads(msg.data)
             except ValueError as err:
                 raise Disconnect("Received invalid JSON during auth phase") from err
 
             if self._debug:
-                self._logger.debug("%s: Received %s", self.description, auth_msg_data)
+                self._logger.debug(
+                    "%s: Received %s",
+                    self.description,
+                    async_redact_data(auth_msg_data, REDACT_KEYS),
+                )
             connection = await auth.async_handle(auth_msg_data)
 
         # As the webserver is now started before the start
@@ -524,7 +540,9 @@ class WebSocketHandler:
 
             if self._debug:
                 self._logger.debug(
-                    "%s: Received %s", self.description, command_msg_data
+                    "%s: Received %s",
+                    self.description,
+                    async_redact_data(command_msg_data, REDACT_KEYS),
                 )
 
             # command_msg_data is always deserialized from JSON as a list
@@ -551,7 +569,14 @@ class WebSocketHandler:
         finally:
             try:
                 # Make sure all error messages are written before closing
-                await wsock.close()
+                if not hass.is_stopping:
+                    await wsock.close()
+                else:
+                    # Once the HTTP server shuts down, aiohttp reads no more
+                    # data, so the answer may never be seen; don't wait 10 s
+                    with contextlib.suppress(TimeoutError):
+                        async with asyncio.timeout(CLOSE_TIMEOUT_AT_STOP):
+                            await wsock.close()
             finally:
                 if disconnect_warn is None:
                     logger.debug("%s: Disconnected", self.description)

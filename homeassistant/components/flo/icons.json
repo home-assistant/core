@@ -1,5 +1,10 @@
 {
   "entity": {
+    "event": {
+      "alert": {
+        "default": "mdi:alert-circle-outline"
+      }
+    },
     "sensor": {
       "last_event_fixture": {
         "default": "mdi:shower-head"
