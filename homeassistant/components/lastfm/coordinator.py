@@ -75,7 +75,6 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
             api_secret=config_entry.options.get(CONF_API_SECRET, ""),
             session_key=config_entry.options.get(CONF_SESSION_KEY, ""),
         )
-        self._pro_restricted = False
         self._warned_pro_users: set[str] = set()
         self._warned_hidden_users: set[str] = set()
 
@@ -89,9 +88,6 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
         skip_user_on_error: bool = False,
     ) -> _T | None:
         """Fetch data from a Last.fm read method."""
-        if self._pro_restricted:
-            return None
-
         try:
             return callback()
         except PyLastError as exc:
@@ -99,7 +95,6 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
 
             if isinstance(exc, WSError):
                 if exc.status == ERROR_CODE_PRO_REQUIRED:
-                    self._pro_restricted = True
                     if username not in self._warned_pro_users:
                         self._warned_pro_users.add(username)
                         LOGGER.warning(

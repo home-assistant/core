@@ -97,6 +97,50 @@ async def test_sensor_hidden_listening_information(
     )
 
 
+async def test_sensor_recovers_after_pro_error(
+    hass: HomeAssistant,
+    setup_integration: ComponentSetup,
+    config_entry: MockConfigEntry,
+    default_user: MockUser,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test sensor recovers when a Pro-restricted read request becomes available."""
+    error = WSError(
+        LastFMNetwork(
+            api_key=API_KEY,
+            api_secret=API_SECRET,
+            session_key=SESSION_KEY,
+        ),
+        "33",
+        "Pro subscription required",
+    )
+    with patch.object(default_user, "get_playcount", side_effect=[error, 1, 1, 1]):
+        await setup_integration(config_entry, default_user)
+
+        entity_id = "sensor.lastfm_testaccount1"
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.attributes["play_count"] is None
+
+        warning = (
+            "LastFM read access for testaccount1 requires a Pro subscription. "
+            "Scrobbling will remain available"
+        )
+        assert caplog.messages.count(warning) == 1
+
+        with patch("pylast.User", return_value=default_user):
+            freezer.tick(timedelta(seconds=30))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert hass.states.get(entity_id).attributes["play_count"] == 1
+        assert caplog.messages.count(warning) == 1
+
+    assert hass.states.get(entity_id).state == "artist - title"
+    assert caplog.messages.count(warning) == 1
+
+
 async def test_sensor_now_playing_with_hidden_listening_information(
     hass: HomeAssistant,
     setup_integration: ComponentSetup,
