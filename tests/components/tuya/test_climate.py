@@ -8,7 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
-from tuya_sharing import CustomerDevice, DeviceFunction, DeviceStatusRange, Manager
+from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
@@ -29,34 +29,6 @@ from homeassistant.util.unit_system import (
 )
 
 from . import initialize_entry
-
-
-def _add_humidity_set_datapoint(
-    device: CustomerDevice,
-    *,
-    step: int,
-    min_value: int = 35,
-    max_value: int = 80,
-    scale: int = 0,
-) -> None:
-    """Add the target humidity datapoint reported by a real Tuya AC."""
-    # Values match the step-5 datapoint reported in home-assistant/core#95445.
-    values = json.dumps(
-        {
-            "unit": "%",
-            "min": min_value,
-            "max": max_value,
-            "scale": scale,
-            "step": step,
-        }
-    )
-    device.function["humidity_set"] = DeviceFunction(
-        code="humidity_set", type="Integer", values=values
-    )
-    device.status_range["humidity_set"] = DeviceStatusRange(
-        code="humidity_set", report_type=None, type="Integer", values=values
-    )
-    device.status["humidity_set"] = 50
 
 
 @pytest.fixture(autouse=True)
@@ -188,72 +160,6 @@ async def test_action(
     )
     mock_manager.send_commands.assert_called_once_with(
         mock_device.id, expected_commands
-    )
-
-
-@pytest.mark.parametrize("mock_device_code", ["kt_ibmmirhhq62mmf1g"])
-@pytest.mark.parametrize(
-    (
-        "min_value",
-        "max_value",
-        "scale",
-        "step",
-        "humidity",
-        "expected_value",
-        "expected_step",
-    ),
-    [
-        pytest.param(35, 80, 0, 5, 38, 40, 5, id="round-up"),
-        pytest.param(32, 80, 0, 5, 32, 32, 5, id="offset-minimum"),
-        pytest.param(32, 80, 0, 5, 80, 77, 5, id="above-highest-step"),
-        pytest.param(0, 100, 0, 1, 33, 33, 1, id="step-one"),
-        pytest.param(300, 800, 1, 25, 35, 350, 5, id="scaled-step"),
-        pytest.param(300, 800, 1, 25, 38, 400, 5, id="scaled-step-non-aligned"),
-        pytest.param(300, 800, 1, 6, 32, 330, 3, id="scaled-step-below-one"),
-    ],
-)
-async def test_target_humidity_step(
-    hass: HomeAssistant,
-    mock_manager: Manager,
-    mock_config_entry: MockConfigEntry,
-    mock_device: CustomerDevice,
-    min_value: int,
-    max_value: int,
-    scale: int,
-    step: int,
-    humidity: int,
-    expected_value: int,
-    expected_step: int,
-) -> None:
-    """Test target humidity step and rounding."""
-    _add_humidity_set_datapoint(
-        mock_device,
-        step=step,
-        min_value=min_value,
-        max_value=max_value,
-        scale=scale,
-    )
-    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
-
-    state = hass.states.get("climate.master_bedroom_ac")
-    assert state is not None
-    assert (
-        state.attributes[ClimateEntityCapabilityAttribute.TARGET_HUMIDITY_STEP]
-        == expected_step
-    )
-
-    await hass.services.async_call(
-        CLIMATE_DOMAIN,
-        ClimateService.SET_HUMIDITY,
-        {
-            TargetKey.ENTITY_ID: "climate.master_bedroom_ac",
-            ClimateServiceArgument.HUMIDITY: humidity,
-        },
-        blocking=True,
-    )
-    mock_manager.send_commands.assert_called_once_with(
-        mock_device.id,
-        [{"code": "humidity_set", "value": expected_value}],
     )
 
 

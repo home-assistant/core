@@ -1,8 +1,7 @@
 """Support for Tuya Climate."""
 
 from dataclasses import dataclass
-from fractions import Fraction
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import Any, cast, override
 
 from tuya_device_handlers.definition.climate import (
     ClimateDefinition,
@@ -48,27 +47,6 @@ _TUYA_TO_HA_HVACMODE_MAPPINGS = {
     TuyaClimateHVACMode.AUTO: HVACMode.AUTO,
 }
 _HA_TO_TUYA_HVACMODE_MAPPINGS = {v: k for k, v in _TUYA_TO_HA_HVACMODE_MAPPINGS.items()}
-
-
-def _integer_step(step: float) -> int:
-    """Return the smallest integer step supported by the datapoint."""
-    return round(step * Fraction(str(step)).denominator)
-
-
-def _normalize_humidity(
-    humidity: int, *, min_humidity: float, max_humidity: float, step: float
-) -> int:
-    """Round humidity to the nearest supported integer step."""
-    min_value = round(min_humidity)
-    # HA humidity is an int, so use the smallest integer multiple of the step.
-    step_value = _integer_step(step)
-    if step_value <= 1:
-        return humidity
-    max_supported = (
-        min_value + int((max_humidity - min_value) // step_value) * step_value
-    )
-    normalized = min_value + round((humidity - min_value) / step_value) * step_value
-    return int(min(max(normalized, min_value), max_supported))
 
 
 _TUYA_TO_HA_SWING_MAPPINGS = {
@@ -243,7 +221,7 @@ class TuyaClimateEntity(TuyaEntity, ClimateEntity):
             self._attr_max_humidity = round(
                 definition.target_humidity_wrapper.max_value
             )
-            self._attr_target_humidity_step = _integer_step(
+            self._attr_target_humidity_step = round(
                 definition.target_humidity_wrapper.value_step
             )
 
@@ -313,14 +291,6 @@ class TuyaClimateEntity(TuyaEntity, ClimateEntity):
     @override
     async def async_set_humidity(self, humidity: int) -> None:
         """Set new target humidity."""
-        if TYPE_CHECKING:
-            assert self._target_humidity_wrapper is not None
-        humidity = _normalize_humidity(
-            humidity,
-            min_humidity=self.min_humidity,
-            max_humidity=self.max_humidity,
-            step=self._target_humidity_wrapper.value_step,
-        )
         await self._async_send_wrapper_updates(self._target_humidity_wrapper, humidity)
 
     @override
