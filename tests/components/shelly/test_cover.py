@@ -10,6 +10,8 @@ from homeassistant.components.cover import (
     ATTR_CURRENT_POSITION,
     ATTR_CURRENT_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -24,6 +26,7 @@ from homeassistant.const import (
     ATTR_ASSUMED_STATE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -305,6 +308,54 @@ async def test_rpc_device_update(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.OPEN
+
+
+@pytest.mark.parametrize(
+    ("initial_pos_control", "pos_control", "current_position"),
+    [
+        pytest.param(False, True, 100, id="calibrated"),
+        pytest.param(True, False, None, id="calibration_lost"),
+    ],
+)
+async def test_rpc_device_position_control_change(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    initial_pos_control: bool,
+    pos_control: bool,
+    current_position: int | None,
+) -> None:
+    """Test RPC cover updates position support when position control changes."""
+    entity_id = "cover.test_name_test_cover_0"
+    mutate_rpc_device_status(
+        monkeypatch, mock_rpc_device, "cover:0", "pos_control", initial_pos_control
+    )
+    mutate_rpc_device_status(monkeypatch, mock_rpc_device, "cover:0", "state", "open")
+    mutate_rpc_device_status(
+        monkeypatch, mock_rpc_device, "cover:0", "current_pos", 100
+    )
+    await init_integration(hass, 2)
+
+    mutate_rpc_device_status(
+        monkeypatch, mock_rpc_device, "cover:0", "pos_control", pos_control
+    )
+    mock_rpc_device.mock_update()
+
+    assert (state := hass.states.get(entity_id))
+    assert (
+        bool(
+            state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+            & CoverEntityFeature.SET_POSITION
+        )
+        is pos_control
+    )
+    assert (
+        state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION)
+        == current_position
+    )
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE, False) is (
+        not pos_control
+    )
 
 
 @pytest.mark.parametrize(
