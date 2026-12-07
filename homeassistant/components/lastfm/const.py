@@ -20,6 +20,7 @@ CONF_USER_SESSION_KEYS = "user_session_keys"
 POLLING_INTERVAL = 2
 MAX_POLLING_ATTEMPTS = 60
 
+ERROR_CODE_PRO_REQUIRED = "33"
 # Last.fm API error returned when a user hides their recent listening information
 ERROR_CODE_LOGIN_REQUIRED = "17"
 ERROR_CODE_INVALID_SESSION_KEY = "9"

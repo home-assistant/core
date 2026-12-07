@@ -1,8 +1,9 @@
 """DataUpdateCoordinator for the LastFM integration."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import override
+from typing import TypeVar, override
 
 from pylast import LastFMNetwork, PyLastError, Track, WSError
 
@@ -21,10 +22,13 @@ from .const import (
     DOMAIN,
     ERROR_CODE_INVALID_SESSION_KEY,
     ERROR_CODE_LOGIN_REQUIRED,
+    ERROR_CODE_PRO_REQUIRED,
     LOGGER,
 )
 
 type LastFMConfigEntry = ConfigEntry[LastFMDataUpdateCoordinator]
+
+_T = TypeVar("_T")
 
 
 def format_track(track: Track | None) -> str | None:
@@ -45,8 +49,8 @@ def format_lastfm_error(error: PyLastError) -> str:
 class LastFMUserData:
     """Data holder for LastFM data."""
 
-    play_count: int
-    image: str
+    play_count: int | None
+    image: str | None
     now_playing: str | None
     top_track: str | None
     last_track: str | None
@@ -73,7 +77,61 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
             api_secret=config_entry.options.get(CONF_API_SECRET, ""),
             session_key=config_entry.options.get(CONF_SESSION_KEY, ""),
         )
+        self._pro_restricted = False
+        self._warned_pro_users: set[str] = set()
         self._warned_hidden_users: set[str] = set()
+
+    def _get_read_data(
+        self,
+        username: str,
+        description: str,
+        callback: Callable[[], _T],
+        *,
+        allow_hidden: bool = False,
+    ) -> _T | None:
+        """Fetch data from a Last.fm read method."""
+        if self._pro_restricted:
+            return None
+
+        try:
+            return callback()
+        except PyLastError as exc:
+            self._raise_if_auth_failed(exc)
+
+            if isinstance(exc, WSError):
+                if exc.status == ERROR_CODE_PRO_REQUIRED:
+                    self._pro_restricted = True
+                    if username not in self._warned_pro_users:
+                        self._warned_pro_users.add(username)
+                        LOGGER.warning(
+                            "Last.fm read access for %s requires a Pro subscription."
+                            "Scrobbling will remain available",
+                            username,
+                        )
+                elif exc.status == ERROR_CODE_LOGIN_REQUIRED and allow_hidden:
+                    if username not in self._warned_hidden_users:
+                        self._warned_hidden_users.add(username)
+                        LOGGER.warning(
+                            "Last.fm user %s has hidden their recent listening "
+                            "information (https://www.last.fm/settings/privacy)",
+                            username,
+                        )
+                elif self.last_update_success:
+                    LOGGER.error(
+                        "Last.fm %s for %s failed: %s",
+                        description,
+                        username,
+                        format_lastfm_error(exc),
+                    )
+            elif self.last_update_success:
+                LOGGER.error(
+                    "Last.fm %s for %s failed: %s",
+                    description,
+                    username,
+                    format_lastfm_error(exc),
+                )
+
+            return None
 
     def _raise_if_auth_failed(self, error: PyLastError) -> None:
         """Raise when Last.fm rejects the stored session key."""
@@ -103,58 +161,64 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
                 res[username] = data
         return res
 
-    def _get_user_data(self, username: str) -> LastFMUserData | None:
+    def _get_user_data(self, username: str) -> LastFMUserData:
+        """Fetch the data of a Last.fm user."""
         user = self._client.get_user(username)
-        try:
-            play_count = int(user.get_playcount())
-            image = user.get_image()
-            top_tracks = user.get_top_tracks(limit=1)
-        except PyLastError as exc:
-            self._raise_if_auth_failed(exc)
-            if self.last_update_success:
-                LOGGER.error(
-                    "LastFM update for %s failed: %s",
-                    username,
-                    format_lastfm_error(exc),
-                )
-            return None
-        now_playing = None
-        last_tracks = []
-        try:
-            now_playing = user.get_now_playing()
-            last_tracks = user.get_recent_tracks(limit=1)
-        except PyLastError as exc:
-            self._raise_if_auth_failed(exc)
-            if not isinstance(exc, WSError) or exc.status != ERROR_CODE_LOGIN_REQUIRED:
-                if self.last_update_success:
-                    LOGGER.error(
-                        "LastFM update for %s failed: %s",
-                        username,
-                        format_lastfm_error(exc),
-                    )
-                return None
-            if username not in self._warned_hidden_users:
-                self._warned_hidden_users.add(username)
-                LOGGER.warning(
-                    "LastFM user %s has hidden their recent listening information "
-                    "(https://www.last.fm/settings/privacy)",
-                    username,
-                )
-        else:
+
+        play_count = self._get_read_data(
+            username,
+            "play count",
+            lambda: int(user.get_playcount()),
+        )
+        image = self._get_read_data(
+            username,
+            "profile image",
+            user.get_image,
+        )
+        top_tracks = self._get_read_data(
+            username,
+            "top tracks",
+            lambda: user.get_top_tracks(limit=1),
+        )
+        now_playing = self._get_read_data(
+            username,
+            "now playing",
+            user.get_now_playing,
+            allow_hidden=True,
+        )
+        last_tracks = self._get_read_data(
+            username,
+            "recent tracks",
+            lambda: user.get_recent_tracks(limit=1),
+            allow_hidden=True,
+        )
+
+        if now_playing is not None and last_tracks is not None:
             self._warned_hidden_users.discard(username)
+
         top_track = None
-        if len(top_tracks) > 0:
+        if top_tracks:
             top_track = format_track(top_tracks[0].item)
+
         last_track = None
-        if len(last_tracks) > 0:
+        if last_tracks:
             last_track = format_track(last_tracks[0].track)
+
+        now_playing_image = None
+        if now_playing is not None:
+            now_playing_image = self._get_read_data(
+                username,
+                "track artwork",
+                lambda: self._get_cover_image(now_playing),
+            )
+
         return LastFMUserData(
-            play_count,
-            image,
-            format_track(now_playing),
-            top_track,
-            last_track,
-            self._get_cover_image(now_playing),
+            play_count=play_count,
+            image=image,
+            now_playing=format_track(now_playing),
+            top_track=top_track,
+            last_track=last_track,
+            now_playing_image=now_playing_image,
         )
 
     def _get_cover_image(self, track: Track | None) -> str | None:
