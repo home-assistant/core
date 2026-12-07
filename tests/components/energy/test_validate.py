@@ -1585,6 +1585,7 @@ async def test_validation_heat(
         "device_consumption_heat": [],
         "fixed_costs": [],
         "device_consumption_water": [],
+        "fixed_costs": [],
     }
 
 
