@@ -18,8 +18,10 @@ on:
 
 permissions: {}
 
+# Per commit: GitHub may start runs out of order, so a run for an older commit
+# must not cancel the run for the current head.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
   cancel-in-progress: true
 
 jobs:
