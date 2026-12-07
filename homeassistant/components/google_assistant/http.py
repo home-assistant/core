@@ -18,6 +18,7 @@ from homeassistant.components.homeassistant.exposed_entities import (
     async_should_expose,
 )
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_NAME, EVENT_STATE_CHANGED
 from homeassistant.core import (
     Event,
@@ -59,6 +60,8 @@ from .const import (
 )
 from .helpers import AbstractConfig, async_get_entities
 from .smart_home import async_handle_message
+
+type GoogleConfigEntry = ConfigEntry[GoogleConfig]
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-import logging
 from typing import override
 
 from iotawattpy.sensor import Sensor
@@ -33,14 +32,12 @@ from homeassistant.util import dt as dt_util
 from .const import VOLT_AMPERE_REACTIVE_HOURS
 from .coordinator import IotawattConfigEntry, IotawattUpdater
 
-_LOGGER = logging.getLogger(__name__)
-
 
 @dataclass(frozen=True)
 class IotaWattSensorEntityDescription(SensorEntityDescription):
     """Class describing IotaWatt sensor entities."""
 
-    value: Callable | None = None
+    value: Callable[[float], StateType] | None = None
 
 
 ENTITY_DESCRIPTION_KEY_MAP: dict[str, IotaWattSensorEntityDescription] = {
@@ -176,6 +173,7 @@ class IotaWattSensor(CoordinatorEntity[IotawattUpdater], SensorEntity):
                 model="IoTaWatt",
             )
         self.entity_description = entity_description
+        self._update_last_reset()
 
     @property
     def _sensor_data(self) -> Sensor:
@@ -199,12 +197,15 @@ class IotaWattSensor(CoordinatorEntity[IotawattUpdater], SensorEntity):
                 self.hass.async_create_task(self.async_remove())
             return
 
+        self._update_last_reset()
+        super()._handle_coordinator_update()
+
+    def _update_last_reset(self) -> None:
+        """Set last_reset from the start of the IoTaWatt query period."""
         if (begin := self._sensor_data.getBegin()) and (
             last_reset := dt_util.parse_datetime(begin)
         ):
             self._attr_last_reset = last_reset
-
-        super()._handle_coordinator_update()
 
     @property
     @override
@@ -221,7 +222,8 @@ class IotaWattSensor(CoordinatorEntity[IotawattUpdater], SensorEntity):
     @override
     def native_value(self) -> StateType:
         """Return the state of the sensor."""
-        if func := self.entity_description.value:
-            return func(self._sensor_data.getValue())
+        value = self._sensor_data.getValue()
+        if value is not None and (func := self.entity_description.value):
+            return func(value)
 
-        return self._sensor_data.getValue()
+        return value

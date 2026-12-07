@@ -21,18 +21,18 @@ from didl_lite import didl_lite
 from homeassistant import config_entries
 from homeassistant.components import media_source, ssdp
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_EXTRA,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     BrowseMedia,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
     async_process_play_media_url,
 )
 from homeassistant.const import CONF_DEVICE_ID, CONF_MAC, CONF_TYPE, CONF_URL
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -372,6 +372,7 @@ class DlnaDmrEntity(MediaPlayerEntity):
         # Device was de/re-connected, state might have changed
         self.async_write_ha_state()
 
+    @callback
     @override
     def _async_write_ha_state(self) -> None:
         """Write the state."""
@@ -717,7 +718,7 @@ class DlnaDmrEntity(MediaPlayerEntity):
         # If media ID is a relative URL, we serve it from HA.
         media_id = async_process_play_media_url(self.hass, media_id)
 
-        extra: dict[str, Any] = kwargs.get(ATTR_MEDIA_EXTRA) or {}
+        extra: dict[str, Any] = kwargs.get(MediaPlayerServiceArgument.EXTRA) or {}
         metadata: dict[str, Any] = extra.get("metadata") or {}
 
         if not title:
