@@ -150,6 +150,60 @@ async def test_router_added_during_first_refresh_polls_immediately(
     assert ubus[MOCK_HOST_B].connect.call_count >= 1
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_polling_disabled_initial_refresh_chases_a_stale_poll_skip(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the follow-up retries an initial refresh a stale poll skipped.
+
+    A reload during the old coordinator's poll: the queue outlives the
+    coordinator, so the new setup's first submit busy-skips the host
+    and the old settle is discarded by the shut-down coordinator. With
+    polling disabled neither a tick nor a follow-up would otherwise
+    retry and the trackers stand unavailable; the entry-owned follow-up
+    runs the first refresh and chases the skip once the old poll
+    settles.
+    """
+    _mock, ubus = mock_ubus_by_host
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        pref_disable_polling=True,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    entry.add_to_hass(hass)
+    with HeldPolls(ubus, hass) as held:
+        setup_task = asyncio.create_task(
+            hass.config_entries.async_setup(entry.entry_id)
+        )
+        # The first refresh's poll is held in flight.
+        await held.await_started(MOCK_HOST)
+        await setup_task
+        # The reload's new setup busy-skips the host the old poll
+        # holds, and its follow-up waits the old poll out.
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await held.settle(MOCK_HOST)
+        # The chase re-submits the host once the old poll settled.
+        await held.await_started(MOCK_HOST)
+        await held.settle(MOCK_HOST)
+
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+
 @pytest.mark.usefixtures("mock_ubus_by_host")
 async def test_reenabled_entry_racing_hub_reload_merges_into_hub(
     hass: HomeAssistant,

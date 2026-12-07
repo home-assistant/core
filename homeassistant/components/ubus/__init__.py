@@ -76,8 +76,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
     # are created from its publication.
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # A router whose first poll fails does not fail entry setup: it is
-    # marked unhealthy and polling continues until it recovers.
-    await coordinator.async_refresh()
+    # marked unhealthy and polling continues until it recovers. With
+    # polling disabled no interval tick retries a submit the in-flight
+    # poll's skip missed, so the entry-owned follow-up runs the first
+    # refresh and chases the miss once the poll settles.
+    if entry.pref_disable_polling:
+        coordinator.async_schedule_subentry_refresh(hass, entry)
+    else:
+        await coordinator.async_refresh()
 
 
 def _async_keep_polling() -> None:
