@@ -10,12 +10,12 @@ from homeassistant import config as hass_config
 from homeassistant.components.group import DOMAIN, SERVICE_RELOAD
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
     ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -482,14 +482,16 @@ async def test_assumed_state(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get("switch.media_group")
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
 
     # One member with assumed_state=True -> group has assumed_state=True
-    hass.states.async_set("switch.tv", STATE_ON, {ATTR_ASSUMED_STATE: True})
+    hass.states.async_set(
+        "switch.tv", STATE_ON, {EntityStateAttribute.ASSUMED_STATE: True}
+    )
     await hass.async_block_till_done()
 
     state = hass.states.get("switch.media_group")
-    assert state.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
     # All members without assumed_state -> group doesn't have
     # assumed_state in attributes
@@ -497,4 +499,4 @@ async def test_assumed_state(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get("switch.media_group")
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes

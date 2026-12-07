@@ -80,6 +80,42 @@
         "name": "Display"
       }
     },
+    "light": {
+      "light": {
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "alarm": "Alarm",
+              "cherry_blossom": "Cherry Blossom",
+              "christmas": "Christmas",
+              "dream": "Dream",
+              "dynamic": "Dynamic",
+              "film": "Film",
+              "fireworks": "Fireworks",
+              "game": "Game",
+              "halloween": "Halloween",
+              "heartthrob": "Heartthrob",
+              "lightning": "Lightning",
+              "meditation": "Meditation",
+              "mystery": "Mystery",
+              "new_year": "New Year",
+              "party": "Party",
+              "rainbow": "Rainbow",
+              "rock": "Rock",
+              "romance": "Romance",
+              "sleep": "Sleep",
+              "starlight": "Starlight",
+              "starlit_sky": "Starlit Sky",
+              "sunrise": "Sunrise",
+              "sunset": "Sunset",
+              "valentine_day": "Valentine's Day",
+              "vitality": "Vitality",
+              "waves": "Waves"
+            }
+          }
+        }
+      }
+    },
     "select": {
       "night_light_control": {
         "name": "Night light",
@@ -121,6 +157,9 @@
     },
     "invalid_auth": {
       "message": "Invalid authentication while connecting to the SwitchBot API"
+    },
+    "invalid_effect": {
+      "message": "Light effect {effect} is not supported."
     },
     "no_valid_mac_address": {
       "message": "No valid MAC address obtained."

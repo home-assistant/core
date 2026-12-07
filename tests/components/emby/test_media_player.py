@@ -1,0 +1,159 @@
+"""Tests for the Emby media player."""
+
+from collections.abc import Generator
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from pyemby import EmbyAuthError, EmbyConnectionError, EmbyDevice, EmbyError
+import pytest
+
+from homeassistant.components.media_player import (
+    ATTR_MEDIA_SEEK_POSITION,
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
+    SERVICE_MEDIA_NEXT_TRACK,
+    SERVICE_MEDIA_PAUSE,
+    SERVICE_MEDIA_PLAY,
+    SERVICE_MEDIA_PREVIOUS_TRACK,
+    SERVICE_MEDIA_SEEK,
+    SERVICE_MEDIA_STOP,
+)
+from homeassistant.const import ATTR_ENTITY_ID, EVENT_HOMEASSISTANT_START
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.setup import async_setup_component
+
+ENTITY_ID = "media_player.emby_living_room"
+DEVICE_ID = "device-1"
+
+COMMANDS = [
+    pytest.param(SERVICE_MEDIA_PLAY, {}, "media_play", (), id="play"),
+    pytest.param(SERVICE_MEDIA_PAUSE, {}, "media_pause", (), id="pause"),
+    pytest.param(SERVICE_MEDIA_STOP, {}, "media_stop", (), id="stop"),
+    pytest.param(SERVICE_MEDIA_NEXT_TRACK, {}, "media_next", (), id="next"),
+    pytest.param(SERVICE_MEDIA_PREVIOUS_TRACK, {}, "media_previous", (), id="previous"),
+    pytest.param(
+        SERVICE_MEDIA_SEEK,
+        {ATTR_MEDIA_SEEK_POSITION: 42},
+        "media_seek",
+        (42,),
+        id="seek",
+    ),
+]
+
+
+@pytest.fixture
+def mock_device() -> MagicMock:
+    """Return a mocked Emby device that supports remote control."""
+    device = MagicMock(spec=EmbyDevice)
+    device.name = "Living Room"
+    device.state = "Playing"
+    device.supports_remote_control = True
+    device.username = "user"
+    device.media_id = None
+    device.media_type = None
+    device.media_runtime = None
+    device.media_position = None
+    device.is_nowplaying = False
+    device.media_image_url = None
+    device.media_title = None
+    device.media_season = None
+    device.media_series_title = None
+    device.media_episode = None
+    device.media_album_name = None
+    device.media_artist = None
+    device.media_album_artist = None
+    for command in (
+        "media_play",
+        "media_pause",
+        "media_stop",
+        "media_next",
+        "media_previous",
+        "media_seek",
+    ):
+        setattr(device, command, AsyncMock())
+    return device
+
+
+@pytest.fixture
+def mock_emby_server(mock_device: MagicMock) -> Generator[MagicMock]:
+    """Mock the Emby server."""
+    with patch(
+        "homeassistant.components.emby.media_player.EmbyServer", autospec=True
+    ) as server_class:
+        server = server_class.return_value
+        server.devices = {DEVICE_ID: mock_device}
+        yield server
+
+
+@pytest.fixture
+async def setup_emby(hass: HomeAssistant, mock_emby_server: MagicMock) -> None:
+    """Set up the Emby platform and add the mocked device."""
+    assert await async_setup_component(
+        hass,
+        MEDIA_PLAYER_DOMAIN,
+        {MEDIA_PLAYER_DOMAIN: {"platform": "emby", "api_key": "test-key"}},
+    )
+    await hass.async_block_till_done()
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+    await hass.async_block_till_done()
+
+    new_devices_callback = mock_emby_server.add_new_devices_callback.call_args[0][0]
+    new_devices_callback(None)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("setup_emby")
+@pytest.mark.parametrize(("service", "service_data", "command", "args"), COMMANDS)
+async def test_media_commands(
+    hass: HomeAssistant,
+    mock_device: MagicMock,
+    service: str,
+    service_data: dict[str, int],
+    command: str,
+    args: tuple[int, ...],
+) -> None:
+    """Test that media player commands are sent to the device."""
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        service,
+        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        blocking=True,
+    )
+
+    getattr(mock_device, command).assert_awaited_once_with(*args)
+
+
+@pytest.mark.usefixtures("setup_emby")
+@pytest.mark.parametrize(("service", "service_data", "command", "args"), COMMANDS)
+@pytest.mark.parametrize(
+    ("side_effect", "translation_key"),
+    [
+        pytest.param(EmbyAuthError("Unauthorized"), "invalid_auth", id="auth"),
+        pytest.param(EmbyConnectionError("Timeout"), "cannot_connect", id="connection"),
+        pytest.param(
+            EmbyError("HTTP 404: Session not found."), "command_failed", id="refused"
+        ),
+    ],
+)
+async def test_media_command_errors(
+    hass: HomeAssistant,
+    mock_device: MagicMock,
+    service: str,
+    service_data: dict[str, int],
+    command: str,
+    args: tuple[int, ...],
+    side_effect: EmbyError,
+    translation_key: str,
+) -> None:
+    """Test that a failed command raises a translated HomeAssistantError."""
+    getattr(mock_device, command).side_effect = side_effect
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            service,
+            {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_domain == "emby"
+    assert exc_info.value.translation_key == translation_key

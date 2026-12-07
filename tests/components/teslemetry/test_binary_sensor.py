@@ -33,11 +33,11 @@ from homeassistant.components.teslemetry.coordinator import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant, State
@@ -189,7 +189,10 @@ async def test_driver_seat_belt_warning(
 
     state = hass.states.get("binary_sensor.test_driver_seat_belt_warning")
     assert state.state == expected_state
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.SAFETY
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.SAFETY
+    )
 
 
 @pytest.mark.parametrize("restored_state", [STATE_UNKNOWN, STATE_UNAVAILABLE])
