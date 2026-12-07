@@ -6,8 +6,11 @@ coordinator, so the concurrency budget is its pending count at any
 instant. A submit the queue ignores logs a warning naming the host and
 the reason; the host polls on the next submit. A started poll settles
 on the event loop, where the settle callback drops the host from the
-pending list and hands the view or failure to the submitter, so a
-router's response is applied the moment it lands.
+pending list, hands the view or failure to the submitter, and notifies
+the settle listeners, so a router's response is applied the moment it
+lands and the slot a settle frees is spent at once — by the submitter's
+coordinator, or by another's when that one has shut down or its result
+stands for no router.
 """
 
 import asyncio
@@ -38,6 +41,12 @@ class PollQueue:
     state, so nothing else in the integration has to track which
     polls are running. A poll is never cancelled: it settles, and its
     result is applied or discarded by the submitter's callback.
+
+    The queue notifies its settle listeners at every poll's settle,
+    so the coordinators can spend the slot a settle frees on their
+    cap-deferred routers — including when the settling poll belongs
+    to a coordinator that has shut down, whose result stands for no
+    router and would otherwise leave the freed slot unspent.
     """
 
     def __init__(self, hass: HomeAssistant) -> None:
@@ -54,6 +63,7 @@ class PollQueue:
                 Callable[[ClientView | None, BaseException | None], None],
             ],
         ] = {}
+        self._settle_listeners: set[Callable[[], None]] = set()
 
     @property
     def concurrency(self) -> int:
@@ -61,15 +71,31 @@ class PollQueue:
         return len(self._pending)
 
     @callback
+    def async_add_settle_listener(self, listener: Callable[[], None]) -> None:
+        """Register a callback run at every poll's settle.
+
+        The listeners are the coordinators' drains: each one spends
+        the slot a settle frees on its own cap-deferred routers, so
+        the drains do not stand on the settling poll's coordinator,
+        which may have shut down or hold no deferrals.
+        """
+        self._settle_listeners.add(listener)
+
+    @callback
+    def async_remove_settle_listener(self, listener: Callable[[], None]) -> None:
+        """Unregister a settle listener, as its coordinator shuts down."""
+        self._settle_listeners.discard(listener)
+
+    @callback
     def submit(
         self,
         host: _UbusHost,
         on_result: Callable[[ClientView | None, BaseException | None], None],
-    ) -> bool:
+    ) -> asyncio.Future[ClientView] | None:
         """Start the host's poll unless the cap is full or it is in flight.
 
-        Returns whether the poll was started; a skipped host polls on
-        the next submit.
+        Returns the started poll, or None when the submit was skipped;
+        a skipped host polls on the next submit.
         """
         if len(self._pending) >= MAX_CONCURRENT_POLLS:
             # Deferred by the cap, not failed: the settle which frees a
@@ -80,18 +106,18 @@ class PollQueue:
                 host.host,
                 MAX_CONCURRENT_POLLS,
             )
-            return False
+            return None
         if host.host in self._pending:
             _LOGGER.warning(
                 "Skipping poll of %s: a poll for it is already in flight",
                 host.host,
             )
-            return False
+            return None
         poll = self._hass.async_add_executor_job(host.poll)
         self._pending[host.host] = (poll, on_result)
 
         def _settled(poll: asyncio.Future[ClientView]) -> None:
-            """Drop the host, and hand the settled poll to its submitter."""
+            """Drop the host, hand the poll to its submitter, and notify."""
             entry = self._pending.pop(host.host, None)
             if entry is None:
                 return
@@ -101,9 +127,11 @@ class PollQueue:
                 on_result(None, exc)
             else:
                 on_result(poll.result(), None)
+            for listener in tuple(self._settle_listeners):
+                listener()
 
         poll.add_done_callback(_settled)
-        return True
+        return poll
 
     @callback
     def async_pending_poll(self, host: str) -> asyncio.Future[ClientView] | None:

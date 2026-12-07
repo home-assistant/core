@@ -482,6 +482,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # A follow-up refresh for a subentry change, pending or in
         # flight, or None.
         self._followup: asyncio.Task[None] | None = None
+        # Every settle on the shared queue frees a slot and spends it
+        # on this coordinator's cap-deferred routers, so the drains do
+        # not stand on the settling poll's coordinator: a shut-down
+        # coordinator's polls free their slots too, and their results
+        # stand for no router, yet the slots must not stand unspent.
+        poll_queue(self.hass).async_add_settle_listener(self._drain_deferred_polls)
 
     @callback
     def subentries_changed(self) -> bool:
@@ -800,9 +806,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         self._submit_round += 1
         self._deferred.clear()
         for subentry_id, state in self._router_submit_order():
-            if queue.submit(
-                state.host,
-                partial(self._on_poll_result, subentry_id, state.host.signature),
+            if (
+                queue.submit(
+                    state.host,
+                    partial(self._on_poll_result, subentry_id, state.host.signature),
+                )
+                is not None
             ):
                 state.last_submitted = self._submit_round
                 self._submitted_signatures[subentry_id] = state.host.signature
@@ -832,7 +841,6 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             return
         state = self._routers.get(subentry_id)
         if state is None or state.host.signature != signature:
-            self._drain_deferred_polls(subentry_id)
             return
         old_healthy = state.healthy
         if exc is None:
@@ -863,36 +871,42 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             if isinstance(exc, InvalidCredentialsError):
                 self._async_create_credentials_issue(state.host)
         self._publish()
-        self._drain_deferred_polls(subentry_id)
 
     @callback
-    def _drain_deferred_polls(self, settled: str) -> None:
+    def _drain_deferred_polls(self) -> None:
         """Start one cap-deferred router's poll now that a settle freed a slot.
 
         The tick submits without awaiting, so a router the cap
         skipped stands unpolled until the next tick — a gap which,
         past the keep-home window, flips its clients to not_home. A
-        settle frees its slot before the callback runs, so the
-        oldest-unserved router this tick deferred submits at once,
-        one per settle in the tick's own order, and the gap falls to
-        the poll latency. The router that just settled is excluded:
-        its response stands, and the next tick polls it fresh.
+        settle frees its slot before the queue notifies the listeners,
+        so the oldest-unserved router this coordinator deferred
+        submits at once, one per settle in the tick's own order, and
+        the gap falls to the poll latency. The drain rides every
+        settle of the shared queue, not only this coordinator's own:
+        a shut-down coordinator's polls, and polls whose result stands
+        for a removed or reconfigured router, free their slots too,
+        and those slots must not stand unspent.
         """
         queue = poll_queue(self.hass)
         for subentry_id, state in self._router_submit_order():
             if subentry_id not in self._deferred:
                 continue
-            if subentry_id == settled:
-                continue
             if queue.async_pending_poll(state.host.host) is not None:
                 continue
-            self._deferred.discard(subentry_id)
-            if queue.submit(
-                state.host,
-                partial(self._on_poll_result, subentry_id, state.host.signature),
+            if (
+                queue.submit(
+                    state.host,
+                    partial(self._on_poll_result, subentry_id, state.host.signature),
+                )
+                is None
             ):
-                state.last_submitted = self._submit_round
-                self._submitted_signatures[subentry_id] = state.host.signature
+                # Another listener's drain took the freed slot first;
+                # the router stands deferred for the next settle.
+                return
+            self._deferred.discard(subentry_id)
+            state.last_submitted = self._submit_round
+            self._submitted_signatures[subentry_id] = state.host.signature
             return
 
     @callback
@@ -976,8 +990,9 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
 
     @override
     async def async_shutdown(self) -> None:
-        """Cancel the keep-home expiry signal, then shut down."""
+        """Cancel the keep-home expiry signal, and leave the queue's settles."""
         self._cancel_expiry_handle()
+        poll_queue(self.hass).async_remove_settle_listener(self._drain_deferred_polls)
         await super().async_shutdown()
 
     def _cancel_expiry_handle(self) -> None:

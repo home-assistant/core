@@ -7723,6 +7723,99 @@ async def test_update_entity_waits_for_cap_deferred_routers(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_update_entity_waits_for_a_deferral_drained_by_an_old_coordinators_settle(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the blocking update waits for a deferral an old coordinator's settle drains.
+
+    After a reload the old coordinator's poll holds the queue's slots
+    and its settle stands for no router — the old coordinator has
+    shut down — so a drain that only ran on the settling coordinator's
+    own results never ran: the new coordinator's deferred router stood
+    unpolled, and the manual refresh returned without its result.
+    Every settle on the shared queue drains the deferrals, and the
+    update waits for the drained router's poll.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[
+            router_subentry_data(MOCK_CONFIG),
+            router_subentry_data(MOCK_HOST_CONFIG_B),
+        ],
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    # Cap the polls at one, so the reload's second router stands
+    # deferred behind the old poll's slot.
+    monkeypatch.setattr(
+        "homeassistant.components.ubus.poll_queue.MAX_CONCURRENT_POLLS", 1
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    phone = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert phone is not None
+    assert hass.states.get(phone).state == STATE_HOME
+    assert await async_setup_component(hass, "homeassistant", {})
+
+    # The next tick's polls are held: the tick polls the first router
+    # and defers the second behind the cap.
+    with HeldPolls(ubus, hass) as held:
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+
+        # The reload: the old coordinator shuts down with its poll
+        # still in flight, and the new coordinator's first refresh
+        # defers the second router behind the in-flight poll. With no
+        # poll settled under the new coordinator, the phone stands
+        # ungrounded.
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        for _ in range(100):
+            await asyncio.sleep(0)
+        assert hass.states.get(phone).state == STATE_UNAVAILABLE
+
+        # The manual refresh's round defers the second router behind
+        # the old poll. Its settle stands for no router, but it frees
+        # the slot: the drain it starts must poll the deferred router,
+        # and the update must wait for that poll's result.
+        update = asyncio.create_task(
+            hass.services.async_call(
+                "homeassistant",
+                "update_entity",
+                {"entity_id": phone},
+                blocking=True,
+            )
+        )
+        await held.settle(MOCK_HOST)
+        for _ in range(100):
+            await asyncio.sleep(0)
+        # The old poll's settle drained the deferred router: its poll
+        # stands in flight, and the update waits for it. A drain that
+        # only ran on the settling coordinator's own results left the
+        # update to return here, without the deferred router's result.
+        assert not update.done()
+        await held.await_started(MOCK_HOST_B)
+        await held.settle(MOCK_HOST_B)
+        await update
+        # The call returned with the drained poll applied: the phone
+        # stands home read straight after the call.
+        assert hass.states.get(phone).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
     ("hub_customizations", "legacy_customizations", "expected"),
     [
