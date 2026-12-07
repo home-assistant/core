@@ -22,6 +22,7 @@ from homeassistant.components.vesync.coordinator import (
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 
@@ -125,6 +126,32 @@ async def test_update_fails_only_when_every_device_fails(
 
     second.update.side_effect = VeSyncError("offline")
     with pytest.raises(UpdateFailed):
+        await coordinator._async_update_data()
+
+
+@pytest.mark.parametrize(
+    "first_error", [None, VeSyncError("offline")], ids=["other_ok", "other_offline"]
+)
+async def test_login_error_from_one_device_fails_auth(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    first_error: VeSyncError | None,
+) -> None:
+    """Test a login error from any device raises an auth failure."""
+    first = MagicMock(
+        cid="first", sub_device_no=None, update=AsyncMock(side_effect=first_error)
+    )
+    second = MagicMock(
+        cid="second",
+        sub_device_no=None,
+        update=AsyncMock(side_effect=VeSyncLoginError("Login failed")),
+    )
+    manager = MagicMock()
+    manager.devices.__iter__.side_effect = lambda: iter([first, second])
+    manager.devices.outlets = []
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+
+    with pytest.raises(ConfigEntryAuthFailed):
         await coordinator._async_update_data()
 
 

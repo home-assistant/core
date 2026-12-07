@@ -163,6 +163,11 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
                 elif key in self._failing:
                     self._failing.remove(key)
                     _LOGGER.info("Device %s is updating again", device.device_name)
+            # Rejected credentials affect every device, so they need a reauth
+            if login_error := next(
+                (r for r in results if isinstance(r, VeSyncLoginError)), None
+            ):
+                raise login_error
             errors = [r for r in results if isinstance(r, VeSyncError)]
             if errors and len(errors) == len(all_devices):
                 raise errors[0]
