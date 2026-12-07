@@ -452,7 +452,6 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             config_entry=config_entry,
             name=DOMAIN,
             update_interval=UPDATE_INTERVAL,
-            phase_anchored=True,
         )
         # The routers, keyed by subentry id, in the subentries' order.
         self._routers: dict[str, _RouterState] = {}
