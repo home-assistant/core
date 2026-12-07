@@ -468,6 +468,13 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # them in the slots their settles free, instead of standing
         # them unpolled for the next tick.
         self._deferred: set[str] = set()
+        # The polls the submit rounds started, per router, as the
+        # blocking wait waits for the requested round's own results:
+        # the round's submissions, and the first poll the drains of
+        # its deferrals start for each deferred router, and not the
+        # polls a later round submits, which with polls slower than
+        # the interval would keep the wait from ever ending.
+        self._round_polls: dict[str, asyncio.Future[ClientView]] = {}
         # The submit round, so the oldest-unserved router submits
         # first and the cap's skips rotate instead of starving one
         # router behind the config order.
@@ -545,27 +552,58 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         )
 
     async def async_wait_for_router_polls(self) -> None:
-        """Wait for the entry's routers' polls to settle.
+        """Wait for the polls the requested round started, and their drains.
 
         A manual refresh's caller reads the presence right after the
-        call, so the update path waits for the routers' results. Each
-        batch that settles re-snapshots the in-flight polls, so the
-        cap-deferred routers a settle's drain submits are waited for
-        too: a one-shot snapshot would return while they are still in
-        flight, leaving the caller to read a presence they have not
-        landed. The call returns once the entry stands no poll in
-        flight; the interval tick stays nonblocking, publishing as the
-        routers stand.
+        call, so the update path waits for the round's results: the
+        polls the round submitted, and, for the routers its cap
+        deferred, the first live poll a drain starts for them. Each
+        router is watched with the first poll that stands for it, so
+        the polls a later round submits do not join the wait: with
+        polls slower than the interval the periodic ticks keep the
+        queue busy, and adopting them would keep the caller waiting
+        after every requested router has answered. The interval tick
+        stays nonblocking, publishing as the routers stand.
         """
         queue = poll_queue(self.hass)
+        # The round's deferrals take the first live poll their drains
+        # start for them; the round's other routers are watched with
+        # the polls standing for them as the wait begins — the round's
+        # submissions, and the in-flight polls of the rounds before
+        # it, whose answers stand freshest for the routers this
+        # round's submits skipped.
+        deferred = set(self._deferred)
+        polls = {
+            subentry_id: poll
+            for subentry_id, poll in self._round_polls.items()
+            if subentry_id not in deferred
+        }
         while True:
-            pending = {
-                poll
-                for state in self._routers.values()
-                if (poll := queue.async_pending_poll(state.host.host)) is not None
-            }
+            for subentry_id in deferred:
+                if subentry_id not in polls:
+                    if (
+                        poll := self._round_polls.get(subentry_id)
+                    ) is not None and not poll.done():
+                        polls[subentry_id] = poll
+            pending = {poll for poll in polls.values() if not poll.done()}
             if not pending:
-                return
+                # The watched polls all settled. A deferred router
+                # that stands no live poll yet waits for a settle to
+                # free a slot for its drain, and any poll in flight
+                # frees one when it settles — including a previous
+                # coordinator's poll, whose result stands for no
+                # router but whose slot frees. With no poll in flight
+                # to free a slot, the router stands for the next
+                # round.
+                blocked = (
+                    queue.async_pending_polls()
+                    if any(subentry_id not in polls for subentry_id in deferred)
+                    else frozenset()
+                )
+                if not blocked:
+                    return
+                await asyncio.wait(blocked, return_when=asyncio.FIRST_COMPLETED)
+                continue
             await asyncio.wait(pending)
 
     async def _async_followup_refresh(self) -> None:
@@ -807,14 +845,14 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         self._deferred.clear()
         for subentry_id, state in self._router_submit_order():
             if (
-                queue.submit(
+                poll := queue.submit(
                     state.host,
                     partial(self._on_poll_result, subentry_id, state.host.signature),
                 )
-                is not None
-            ):
+            ) is not None:
                 state.last_submitted = self._submit_round
                 self._submitted_signatures[subentry_id] = state.host.signature
+                self._round_polls[subentry_id] = poll
             elif queue.async_pending_poll(state.host.host) is None:
                 # The cap turned this submit down, not an in-flight
                 # poll; a settle's drain polls it in a freed slot.
@@ -895,18 +933,18 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             if queue.async_pending_poll(state.host.host) is not None:
                 continue
             if (
-                queue.submit(
+                poll := queue.submit(
                     state.host,
                     partial(self._on_poll_result, subentry_id, state.host.signature),
                 )
-                is None
-            ):
+            ) is None:
                 # Another listener's drain took the freed slot first;
                 # the router stands deferred for the next settle.
                 return
             self._deferred.discard(subentry_id)
             state.last_submitted = self._submit_round
             self._submitted_signatures[subentry_id] = state.host.signature
+            self._round_polls[subentry_id] = poll
             return
 
     @callback
@@ -974,6 +1012,11 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             subentry_id: signature
             for subentry_id, signature in self._submitted_signatures.items()
             if subentry_id in subentries
+        }
+        self._round_polls = {
+            subentry_id: poll
+            for subentry_id, poll in self._round_polls.items()
+            if subentry_id in routers
         }
 
     def _drop_records(self, subentry_id: str) -> None:

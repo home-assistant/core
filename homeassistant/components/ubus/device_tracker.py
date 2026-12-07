@@ -445,7 +445,7 @@ class UbusScannerEntity(ScannerEntity):
 
         A blocking caller — an automation's update_entity — reads the
         presence right after the call, so the manual refresh waits for
-        the entry's routers' polls to settle; the interval tick stays
+        its round of polls to settle; the interval tick stays
         nonblocking, publishing as the routers stand.
         """
         coordinator: UbusDataUpdateCoordinator = self._config_entry.runtime_data
