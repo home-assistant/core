@@ -297,6 +297,13 @@ async def test_update_pin_code(
             },
             "set_daily_restrictions",
         ),
+        (
+            NintendoParentalService.ADD_BONUS_TIME,
+            {
+                NintendoParentalServiceArgument.BONUS_TIME: 15,
+            },
+            "add_extra_time",
+        ),
     ],
 )
 async def test_service_requires_admin(
