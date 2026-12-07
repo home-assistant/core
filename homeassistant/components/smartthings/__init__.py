@@ -68,6 +68,7 @@ from .const import (
     CONF_SUBSCRIPTION_ID,
     DOMAIN,
     EVENT_BUTTON,
+    HUB_MANUFACTURERS,
     MAIN,
     MANAGE_PLANS_URL,
     OLD_DATA,
@@ -635,6 +636,9 @@ def create_devices(
         if device.device.hub is not None:
             device_info.sw_version = device.device.hub.firmware_version
             device_info.model = device.device.hub.hardware_type
+            device_info.manufacturer = HUB_MANUFACTURERS.get(
+                device.device.hub.hardware_type
+            )
             if device.device.hub.mac_address:
                 connections.add(
                     (dr.CONNECTION_NETWORK_MAC, device.device.hub.mac_address)
