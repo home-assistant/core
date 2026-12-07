@@ -67,7 +67,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('bluetooth', '78:E3:6D:3C:06:66')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.rapt_pill_0666_signal_strength',
