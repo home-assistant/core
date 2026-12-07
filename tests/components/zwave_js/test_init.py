@@ -3898,3 +3898,68 @@ async def test_driver_ready_event(
     assert config_entry_state_changes[1] is ConfigEntryState.NOT_LOADED
     assert config_entry_state_changes[2] is ConfigEntryState.SETUP_IN_PROGRESS
     assert config_entry_state_changes[3] is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize(
+    ("serial_port", "exists", "usb_path"),
+    [
+        (
+            "/dev/serial/by-id/usb-Zooz_800_Z-Wave_Stick-if00",
+            True,
+            "/dev/serial/by-id/usb-Zooz_800_Z-Wave_Stick-if00",
+        ),
+        # The server runs on another machine or sees other paths
+        ("/dev/serial/by-id/usb-Zooz_800_Z-Wave_Stick-if00", False, None),
+        ("/dev/ttyUSB0", True, None),
+        ("tcp://192.168.1.2:3333", False, None),
+        # A custom serial port implementation reports no port
+        (None, True, None),
+    ],
+)
+async def test_store_reported_serial_port(
+    hass: HomeAssistant,
+    client: MagicMock,
+    serial_port: str | None,
+    exists: bool,
+    usb_path: str | None,
+) -> None:
+    """Test the serial port reported by a server not managed by the app is stored."""
+    if serial_port is not None:
+        client.driver.data["serialPort"] = serial_port
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://test.org"},
+        unique_id=str(client.driver.controller.home_id),
+    )
+    entry.add_to_hass(hass)
+
+    with patch("homeassistant.components.zwave_js.os.path.exists", return_value=exists):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data.get("usb_path") == usb_path
+
+
+@pytest.mark.usefixtures("addon_running", "addon_info")
+async def test_reported_serial_port_ignored_with_app(
+    hass: HomeAssistant,
+    client: MagicMock,
+    addon_options: dict[str, Any],
+) -> None:
+    """Test the reported serial port is not stored when the app is used."""
+    addon_options["device"] = "/test"
+    client.driver.data["serialPort"] = "/dev/serial/by-id/usb-other-if00"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://host1:3001", "use_addon": True, "usb_path": "/test"},
+        unique_id=str(client.driver.controller.home_id),
+    )
+    entry.add_to_hass(hass)
+
+    with patch("homeassistant.components.zwave_js.os.path.exists", return_value=True):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data["usb_path"] == "/test"

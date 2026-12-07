@@ -4,6 +4,7 @@ import asyncio
 from collections import defaultdict
 import contextlib
 import logging
+import os
 from typing import Any
 
 from awesomeversion import AwesomeVersion
@@ -180,6 +181,29 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+async def _async_store_serial_port(
+    hass: HomeAssistant, entry: ZwaveJSConfigEntry, driver: Driver
+) -> None:
+    """Store the serial port a server not managed by the app reports.
+
+    Only a by-id path that exists on this system is stored: the server may run
+    on another machine, or see devices under other paths in a container.
+    """
+    if entry.data.get(CONF_USE_ADDON):
+        return
+    port = driver.serial_port
+    if (
+        port is None
+        or port == entry.data.get(CONF_USB_PATH)
+        or not port.startswith("/dev/serial/by-id/")
+        or not await hass.async_add_executor_job(os.path.exists, port)
+    ):
+        return
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_USB_PATH: port}
+    )
+
+
 async def async_migrate_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
     """Migrate old config entry."""
     if entry.version == 1 and entry.minor_version < 2:
@@ -325,6 +349,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> N
     driver = client.driver
     # When the driver is ready we know it's set on the client.
     assert driver is not None
+
+    await _async_store_serial_port(hass, entry, driver)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

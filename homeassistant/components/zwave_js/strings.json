@@ -118,7 +118,6 @@
       "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]",
       "reset_failed": "Failed to reset adapter.",
       "serial_proxy_not_supported": "Z-Wave JS can't use an ESPHome serial proxy. Use the ESPHome Z-Wave proxy instead.",
-      "usb_path_saved": "The adapter is now known to be in use by the Z-Wave server.",
       "usb_ports_failed": "Failed to get USB devices."
     },
     "error": {
@@ -211,12 +210,10 @@
       },
       "manual_reconfigure": {
         "data": {
-          "url": "[%key:common::config_flow::data::url%]",
-          "usb_path": "Serial port of the adapter"
+          "url": "[%key:common::config_flow::data::url%]"
         },
         "data_description": {
-          "url": "[%key:component::zwave_js::config::step::manual::data_description::url%]",
-          "usb_path": "Optional. Select the adapter when the Z-Wave server runs on this system outside the Z-Wave JS app, for example in Z-Wave JS UI, so Home Assistant knows the port is in use."
+          "url": "[%key:component::zwave_js::config::step::manual::data_description::url%]"
         },
         "description": "[%key:component::zwave_js::config::step::manual::description%]"
       },
@@ -269,14 +266,6 @@
       },
       "start_addon": {
         "title": "Configuring app"
-      },
-      "usb_external_server": {
-        "description": "Home Assistant found the Z-Wave adapter {name}. Z-Wave is set up with a Z-Wave server at {url} that Home Assistant does not manage, so it does not know which adapter that server uses.\n\nIs {name} the adapter of that Z-Wave server?",
-        "menu_options": {
-          "usb_external_server_in_use": "Yes, the Z-Wave server uses this adapter",
-          "usb_external_server_not_in_use": "No, this is another adapter"
-        },
-        "title": "Z-Wave adapter found"
       },
       "zeroconf_confirm": {
         "description": "Do you want to add the Z-Wave Server with home ID {home_id} found at {url} to Home Assistant?",
@@ -731,11 +720,6 @@
         "asleep": "Asleep",
         "awake": "Awake",
         "dead": "Dead"
-      }
-    },
-    "usb_path": {
-      "options": {
-        "not_connected": "Not connected to this system"
       }
     }
   },
