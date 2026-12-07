@@ -133,11 +133,11 @@ def get_lastfm_user(
     session_key: str = "",
 ) -> tuple[User, dict[str, str]]:
     """Get and validate lastFM User."""
-    user = LastFMNetwork(
-        api_key=api_key, api_secret=api_secret, session_key=session_key
-    ).get_user(username)
     errors = {}
     try:
+        user = LastFMNetwork(
+            api_key=api_key, api_secret=api_secret, session_key=session_key
+        ).get_user(username)
         user.get_playcount()
         if check_recent_tracks:
             user.get_recent_tracks(limit=1)
@@ -155,7 +155,12 @@ def get_lastfm_user(
             errors["base"] = "invalid_auth"
         else:
             errors["base"] = "unknown"
-    except PyLastError:
+    except PyLastError as error:
+        _LOGGER.warning(
+            "Last.fm validation PyLastError: type=%s error=%r",
+            type(error).__name__,
+            error,
+        )
         errors["base"] = "unknown"
     except Exception:
         _LOGGER.exception("Unexpected exception")

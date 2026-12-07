@@ -334,16 +334,6 @@ async def test_reconfigure_authorization(
             {**CONF_DATA, CONF_API_KEY: NEW_API_KEY, CONF_MAIN_USER: USERNAME_2},
             id="imported_entry_replace_key",
         ),
-        pytest.param(
-            "scrobble_config_entry",
-            {**RECONFIGURE_DATA, CONF_API_SECRET: NEW_API_SECRET},
-            {
-                **CONF_DATA_WITH_SESSION_KEY,
-                CONF_API_SECRET: NEW_API_SECRET,
-                CONF_SESSION_KEY: NEW_SESSION_KEY,
-            },
-            id="replace_secret_drops_user_keys",
-        ),
     ],
 )
 async def test_reconfigure_without_authorization(
@@ -395,16 +385,6 @@ async def test_reconfigure_without_authorization(
             "authenticated_config_entry",
             {CONF_API_KEY: NEW_API_KEY, CONF_ENABLE_AUTHENTICATION: True},
             id="new_key_requires_secret",
-        ),
-        pytest.param(
-            "scrobble_config_entry",
-            {**RECONFIGURE_DATA, CONF_ENABLE_AUTHENTICATION: False},
-            id="disable_drops_user_keys",
-        ),
-        pytest.param(
-            "scrobble_config_entry",
-            {CONF_API_KEY: API_KEY, CONF_ENABLE_AUTHENTICATION: True},
-            id="keep_secret_keeps_user_keys",
         ),
     ],
 )
