@@ -2,14 +2,12 @@
 
 from datetime import datetime, timedelta
 
-from homeassistant.components.forecast import NumericForecastPoint
+from homeassistant.components.forecast import ForecastPoint
 
 
-def make_points(
-    start: datetime, values: list[float | None]
-) -> list[NumericForecastPoint]:
+def make_points(start: datetime, values: list[float | None]) -> list[ForecastPoint]:
     """Return hourly points from start."""
     return [
-        NumericForecastPoint(start + timedelta(hours=hour), value)
+        ForecastPoint(start + timedelta(hours=hour), value)
         for hour, value in enumerate(values)
     ]
