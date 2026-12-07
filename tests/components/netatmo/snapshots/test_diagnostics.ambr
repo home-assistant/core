@@ -82,13 +82,6 @@
                 'use_pincode': False,
               }),
               dict({
-                'id': '12:34:56:10:c7:60',
-                'name': '**REDACTED**',
-                'reachable': True,
-                'setup_date': 1700000000,
-                'type': 'NOC2',
-              }),
-              dict({
                 'capabilities': list([
                   dict({
                     'available': True,
