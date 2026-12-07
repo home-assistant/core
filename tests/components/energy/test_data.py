@@ -194,13 +194,13 @@ async def test_energy_preferences_migration_from_version_1_4(
     ]
 
 
-async def test_energy_preferences_migration_from_version_1_6(
+async def test_energy_preferences_migration_from_version_1_7(
     hass: HomeAssistant, hass_storage: dict[str, Any]
 ) -> None:
-    """Test that device_consumption_heat is added when migrating from v1.6 to v1.7."""
+    """Test that device_consumption_heat is added when migrating from v1.7 to v1.8."""
     hass_storage["energy"] = {
         "version": 1,
-        "minor_version": 6,
+        "minor_version": 7,
         "key": "energy",
         "data": {
             "energy_sources": [],

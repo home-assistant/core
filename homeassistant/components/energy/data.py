@@ -25,7 +25,7 @@ from .const import (
 )
 
 STORAGE_VERSION = 1
-STORAGE_MINOR_VERSION = 7
+STORAGE_MINOR_VERSION = 8
 STORAGE_KEY = DOMAIN
 
 
@@ -1049,7 +1049,7 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
         if old_major_version == 1 and old_minor_version < 6:
             data.setdefault("fixed_costs", [])
 
-        if old_major_version == 1 and old_minor_version < 7:
+        if old_major_version == 1 and old_minor_version < 8:
             data.setdefault("device_consumption_heat", [])
 
         return data
