@@ -131,7 +131,7 @@ async def test_sensor_now_playing_with_hidden_listening_information(
     assert state.state == "artist - title"
     assert state.attributes[ATTR_LAST_PLAYED] is None
     warning = (
-        "LastFM user testaccount1 has hidden their recent listening information "
+        "Last.fm user testaccount1 has hidden their recent listening information "
         "(https://www.last.fm/settings/privacy)"
     )
     assert warning in caplog.messages
@@ -236,7 +236,8 @@ async def test_error_log_does_not_include_credentials(
         authenticated_config_entry, MockUser(**{error_kwarg: error})
     )
 
-    assert f"LastFM update for testaccount1 failed: {message}" in caplog.text
+    description = "play count" if error_kwarg == "thrown_error" else "recent tracks"
+    assert f"Last.fm {description} for testaccount1 failed: {message}" in caplog.text
     assert API_KEY not in caplog.text
     assert API_SECRET not in caplog.text
     assert SESSION_KEY not in caplog.text

@@ -88,6 +88,7 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
         callback: Callable[[], _T],
         *,
         allow_hidden: bool = False,
+        skip_user_on_error: bool = False,
     ) -> _T | None:
         """Fetch data from a Last.fm read method."""
         if self._pro_restricted:
@@ -116,20 +117,26 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
                             "information (https://www.last.fm/settings/privacy)",
                             username,
                         )
-                elif self.last_update_success:
+                else:
                     LOGGER.error(
                         "Last.fm %s for %s failed: %s",
                         description,
                         username,
                         format_lastfm_error(exc),
                     )
-            elif self.last_update_success:
+            else:
                 LOGGER.error(
                     "Last.fm %s for %s failed: %s",
                     description,
                     username,
                     format_lastfm_error(exc),
                 )
+
+            # Don't raise an exception if the user has hidden their recent tracks
+            if skip_user_on_error and not (
+                isinstance(exc, WSError) and exc.status == ERROR_CODE_PRO_REQUIRED
+            ):
+                raise
 
             return None
 
@@ -161,15 +168,28 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
                 res[username] = data
         return res
 
-    def _get_user_data(self, username: str) -> LastFMUserData:
+    def _get_user_data(self, username: str) -> LastFMUserData | None:
         """Fetch the data of a Last.fm user."""
-        user = self._client.get_user(username)
+        try:
+            user = self._client.get_user(username)
+        except PyLastError as exc:
+            self._raise_if_auth_failed(exc)
+            LOGGER.error(
+                "Last.fm user lookup for %s failed: %s",
+                username,
+                format_lastfm_error(exc),
+            )
+            return None
 
-        play_count = self._get_read_data(
-            username,
-            "play count",
-            lambda: int(user.get_playcount()),
-        )
+        try:
+            play_count = self._get_read_data(
+                username,
+                "play count",
+                lambda: int(user.get_playcount()),
+                skip_user_on_error=True,
+            )
+        except PyLastError:
+            return None
         image = self._get_read_data(
             username,
             "profile image",

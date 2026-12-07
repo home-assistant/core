@@ -33,7 +33,6 @@ from . import (
     AUTH_URL,
     CONF_DATA,
     CONF_DATA_WITH_SESSION_KEY,
-    CONF_DATA_WITH_USER_SESSION_KEYS,
     NEW_SESSION_KEY,
     SESSION_KEY,
     USERNAME_1,
@@ -400,13 +399,11 @@ async def test_reconfigure_without_authorization(
         pytest.param(
             "scrobble_config_entry",
             {**RECONFIGURE_DATA, CONF_ENABLE_AUTHENTICATION: False},
-            CONF_DATA,
             id="disable_drops_user_keys",
         ),
         pytest.param(
             "scrobble_config_entry",
             {CONF_API_KEY: API_KEY, CONF_ENABLE_AUTHENTICATION: True},
-            CONF_DATA_WITH_USER_SESSION_KEYS,
             id="keep_secret_keeps_user_keys",
         ),
     ],
