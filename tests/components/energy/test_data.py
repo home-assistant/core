@@ -1724,6 +1724,17 @@ async def test_battery_measurement_schema_valid(sources: list[dict[str, Any]]) -
             id="external_direction_power",
         ),
         pytest.param(
+            [
+                {
+                    "type": "battery",
+                    **BATTERY_DIRECTIONS_ENERGY,
+                    "power_config": {"stat_rate_to_home": "sensor.Battery_Power"},
+                }
+            ],
+            "Power sensor must be an entity",
+            id="mixed_case_direction_power",
+        ),
+        pytest.param(
             [{**GRID, "power_config": {"stat_rate_to_home": "sensor.power"}}],
             "not a valid option",
             id="grid_with_direction_power",
