@@ -305,8 +305,11 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
 
         discovery = await async_discovery(self.hass)
         for device in discovery:
+            # Devices without a MAC scope can only be matched by their address
             configured = any(
                 entry.unique_id == device[CONF_DEVICE_ID]
+                or (entry.data[CONF_HOST], entry.data[CONF_PORT])
+                == (device[CONF_HOST], device[CONF_PORT])
                 for entry in self._async_current_entries()
             )
 

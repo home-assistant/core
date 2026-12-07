@@ -255,6 +255,46 @@ async def test_flow_discovered_devices_sharing_host(hass: HomeAssistant) -> None
     assert result["data"][config_flow.CONF_PORT] == 8081
 
 
+async def test_flow_discovered_devices_ignore_configured_address(
+    hass: HomeAssistant,
+) -> None:
+    """Test discovery skips devices without a MAC scope that are configured."""
+    await setup_onvif_integration(
+        hass,
+        config={
+            config_flow.CONF_NAME: "Camera 1",
+            config_flow.CONF_HOST: HOST,
+            config_flow.CONF_PORT: 8081,
+            config_flow.CONF_USERNAME: "",
+            config_flow.CONF_PASSWORD: "",
+        },
+        unique_id=f"{MAC}_cam1",
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with patch(
+        "homeassistant.components.onvif.config_flow.WSDiscovery"
+    ) as mock_discovery:
+        mock_discovery.return_value.searchServices = MagicMock(
+            return_value=_discovered_services(
+                [("urn:uuid:cam1", 8081), ("urn:uuid:cam2", 8083)]
+            )
+        )
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={"auto": True}
+        )
+
+    assert result["step_id"] == "device"
+    assert result["data_schema"].schema[config_flow.CONF_HOST].container == {
+        "Manually configure ONVIF device": "Manually configure ONVIF device",
+        "1.2.3.4:8083": "urn:uuid:cam2 (1.2.3.4:8083)",
+    }
+
+
 async def test_flow_discovered_devices_ignore_configured_manual_input(
     hass: HomeAssistant,
 ) -> None:
