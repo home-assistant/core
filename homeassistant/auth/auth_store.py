@@ -19,6 +19,7 @@ from .const import (
     GROUP_ID_ADMIN,
     GROUP_ID_READ_ONLY,
     GROUP_ID_USER,
+    IMPERSONATION_REFRESH_TOKEN_EXPIRATION,
     REFRESH_TOKEN_EXPIRATION,
 )
 from .permissions import system_policies
@@ -340,6 +341,14 @@ class AuthStore:
         else:
             refresh_token.expire_at = None
             self._async_schedule_save()
+
+    @callback
+    def async_renew_impersonation(self, refresh_token: models.RefreshToken) -> None:
+        """Restart the expiration of an impersonation refresh token."""
+        refresh_token.expire_at = (
+            dt_util.utcnow().timestamp() + IMPERSONATION_REFRESH_TOKEN_EXPIRATION
+        )
+        self._async_schedule_save()
 
     @callback
     def async_update_user_credentials_data(

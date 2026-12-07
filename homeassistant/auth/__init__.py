@@ -582,6 +582,13 @@ class AuthManager:
             revoke_callback()
 
     @callback
+    def async_renew_impersonation(self, refresh_token: models.RefreshToken) -> None:
+        """Restart the expiration of an impersonation refresh token."""
+        self._store.async_renew_impersonation(refresh_token)
+        self._async_cancel_expiration_schedule()
+        self._async_track_next_refresh_token_expiration()
+
+    @callback
     def _async_remove_impersonation_tokens(self, impersonator: models.User) -> None:
         """Remove the refresh tokens a user created to impersonate others."""
         for refresh_token in self._store.async_get_refresh_tokens():

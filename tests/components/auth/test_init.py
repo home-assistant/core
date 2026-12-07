@@ -26,7 +26,7 @@ from homeassistant.components.auth import DOMAIN
 from homeassistant.components.http.const import MAX_UNAUTHENTICATED_BODY_SIZE
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-from homeassistant.util.dt import utcnow
+from homeassistant.util.dt import utc_from_timestamp, utcnow
 
 from . import async_setup_auth
 
@@ -330,10 +330,20 @@ async def test_ws_current_user(
     assert hass_cred["auth_provider_id"] is None
     assert "data" not in hass_cred
     assert user_dict["impersonator_user_id"] is None
+    assert user_dict["impersonation_expire_at"] is None
+
+    await client.send_json({"id": 6, "type": "auth/renew_impersonation"})
+
+    result = await client.receive_json()
+    assert not result["success"], result
+    assert result["error"]["code"] == "not_allowed"
 
 
 async def test_ws_current_user_impersonated(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test an impersonated session reports the impersonator and is restricted."""
     assert await async_setup_component(hass, DOMAIN, {})
@@ -352,6 +362,10 @@ async def test_ws_current_user_impersonated(
     assert result["success"], result
     assert result["result"]["id"] == user.id
     assert result["result"]["impersonator_user_id"] == hass_admin_user.id
+    assert (
+        result["result"]["impersonation_expire_at"]
+        == utc_from_timestamp(refresh_token.expire_at).isoformat()
+    )
 
     await client.send_json(
         {
@@ -366,6 +380,20 @@ async def test_ws_current_user_impersonated(
     assert not result["success"], result
     assert result["error"]["code"] == "unauthorized"
     assert len(user.refresh_tokens) == 1
+
+    await client.send_json({"id": 7, "type": "auth/refresh_tokens"})
+
+    result = await client.receive_json()
+    assert result["success"], result
+    assert result["result"][0]["impersonator_name"] == hass_admin_user.name
+
+    expire_at = refresh_token.expire_at
+    freezer.tick(timedelta(minutes=30))
+    await client.send_json({"id": 8, "type": "auth/renew_impersonation"})
+
+    result = await client.receive_json()
+    assert result["success"], result
+    assert refresh_token.expire_at == pytest.approx(expire_at + 1800)
 
 
 async def test_cors_on_token(
@@ -620,6 +648,7 @@ async def test_ws_refresh_tokens(
     assert token["last_used_at"] == refresh_token.last_used_at.isoformat()
     assert token["last_used_ip"] == refresh_token.last_used_ip
     assert token["auth_provider_type"] == "homeassistant"
+    assert token["impersonator_name"] is None
 
 
 async def test_ws_delete_refresh_token(
