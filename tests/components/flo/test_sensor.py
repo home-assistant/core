@@ -190,7 +190,7 @@ async def test_last_event_ignores_unusable_timestamps(
     config_entry: MockConfigEntry,
     expected_gallons: str,
 ) -> None:
-    """Missing or unparseable event times do not fail the update."""
+    """Missing or unparsable event times do not fail the update."""
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
