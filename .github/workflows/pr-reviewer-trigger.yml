@@ -18,10 +18,10 @@ on:
 
 permissions: {}
 
-# Per commit: GitHub may start runs out of order, so a run for an older commit
-# must not cancel the run for the current head.
+# GitHub may start runs out of order, so a run for an older commit or a draft
+# must not cancel the run that triggers the review.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.pull_request.draft }}
   cancel-in-progress: true
 
 jobs:
