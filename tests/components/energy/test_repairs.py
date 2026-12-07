@@ -94,7 +94,7 @@ async def _async_fix(
 
 
 async def test_issue_per_gas_source_in_energy_units(
-    hass: HomeAssistant, issue_registry: ir.IssueRegistry, manager: EnergyManager
+    issue_registry: ir.IssueRegistry, manager: EnergyManager
 ) -> None:
     """Test only gas sources measured in energy units, but therms, raise an issue."""
     await manager.async_update(
@@ -313,7 +313,6 @@ async def test_migrate_with_other_gas_source(
 
 
 async def test_migrate_source_already_removed(
-    hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     manager: EnergyManager,
 ) -> None:
@@ -334,7 +333,6 @@ async def test_migrate_source_already_removed(
 
 
 async def test_ignore_issue_already_removed(
-    hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     manager: EnergyManager,
 ) -> None:
