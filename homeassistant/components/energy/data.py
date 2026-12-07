@@ -457,7 +457,8 @@ def _validate_power_config(val: dict[str, Any]) -> dict[str, Any]:
 
 def _power_entity_id(value: str) -> str:
     """Validate a power sensor is an entity, since its state is transformed."""
-    if not valid_entity_id(value):
+    # State lookups ignore case, so mixed case entity IDs work
+    if not valid_entity_id(value.lower()):
         raise probatio.Invalid("Power sensor must be an entity")
     return value
 
@@ -1057,7 +1058,7 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
             for source in data.get("energy_sources", []):
                 power_config = source.get("power_config")
                 if power_config and not all(
-                    valid_entity_id(sensor)
+                    valid_entity_id(sensor.lower())
                     for sensor in power_transform_sensors(power_config)
                 ):
                     del source["power_config"]

@@ -106,7 +106,7 @@ async def test_energy_preferences_migration_from_version_1_6(
         "type": "battery",
         "stat_energy_from": "sensor.battery_2_energy_from",
         "stat_energy_to": "sensor.battery_2_energy_to",
-        "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+        "power_config": {"stat_rate_inverted": "sensor.Battery_Power"},
         "stat_rate": "sensor.battery_power_inverted",
     }
     hass_storage["energy"] = {
@@ -659,6 +659,10 @@ async def test_power_config_validation_passes() -> None:
     # Test standard stat_rate allows external statistics
     result = POWER_CONFIG_SCHEMA({"stat_rate": "external:grid_power"})
     assert result == {"stat_rate": "external:grid_power"}
+
+    # Test mixed case entity IDs are kept as they are
+    result = POWER_CONFIG_SCHEMA({"stat_rate_inverted": "sensor.Grid_Power"})
+    assert result == {"stat_rate_inverted": "sensor.Grid_Power"}
 
 
 @pytest.mark.parametrize(
