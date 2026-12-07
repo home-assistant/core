@@ -532,21 +532,27 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         )
 
     async def async_wait_for_router_polls(self) -> None:
-        """Wait for the entry's routers' in-flight polls to settle.
+        """Wait for the entry's routers' polls to settle.
 
         A manual refresh's caller reads the presence right after the
-        call, so the update path waits for the routers' results; a
-        poll the cap skipped is not waited on: the settle which frees
-        its slot drains it, and its result lands with that drain's
-        publication.
+        call, so the update path waits for the routers' results. Each
+        batch that settles re-snapshots the in-flight polls, so the
+        cap-deferred routers a settle's drain submits are waited for
+        too: a one-shot snapshot would return while they are still in
+        flight, leaving the caller to read a presence they have not
+        landed. The call returns once the entry stands no poll in
+        flight; the interval tick stays nonblocking, publishing as the
+        routers stand.
         """
         queue = poll_queue(self.hass)
-        pending = {
-            poll
-            for state in self._routers.values()
-            if (poll := queue.async_pending_poll(state.host.host)) is not None
-        }
-        if pending:
+        while True:
+            pending = {
+                poll
+                for state in self._routers.values()
+                if (poll := queue.async_pending_poll(state.host.host)) is not None
+            }
+            if not pending:
+                return
             await asyncio.wait(pending)
 
     async def _async_followup_refresh(self) -> None:
