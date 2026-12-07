@@ -40,8 +40,8 @@ from homeassistant.components.google_health.coordinator import (
     DEVICE_POLLING_INTERVAL,
     POLLING_INTERVAL,
 )
-from homeassistant.components.sensor import ATTR_LAST_RESET
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNKNOWN, Platform
+from homeassistant.components.sensor import SensorEntityStateAttribute
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -349,7 +349,7 @@ async def test_sensor_elevation_negative_and_reset(
     elevation = hass.states.get("sensor.google_health_elevation")
     assert elevation is not None
     assert elevation.state == "-40.0"
-    first_reset = elevation.attributes[ATTR_LAST_RESET]
+    first_reset = elevation.attributes[SensorEntityStateAttribute.LAST_RESET]
     assert first_reset == dt_util.start_of_local_day().isoformat()
 
     mock_google_health_client.altitude.today.return_value = None
@@ -360,7 +360,7 @@ async def test_sensor_elevation_negative_and_reset(
     elevation = hass.states.get("sensor.google_health_elevation")
     assert elevation is not None
     assert elevation.state == "0.0"
-    second_reset = elevation.attributes[ATTR_LAST_RESET]
+    second_reset = elevation.attributes[SensorEntityStateAttribute.LAST_RESET]
     assert second_reset == dt_util.start_of_local_day().isoformat()
     assert second_reset != first_reset
 
@@ -574,7 +574,10 @@ async def test_sensor_unit_conversions(
         state = hass.states.get(entity_id)
         assert state is not None
         assert float(state.state) == expected_state
-        assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == expected_unit
+        assert (
+            state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+            == expected_unit
+        )
 
 
 @pytest.mark.parametrize(

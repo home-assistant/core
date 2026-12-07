@@ -23,14 +23,12 @@ from homeassistant.components import mobile_app
 from homeassistant.components.mobile_app.const import DATA_LIVE_ACTIVITY_TOKENS, DOMAIN
 from homeassistant.components.mobile_app.push_notification import PUSH_CONFIRM_TIMEOUT
 from homeassistant.components.notify import (
-    ATTR_MESSAGE,
     DOMAIN as NOTIFY_DOMAIN,
-    SERVICE_SEND_MESSAGE,
     NotifyService,
     NotifyServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -517,11 +515,16 @@ async def test_notify_ws_not_confirming(
     ("service", "service_data"),
     [
         pytest.param(
-            "mobile_app_test", {ATTR_MESSAGE: "Hello world"}, id="notify_service"
+            "mobile_app_test",
+            {NotifyServiceArgument.MESSAGE: "Hello world"},
+            id="notify_service",
         ),
         pytest.param(
-            SERVICE_SEND_MESSAGE,
-            {ATTR_ENTITY_ID: "notify.test", ATTR_MESSAGE: "Hello world"},
+            NotifyService.SEND_MESSAGE,
+            {
+                TargetKey.ENTITY_ID: "notify.test",
+                NotifyServiceArgument.MESSAGE: "Hello world",
+            },
             id="notify_entity",
         ),
     ],
@@ -597,7 +600,7 @@ async def test_notify_target_while_registering_again(
             await hass.services.async_call(
                 NOTIFY_DOMAIN,
                 "mobile_app_test",
-                {ATTR_MESSAGE: "Hello world"},
+                {NotifyServiceArgument.MESSAGE: "Hello world"},
                 blocking=True,
             )
 

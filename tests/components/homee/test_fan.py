@@ -18,7 +18,7 @@ from homeassistant.components.homee.const import (
     PRESET_MANUAL,
     PRESET_SUMMER,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -131,7 +131,7 @@ async def test_fan_services(
     mock_homee.nodes = [build_mock_node("fan.json")]
     await setup_integration(hass, mock_config_entry)
 
-    OPTIONS = {ATTR_ENTITY_ID: "fan.test_fan"}
+    OPTIONS = {TargetKey.ENTITY_ID: "fan.test_fan"}
     OPTIONS.update(options)
 
     await hass.services.async_call(

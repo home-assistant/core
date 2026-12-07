@@ -24,16 +24,13 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_TEMPERATURE,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, TargetKey
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -253,14 +250,14 @@ async def test_thermostat_set_temperature(
     ("service", "service_data", "system_attr"),
     [
         pytest.param(
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             "set_aux",
             id="set-hvac-mode",
         ),
         pytest.param(
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 84},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 84},
             "set_temps",
             id="set-temperature",
         ),
@@ -320,7 +317,7 @@ async def test_climate_action_errors_leave_state_unchanged(
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
+            {TargetKey.ENTITY_ID: entity_id, **service_data},
             blocking=True,
         )
 

@@ -14,7 +14,7 @@ from homeassistant.components.fan import (
     FanService,
     FanServiceArgument,
 )
-from homeassistant.const import ATTR_ASSUMED_STATE, STATE_OFF, STATE_ON, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute, TargetKey
 from homeassistant.core import Context, HomeAssistant, State
 
 ENTITY_ID = "fan.novy_cooker_hood"
@@ -29,7 +29,7 @@ async def test_turn_on_calibrates_to_level_1(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ASSUMED_STATE] is True
+    assert state.attributes[EntityStateAttribute.ASSUMED_STATE] is True
 
     context = Context()
     await hass.services.async_call(

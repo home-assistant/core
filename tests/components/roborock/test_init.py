@@ -20,11 +20,11 @@ from roborock.mqtt.session import MqttSessionUnauthorized
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.roborock.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import CommonServiceArgument, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
@@ -432,8 +432,8 @@ async def test_update_unavailability_threshold(
     # Force a coordinator refresh.
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: sensor_entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: sensor_entity_id},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -552,8 +552,8 @@ async def test_cloud_api_repair_per_config_entry(
     # which has connected locally and so deletes only its own issue.
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "sensor.roborock_s7_maxv_battery"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "sensor.roborock_s7_maxv_battery"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -605,8 +605,8 @@ async def test_cloud_api_repair_cleared_on_update(
     sensor_entity_id = "sensor.roborock_s7_maxv_battery"
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: sensor_entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: sensor_entity_id},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -620,8 +620,8 @@ async def test_cloud_api_repair_cleared_on_update(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: sensor_entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: sensor_entity_id},
         blocking=True,
     )
     await hass.async_block_till_done()

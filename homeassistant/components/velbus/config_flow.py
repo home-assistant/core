@@ -1,7 +1,9 @@
 """Config flow for the Velbus platform."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+import contextlib
 from ipaddress import ip_address
+import os
 from pathlib import Path
 import shutil
 from typing import Any, Final, override
@@ -12,7 +14,10 @@ import velbusaio.controller
 from velbusaio.exceptions import VelbusAuthenticationFailed, VelbusConnectionFailed
 from velbusaio.vlp_reader import VlpFile
 
+from homeassistant import data_entry_flow
+from homeassistant.components import usb
 from homeassistant.components.file_upload import process_uploaded_file
+from homeassistant.components.usb import SerialDevice, USBDevice
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
     ConfigFlow,
@@ -29,6 +34,21 @@ from homeassistant.helpers.service_info.usb import UsbServiceInfo
 from .const import CONF_TLS, CONF_VLP_FILE, DOMAIN, MANAGER_DEFAULT_PORT
 
 STORAGE_PATH: Final = ".storage/velbus.{key}.vlp"
+ESPHOME_SERIAL_PROXY_SCHEME: Final = "esphome-hass://"
+
+
+def _is_plain_network_dsn(port: str) -> bool:
+    """Return whether *port* is a non-TLS Velbus TCP DSN (host:port or password@host:port)."""
+    if "@" in port:
+        _, host_port = port.split("@", 1)
+        _, _, port_num = host_port.rpartition(":")
+        return bool(host_port) and port_num.isdigit()
+    if port.startswith("/"):
+        return False
+    if "://" in port:
+        return False
+    _, _, port_num = port.rpartition(":")
+    return ":" in port and port_num.isdigit()
 
 
 def format_manager_dsn(host: str, port: int) -> str:
@@ -55,6 +75,36 @@ def _host_requires_brackets(host: str) -> bool:
         return ip_address(host).version == 6
     except ValueError:
         return False
+
+
+def _is_serial_port(port: str) -> bool:
+    """Return whether *port* is a local serial device path rather than network DSN."""
+    if port.startswith(("manager://", "tls://")):
+        return False
+    if port.startswith(ESPHOME_SERIAL_PROXY_SCHEME):
+        return True
+    if _is_plain_network_dsn(port):
+        return False
+    if "://" in port:
+        return False
+    if port.startswith("/"):
+        return True
+    return len(port) > 3 and port[:3].upper() == "COM" and port[3:].isdigit()
+
+
+def _port_paths_match(device: str, port: SerialDevice) -> bool:
+    """Return whether *device* refers to the same port as *port*."""
+    if device == port.device:
+        return True
+    return port.resolved_device is not None and device == port.resolved_device
+
+
+def _port_identity(ports: Sequence[USBDevice | SerialDevice], device: str) -> str:
+    """Return a stable identity path for duplicate-port detection."""
+    for port in ports:
+        if _port_paths_match(device, port):
+            return port.resolved_device or port.device
+    return device
 
 
 class InvalidVlpFile(HomeAssistantError):
@@ -100,6 +150,65 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
         except VelbusConnectionFailed:
             return error_field
         return None
+
+    async def _async_resolve_serial_port_path(self, port: str) -> str:
+        """Normalize a local device path for identity comparison; proxy URLs stay unchanged."""
+        if not port.startswith("/") or _is_plain_network_dsn(port):
+            return port
+        with contextlib.suppress(OSError):
+            port = await self.hass.async_add_executor_job(os.path.realpath, port)
+        return port
+
+    async def _serial_number_for_device(self, device: str) -> str | None:
+        """Return the USB serial number for a local device path, if known."""
+        device = await self._async_resolve_serial_port_path(device)
+        ports = await usb.async_scan_serial_ports(self.hass)
+        identity = _port_identity(ports, device)
+        for port in ports:
+            if (
+                isinstance(port, USBDevice)
+                and _port_identity(ports, port.device) == identity
+                and port.serial_number
+            ):
+                return port.serial_number
+        return None
+
+    async def _async_abort_entries_match_serial_port(self, device: str) -> None:
+        """Abort when another entry uses the same physical serial port."""
+        ports = await usb.async_scan_serial_ports(self.hass)
+        device = await self._async_resolve_serial_port_path(device)
+        device_identity = _port_identity(ports, device)
+        for entry in self._async_current_entries(include_ignore=False):
+            if entry.entry_id == self.context.get("entry_id"):
+                continue
+            entry_port = entry.data.get(CONF_PORT)
+            if not isinstance(entry_port, str):
+                continue
+            entry_port = await self._async_resolve_serial_port_path(entry_port)
+            if _port_identity(ports, entry_port) == device_identity:
+                raise data_entry_flow.AbortFlow("already_configured")
+
+    async def _async_abort_other_entries_match_serial_port(self, device: str) -> None:
+        """Abort when another entry uses the same port, excluding the unique_id match."""
+        ports = await usb.async_scan_serial_ports(self.hass)
+        device = await self._async_resolve_serial_port_path(device)
+        device_identity = _port_identity(ports, device)
+        configured = (
+            self.hass.config_entries.async_entry_for_domain_unique_id(
+                self.handler, self.unique_id
+            )
+            if self.unique_id is not None
+            else None
+        )
+        for entry in self._async_current_entries(include_ignore=False):
+            if configured is not None and entry.entry_id == configured.entry_id:
+                continue
+            entry_port = entry.data.get(CONF_PORT)
+            if not isinstance(entry_port, str):
+                continue
+            entry_port = await self._async_resolve_serial_port_path(entry_port)
+            if _port_identity(ports, entry_port) == device_identity:
+                raise data_entry_flow.AbortFlow("already_configured")
 
     @override
     async def async_step_user(
@@ -251,11 +360,24 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
             self._title = "Velbus USB"
             self._access_token = None
             self._device = user_input[CONF_PORT]
-            self._async_abort_entries_match({CONF_PORT: self._device})
+            await self._async_abort_entries_match_serial_port(self._device)
+            if self.source == SOURCE_RECONFIGURE:
+                reconfigure_entry = self._get_reconfigure_entry()
+                if (
+                    reconfigure_entry.unique_id is not None
+                    and (serial := await self._serial_number_for_device(self._device))
+                    is not None
+                    and serial != reconfigure_entry.unique_id
+                ):
+                    return self.async_abort(reason="wrong_device")
             if connect_error := await self._test_connection(error_field=CONF_PORT):
                 step_errors[connect_error] = "cannot_connect"
             else:
                 return await self.async_step_vlp()
+        elif self.source == SOURCE_RECONFIGURE:
+            user_input = {
+                CONF_PORT: self._get_reconfigure_entry().data.get(CONF_PORT, ""),
+            }
         else:
             user_input = {}
             user_input[CONF_PORT] = ""
@@ -275,9 +397,10 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_usb(self, discovery_info: UsbServiceInfo) -> ConfigFlowResult:
         """Handle USB Discovery."""
         await self.async_set_unique_id(discovery_info.serial_number)
+        await self._async_abort_other_entries_match_serial_port(discovery_info.device)
+        self._abort_if_unique_id_configured(updates={CONF_PORT: discovery_info.device})
         self._device = discovery_info.device
         self._title = "Velbus USB"
-        self._async_abort_entries_match({CONF_PORT: self._device})
         if await self._test_connection(error_field=CONF_PORT):
             return self.async_abort(reason="cannot_connect")
         # call the config step
@@ -406,12 +529,11 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle reconfiguration."""
-        if (
-            self._get_reconfigure_entry()
-            .data.get(CONF_PORT, "")
-            .startswith("manager://")
-        ):
+        port = self._get_reconfigure_entry().data.get(CONF_PORT, "")
+        if port.startswith("manager://"):
             return await self.async_step_manager(user_input)
+        if _is_serial_port(port):
+            return await self.async_step_usbselect(user_input)
         return await self.async_step_network(user_input)
 
 
