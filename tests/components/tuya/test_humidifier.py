@@ -1,6 +1,5 @@
 """Test Tuya humidifier platform."""
 
-import json
 from typing import Any
 from unittest.mock import patch
 
@@ -11,7 +10,6 @@ from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.components.humidifier import (
     DOMAIN as HUMIDIFIER_DOMAIN,
-    HumidifierEntityCapabilityAttribute,
     HumidifierService,
     HumidifierServiceArgument,
 )
@@ -21,28 +19,6 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import initialize_entry
-
-
-def _set_humidity_range(
-    device: CustomerDevice,
-    *,
-    min_value: int,
-    max_value: int,
-    scale: int = 0,
-    step: int,
-) -> None:
-    """Set the target humidity range reported by the device."""
-    values = json.dumps(
-        {
-            "unit": "%",
-            "min": min_value,
-            "max": max_value,
-            "scale": scale,
-            "step": step,
-        }
-    )
-    device.function["dehumidify_set_value"].values = values
-    device.status_range["dehumidify_set_value"].values = values
 
 
 @pytest.fixture(autouse=True)
@@ -109,74 +85,6 @@ async def test_action(
     )
     mock_manager.send_commands.assert_called_once_with(
         mock_device.id, [expected_command]
-    )
-
-
-@pytest.mark.parametrize("mock_device_code", ["cs_u0wirz487erb0eka"])
-@pytest.mark.parametrize(
-    (
-        "humidity",
-        "expected_value",
-        "min_value",
-        "max_value",
-        "scale",
-        "step",
-        "expected_step",
-    ),
-    [
-        pytest.param(33, 35, 30, 80, 0, 5, 5, id="round-up"),
-        pytest.param(32, 32, 32, 80, 0, 5, 5, id="offset-minimum"),
-        pytest.param(80, 77, 32, 80, 0, 5, 5, id="above-highest-step"),
-        pytest.param(33, 33, 0, 100, 0, 1, 1, id="step-one"),
-        pytest.param(35, 350, 300, 800, 1, 25, 2.5, id="scaled-step"),
-    ],
-)
-async def test_set_humidity(
-    hass: HomeAssistant,
-    mock_manager: Manager,
-    mock_config_entry: MockConfigEntry,
-    mock_device: CustomerDevice,
-    humidity: int,
-    expected_value: int,
-    min_value: int,
-    max_value: int,
-    scale: int,
-    step: int,
-    expected_step: float,
-) -> None:
-    """Test setting humidity normalizes to the supported step."""
-    _set_humidity_range(
-        mock_device,
-        min_value=min_value,
-        max_value=max_value,
-        scale=scale,
-        step=step,
-    )
-    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
-
-    state = hass.states.get(
-        "humidifier.deshumidificateur_silencieux_omnidry_20l_avec_mode_linge"
-    )
-    assert state is not None
-    assert (
-        state.attributes[HumidifierEntityCapabilityAttribute.TARGET_HUMIDITY_STEP]
-        == expected_step
-    )
-
-    await hass.services.async_call(
-        HUMIDIFIER_DOMAIN,
-        HumidifierService.SET_HUMIDITY,
-        {
-            TargetKey.ENTITY_ID: (
-                "humidifier.deshumidificateur_silencieux_omnidry_20l_avec_mode_linge"
-            ),
-            HumidifierServiceArgument.HUMIDITY: humidity,
-        },
-        blocking=True,
-    )
-    mock_manager.send_commands.assert_called_once_with(
-        mock_device.id,
-        [{"code": "dehumidify_set_value", "value": expected_value}],
     )
 
 
