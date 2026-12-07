@@ -335,7 +335,7 @@ async def test_ws_current_user(
 async def test_ws_current_user_impersonated(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
 ) -> None:
-    """Test the current user command reports the impersonator."""
+    """Test an impersonated session reports the impersonator and is restricted."""
     assert await async_setup_component(hass, DOMAIN, {})
 
     user = MockUser().add_to_hass(hass)
@@ -352,6 +352,20 @@ async def test_ws_current_user_impersonated(
     assert result["success"], result
     assert result["result"]["id"] == user.id
     assert result["result"]["impersonator_user_id"] == hass_admin_user.id
+
+    await client.send_json(
+        {
+            "id": 6,
+            "type": "auth/long_lived_access_token",
+            "client_name": "GPS Logger",
+            "lifespan": 365,
+        }
+    )
+
+    result = await client.receive_json()
+    assert not result["success"], result
+    assert result["error"]["code"] == "unauthorized"
+    assert len(user.refresh_tokens) == 1
 
 
 async def test_cors_on_token(

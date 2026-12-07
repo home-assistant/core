@@ -661,6 +661,18 @@ async def websocket_create_long_lived_access_token(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Create or a long-lived access token."""
+    if (
+        connection.refresh_token_id
+        and (current := hass.auth.async_get_refresh_token(connection.refresh_token_id))
+        and current.impersonator_user_id
+    ):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            "Unable to create long-lived access tokens while impersonating",
+        )
+        return
+
     refresh_token = await hass.auth.async_create_refresh_token(
         connection.user,
         client_name=msg["client_name"],
