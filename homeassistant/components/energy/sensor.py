@@ -189,10 +189,8 @@ class SensorManager:
         fixed_cost_to_remove = dict(self.current_fixed_cost_entities)
 
         async def finish() -> None:
-            if to_add:
-                self.async_add_entities(to_add)
-                await asyncio.wait(ent.add_finished for ent in to_add)
-
+            # Remove first, so a cost sensor moved to another source type can
+            # take over the entity_id of the old one
             for key, entity in to_remove.items():
                 self.current_entities.pop(key)
                 await _async_remove_if_added(entity)
@@ -204,6 +202,10 @@ class SensorManager:
             for fixed_cost_id, fixed_cost_entity in fixed_cost_to_remove.items():
                 self.current_fixed_cost_entities.pop(fixed_cost_id)
                 await self._async_remove_fixed_cost_sensor(fixed_cost_entity)
+
+            if to_add:
+                self.async_add_entities(to_add)
+                await asyncio.wait(ent.add_finished for ent in to_add)
 
         # This guard is for the optional typing of EnergyManager.data.
         # In practice, data is always set to default preferences in async_update
@@ -405,6 +407,17 @@ class SensorManager:
         )
         self.current_power_entities[unique_id] = sensor
         to_add.append(sensor)
+
+
+def cost_sensor_unique_id(
+    hass: HomeAssistant, stat_energy: str, source_type: str, suffix: str = "cost"
+) -> str:
+    """Return the unique ID of the cost sensor generated for an energy statistic."""
+    if registry_entry := er.async_get(hass).async_get(stat_energy):
+        prefix = registry_entry.id
+    else:
+        prefix = stat_energy
+    return f"{prefix}_{source_type}_{suffix}"
 
 
 def _name_from_entity_id(entity_id: str) -> str:
@@ -827,15 +840,12 @@ class EnergyCostSensor(RestoreSensor):
     @override
     def unique_id(self) -> str | None:
         """Return the unique ID of the sensor."""
-        entity_registry = er.async_get(self.hass)
-        if registry_entry := entity_registry.async_get(
-            self._config[self._adapter.stat_energy_key]
-        ):
-            prefix = registry_entry.id
-        else:
-            prefix = self._config[self._adapter.stat_energy_key]
-
-        return f"{prefix}_{self._adapter.source_type}_{self._adapter.entity_id_suffix}"
+        return cost_sensor_unique_id(
+            self.hass,
+            self._config[self._adapter.stat_energy_key],
+            self._adapter.source_type,
+            self._adapter.entity_id_suffix,
+        )
 
 
 class EnergyPowerSensor(SensorEntity):
