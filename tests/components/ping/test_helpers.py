@@ -341,3 +341,21 @@ async def test_icmp_falls_back_to_ipv6_address(hass: HomeAssistant) -> None:
         await ping.async_update()
 
     assert mock_ping.call_args.args[0] == "2001:db8::1"
+
+
+async def test_icmp_preserves_ipv6_scope_id(hass: HomeAssistant) -> None:
+    """Test a link-local IPv6 address keeps its interface zone."""
+    addrinfo = [
+        (socket.AF_INET6, socket.SOCK_DGRAM, 0, "", ("fe80::1", 0, 0, 2)),
+    ]
+    with (
+        patch(
+            "homeassistant.components.ping.helpers.socket.getaddrinfo",
+            return_value=addrinfo,
+        ),
+        patch("homeassistant.components.ping.helpers.async_ping") as mock_ping,
+    ):
+        ping = PingDataICMPLib(hass, host="link-local.lan", count=3, privileged=False)
+        await ping.async_update()
+
+    assert mock_ping.call_args.args[0] == "fe80::1%2"

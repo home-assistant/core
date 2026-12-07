@@ -79,7 +79,12 @@ class PingDataICMPLib(PingData):
         for family, _, _, _, sockaddr in infos:
             if family == socket.AF_INET:
                 return cast(str, sockaddr[0])
-        return cast(str, infos[0][4][0])
+        family, _, _, _, sockaddr = infos[0]
+        address = cast(str, sockaddr[0])
+        # Link-local IPv6 addresses need their interface zone to be routable.
+        if family == socket.AF_INET6 and len(sockaddr) > 3 and sockaddr[3]:
+            return f"{address}%{sockaddr[3]}"
+        return address
 
     async def async_update(self) -> None:
         """Retrieve the latest details from the host."""
