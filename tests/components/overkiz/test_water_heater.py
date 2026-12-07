@@ -12,15 +12,13 @@ from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.water_heater import (
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_OPERATION_MODE,
-    ATTR_TARGET_TEMP_STEP,
     STATE_ECO,
     STATE_PERFORMANCE,
+    WaterHeaterCapabilityAttribute,
     WaterHeaterServiceArgument,
+    WaterHeaterStateAttribute,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF, STATE_ON, Platform
+from homeassistant.const import STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -93,7 +91,7 @@ async def test_target_temperature_uses_water_target_state(
 
     state = hass.states.get(DHW_CE_FLAT_C2.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == 60.0
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 60.0
 
 
 # --- CE_FLAT_C2 (io:AtlanticDomesticHotWaterProductionV2_CE_FLAT_C2_IOComponent) ---
@@ -288,7 +286,9 @@ async def test_current_operation_reports_performance_when_boost_on(
 
     state = hass.states.get(DHW_CE_FLAT_C2.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_OPERATION_MODE] == STATE_PERFORMANCE
+    assert (
+        state.attributes[WaterHeaterStateAttribute.OPERATION_MODE] == STATE_PERFORMANCE
+    )
 
 
 @pytest.mark.parametrize(
@@ -448,9 +448,9 @@ async def test_atlantic_io_temperature_range(
 
     state = hass.states.get(DHW_ATLANTIC_IO.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_MIN_TEMP] == 50.0
-    assert state.attributes[ATTR_MAX_TEMP] == 62.0
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == 4.0
+    assert state.attributes[WaterHeaterCapabilityAttribute.MIN_TEMP] == 50.0
+    assert state.attributes[WaterHeaterCapabilityAttribute.MAX_TEMP] == 62.0
+    assert state.attributes[WaterHeaterCapabilityAttribute.TARGET_TEMP_STEP] == 4.0
 
 
 @pytest.mark.parametrize(

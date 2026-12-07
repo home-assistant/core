@@ -641,6 +641,17 @@
       },
       "title": "Config entries with duplicate unique IDs were removed"
     },
+    "config_entry_unserializable_removed": {
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "description": "Some config entries contained data which could not be saved, which is caused by a bug in the integration. Without removing them, they would have been lost on the next restart. The following config entries were removed:\n{entries}\n\nThe removed config entries were backed up to `{backup_path}`. Set up the integration again to use it, and report the issue to the integration's developers.\n\nSelect **Submit** below to confirm you have noted this.",
+            "title": "[%key:component::homeassistant::issues::config_entry_unserializable_removed::title%]"
+          }
+        }
+      },
+      "title": "Config entries with data which could not be saved were removed"
+    },
     "country_not_configured": {
       "description": "No country has been configured. Select **Learn more** below to set your country.",
       "title": "The country has not been configured"

@@ -38,26 +38,18 @@ from pytest_homeassistant.components.infrared.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_PRESET_MODE,
-    ATTR_SWING_HORIZONTAL_MODE,
-    ATTR_SWING_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_BOOST,
     PRESET_ECO,
     PRESET_NONE,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.infrared import InfraredReceivedSignal
-from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
-    STATE_UNKNOWN,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -482,7 +474,7 @@ async def test_target_temperature_follows_mode(hass: HomeAssistant) -> None:
     assert state is not None
     assert (state.attributes["min_temp"], state.attributes["max_temp"]) == (10, 30)
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         & ClimateEntityFeature.TARGET_TEMPERATURE
     )
 
@@ -493,9 +485,9 @@ async def test_target_temperature_follows_mode(hass: HomeAssistant) -> None:
     )
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert ATTR_TEMPERATURE not in state.attributes
+    assert ClimateEntityStateAttribute.TARGET_TEMPERATURE not in state.attributes
     assert not (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         & ClimateEntityFeature.TARGET_TEMPERATURE
     )
 
@@ -524,14 +516,14 @@ async def test_boost_ends_after_twenty_minutes(
     await hass.async_block_till_done()
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_BOOST
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_BOOST
 
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
     assert len(mock_infrared_emitter_entity.send_command_calls) == 2
 
 
@@ -563,7 +555,7 @@ async def test_boost_timer_cancelled_by_other_preset(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_ECO
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_ECO
 
 
 @pytest.mark.parametrize(
@@ -604,7 +596,7 @@ async def test_boost_ends_when_turned_off(
     )
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
 
     # Turning back on must not bring boost back
     await _call(hass, ClimateService.TURN_ON, {})
@@ -675,11 +667,11 @@ async def test_receiver_updates_state(
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 21
-    assert state.attributes[ATTR_FAN_MODE] == "2"
-    assert state.attributes[ATTR_SWING_MODE] == "off"
-    assert state.attributes[ATTR_SWING_HORIZONTAL_MODE] == "on"
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_ECO
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "2"
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] == "off"
+    assert state.attributes[ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE] == "on"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_ECO
     assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
     assert state.state == "2026-01-01T12:00:00.000+00:00"
 
@@ -752,7 +744,7 @@ async def test_receiver_boost_ends_after_twenty_minutes(
     )
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_BOOST
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_BOOST
 
     freezer.tick(timedelta(minutes=20))
     async_fire_time_changed(hass)
@@ -760,7 +752,7 @@ async def test_receiver_boost_ends_after_twenty_minutes(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
 
 
 _STORED = {
@@ -801,8 +793,8 @@ async def test_restore_state(
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 21
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
 
     await _call(
         hass,

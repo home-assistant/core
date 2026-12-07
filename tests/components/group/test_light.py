@@ -13,33 +13,22 @@ from pytest_homeassistant.common import (
 from homeassistant import config as hass_config
 from homeassistant.components.group import DOMAIN, SERVICE_RELOAD, light as group
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_HS_COLOR,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
     ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     EVENT_CALL_SERVICE,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import Event, HomeAssistant
@@ -74,13 +63,13 @@ async def test_default_state(
     state = hass.states.get("light.bedroom_group")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
     assert state.attributes.get(ATTR_ENTITY_ID) == ["light.kitchen", "light.bedroom"]
-    assert state.attributes.get(ATTR_BRIGHTNESS) is None
-    assert state.attributes.get(ATTR_HS_COLOR) is None
-    assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) is None
-    assert state.attributes.get(ATTR_EFFECT_LIST) is None
-    assert state.attributes.get(ATTR_EFFECT) is None
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) is None
+    assert state.attributes.get(LightEntityStateAttribute.HS_COLOR) is None
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN) is None
+    assert state.attributes.get(LightEntityCapabilityAttribute.EFFECT_LIST) is None
+    assert state.attributes.get(LightEntityStateAttribute.EFFECT) is None
 
     entry = entity_registry.async_get("light.bedroom_group")
     assert entry
@@ -302,10 +291,12 @@ async def test_brightness(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.light_group")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 255
-    assert state.attributes[ATTR_COLOR_MODE] == "brightness"
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["brightness"]
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "brightness"
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "brightness"
+    ]
 
     await hass.services.async_call(
         "light",
@@ -316,10 +307,12 @@ async def test_brightness(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 177
-    assert state.attributes[ATTR_COLOR_MODE] == "brightness"
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["brightness"]
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 177
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "brightness"
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "brightness"
+    ]
 
     await hass.services.async_call(
         "light",
@@ -330,10 +323,12 @@ async def test_brightness(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 100
-    assert state.attributes[ATTR_COLOR_MODE] == "brightness"
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["brightness"]
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 100
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "brightness"
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "brightness"
+    ]
 
 
 async def test_color_hs(hass: HomeAssistant) -> None:
@@ -374,10 +369,12 @@ async def test_color_hs(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.light_group")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == "hs"
-    assert state.attributes[ATTR_HS_COLOR] == (0, 100)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["hs"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "hs"
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] == (0, 100)
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "hs"
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light",
@@ -387,10 +384,12 @@ async def test_color_hs(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "hs"
-    assert state.attributes[ATTR_HS_COLOR] == (0, 75)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["hs"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "hs"
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] == (0, 75)
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "hs"
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light",
@@ -400,10 +399,12 @@ async def test_color_hs(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "hs"
-    assert state.attributes[ATTR_HS_COLOR] == (0, 50)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["hs"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "hs"
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] == (0, 50)
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "hs"
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light",
@@ -414,10 +415,12 @@ async def test_color_hs(hass: HomeAssistant) -> None:
 
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "hs"
-    assert state.attributes[ATTR_HS_COLOR] == (357.5, 75)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["hs"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "hs"
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] == (357.5, 75)
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "hs"
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light",
@@ -427,10 +430,12 @@ async def test_color_hs(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "hs"
-    assert state.attributes[ATTR_HS_COLOR] == (360, 95)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["hs"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "hs"
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] == (360, 95)
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "hs"
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
 
 async def test_color_rgb(hass: HomeAssistant) -> None:
@@ -473,10 +478,12 @@ async def test_color_rgb(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.light_group")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == "rgb"
-    assert state.attributes[ATTR_RGB_COLOR] == (0, 64, 128)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgb"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "rgb"
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (0, 64, 128)
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "rgb"
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light",
@@ -486,10 +493,12 @@ async def test_color_rgb(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "rgb"
-    assert state.attributes[ATTR_RGB_COLOR] == (127, 96, 96)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgb"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "rgb"
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (127, 96, 96)
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "rgb"
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light",
@@ -499,10 +508,12 @@ async def test_color_rgb(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "rgb"
-    assert state.attributes[ATTR_RGB_COLOR] == (255, 128, 64)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgb"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "rgb"
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 128, 64)
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "rgb"
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
 
 async def test_color_rgbw(hass: HomeAssistant) -> None:
@@ -545,10 +556,12 @@ async def test_color_rgbw(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.light_group")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == "rgbw"
-    assert state.attributes[ATTR_RGBW_COLOR] == (0, 64, 128, 255)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgbw"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "rgbw"
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (0, 64, 128, 255)
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "rgbw"
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light",
@@ -558,10 +571,12 @@ async def test_color_rgbw(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "rgbw"
-    assert state.attributes[ATTR_RGBW_COLOR] == (127, 96, 96, 127)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgbw"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "rgbw"
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (127, 96, 96, 127)
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "rgbw"
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light",
@@ -571,10 +586,12 @@ async def test_color_rgbw(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "rgbw"
-    assert state.attributes[ATTR_RGBW_COLOR] == (255, 128, 64, 0)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgbw"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "rgbw"
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (255, 128, 64, 0)
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "rgbw"
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
 
 async def test_color_rgbww(hass: HomeAssistant) -> None:
@@ -617,10 +634,18 @@ async def test_color_rgbww(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.light_group")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == "rgbww"
-    assert state.attributes[ATTR_RGBWW_COLOR] == (0, 32, 64, 128, 255)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgbww"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "rgbww"
+    assert state.attributes[LightEntityStateAttribute.RGBWW_COLOR] == (
+        0,
+        32,
+        64,
+        128,
+        255,
+    )
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "rgbww"
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light",
@@ -630,10 +655,18 @@ async def test_color_rgbww(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "rgbww"
-    assert state.attributes[ATTR_RGBWW_COLOR] == (127, 80, 64, 80, 127)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgbww"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "rgbww"
+    assert state.attributes[LightEntityStateAttribute.RGBWW_COLOR] == (
+        127,
+        80,
+        64,
+        80,
+        127,
+    )
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "rgbww"
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light",
@@ -643,10 +676,18 @@ async def test_color_rgbww(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "rgbww"
-    assert state.attributes[ATTR_RGBWW_COLOR] == (255, 128, 64, 32, 0)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgbww"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "rgbww"
+    assert state.attributes[LightEntityStateAttribute.RGBWW_COLOR] == (
+        255,
+        128,
+        64,
+        32,
+        0,
+    )
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "rgbww"
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
 
 async def test_white(hass: HomeAssistant) -> None:
@@ -686,10 +727,13 @@ async def test_white(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "white"
-    assert state.attributes[ATTR_BRIGHTNESS] == 191
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["hs", "white"]
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "white"
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 191
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "hs",
+        "white",
+    ]
 
     await hass.services.async_call(
         "light",
@@ -700,10 +744,13 @@ async def test_white(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "white"
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["hs", "white"]
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "white"
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "hs",
+        "white",
+    ]
 
 
 async def test_color_temp(hass: HomeAssistant) -> None:
@@ -743,10 +790,12 @@ async def test_color_temp(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "color_temp"
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 2
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp"]
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "color_temp"
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 2
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "color_temp"
+    ]
 
     await hass.services.async_call(
         "light",
@@ -759,10 +808,12 @@ async def test_color_temp(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "color_temp"
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 501
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp"]
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "color_temp"
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 501
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "color_temp"
+    ]
 
     await hass.services.async_call(
         "light",
@@ -772,10 +823,12 @@ async def test_color_temp(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == "color_temp"
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 1000
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp"]
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "color_temp"
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 1000
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "color_temp"
+    ]
 
 
 async def test_emulated_color_temp_group(hass: HomeAssistant) -> None:
@@ -832,17 +885,17 @@ async def test_emulated_color_temp_group(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.test1")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 5000
-    assert ATTR_HS_COLOR in state.attributes
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 5000
+    assert LightEntityStateAttribute.HS_COLOR in state.attributes
 
     state = hass.states.get("light.test2")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 5000
-    assert ATTR_HS_COLOR in state.attributes
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 5000
+    assert LightEntityStateAttribute.HS_COLOR in state.attributes
 
     state = hass.states.get("light.test3")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_HS_COLOR] == (27.001, 19.243)
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] == (27.001, 19.243)
 
 
 async def test_min_max_mireds(hass: HomeAssistant) -> None:
@@ -889,8 +942,11 @@ async def test_min_max_mireds(hass: HomeAssistant) -> None:
 
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 1
-    assert state.attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 1234567890
+    assert state.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 1
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN]
+        == 1234567890
+    )
 
     await hass.services.async_call(
         "light",
@@ -900,8 +956,11 @@ async def test_min_max_mireds(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 1
-    assert state.attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 1234567890
+    assert state.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 1
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN]
+        == 1234567890
+    )
 
     await hass.services.async_call(
         "light",
@@ -911,8 +970,11 @@ async def test_min_max_mireds(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 1
-    assert state.attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 1234567890
+    assert state.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 1
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN]
+        == 1234567890
+    )
 
 
 async def test_effect_list(hass: HomeAssistant) -> None:
@@ -935,24 +997,36 @@ async def test_effect_list(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "light.test1",
         STATE_ON,
-        {ATTR_EFFECT_LIST: ["None", "Random", "Colorloop"], ATTR_SUPPORTED_FEATURES: 4},
+        {
+            LightEntityCapabilityAttribute.EFFECT_LIST: ["None", "Random", "Colorloop"],
+            EntityStateAttribute.SUPPORTED_FEATURES: 4,
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert set(state.attributes[ATTR_EFFECT_LIST]) == {"None", "Random", "Colorloop"}
+    assert set(state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]) == {
+        "None",
+        "Random",
+        "Colorloop",
+    }
     # These ensure the output is sorted as expected
-    assert state.attributes[ATTR_EFFECT_LIST][0] == "None"
-    assert state.attributes[ATTR_EFFECT_LIST][1] == "Colorloop"
-    assert state.attributes[ATTR_EFFECT_LIST][2] == "Random"
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST][0] == "None"
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST][1] == "Colorloop"
+    )
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST][2] == "Random"
 
     hass.states.async_set(
         "light.test2",
         STATE_ON,
-        {ATTR_EFFECT_LIST: ["None", "Random", "Rainbow"], ATTR_SUPPORTED_FEATURES: 4},
+        {
+            LightEntityCapabilityAttribute.EFFECT_LIST: ["None", "Random", "Rainbow"],
+            EntityStateAttribute.SUPPORTED_FEATURES: 4,
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert set(state.attributes[ATTR_EFFECT_LIST]) == {
+    assert set(state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]) == {
         "None",
         "Random",
         "Colorloop",
@@ -962,11 +1036,14 @@ async def test_effect_list(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "light.test1",
         STATE_OFF,
-        {ATTR_EFFECT_LIST: ["None", "Colorloop", "Seven"], ATTR_SUPPORTED_FEATURES: 4},
+        {
+            LightEntityCapabilityAttribute.EFFECT_LIST: ["None", "Colorloop", "Seven"],
+            EntityStateAttribute.SUPPORTED_FEATURES: 4,
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert set(state.attributes[ATTR_EFFECT_LIST]) == {
+    assert set(state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]) == {
         "None",
         "Random",
         "Colorloop",
@@ -995,16 +1072,22 @@ async def test_effect_list_pins_off_ahead_of_none(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "light.test1",
         STATE_ON,
-        {ATTR_EFFECT_LIST: ["Rainbow", EFFECT_OFF], ATTR_SUPPORTED_FEATURES: 4},
+        {
+            LightEntityCapabilityAttribute.EFFECT_LIST: ["Rainbow", EFFECT_OFF],
+            EntityStateAttribute.SUPPORTED_FEATURES: 4,
+        },
     )
     hass.states.async_set(
         "light.test2",
         STATE_ON,
-        {ATTR_EFFECT_LIST: ["None", "Colorloop"], ATTR_SUPPORTED_FEATURES: 4},
+        {
+            LightEntityCapabilityAttribute.EFFECT_LIST: ["None", "Colorloop"],
+            EntityStateAttribute.SUPPORTED_FEATURES: 4,
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_EFFECT_LIST] == [
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] == [
         EFFECT_OFF,
         "None",
         "Colorloop",
@@ -1030,35 +1113,60 @@ async def test_effect(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     hass.states.async_set(
-        "light.test1", STATE_ON, {ATTR_EFFECT: "None", ATTR_SUPPORTED_FEATURES: 6}
+        "light.test1",
+        STATE_ON,
+        {
+            LightEntityStateAttribute.EFFECT: "None",
+            EntityStateAttribute.SUPPORTED_FEATURES: 6,
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_EFFECT] == "None"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "None"
 
     hass.states.async_set(
-        "light.test2", STATE_ON, {ATTR_EFFECT: "None", ATTR_SUPPORTED_FEATURES: 6}
+        "light.test2",
+        STATE_ON,
+        {
+            LightEntityStateAttribute.EFFECT: "None",
+            EntityStateAttribute.SUPPORTED_FEATURES: 6,
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_EFFECT] == "None"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "None"
 
     hass.states.async_set(
-        "light.test3", STATE_ON, {ATTR_EFFECT: "Random", ATTR_SUPPORTED_FEATURES: 6}
+        "light.test3",
+        STATE_ON,
+        {
+            LightEntityStateAttribute.EFFECT: "Random",
+            EntityStateAttribute.SUPPORTED_FEATURES: 6,
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_EFFECT] == "None"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "None"
 
     hass.states.async_set(
-        "light.test1", STATE_OFF, {ATTR_EFFECT: "None", ATTR_SUPPORTED_FEATURES: 6}
+        "light.test1",
+        STATE_OFF,
+        {
+            LightEntityStateAttribute.EFFECT: "None",
+            EntityStateAttribute.SUPPORTED_FEATURES: 6,
+        },
     )
     hass.states.async_set(
-        "light.test2", STATE_OFF, {ATTR_EFFECT: "None", ATTR_SUPPORTED_FEATURES: 6}
+        "light.test2",
+        STATE_OFF,
+        {
+            LightEntityStateAttribute.EFFECT: "None",
+            EntityStateAttribute.SUPPORTED_FEATURES: 6,
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_EFFECT] == "Random"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "Random"
 
 
 async def test_supported_color_modes(hass: HomeAssistant) -> None:
@@ -1101,7 +1209,9 @@ async def test_supported_color_modes(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get("light.light_group")
-    assert set(state.attributes[ATTR_SUPPORTED_COLOR_MODES]) == {
+    assert set(
+        state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
+    ) == {
         "color_temp",
         "hs",
         "rgbw",
@@ -1149,7 +1259,9 @@ async def test_color_mode(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
 
     await hass.services.async_call(
         "light",
@@ -1159,7 +1271,9 @@ async def test_color_mode(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
 
     await hass.services.async_call(
         "light",
@@ -1169,7 +1283,9 @@ async def test_color_mode(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
 
     await hass.services.async_call(
         "light",
@@ -1179,7 +1295,7 @@ async def test_color_mode(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.HS
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.HS
 
 
 async def test_color_mode2(hass: HomeAssistant) -> None:
@@ -1244,8 +1360,12 @@ async def test_color_mode2(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.COLOR_TEMP]
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.COLOR_TEMP
+    ]
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
 
     await hass.services.async_call(
         "light",
@@ -1255,8 +1375,12 @@ async def test_color_mode2(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.COLOR_TEMP]
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.COLOR_TEMP
+    ]
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
 
 
 async def test_supported_features(hass: HomeAssistant) -> None:
@@ -1276,31 +1400,39 @@ async def test_supported_features(hass: HomeAssistant) -> None:
     await hass.async_start()
     await hass.async_block_till_done()
 
-    hass.states.async_set("light.test1", STATE_ON, {ATTR_SUPPORTED_FEATURES: 0})
+    hass.states.async_set(
+        "light.test1", STATE_ON, {EntityStateAttribute.SUPPORTED_FEATURES: 0}
+    )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     # SUPPORT_COLOR_TEMP = 2
     # SUPPORT_COLOR_TEMP = 2 will be blocked in favour of ColorMode.COLOR_TEMP
-    hass.states.async_set("light.test2", STATE_ON, {ATTR_SUPPORTED_FEATURES: 2})
+    hass.states.async_set(
+        "light.test2", STATE_ON, {EntityStateAttribute.SUPPORTED_FEATURES: 2}
+    )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     # LightEntityFeature.TRANSITION | LightEntityFeature.FLASH | SUPPORT_BRIGHTNESS = 41
     # SUPPORT_BRIGHTNESS = 1 will be translated to ColorMode.BRIGHTNESS
-    hass.states.async_set("light.test1", STATE_OFF, {ATTR_SUPPORTED_FEATURES: 41})
+    hass.states.async_set(
+        "light.test1", STATE_OFF, {EntityStateAttribute.SUPPORTED_FEATURES: 41}
+    )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
     # LightEntityFeature.TRANSITION | LightEntityFeature.FLASH = 40
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 40
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 40
 
     # Test that unknown feature 256 is blocked
-    hass.states.async_set("light.test2", STATE_OFF, {ATTR_SUPPORTED_FEATURES: 256})
+    hass.states.async_set(
+        "light.test2", STATE_OFF, {EntityStateAttribute.SUPPORTED_FEATURES: 256}
+    )
     await hass.async_block_till_done()
     state = hass.states.get("light.light_group")
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 40
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 40
 
 
 @pytest.mark.parametrize("supported_color_modes", [ColorMode.HS, ColorMode.RGB])
@@ -1358,7 +1490,9 @@ async def test_service_calls(
 
     group_state = hass.states.get("light.light_group")
     assert group_state.state == STATE_ON
-    assert group_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [supported_color_modes]
+    assert group_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [supported_color_modes]
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -1405,18 +1539,18 @@ async def test_service_calls(
 
     state = hass.states.get("light.bed_light")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_RGB_COLOR] == (42, 255, 255)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (42, 255, 255)
 
     state = hass.states.get("light.ceiling_lights")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_RGB_COLOR] == (42, 255, 255)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (42, 255, 255)
 
     state = hass.states.get("light.kitchen_lights")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_RGB_COLOR] == (42, 255, 255)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (42, 255, 255)
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -1431,18 +1565,18 @@ async def test_service_calls(
 
     state = hass.states.get("light.bed_light")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_RGB_COLOR] == (255, 0, 0)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 0, 0)
 
     state = hass.states.get("light.ceiling_lights")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_RGB_COLOR] == (255, 0, 0)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 0, 0)
 
     state = hass.states.get("light.kitchen_lights")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_RGB_COLOR] == (255, 0, 0)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 0, 0)
 
 
 async def test_service_call_effect(hass: HomeAssistant) -> None:
@@ -1485,19 +1619,19 @@ async def test_service_call_effect(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.bed_light")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_EFFECT] == "Random"
-    assert state.attributes[ATTR_RGB_COLOR] == (42, 255, 255)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "Random"
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (42, 255, 255)
 
     state = hass.states.get("light.ceiling_lights")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_RGB_COLOR] == (42, 255, 255)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (42, 255, 255)
 
     state = hass.states.get("light.kitchen_lights")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_RGB_COLOR] == (42, 255, 255)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (42, 255, 255)
 
 
 async def test_invalid_service_calls(hass: HomeAssistant) -> None:
@@ -1751,42 +1885,50 @@ async def test_assumed_state(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get("light.light_group")
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
 
     # One member with assumed_state=True -> group has assumed_state=True
-    hass.states.async_set("light.kitchen", STATE_ON, {ATTR_ASSUMED_STATE: True})
+    hass.states.async_set(
+        "light.kitchen", STATE_ON, {EntityStateAttribute.ASSUMED_STATE: True}
+    )
     await hass.async_block_till_done()
 
     state = hass.states.get("light.light_group")
-    assert state.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
     # Multiple members with assumed_state=True -> group has assumed_state=True
-    hass.states.async_set("light.bedroom", STATE_OFF, {ATTR_ASSUMED_STATE: True})
-    hass.states.async_set("light.living_room", STATE_OFF, {ATTR_ASSUMED_STATE: True})
+    hass.states.async_set(
+        "light.bedroom", STATE_OFF, {EntityStateAttribute.ASSUMED_STATE: True}
+    )
+    hass.states.async_set(
+        "light.living_room", STATE_OFF, {EntityStateAttribute.ASSUMED_STATE: True}
+    )
     await hass.async_block_till_done()
 
     state = hass.states.get("light.light_group")
-    assert state.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
     # Unavailable member with assumed_state=True -> group has assumed_state=True
     hass.states.async_set("light.kitchen", STATE_ON, {})
     hass.states.async_set("light.bedroom", STATE_OFF, {})
     hass.states.async_set(
-        "light.living_room", STATE_UNAVAILABLE, {ATTR_ASSUMED_STATE: True}
+        "light.living_room",
+        STATE_UNAVAILABLE,
+        {EntityStateAttribute.ASSUMED_STATE: True},
     )
     await hass.async_block_till_done()
 
     state = hass.states.get("light.light_group")
-    assert state.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
     # Unknown member with assumed_state=True -> group has assumed_state=True
     hass.states.async_set(
-        "light.living_room", STATE_UNKNOWN, {ATTR_ASSUMED_STATE: True}
+        "light.living_room", STATE_UNKNOWN, {EntityStateAttribute.ASSUMED_STATE: True}
     )
     await hass.async_block_till_done()
 
     state = hass.states.get("light.light_group")
-    assert state.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
     # All members without assumed_state -> group doesn't have
     # assumed_state in attributes
@@ -1794,4 +1936,4 @@ async def test_assumed_state(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get("light.light_group")
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes

@@ -25,22 +25,19 @@ from systembridgeconnector.models.modules.system import System
 from systembridgeconnector.models.response import Response
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
     RepeatMode,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -202,7 +199,9 @@ async def test_media_without_player(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    features = MediaPlayerEntityFeature(state.attributes[ATTR_SUPPORTED_FEATURES])
+    features = MediaPlayerEntityFeature(
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+    )
     assert features == (
         MediaPlayerEntityFeature.PAUSE
         | MediaPlayerEntityFeature.PLAY
@@ -291,9 +290,9 @@ async def test_media_player_source(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == MediaPlayerState.PAUSED
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Spotify"
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Song"
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.2
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Spotify"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Song"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.2
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
@@ -316,8 +315,11 @@ async def test_media_player_source(
     )
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Automatic"
-    assert state.attributes[ATTR_MEDIA_TITLE] == FIXTURE_MEDIA.title
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Automatic"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == FIXTURE_MEDIA.title
+    )
 
 
 @pytest.mark.parametrize(
@@ -363,7 +365,7 @@ async def test_media_player_source_cleared(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Automatic"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Automatic"
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -390,8 +392,11 @@ async def test_media_player_source_named_automatic(
     )
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Automatic (auto)"
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == [
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE]
+        == "Automatic (auto)"
+    )
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
         "Automatic",
         "Automatic (auto)",
     ]
@@ -411,9 +416,11 @@ async def test_media_player_source_needs_player_details(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    features = MediaPlayerEntityFeature(state.attributes[ATTR_SUPPORTED_FEATURES])
+    features = MediaPlayerEntityFeature(
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+    )
     assert MediaPlayerEntityFeature.SELECT_SOURCE not in features
-    assert ATTR_INPUT_SOURCE not in state.attributes
+    assert MediaPlayerEntityStateAttribute.INPUT_SOURCE not in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -467,7 +474,7 @@ async def test_default_output_follows_default(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(DEFAULT_OUTPUT_ENTITY_ID))
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is True
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
@@ -490,7 +497,7 @@ async def test_default_output_follows_default(
     # With no default, the source list still picks one
     assert (state := hass.states.get(DEFAULT_OUTPUT_ENTITY_ID))
     assert state.state == STATE_ON
-    assert ATTR_INPUT_SOURCE not in state.attributes
+    assert MediaPlayerEntityStateAttribute.INPUT_SOURCE not in state.attributes
 
     await coordinator.async_handle_module(
         Module.AUDIO, replace(FIXTURE_AUDIO, outputs=[])
