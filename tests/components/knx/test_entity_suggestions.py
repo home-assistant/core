@@ -295,10 +295,13 @@ class _OverlappingProvider(SuggestionProvider):
         self, hass: HomeAssistant, knx: Any
     ) -> ProviderResult:
         """Return suggestions overlapping those of `_StubProvider`."""
+        # a channel suggested three times, twice by the same provider
         same_switch = _suggestion("same_switch", Platform.SWITCH, "1/2/3")
+        copied_switch = _suggestion("copied_switch", Platform.SWITCH, "1/2/3")
         # another write address isn't the same channel, even if the state is shared
         other_switch = _suggestion("other_switch", Platform.SWITCH, "1/2/9")
-        other_switch["suggestions"]["switch"]["knx"]["ga_switch"]["state"] = "1/2/4"
+        for switch in (same_switch, other_switch):
+            switch["suggestions"]["switch"]["knx"]["ga_switch"]["state"] = "1/2/8"
         sensors = []
         for suggestion_id in ("sensor", "same_sensor"):
             sensor = _suggestion(suggestion_id, Platform.BINARY_SENSOR, "1/3/1")
@@ -350,7 +353,19 @@ class _OverlappingProvider(SuggestionProvider):
             "ga_up_down": {"write": "1/6/3"},
             "ga_angle": {"write": "1/6/9"},
         }
-        # lights of a room share a color temperature
+        # covers of a room share a central position
+        central_covers = []
+        for suggestion_id, up_down in (
+            ("central_cover", "1/6/4"),
+            ("other_central_cover", "1/6/5"),
+        ):
+            central_cover = _suggestion(suggestion_id, Platform.COVER, up_down)
+            central_cover["suggestions"]["cover"]["knx"] = {
+                "ga_up_down": {"write": up_down},
+                "ga_position_set": {"write": "1/6/7"},
+            }
+            central_covers.append(central_cover)
+        # lights of a room share a color temperature and a central brightness
         lights = []
         for suggestion_id, switch_address in (
             ("light", "1/7/1"),
@@ -358,17 +373,20 @@ class _OverlappingProvider(SuggestionProvider):
         ):
             light = _suggestion(suggestion_id, Platform.LIGHT, switch_address)
             light["suggestions"]["light"]["knx"]["ga_color_temp"] = {"write": "1/7/9"}
+            light["suggestions"]["light"]["knx"]["ga_brightness"] = {"write": "1/7/8"}
             lights.append(light)
         return ProviderResult(
             suggestions=[
                 *lights,
                 same_switch,
+                copied_switch,
                 other_switch,
                 *sensors,
                 *climates,
                 cover,
                 position_cover,
                 other_cover,
+                *central_covers,
             ],
             hints={},
         )
@@ -390,12 +408,13 @@ async def test_ws_get_entity_suggestions_overlapping(
     assert {
         s["id"]: s["overlapping_suggestion_ids"] for s in result["suggestions"]
     } == {
-        "stub_light": ["other_same_switch"],
+        "stub_light": ["other_same_switch", "other_copied_switch"],
         "stub_cover": [],
         "stub_configured": [],
         "other_light": [],
         "other_other_light": [],
-        "other_same_switch": ["stub_light"],
+        "other_same_switch": ["stub_light", "other_copied_switch"],
+        "other_copied_switch": ["stub_light", "other_same_switch"],
         "other_other_switch": [],
         # sensors without a write address are related by their state address
         "other_sensor": ["other_same_sensor"],
@@ -405,8 +424,14 @@ async def test_ws_get_entity_suggestions_overlapping(
         "other_same_cover": ["other_position_cover"],
         "other_position_cover": ["other_same_cover"],
         "other_other_cover": [],
+        "other_central_cover": [],
+        "other_other_central_cover": [],
     }
     # overlaps are related within the result, so every id can be resolved
     assert {
         s["id"]: s["overlapping_suggestion_ids"] for s in by_platform["suggestions"]
-    } == {"other_same_switch": [], "other_other_switch": []}
+    } == {
+        "other_same_switch": ["other_copied_switch"],
+        "other_copied_switch": ["other_same_switch"],
+        "other_other_switch": [],
+    }

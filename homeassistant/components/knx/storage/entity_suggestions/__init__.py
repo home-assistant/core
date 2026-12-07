@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from ...const import DOMAIN
+from ..const import CONF_GA_STATE, CONF_GA_WRITE
 from .areas import async_suggested_areas
 from .base import SuggestionProvider
 from .const import (
@@ -85,48 +86,66 @@ _CHANNEL_KEYS: dict[str, tuple[str, ...]] = {
     Platform.FAN: ("ga_switch", "speed"),
     Platform.LIGHT: ("ga_switch", "ga_brightness", "color"),
 }
+# of these, the main command - other channel keys, eg. a brightness or a
+# position, may be central addresses of several channels
+_MAIN_KEYS: dict[str, tuple[str, ...]] = {
+    **_CHANNEL_KEYS,
+    Platform.COVER: ("ga_up_down",),
+    Platform.FAN: ("ga_switch",),
+    Platform.LIGHT: ("ga_switch",),
+}
 
 
-def _key_addresses(suggestion: ProviderSuggestion) -> set[str]:
-    """Return the addresses identifying the channel a suggestion controls.
-
-    These are the write addresses of its channel keys - or, if no platform of
-    the suggestion writes, the state addresses.
-    """
-    ga_configs = [
-        ga_config
+def _addresses(
+    suggestion: ProviderSuggestion, keys: dict[str, tuple[str, ...]], slot: str
+) -> set[str]:
+    """Return the addresses of a slot of the given keys of a suggestion."""
+    return {
+        address
         for platform, platform_suggestion in suggestion["suggestions"].items()
         for path, ga_config in iter_ga_configs(platform_suggestion["knx"])
-        if platform not in _CHANNEL_KEYS or path[0] in _CHANNEL_KEYS[platform]
-    ]
-    for slot in ("write", "state"):
-        if addresses := {
-            address
-            for ga_config in ga_configs
-            if (address := project_address(ga_config.get(slot))) is not None
-        }:
-            return addresses
-    return set()
+        if platform not in keys or path[0] in keys[platform]
+        if (address := project_address(ga_config.get(slot))) is not None
+    }
+
+
+def _key_addresses(suggestion: ProviderSuggestion) -> tuple[set[str], set[str]]:
+    """Return the main and the channel addresses of a suggestion.
+
+    These are write addresses - or, if no platform of the suggestion writes,
+    state addresses. A suggestion without a main command, eg. a cover only
+    moved by position, is identified by its channel addresses.
+    """
+    for slot in (CONF_GA_WRITE, CONF_GA_STATE):
+        if channel := _addresses(suggestion, _CHANNEL_KEYS, slot):
+            return _addresses(suggestion, _MAIN_KEYS, slot) or channel, channel
+    return set(), set()
 
 
 def _set_overlapping_suggestion_ids(suggestions: list[EntitySuggestion]) -> None:
-    """Relate suggestions that control the same channel."""
+    """Relate suggestions that may control the same channel.
+
+    Two suggestions are related if a main address of one is a channel address
+    of the other - a shared central brightness or position alone doesn't
+    relate them.
+    """
     key_addresses = [_key_addresses(suggestion) for suggestion in suggestions]
-    positions_by_address: dict[str, list[int]] = {}
-    for position, addresses in enumerate(key_addresses):
-        for address in addresses:
-            positions_by_address.setdefault(address, []).append(position)
+    positions_by_main: dict[str, set[int]] = {}
+    positions_by_channel: dict[str, set[int]] = {}
+    for position, (main, channel) in enumerate(key_addresses):
+        for address in main:
+            positions_by_main.setdefault(address, set()).add(position)
+        for address in channel:
+            positions_by_channel.setdefault(address, set()).add(position)
     for position, suggestion in enumerate(suggestions):
+        main, channel = key_addresses[position]
+        related = {
+            other for address in main for other in positions_by_channel.get(address, ())
+        } | {
+            other for address in channel for other in positions_by_main.get(address, ())
+        }
         suggestion["overlapping_suggestion_ids"] = [
-            suggestions[other]["id"]
-            for other in sorted(
-                {
-                    other
-                    for address in key_addresses[position]
-                    for other in positions_by_address[address]
-                }
-                - {position}
-            )
+            suggestions[other]["id"] for other in sorted(related - {position})
         ]
 
 
