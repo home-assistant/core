@@ -67,7 +67,10 @@ class MatterUpdateExtraStoredData(ExtraStoredData):
             software_update = MatterSoftwareVersion.from_dict(
                 data[ATTR_SOFTWARE_UPDATE]
             )
-        return cls(software_update, data.get(ATTR_RELEASE_URL_VERSION))
+        release_url_version = data.get(ATTR_RELEASE_URL_VERSION)
+        if release_url_version is None and software_update is not None:
+            release_url_version = software_update.software_version
+        return cls(software_update, release_url_version)
 
 
 async def async_setup_entry(
