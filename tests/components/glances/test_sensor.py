@@ -8,6 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.glances.const import DOMAIN
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -109,6 +110,7 @@ async def test_sensor_removed(
     assert hass.states.get("sensor.0_0_0_0_memory_use").state == STATE_UNAVAILABLE
     assert hass.states.get("sensor.0_0_0_0_uptime").state == STATE_UNAVAILABLE
 
+
 async def test_gpu_sensors_with_null_values_not_created(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -133,6 +135,17 @@ async def test_gpu_sensors_with_null_values_not_created(
 
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_INPUT, entry_id="test")
     entry.add_to_hass(hass)
+
+    # Simulate an existing install: the skipped sensors are already in the
+    # entity registry from before the fix.
+    for key in ("temperature", "fan_speed"):
+        entity_registry.async_get_or_create(
+            SENSOR_DOMAIN,
+            DOMAIN,
+            f"test-arm0-{key}",
+            config_entry=entry,
+        )
+
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 

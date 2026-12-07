@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import override
 
 from homeassistant.components.sensor import (
+    DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
@@ -17,6 +18,7 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -327,6 +329,21 @@ async def async_setup_entry(
                 for sensor in sensors
                 if (sensor_description := SENSOR_TYPES.get((sensor_type, sensor)))
             )
+
+    # Remove registry entries for GPU parameters the hardware does not
+    # report, so existing installs do not keep orphaned entities that
+    # would otherwise stay unavailable forever.
+    if gpu_sensors := coordinator.data.get("gpu"):
+        entity_registry = er.async_get(hass)
+        for sensor_label, params in gpu_sensors.items():
+            for param, value in params.items():
+                if value is None and ("gpu", param) in SENSOR_TYPES:
+                    if entity_id := entity_registry.async_get_entity_id(
+                        SENSOR_DOMAIN,
+                        DOMAIN,
+                        f"{config_entry.entry_id}-{sensor_label}-{param}",
+                    ):
+                        entity_registry.async_remove(entity_id)
 
     async_add_entities(entities)
 
