@@ -568,6 +568,7 @@ async def test_impersonate(
     """Test impersonating a user."""
     user = MockUser(name="Kid").add_to_hass(hass)
     events = async_capture_events(hass, auth_config.EVENT_USER_IMPERSONATED)
+    ended = async_capture_events(hass, auth_config.EVENT_USER_IMPERSONATION_ENDED)
     client = await hass_ws_client(hass)
 
     await client.send_json(
@@ -591,12 +592,22 @@ async def test_impersonate(
     assert refresh_token.client_id == CLIENT_ID
     assert refresh_token.impersonator_user_id == hass_admin_user.id
 
-    assert len(events) == 1
-    assert events[0].data == {
+    event_data = {
         "user_id": user.id,
+        "user_name": "Kid",
         "impersonator_user_id": hass_admin_user.id,
+        "impersonator_name": hass_admin_user.name,
     }
+    assert len(events) == 1
+    assert events[0].data == event_data
     assert events[0].context.user_id == hass_admin_user.id
+    assert not ended
+
+    hass.auth.async_remove_refresh_token(refresh_token)
+    await hass.async_block_till_done()
+    assert len(ended) == 1
+    assert ended[0].data == event_data
+    assert ended[0].context.user_id == hass_admin_user.id
 
 
 async def test_impersonate_while_impersonating(

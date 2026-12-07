@@ -1,14 +1,18 @@
 """Offer API to configure Home Assistant auth."""
 
+import logging
 from typing import Any
 
 import probatio
 
 from homeassistant.auth.models import User
 from homeassistant.components import websocket_api
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Context, HomeAssistant, callback
+
+_LOGGER = logging.getLogger(__name__)
 
 EVENT_USER_IMPERSONATED = "user_impersonated"
+EVENT_USER_IMPERSONATION_ENDED = "user_impersonation_ended"
 
 
 @callback
@@ -226,13 +230,32 @@ async def websocket_impersonate(
         )
         return
 
+    impersonator = connection.user
     refresh_token = await hass.auth.async_create_refresh_token(
-        user, msg["client_id"], impersonator=connection.user
+        user, msg["client_id"], impersonator=impersonator
     )
+    event_data = {
+        "user_id": user.id,
+        "user_name": user.name,
+        "impersonator_user_id": impersonator.id,
+        "impersonator_name": impersonator.name,
+    }
+    _LOGGER.info("%s started impersonating %s", impersonator.name, user.name)
     hass.bus.async_fire(
-        EVENT_USER_IMPERSONATED,
-        {"user_id": user.id, "impersonator_user_id": connection.user.id},
-        context=connection.context(msg),
+        EVENT_USER_IMPERSONATED, event_data, context=connection.context(msg)
+    )
+
+    @callback
+    def impersonation_ended() -> None:
+        _LOGGER.info("%s stopped impersonating %s", impersonator.name, user.name)
+        hass.bus.async_fire(
+            EVENT_USER_IMPERSONATION_ENDED,
+            event_data,
+            context=Context(user_id=impersonator.id),
+        )
+
+    hass.auth.async_register_revoke_token_callback(
+        refresh_token.id, impersonation_ended
     )
     connection.send_result(
         msg["id"],

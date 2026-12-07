@@ -377,6 +377,7 @@ class AuthManager:
         # Revoking runs the callbacks, which close connections using the tokens.
         for refresh_token in list(user.refresh_tokens.values()):
             self.async_remove_refresh_token(refresh_token)
+        self._async_remove_impersonation_tokens(user)
 
         await self._store.async_remove_user(user)
 
@@ -407,6 +408,9 @@ class AuthManager:
                 await self.async_activate_user(user)
             else:
                 await self.async_deactivate_user(user)
+
+        if not user.is_admin:
+            self._async_remove_impersonation_tokens(user)
 
         self.hass.bus.async_fire(EVENT_USER_UPDATED, {"user_id": user.id})
 
@@ -576,6 +580,13 @@ class AuthManager:
         callbacks = self._revoke_callbacks.pop(refresh_token.id, ())
         for revoke_callback in callbacks:
             revoke_callback()
+
+    @callback
+    def _async_remove_impersonation_tokens(self, impersonator: models.User) -> None:
+        """Remove the refresh tokens a user created to impersonate others."""
+        for refresh_token in self._store.async_get_refresh_tokens():
+            if refresh_token.impersonator_user_id == impersonator.id:
+                self.async_remove_refresh_token(refresh_token)
 
     @callback
     def async_set_expiry(

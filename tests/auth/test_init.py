@@ -826,6 +826,35 @@ async def test_impersonation_refresh_token(hass: HomeAssistant) -> None:
         assert manager.async_get_refresh_token(refresh_token.id) is None
 
 
+async def test_impersonation_tokens_removed_with_impersonator(
+    hass: HomeAssistant,
+) -> None:
+    """Test impersonation tokens are removed when the impersonator loses access."""
+    manager = await auth.auth_manager_from_config(hass, [], [])
+    admin_group = await manager.async_get_group(GROUP_ID_ADMIN)
+    admin = MockUser(groups=[admin_group]).add_to_auth_manager(manager)
+    other_admin = MockUser(groups=[admin_group]).add_to_auth_manager(manager)
+    user = MockUser().add_to_auth_manager(manager)
+    own_token = await manager.async_create_refresh_token(admin, CLIENT_ID)
+    token = await manager.async_create_refresh_token(
+        user, CLIENT_ID, impersonator=admin
+    )
+    other_token = await manager.async_create_refresh_token(
+        user, CLIENT_ID, impersonator=other_admin
+    )
+
+    await manager.async_update_user(admin, name="Renamed")
+    assert manager.async_get_refresh_token(token.id)
+
+    await manager.async_update_user(admin, group_ids=[])
+    assert manager.async_get_refresh_token(token.id) is None
+    assert manager.async_get_refresh_token(own_token.id)
+    assert manager.async_get_refresh_token(other_token.id)
+
+    await manager.async_remove_user(other_admin)
+    assert manager.async_get_refresh_token(other_token.id) is None
+
+
 async def test_register_revoke_token_callback(mock_hass) -> None:
     """Test that a registered revoke token callback is called."""
     manager = await auth.auth_manager_from_config(mock_hass, [], [])
