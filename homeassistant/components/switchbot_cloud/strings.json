@@ -161,6 +161,9 @@
     "invalid_effect": {
       "message": "Light effect {effect} is not supported."
     },
+    "invalid_fan_speed": {
+      "message": "Fan speed {fan_speed} is not supported."
+    },
     "no_valid_mac_address": {
       "message": "No valid MAC address obtained."
     },

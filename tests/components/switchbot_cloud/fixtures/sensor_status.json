@@ -437,6 +437,12 @@
     "humidity": 28
   },
   {
+    "deviceId": "AABBCCDDEEFF",
+    "deviceType": "Robot Vacuum Cleaner K11 Plus Pro",
+    "battery": 88,
+    "onlineStatus": "online"
+  },
+  {
     "deviceId": "5C742A0F8E6D",
     "deviceType": "Relay Switch 2PM",
     "online": true,

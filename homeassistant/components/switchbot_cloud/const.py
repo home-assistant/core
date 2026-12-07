@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Final
 
+from switchbot_api.vacuum import ROBOT_VACUUM_K11_PRO
+
 from homeassistant.const import Platform
 
 DOMAIN: Final = "switchbot_cloud"
@@ -148,6 +150,9 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
     "MeterPro(CO2)": SwitchbotCloudDeviceConfig(True, entity_config=(Platform.SENSOR,)),
     "AI Art Frame": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.SENSOR, Platform.BUTTON, Platform.IMAGE)
+    ),
+    ROBOT_VACUUM_K11_PRO: SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.VACUUM, Platform.SENSOR)
     ),
     "Circulator Fan": SwitchbotCloudDeviceConfig(True, entity_config=(Platform.FAN,)),
     "Standing Fan": SwitchbotCloudDeviceConfig(
