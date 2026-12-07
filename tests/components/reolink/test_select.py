@@ -14,7 +14,12 @@ from reolink_aio.exceptions import InvalidParameterError, ReolinkError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.reolink.coordinator import DEVICE_UPDATE_INTERVAL_MIN
-from homeassistant.components.select import DOMAIN as SELECT_DOMAIN, SelectService
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
+    SelectService,
+    SelectServiceArgument,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -146,7 +151,10 @@ async def test_ptz_preset_select(
     entity_id = f"{Platform.SELECT}.{TEST_CAM_NAME}_ptz_preset"
     state = hass.states.get(entity_id)
     assert state.state == STATE_UNKNOWN
-    assert state.attributes["options"] == ["front door", "garden"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "front door",
+        "garden",
+    ]
     preset_ids = [
         eid
         for eid in hass.states.async_entity_ids(SELECT_DOMAIN)
@@ -157,7 +165,7 @@ async def test_ptz_preset_select(
     await hass.services.async_call(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
-        {TargetKey.ENTITY_ID: entity_id, "option": "garden"},
+        {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "garden"},
         blocking=True,
     )
     reolink_host.set_ptz_command.assert_called_once_with(
@@ -169,7 +177,7 @@ async def test_ptz_preset_select(
         await hass.services.async_call(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
-            {TargetKey.ENTITY_ID: entity_id, "option": "garden"},
+            {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "garden"},
             blocking=True,
         )
 
