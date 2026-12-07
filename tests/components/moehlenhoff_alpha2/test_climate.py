@@ -115,6 +115,73 @@ async def test_preset_change_waits_for_number_write(hass: HomeAssistant) -> None
     assert state.attributes[ATTR_TEMPERATURE] == 19.0
 
 
+async def test_preset_write_updates_current_heat_area_after_refresh(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a preset write updates the current snapshot after a poll."""
+    with patch(
+        "homeassistant.components.moehlenhoff_alpha2.PLATFORMS",
+        [Platform.CLIMATE],
+    ):
+        entry = await init_integration(hass)
+
+    preset_write_started = asyncio.Event()
+    release_preset_write = asyncio.Event()
+    poll_completed = asyncio.Event()
+
+    async def update_heat_area(
+        _heat_area_id: str, attributes: dict[str, float | int]
+    ) -> None:
+        if "HEATAREA_MODE" in attributes:
+            preset_write_started.set()
+            await release_preset_write.wait()
+
+    async def update_data(base: Alpha2Base) -> None:
+        await mock_update_data(base, hass)
+
+    with (
+        patch(
+            "homeassistant.components.moehlenhoff_alpha2.coordinator.Alpha2Base.update_heat_area",
+            side_effect=update_heat_area,
+        ),
+        patch(
+            "homeassistant.components.moehlenhoff_alpha2.coordinator.Alpha2Base.update_data",
+            new=update_data,
+        ),
+    ):
+        preset_task = hass.async_create_task(
+            hass.services.async_call(
+                climate.DOMAIN,
+                climate.SERVICE_SET_PRESET_MODE,
+                {
+                    ATTR_ENTITY_ID: hass.states.async_entity_ids(climate.DOMAIN)[0],
+                    climate.ATTR_PRESET_MODE: PRESET_NIGHT,
+                },
+                blocking=True,
+            )
+        )
+        await preset_write_started.wait()
+
+        remove_poll_listener = entry.runtime_data.async_add_listener(poll_completed.set)
+        freezer.tick(timedelta(seconds=61))
+        async_fire_time_changed(hass)
+        await poll_completed.wait()
+        remove_poll_listener()
+
+        assert (
+            entry.runtime_data.data["heat_areas"]["Alpha2Test:1"]["HEATAREA_MODE"] == 1
+        )
+        release_preset_write.set()
+        await preset_task
+
+    heat_area = entry.runtime_data.data["heat_areas"]["Alpha2Test:1"]
+    assert heat_area["HEATAREA_MODE"] == 2
+    assert heat_area["T_TARGET"] == 19.0
+    assert (state := hass.states.get(hass.states.async_entity_ids(climate.DOMAIN)[0]))
+    assert state.attributes[climate.ATTR_PRESET_MODE] == PRESET_NIGHT
+    assert state.attributes[ATTR_TEMPERATURE] == 19.0
+
+
 async def test_target_temperature_uses_mode_after_waiting_for_preset_write(
     hass: HomeAssistant,
 ) -> None:

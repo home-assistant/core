@@ -222,6 +222,7 @@ class Alpha2BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                     "Failed to set heat area mode, communication error with alpha2 base"
                 ) from http_err
 
+            heat_area = self.data["heat_areas"][heat_area_id]
             heat_area["HEATAREA_MODE"] = heat_area_mode
             updated_attributes: dict[str, float | int] = {
                 "HEATAREA_MODE": heat_area_mode
