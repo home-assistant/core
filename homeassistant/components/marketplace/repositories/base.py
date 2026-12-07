@@ -734,7 +734,7 @@ class Repository:
             )
             await self.common_update_data(ignore_issues=ignore_issues, force=force)
 
-        except GitHubAnonymousRateLimitError:
+        except GitHubRateLimitError:
             raise
 
         except MarketplaceError:
@@ -1641,7 +1641,8 @@ class Repository:
         except NotModifiedError:
             self._reached()
             return False
-        except GitHubAnonymousRateLimitError:
+        # A refusal is no unreachable repository, and stops the refresh
+        except GitHubRateLimitError:
             raise
         except MarketplaceError as exception:
             self._not_reached(exception)

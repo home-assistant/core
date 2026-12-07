@@ -1212,18 +1212,23 @@ async def test_check_for_updates_stops_at_github_refusal(
             keep=True,
         )
 
-    def asked_github() -> set[str]:
+    def asked_github() -> list[str]:
         # The rate limit check of a connected account asks GitHub too
-        return {
-            "/".join(url.parts[2:4])
+        return [
+            url.path
             for url in github_api_calls(aioclient_mock)[calls_before:]
             if url.parts[1] == "repos"
-        }
+        ]
 
     calls_before = len(github_api_calls(aioclient_mock))
     await _check_for_updates(hass, update_entities)
-    # Only the first repository asked GitHub, the second was left alone
+    # The refused request was the last, no releases, tree or other repository
     assert len(asked_github()) == 1
+    # Refused, not unreachable
+    assert not any(
+        get_marketplace(hass).repositories.get_by_id(repository_id).unreachable
+        for repository_id in (REPOSITORY_INTEGRATION_ID, REPOSITORY_PLUGIN_ID)
+    )
     # Told at info once, not as an error of the repository
     assert not [
         r
