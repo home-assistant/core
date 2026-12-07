@@ -513,7 +513,14 @@ class NetatmoCamera(NetatmoBaseCamera):
         """Turn off camera."""
         async with self._lock:
             if not self._is_power_ok:
-                return
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="alimentation_not_available",
+                    translation_placeholders={
+                        "device_type": self.device_type,
+                        "device_name": self.device.name,
+                    },
+                )
             try:
                 await self.device.async_monitoring_off()
                 self._override_on = False
@@ -526,7 +533,14 @@ class NetatmoCamera(NetatmoBaseCamera):
         """Turn on camera."""
         async with self._lock:
             if not self._is_power_ok:
-                return
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="alimentation_not_available",
+                    translation_placeholders={
+                        "device_type": self.device_type,
+                        "device_name": self.device.name,
+                    },
+                )
             try:
                 await self.device.async_monitoring_on()
                 self._override_on = True

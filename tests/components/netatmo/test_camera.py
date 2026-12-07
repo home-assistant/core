@@ -1758,21 +1758,25 @@ async def test_camera_unhealthy_status_scenarios(
             await camera.async_get_image(hass, camera_entity)
         assert excinfo.value.translation_key == "camera_off"
 
-    # Test turn_off services (early return, no call to pyatmo)
-    with patch("pyatmo.home.Home.async_set_state") as mock_set_state:
-        await hass.services.async_call(
-            "camera", "turn_off", service_data={"entity_id": camera_entity}
-        )
-        await hass.async_block_till_done()
-        mock_set_state.assert_not_called()
+        # Test turn_off services (early return, no call to pyatmo)
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await hass.services.async_call(
+                "camera",
+                "turn_off",
+                service_data={"entity_id": camera_entity},
+                blocking=True,
+            )
+        assert excinfo.value.translation_key == "alimentation_not_available"
 
-    # Test turn_on services (early return, no call to pyatmo)
-    with patch("pyatmo.home.Home.async_set_state") as mock_set_state:
-        await hass.services.async_call(
-            "camera", "turn_on", service_data={"entity_id": camera_entity}
-        )
-        await hass.async_block_till_done()
-        mock_set_state.assert_not_called()
+        # Test turn_on services (early return, no call to pyatmo)
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await hass.services.async_call(
+                "camera",
+                "turn_on",
+                service_data={"entity_id": camera_entity},
+                blocking=True,
+            )
+        assert excinfo.value.translation_key == "alimentation_not_available"
 
 
 @pytest.mark.parametrize(
