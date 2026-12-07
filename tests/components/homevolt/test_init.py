@@ -92,8 +92,13 @@ async def test_setup_retry_error_is_translated(
     }
 
 
+@pytest.mark.parametrize(
+    ("clamp_function", "expected_state"), [("grid", "-3920"), ("solar", "0")]
+)
 async def test_migrate_ct_keys_to_function(
     hass: HomeAssistant,
+    clamp_function: str,
+    expected_state: str,
     mock_homevolt_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
@@ -130,7 +135,8 @@ async def test_migrate_ct_keys_to_function(
             device_id=device.id,
         )
 
-    solar_power = add(solar, f"{serial}_Power pulse_ct")
+    clamp = {"grid": grid, "solar": solar}[clamp_function]
+    clamp_power = add(clamp, f"{serial}_Power pulse_ct")
     load_power = add(load, f"{serial}_Power virtual")
     # Kept from older firmware, so the new id already exists and it stays.
     existing = add(solar, f"{serial}_Energy imported solar")
@@ -146,18 +152,17 @@ async def test_migrate_ct_keys_to_function(
     assert {
         entity_id: entity_registry.async_get(entity_id).unique_id
         for entity_id in (
-            solar_power.entity_id,
+            clamp_power.entity_id,
             load_power.entity_id,
             existing.entity_id,
             duplicate.entity_id,
             no_device.entity_id,
         )
     } == {
-        solar_power.entity_id: f"{serial}_Power solar",
+        clamp_power.entity_id: f"{serial}_Power {clamp_function}",
         load_power.entity_id: f"{serial}_Power load",
         existing.entity_id: f"{serial}_Energy imported solar",
         duplicate.entity_id: f"{serial}_Energy imported pulse_ct",
         no_device.entity_id: f"{serial}_RSSI pulse_ct",
     }
-    assert hass.states.get(solar_power.entity_id).state == "0"
-    assert entity_registry.async_get_entity_id("sensor", DOMAIN, f"{serial}_Power grid")
+    assert hass.states.get(clamp_power.entity_id).state == expected_state
