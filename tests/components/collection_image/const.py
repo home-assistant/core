@@ -1,4 +1,4 @@
-"""Constants for the Photo album integration tests."""
+"""Constants for the Image Collection integration tests."""
 
 from pathlib import Path
 

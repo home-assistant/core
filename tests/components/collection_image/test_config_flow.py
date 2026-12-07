@@ -1,4 +1,4 @@
-"""Test the Photo album config flow."""
+"""Test the Image Collection config flow."""
 
 from freezegun import freeze_time
 from freezegun.api import FrozenDateTimeFactory

@@ -1,4 +1,4 @@
-"""Diagnostics support for Photo album."""
+"""Diagnostics support for Image Collection."""
 
 from typing import Any
 

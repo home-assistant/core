@@ -15,7 +15,7 @@
           "media": "The media where images will be retrieved from.",
           "name": "The name of the image entity."
         },
-        "description": "The Photo album integration creates an image entity which renders an image from the selected media.",
+        "description": "The Image Collection integration creates an image entity which renders an image from the selected media.",
         "submit": "Create"
       }
     }
@@ -99,5 +99,5 @@
       "name": "Shuffle"
     }
   },
-  "title": "Photo album"
+  "title": "Image Collection"
 }
