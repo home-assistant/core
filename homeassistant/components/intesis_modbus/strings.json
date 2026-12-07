@@ -193,6 +193,9 @@
     }
   },
   "exceptions": {
+    "device_in_use": {
+      "message": "The connection of the gateway is already in use with other link settings. All devices on one line must use the same framing and link settings."
+    },
     "gateway_initialising": {
       "message": "The gateway is starting up."
     },
