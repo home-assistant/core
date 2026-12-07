@@ -1526,7 +1526,7 @@ async def test_notify_service_send_error_logged(
     await hass.services.async_call(
         NOTIFY_DOMAIN,
         "mobile_app_test",
-        {ATTR_MESSAGE: "Hello world", "target": ["mock-webhook_id"]},
+        {NotifyServiceArgument.MESSAGE: "Hello world", "target": ["mock-webhook_id"]},
         blocking=True,
     )
 
