@@ -4,10 +4,14 @@ import asyncio
 from datetime import timedelta
 from typing import Any
 
+from yolink.cloud_client import YoLinkCloudClinet
 from yolink.const import ATTR_DEVICE_SMART_REMOTER, ATTR_DEVICE_SWITCH
 from yolink.device import YoLinkDevice
-from yolink.exception import YoLinkAuthFailError, YoLinkClientError
-from yolink.home_manager import YoLinkHome
+from yolink.exception import (
+    YoLinkAuthFailError,
+    YoLinkClientError,
+    YoLinkConnectionError,
+)
 from yolink.message_listener import MessageListener
 
 from homeassistant.config_entries import ConfigEntryState
@@ -59,37 +63,37 @@ class YoLinkHomeMessageListener(MessageListener):
         self._hass = hass
         self._entry = entry
 
-    def on_message(self, device: YoLinkDevice, msg_data: dict[str, Any]) -> None:
+    def on_message(self, device: YoLinkDevice, data: dict[str, Any]) -> None:
         """On YoLink home message received."""
         if self._entry.state is not ConfigEntryState.LOADED or not (
             device_coordinator := self._entry.runtime_data.device_coordinators.get(
-                device.device_id
+                device.id
             )
         ):
             return
 
         device_coordinator.dev_online = True
-        if (lora_info := msg_data.get(ATTR_LORA_INFO)) is not None:
+        if (lora_info := data.get(ATTR_LORA_INFO)) is not None:
             device_coordinator.dev_net_type = lora_info.get("devNetType")
-        device_coordinator.async_set_updated_data(msg_data)
+        device_coordinator.async_set_updated_data(data)
         # handling events
         if (
-            device_coordinator.device.device_type
+            device_coordinator.device.type
             in [ATTR_DEVICE_SMART_REMOTER, ATTR_DEVICE_SWITCH]
-            and msg_data.get("event") is not None
+            and data.get("event") is not None
         ):
             device_registry = dr.async_get(self._hass)
             device_entry = device_registry.async_get_device_by_identifier(
-                (DOMAIN, device_coordinator.device.device_id), self._entry.entry_id
+                (DOMAIN, device_coordinator.device.id), self._entry.entry_id
             )
             if device_entry is None:
                 return
             key_press_type = None
-            if msg_data["event"]["type"] == "Press":
+            if data["event"]["type"] == "Press":
                 key_press_type = CONF_SHORT_PRESS
             else:
                 key_press_type = CONF_LONG_PRESS
-            button_idx = msg_data["event"]["keyMask"]
+            button_idx = data["event"]["keyMask"]
             event_data = {
                 "type": f"button_{button_idx}_{key_press_type}",
                 "device_id": device_entry.id,
@@ -114,15 +118,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: YoLinkConfigEntry) -> No
     auth_mgr = api.ConfigEntryAuth(
         hass, aiohttp_client.async_get_clientsession(hass), session
     )
-    yolink_home = YoLinkHome()
+    yolink_home = YoLinkCloudClinet(auth_mgr)
     try:
         async with asyncio.timeout(10):
-            await yolink_home.async_setup(
-                auth_mgr, YoLinkHomeMessageListener(hass, entry)
-            )
+            await yolink_home.async_setup(YoLinkHomeMessageListener(hass, entry))
     except YoLinkAuthFailError as yl_auth_err:
         raise ConfigEntryAuthFailed from yl_auth_err
-    except (YoLinkClientError, TimeoutError) as err:
+    except (YoLinkClientError, YoLinkConnectionError, TimeoutError) as err:
         raise ConfigEntryNotReady from err
 
     device_coordinators = {}
@@ -131,18 +133,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: YoLinkConfigEntry) -> No
     device_pairing_mapping = {}
     for device in yolink_home.get_devices():
         if (parent_id := device.get_paired_device_id()) is not None:
-            device_pairing_mapping[parent_id] = device.device_id
+            device_pairing_mapping[parent_id] = device.id
 
     for device in yolink_home.get_devices():
         if (
-            device.device_type == ATTR_DEVICE_SMART_REMOTER
-            and device.device_model_name not in SUPPORTED_REMOTERS
+            device.type == ATTR_DEVICE_SMART_REMOTER
+            and device.model_name not in SUPPORTED_REMOTERS
         ):
             continue
         paried_device: YoLinkDevice | None = None
-        if (
-            paried_device_id := device_pairing_mapping.get(device.device_id)
-        ) is not None:
+        if (paried_device_id := device_pairing_mapping.get(device.id)) is not None:
             paried_device = yolink_home.get_device(paried_device_id)
         device_coordinator = YoLinkCoordinator(hass, entry, device, paried_device)
         try:
@@ -150,7 +150,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: YoLinkConfigEntry) -> No
         except ConfigEntryNotReady:
             # Not failure by fetching device state
             device_coordinator.data = {}
-        device_coordinators[device.device_id] = device_coordinator
+        device_coordinators[device.id] = device_coordinator
     entry.runtime_data = YoLinkHomeStore(yolink_home, device_coordinators)
 
     # Clean up yolink devices which are not associated to the account anymore.
