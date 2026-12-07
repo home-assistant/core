@@ -155,7 +155,9 @@ SENSOR_TYPES: dict[str, SwitchBotSensorEntityDescription] = {
         device_class=SensorDeviceClass.ENUM,
         options=["primary", "backup"],
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda v: {0: "primary", 2: "backup"}.get(int(v)),
+        value_fn=lambda v: (
+            {0: "primary", 2: "backup"}.get(int(v)) if v is not None else None
+        ),
     ),
     "pm25": SwitchBotSensorEntityDescription(
         key="pm25",
