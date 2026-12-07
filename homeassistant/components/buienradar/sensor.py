@@ -22,6 +22,7 @@ from buienradar.constants import (
 )
 
 from homeassistant.components.sensor import (
+    DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
@@ -41,6 +42,7 @@ from homeassistant.const import (
     UnitOfVolumetricFlux,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
@@ -692,6 +694,20 @@ async def async_setup_entry(
     """Create the buienradar sensor."""
     coordinator = entry.runtime_data
     data = coordinator.data.data
+    # Remove registry entries for sensors the selected station never
+    # measures, so existing installs do not keep orphaned entities that
+    # would otherwise stay unavailable forever.
+    entity_registry = er.async_get(hass)
+    coordinates = coordinator.coordinates
+    unique_id_prefix = (
+        f"{coordinates[CONF_LATITUDE]:2.6f}{coordinates[CONF_LONGITUDE]:2.6f}"
+    )
+    for description in SENSOR_TYPES:
+        if not _sensor_is_reported(description.key, data):
+            if entity_id := entity_registry.async_get_entity_id(
+                SENSOR_DOMAIN, DOMAIN, f"{unique_id_prefix}{description.key}"
+            ):
+                entity_registry.async_remove(entity_id)
     async_add_entities(
         BrSensor(coordinator, description)
         for description in SENSOR_TYPES

@@ -85,8 +85,27 @@ async def test_sensors_not_created_for_unmeasured_quantities(
         text=load_fixture("rain.txt", DOMAIN),
     )
 
+    # Simulate an existing install: the skipped sensors are already in the
+    # entity registry from before the fix.
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="TEST_ID", data=TEST_CFG_DATA)
+    entry.add_to_hass(hass)
+    for key in (
+        "pressure",
+        "visibility",
+        "barometerfc",
+        "barometerfcname",
+        "barometerfcnamenl",
+    ):
+        entity_registry.async_get_or_create(
+            SENSOR_DOMAIN,
+            DOMAIN,
+            f"{TEST_LATITUDE:2.6f}{TEST_LONGITUDE:2.6f}{key}",
+            config_entry=entry,
+        )
+
     with patch("homeassistant.components.buienradar.PLATFORMS", [Platform.SENSOR]):
-        await setup_integration(hass)
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
 
     def entity_id(key: str) -> str | None:
         """Return the entity id for a sensor key, or None if not created."""
