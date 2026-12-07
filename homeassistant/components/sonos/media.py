@@ -11,7 +11,7 @@ from soco.core import (
     MUSIC_SRC_TV,
     SoCo,
 )
-from soco.data_structures import DidlAudioBroadcast, DidlPlaylistContainer
+from soco.data_structures import DidlAudioBroadcast, DidlObject, DidlPlaylistContainer
 from soco.music_library import MusicLibrary
 
 from homeassistant.core import HomeAssistant
@@ -168,7 +168,7 @@ class SonosMedia:
             self.queue_size = int(queue_size)
 
         if audio_source == MUSIC_SRC_RADIO:
-            if et_uri_md:
+            if isinstance(et_uri_md, DidlObject):
                 self.channel = et_uri_md.title
 
             # Extra guards for S1 compatibility

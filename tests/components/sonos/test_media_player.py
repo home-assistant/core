@@ -2023,3 +2023,30 @@ async def test_media_info_attributes(
 
     # Use the snapshot assertion
     assert filtered_attrs == snapshot
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+async def test_radio_non_didl_metadata(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    media_event: SonosMockEvent,
+) -> None:
+    """Test radio stream with non-DIDL metadata does not set media_channel."""
+    media_event.variables.update(
+        {
+            "enqueued_transport_uri_meta_data": "My Radio Stream",
+            "current_track_uri": "x-sonosapi-stream:1234",
+            "current_track_meta_data": "My Radio Stream",
+        }
+    )
+    soco.get_current_track_info.return_value = {
+        "uri": "x-sonosapi-stream:1234",
+        "metadata": "NOT_IMPLEMENTED",
+    }
+    soco.avTransport.subscribe.return_value.callback(media_event)
+
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get("media_player.zone_a")
+    assert state is not None
+    assert ATTR_MEDIA_CHANNEL not in state.attributes
