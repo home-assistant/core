@@ -8,7 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant import setup
-from homeassistant.components import device_tracker, zone
+from homeassistant.components import zone
 from homeassistant.components.device_tracker import DeviceTrackerEntityStateAttribute
 from homeassistant.components.person import PersonEntityStateAttribute
 from homeassistant.components.zone import DOMAIN, _zone_relation
@@ -1079,7 +1079,9 @@ async def test_state(
 
     # Entity enters the zone
     hass.states.async_set(
-        one, "Test Zone", {device_tracker.ATTR_IN_ZONES: ["zone.test_zone"]}
+        one,
+        "Test Zone",
+        {DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.test_zone"]},
     )
     await hass.async_block_till_done()
     assert_zone("zone.test_zone", test_zone_states[1], [one])
@@ -1087,28 +1089,36 @@ async def test_state(
 
     # A second entity enters the zone (case insensitive state)
     hass.states.async_set(
-        two, "TEST zone", {device_tracker.ATTR_IN_ZONES: ["zone.test_zone"]}
+        two,
+        "TEST zone",
+        {DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.test_zone"]},
     )
     await hass.async_block_till_done()
     assert_zone("zone.test_zone", test_zone_states[2], sorted([one, two]))
     assert_zone("zone.home", home_states[2], [])
 
     # The first entity moves to another zone
-    hass.states.async_set(one, "home", {device_tracker.ATTR_IN_ZONES: ["zone.home"]})
+    hass.states.async_set(
+        one, "home", {DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.home"]}
+    )
     await hass.async_block_till_done()
     assert_zone("zone.test_zone", test_zone_states[3], [two])
     assert_zone("zone.home", home_states[3], [one])
 
     # The first entity is in two zones
     hass.states.async_set(
-        one, "home", {device_tracker.ATTR_IN_ZONES: ["zone.home", "zone.test_zone"]}
+        one,
+        "home",
+        {DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.home", "zone.test_zone"]},
     )
     await hass.async_block_till_done()
     assert_zone("zone.test_zone", test_zone_states[4], sorted([one, two]))
     assert_zone("zone.home", home_states[4], [one])
 
     # The first entity enters not_home
-    hass.states.async_set(one, "not_home", {device_tracker.ATTR_IN_ZONES: []})
+    hass.states.async_set(
+        one, "not_home", {DeviceTrackerEntityStateAttribute.IN_ZONES: []}
+    )
     await hass.async_block_till_done()
     assert_zone("zone.test_zone", test_zone_states[5], [two])
     assert_zone("zone.home", home_states[5], [])
