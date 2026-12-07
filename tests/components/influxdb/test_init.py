@@ -20,7 +20,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from urllib3.exceptions import ProtocolError
 
 from homeassistant.components import influxdb
-from homeassistant.components.influxdb.const import DEFAULT_BUCKET, DOMAIN
+from homeassistant.components.influxdb.const import DEFAULT_BUCKET, DOMAIN, RETRY_DELAY
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_PATH,
@@ -1788,6 +1788,49 @@ async def test_v2_write_gives_up_after_stale_connection_retry(
         await async_wait_for_queue_to_process(hass)
         assert not mock_sleep.called
     assert write_api.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("hass_config", "mock_client", "config_base", "get_write_api", "stale_error"),
+    [
+        (
+            {"influxdb": {"max_retries": 1}},
+            influxdb.API_VERSION_2,
+            BASE_V2_CONFIG,
+            _get_write_api_mock_v2,
+            ProtocolError(
+                "Connection aborted.",
+                RemoteDisconnected("Remote end closed connection without response"),
+            ),
+        ),
+        (
+            {"influxdb": {"max_retries": 1}},
+            influxdb.API_VERSION_2,
+            BASE_V2_CONFIG,
+            _get_write_api_mock_v2,
+            ConnectionResetError("Connection reset by peer"),
+        ),
+    ],
+    indirect=["mock_client"],
+    ids=["remote-disconnected", "connection-reset"],
+)
+async def test_v2_write_second_stale_failure_uses_retry_loop(
+    hass: HomeAssistant, mock_client, config_base, get_write_api, stale_error
+) -> None:
+    """Test a second stale-connection failure enters the configured retry loop."""
+    await _setup(hass, mock_client, config_base, get_write_api)
+    write_api = get_write_api(mock_client)
+    write_api.side_effect = [stale_error, stale_error, None]
+
+    # The first stale failure is retried immediately inside write_v2; the
+    # second one raises ConnectionError and goes through the configured
+    # retry loop, sleeping RETRY_DELAY once before the third write succeeds
+    with patch.object(influxdb.time, "sleep") as mock_sleep:
+        hass.states.async_set("entity.entity_id", 1)
+        await hass.async_block_till_done()
+        await async_wait_for_queue_to_process(hass)
+        mock_sleep.assert_called_once_with(RETRY_DELAY)
+    assert write_api.call_count == 3
 
 
 @pytest.mark.parametrize(
