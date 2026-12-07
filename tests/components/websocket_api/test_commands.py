@@ -4365,13 +4365,6 @@ async def test_validate_config_device_automation_non_string_entity_id(
     assert msg["result"] == snapshot
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "An unexpected exception of a trigger, condition or action validator"
-        " is not handled by validate_config"
-    ),
-)
 async def test_validate_config_validator_unexpected_error(
     hass: HomeAssistant, websocket_client: MockHAClientWebSocket
 ) -> None:

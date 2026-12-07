@@ -9,8 +9,8 @@ from PyViCare.PyViCareUtils import PyViCareRateLimitError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -119,7 +119,7 @@ async def test_circuit_operating_mode(
     state = hass.states.get("select.model0_operating_mode")
     assert state is not None
     assert state.state == "dhw"
-    assert state.attributes[ATTR_OPTIONS] == [
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
         "standby",
         "dhw",
         "dhw_and_heating",

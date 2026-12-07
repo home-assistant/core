@@ -40,7 +40,7 @@ from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoC
 from homeassistant.components import time
 from homeassistant.components.mqtt.const import DOMAIN
 from homeassistant.components.time import TimeService
-from homeassistant.const import ATTR_ASSUMED_STATE, STATE_UNKNOWN, TargetKey
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 
 DEFAULT_CONFIG = {
@@ -84,7 +84,7 @@ async def test_controlling_state_via_topic(
 
     state = hass.states.get("time.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "10:34")
     state = hass.states.get("time.test")
@@ -173,7 +173,7 @@ async def test_sending_mqtt_commands_and_optimistic(
 
     state = hass.states.get("time.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_value(hass, "time.test", dt.time(hour=10, minute=12))
     await hass.async_block_till_done()
