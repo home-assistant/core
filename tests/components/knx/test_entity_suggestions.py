@@ -96,8 +96,8 @@ def test_provider_order() -> None:
     """Test the providers are ordered from the most reliable source to the weakest."""
     assert [provider.provider_id for provider in SUGGESTION_PROVIDERS] == [
         "cfg",
-        "fb",
         "fn",
+        "fb",
     ]
 
 

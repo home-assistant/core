@@ -33,10 +33,12 @@ if TYPE_CHECKING:
 # shows the providers and their groups in this order, and of overlapping
 # suggestions the first one is preferred. Configured channels come first, as
 # they carry options project data can't - eg. travel times or inverted states.
+# Building functions come before functional blocks, as they carry the name, the
+# room and the type from the planning.
 SUGGESTION_PROVIDERS: list[SuggestionProvider] = [
     ExistingConfigSuggestionProvider(),
-    FunctionalBlockSuggestionProvider(),
     FunctionSuggestionProvider(),
+    FunctionalBlockSuggestionProvider(),
 ]
 
 
