@@ -182,8 +182,10 @@ async def test_ignore(
     assert manager.data["energy_sources"] == [GAS_SOURCE]
 
     await manager.async_update({"energy_sources": [GAS_SOURCE, GAS_M3_SOURCE]})
-    # Statistics that are missing for a moment keep the issue too
+    # Statistics that are missing or without a unit keep the issue too
     mock_get_metadata["sensor.district_heating"] = None
+    await manager.async_update({"energy_sources": [GAS_SOURCE]})
+    mock_get_metadata["sensor.district_heating"] = (1, {"unit_of_measurement": None})
     await manager.async_update({"energy_sources": [GAS_SOURCE]})
 
     issue = issue_registry.async_get_issue(DOMAIN, ISSUE_ID)

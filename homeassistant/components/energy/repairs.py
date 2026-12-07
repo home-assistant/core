@@ -77,7 +77,7 @@ async def async_check_gas_in_energy_units(
         for source in _gas_sources(manager):
             stat_energy_from = source["stat_energy_from"]
             issue_id = f"{ISSUE_GAS_IN_ENERGY_UNITS}_{stat_energy_from}"
-            if stat_energy_from not in units:
+            if units.get(stat_energy_from) is None:
                 # Unit unknown, keep the issue and its ignore flag
                 ir.async_keep_issue(hass, DOMAIN, issue_id)
                 continue
