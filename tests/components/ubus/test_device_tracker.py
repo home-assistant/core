@@ -1658,6 +1658,67 @@ async def test_options_update_signals_shortened_window_mid_tick(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_options_update_recomputes_presence_for_the_new_window(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an options change recomputes the presence against the new window.
+
+    The retention scales with the window, so shortening it can lapse a
+    reporter record which still stood; the trackers must fall back to
+    the fleet's completeness at once, instead of standing on the
+    presence the old window published.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[
+            router_subentry_data(MOCK_CONFIG),
+            router_subentry_data(MOCK_HOST_CONFIG_B),
+        ],
+        options={CONF_CONSIDER_HOME: 3600},
+        pref_disable_polling=True,
+    )
+    entry.add_to_hass(hass)
+    # Router B is down from the start; the phone stands on router A
+    # only, so its absence is established against A alone.
+    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = ConnectionError
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    # The stamp leaves the keep-home window: the reporter record
+    # stands the phone away under the window's long retention.
+    freezer.tick(timedelta(seconds=3630))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_NOT_HOME
+
+    # The window shortens below the record's age: the retention
+    # shortens with it, the record lapses, and the phone falls back
+    # to the fleet's completeness, which the downed router withholds.
+    hass.config_entries.async_update_entry(entry, options={CONF_CONSIDER_HOME: 60})
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert "source" not in state.attributes
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_subentry_removal_keeps_remaining_stamps(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],

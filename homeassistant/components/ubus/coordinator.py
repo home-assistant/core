@@ -576,6 +576,20 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         self._reconcile_routers()
         self._publish()
 
+    @callback
+    def async_recompute_presence(self) -> None:
+        """Recompute the presence against the live options, and publish.
+
+        The keep-home window and the retention live in the options,
+        so an options change moves what the stored stamps and records
+        say; publishing re-prunes them against the new ones, signals
+        the trackers and re-arms the expirations on the new deadlines.
+        """
+        if self.data_or_none is None:
+            # Nothing is published yet; the first refresh publishes.
+            return
+        self._publish()
+
     def _compute_presence(self) -> ClientPresence:
         """Sum the routers' standing views, into one presence.
 

@@ -33,21 +33,23 @@ async def _async_entry_updated(hass: HomeAssistant, entry: UbusConfigEntry) -> N
 
     Core does not reload an entry when its subentries are added, removed
     or changed, so a router change polls right away instead; an option
-    change needs no poll, as the coordinator reads the options live and
-    only the trackers need to be signalled.
+    change needs no poll, as the presence is recomputed against the new
+    options and published.
     """
     coordinator: UbusDataUpdateCoordinator = entry.runtime_data
     if coordinator.subentries_changed():
         # A removed or rehosted router's stale presence is reconciled
         # and published right away, instead of standing until the
-        # tick's final reconcile.
+        # tick's final reconcile; the publication reads the options
+        # live, so a combined change rides the same publication.
         coordinator.async_reconcile_subentry_change()
         coordinator.async_schedule_subentry_refresh(hass, entry)
-    # Subentry and option changes can arrive together.
-    coordinator.async_signal_clients_updated()
-    # The keep-home window lives in the options, so its expirations move
-    # with an options change; the expiry signal re-arms on the new ones.
-    coordinator.async_schedule_expiry_signal()
+    else:
+        # The keep-home window and the retention live in the options,
+        # so an options-only change recomputes the presence against
+        # them and publishes, signalling the trackers and re-arming
+        # the expirations on the new deadlines.
+        coordinator.async_recompute_presence()
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
