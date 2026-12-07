@@ -16,7 +16,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DEFAULT_SCAN_INTERVAL, DOMAIN, LEGACY_HARDWARE_ID, PLATFORMS
-from .coordinator import BlinkConfigEntry, BlinkUpdateCoordinator
+from .coordinator import SCAN_INTERVAL, BlinkConfigEntry, BlinkUpdateCoordinator
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -96,6 +96,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: BlinkConfigEntry) -> Non
         session=session,
         callback=lambda: _async_update_entry_data(hass, entry, blink),
     )
+    # Keep BlinkPy's throttle just below the poll interval, so a poll that
+    # lands a little early still refreshes, and extra refreshes stay limited.
+    blink.refresh_rate = SCAN_INTERVAL - 30
     coordinator = BlinkUpdateCoordinator(hass, entry, blink)
 
     await coordinator.async_config_entry_first_refresh()
