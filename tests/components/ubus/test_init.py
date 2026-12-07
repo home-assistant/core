@@ -511,6 +511,95 @@ async def test_identical_collision_shell_still_reconciles_polling(
     )
 
 
+async def test_failed_migration_preserves_polling_disabled_hub(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a failed startup migration does not move the hub's polling.
+
+    A legacy entry whose unload fails is left in place polling its own
+    routers, so the hub absorbs nothing from it and its preference does
+    not move the hub's; counting the failed entry as absorbed would turn
+    a polling-disabled hub's polling back on for every router.
+    """
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        pref_disable_polling=True,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    legacy.add_to_hass(hass)
+
+    original_unload = hass.config_entries.async_unload
+
+    async def refuse_legacy(entry_id: str, _lock: bool = True) -> bool:
+        if entry_id == legacy.entry_id:
+            return False
+        return await original_unload(entry_id, _lock=_lock)
+
+    with patch.object(hass.config_entries, "async_unload", refuse_legacy):
+        await hub_manager(hass).async_migrate()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The migration left the legacy entry in place with its routers and
+    # a repair pointing at the failure; the hub absorbed nothing, so its
+    # polling preference stands.
+    assert hass.config_entries.async_get_entry(legacy.entry_id) is legacy
+    assert legacy.data == MOCK_HOST_CONFIG_B
+    assert legacy.state is ConfigEntryState.NOT_LOADED
+    assert hub.pref_disable_polling
+    assert set(issue_registry.issues) == {
+        (DOMAIN, f"migration_failed_{legacy.entry_id}")
+    }
+
+
+async def test_shell_migration_preserves_polling_disabled_hub(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an empty startup shell does not move the hub's polling.
+
+    A leftover shell with the default polling-enabled preference is
+    removed having transferred nothing, so the hub absorbs nothing from
+    it and its preference does not move the hub's; counting it as
+    absorbed would turn a polling-disabled hub's polling back on for
+    every router.
+    """
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        pref_disable_polling=True,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    shell = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title="Shell",
+        entry_id="00000000000000000000000000B",
+    )
+    shell.add_to_hass(hass)
+    await hub_manager(hass).async_migrate()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The migration removed the shell without transferring a router; the
+    # hub absorbed nothing, so its polling preference stands.
+    assert hass.config_entries.async_get_entry(shell.entry_id) is None
+    assert hub.pref_disable_polling
+    assert issue_registry.issues == {}
+
+
 async def test_hub_merge_skips_candidate_reenabled_mid_loop(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
@@ -1327,6 +1416,72 @@ async def test_consolidation_retries_disabled_entry_after_hub_claim(
     )
     assert set(issue_registry.issues) == {
         (DOMAIN, f"migration_disabled_entry_{moved.subentry_id}")
+    }
+
+
+@pytest.mark.usefixtures("mock_ubus_by_host")
+async def test_consolidation_reconciles_polling_for_disabled_entry(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test consolidating a disabled entry reconciles the hub's polling.
+
+    When every entry was disabled at startup, a polling-disabled hub
+    enabled later absorbs a disabled entry's polling-enabled router in
+    its claim's consolidation; without the reconciliation the router
+    keeps only the initial poll and its clients eventually become
+    not_home, so the hub's preference flips on with the warning on the
+    hub's own routers, as in the other merge paths.
+    """
+    candidate = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    candidate.add_to_hass(hass)
+    # The startup migration must run with no enabled entry, so it elects
+    # no hub and leaves the candidate to the hub's claim under test.
+    # pylint: disable-next=home-assistant-tests-setup-component-config-entry
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        pref_disable_polling=True,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(hub.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The consolidation absorbed the candidate's polling-enabled router:
+    # the hub's preference flipped on, the candidate is gone, and the
+    # hub's own routers carry the warning while the moved router carries
+    # the disabled-entry one.
+    assert hub.state is ConfigEntryState.LOADED
+    assert hass.config_entries.async_get_entry(candidate.entry_id) is None
+    assert not hub.pref_disable_polling
+    assert {subentry.title for subentry in hub.subentries.values()} == {
+        MOCK_HOST,
+        MOCK_HOST_B,
+    }
+    own = next(
+        subentry
+        for subentry in hub.subentries.values()
+        if subentry.unique_id == MOCK_HOST
+    )
+    moved = next(
+        subentry
+        for subentry in hub.subentries.values()
+        if subentry.title == MOCK_HOST_B
+    )
+    assert set(issue_registry.issues) == {
+        (DOMAIN, f"migration_disabled_entry_{moved.subentry_id}"),
+        (DOMAIN, f"migration_polling_enabled_{own.subentry_id}"),
     }
 
 
