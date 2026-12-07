@@ -31,6 +31,7 @@ COMPONENTS_WITH_CONFIG_ENTRY_DEMO_PLATFORM = [
     Platform.DATETIME,
     Platform.EVENT,
     Platform.FAN,
+    Platform.FORECAST,
     Platform.GEO_LOCATION,
     Platform.HUMIDIFIER,
     Platform.LAWN_MOWER,
