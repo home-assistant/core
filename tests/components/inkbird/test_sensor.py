@@ -34,9 +34,9 @@ from homeassistant.components.inkbird.coordinator import (
     ACTIVE_SCAN_DURATION,
     FALLBACK_POLL_INTERVAL,
 )
-from homeassistant.components.sensor import ATTR_STATE_CLASS
+from homeassistant.components.sensor import SensorEntityCapabilityAttribute
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_FRIENDLY_NAME, ATTR_UNIT_OF_MEASUREMENT
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -148,9 +148,15 @@ async def test_device_with_corrupt_name(hass: HomeAssistant) -> None:
     temp_sensor = hass.states.get("sensor.ibs_th_eeff_battery")
     temp_sensor_attribtes = temp_sensor.attributes
     assert temp_sensor.state == "87"
-    assert temp_sensor_attribtes[ATTR_FRIENDLY_NAME] == "IBS-TH EEFF Battery"
-    assert temp_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert temp_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        temp_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "IBS-TH EEFF Battery"
+    )
+    assert temp_sensor_attribtes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "%"
+    assert (
+        temp_sensor_attribtes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     assert entry.data[CONF_DEVICE_TYPE] == "IBS-TH"
     assert await hass.config_entries.async_unload(entry.entry_id)
@@ -314,9 +320,15 @@ async def test_notify_sensor(hass: HomeAssistant) -> None:
     temp_sensor = hass.states.get("sensor.iam_t1_eeff_humidity")
     temp_sensor_attribtes = temp_sensor.attributes
     assert temp_sensor.state == "10.24"
-    assert temp_sensor_attribtes[ATTR_FRIENDLY_NAME] == "IAM-T1 EEFF Humidity"
-    assert temp_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert temp_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        temp_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "IAM-T1 EEFF Humidity"
+    )
+    assert temp_sensor_attribtes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "%"
+    assert (
+        temp_sensor_attribtes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     assert entry.data[CONF_DEVICE_TYPE] == "IAM-T1"
 

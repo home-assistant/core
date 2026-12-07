@@ -10,19 +10,15 @@ from pytest_homeassistant.common import async_fire_time_changed, snapshot_platfo
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
 from homeassistant.components.sleepiq.coordinator import LONGER_UPDATE_INTERVAL
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
     UnitOfTime,
 )
@@ -86,12 +82,12 @@ async def test_favorite_firmness(
 
     state = hass.states.get(FAVORITE_L_ENTITY_ID)
     assert state.state == "50.0"
-    assert state.attributes.get(ATTR_ICON) == "mdi:bed-outline"
-    assert state.attributes.get(ATTR_MIN) == 5
-    assert state.attributes.get(ATTR_MAX) == 100
-    assert state.attributes.get(ATTR_STEP) == 5
+    assert state.attributes.get(EntityStateAttribute.ICON) == "mdi:bed-outline"
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 5
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 100
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 5
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == f"{BED_NAME} SleepNumber {BED_NAME} {SLEEPER_L_NAME} Favorite Firmness"
     )
     entry = entity_registry.async_get(FAVORITE_L_ENTITY_ID)
@@ -167,12 +163,12 @@ async def test_actuators(
         f"number.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_right_head_position"
     )
     assert state.state == "60.0"
-    assert state.attributes.get(ATTR_ICON) == "mdi:bed"
-    assert state.attributes.get(ATTR_MIN) == 0
-    assert state.attributes.get(ATTR_MAX) == 100
-    assert state.attributes.get(ATTR_STEP) == 1
+    assert state.attributes.get(EntityStateAttribute.ICON) == "mdi:bed"
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 100
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 1
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == f"{BED_NAME} SleepNumber {BED_NAME} Right Head Position"
     )
 
@@ -186,12 +182,12 @@ async def test_actuators(
         f"number.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_left_head_position"
     )
     assert state.state == "50.0"
-    assert state.attributes.get(ATTR_ICON) == "mdi:bed"
-    assert state.attributes.get(ATTR_MIN) == 0
-    assert state.attributes.get(ATTR_MAX) == 100
-    assert state.attributes.get(ATTR_STEP) == 1
+    assert state.attributes.get(EntityStateAttribute.ICON) == "mdi:bed"
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 100
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 1
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == f"{BED_NAME} SleepNumber {BED_NAME} Left Head Position"
     )
 
@@ -205,12 +201,12 @@ async def test_actuators(
         f"number.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_foot_position"
     )
     assert state.state == "10.0"
-    assert state.attributes.get(ATTR_ICON) == "mdi:bed"
-    assert state.attributes.get(ATTR_MIN) == 0
-    assert state.attributes.get(ATTR_MAX) == 100
-    assert state.attributes.get(ATTR_STEP) == 1
+    assert state.attributes.get(EntityStateAttribute.ICON) == "mdi:bed"
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 100
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 1
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == f"{BED_NAME} SleepNumber {BED_NAME} Foot Position"
     )
 
@@ -252,13 +248,16 @@ async def test_foot_warmer_timer(
         f"number.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_{SLEEPER_L_NAME_LOWER}_foot_warming_timer"
     )
     assert state.state == "120.0"
-    assert state.attributes.get(ATTR_ICON) == "mdi:timer"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTime.MINUTES
-    assert state.attributes.get(ATTR_MIN) == 30
-    assert state.attributes.get(ATTR_MAX) == 360
-    assert state.attributes.get(ATTR_STEP) == 30
+    assert state.attributes.get(EntityStateAttribute.ICON) == "mdi:timer"
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTime.MINUTES
+    )
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 30
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 360
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 30
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == f"{BED_NAME} SleepNumber {BED_NAME} {SLEEPER_L_NAME} Foot Warming Timer"
     )
 
@@ -296,13 +295,16 @@ async def test_core_climate_timer(
         f"number.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_{SLEEPER_L_NAME_LOWER}_core_climate_timer"
     )
     assert state.state == "240.0"
-    assert state.attributes.get(ATTR_ICON) == "mdi:timer"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTime.MINUTES
-    assert state.attributes.get(ATTR_MIN) == 0
-    assert state.attributes.get(ATTR_MAX) == 600
-    assert state.attributes.get(ATTR_STEP) == 30
+    assert state.attributes.get(EntityStateAttribute.ICON) == "mdi:timer"
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTime.MINUTES
+    )
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 600
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 30
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == f"{BED_NAME} SleepNumber {BED_NAME} {SLEEPER_L_NAME} Core Climate Timer"
     )
 
