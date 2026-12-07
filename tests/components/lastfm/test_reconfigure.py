@@ -5,8 +5,8 @@ from datetime import timedelta
 from threading import Event
 from unittest.mock import MagicMock, patch
 
-import pytest
 from pylast import MalformedResponseError, NetworkError, WSError
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.lastfm.const import (

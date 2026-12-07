@@ -16,8 +16,8 @@ from .const import (
     CONF_API_SECRET,
     CONF_MAIN_USER,
     CONF_SESSION_KEY,
-    CONF_USERS,
     CONF_USER_SESSION_KEYS,
+    CONF_USERS,
     DOMAIN,
     ERROR_CODE_INVALID_SESSION_KEY,
     ERROR_CODE_LOGIN_REQUIRED,
@@ -181,4 +181,3 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
             api_secret=api_secret,
             session_key=session_key,
         )
-
