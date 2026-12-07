@@ -119,9 +119,12 @@ class Alpha2BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
 
             await self._async_set_heat_area_attributes(heat_area_id, update_data)
 
-    def _get_active_temperature_attribute(self, heat_area_id: str) -> str | None:
+    def _get_active_temperature_attribute(
+        self, heat_area_id: str, *, heat_area_mode: int | None = None
+    ) -> str | None:
         """Return the active day/night temperature attribute for a heat area."""
-        heat_area_mode = self.data["heat_areas"][heat_area_id]["HEATAREA_MODE"]
+        if heat_area_mode is None:
+            heat_area_mode = self.data["heat_areas"][heat_area_id]["HEATAREA_MODE"]
         is_cooling = self.get_cooling()
         if heat_area_mode == 1:
             return "T_COOL_DAY" if is_cooling else "T_HEAT_DAY"
@@ -191,6 +194,20 @@ class Alpha2BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         if heat_area_mode not in (0, 1, 2):
             raise ValueError(f"Invalid heat area mode: {heat_area_mode}")
         async with self._heat_area_locks[heat_area_id]:
+            heat_area = self.data["heat_areas"][heat_area_id]
+            active_temperature_attribute = self._get_active_temperature_attribute(
+                heat_area_id, heat_area_mode=heat_area_mode
+            )
+            target_temperature = None
+            if active_temperature_attribute is not None:
+                target_temperature = heat_area[active_temperature_attribute]
+                minimum = heat_area.get("T_TARGET_MIN", 0)
+                maximum = heat_area.get("T_TARGET_MAX", 30)
+                if target_temperature < minimum or target_temperature > maximum:
+                    raise HomeAssistantError(
+                        "The target temperature must be within the current limits"
+                    )
+
             _LOGGER.debug(
                 "Setting mode of heat area %s to %d",
                 heat_area_id,
@@ -205,15 +222,11 @@ class Alpha2BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                     "Failed to set heat area mode, communication error with alpha2 base"
                 ) from http_err
 
-            heat_area = self.data["heat_areas"][heat_area_id]
             heat_area["HEATAREA_MODE"] = heat_area_mode
             updated_attributes: dict[str, float | int] = {
                 "HEATAREA_MODE": heat_area_mode
             }
-            if active_temperature_attribute := self._get_active_temperature_attribute(
-                heat_area_id
-            ):
-                target_temperature = heat_area[active_temperature_attribute]
+            if target_temperature is not None:
                 heat_area["T_TARGET"] = target_temperature
                 updated_attributes["T_TARGET"] = target_temperature
 

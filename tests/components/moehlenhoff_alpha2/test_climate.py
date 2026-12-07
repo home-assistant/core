@@ -6,6 +6,7 @@ from unittest.mock import call, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from moehlenhoff_alpha2 import Alpha2Base
+import pytest
 from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
@@ -343,4 +344,52 @@ async def test_preset_write_revisions_preserve_round_trip_during_poll(
     assert heat_area["HEATAREA_MODE"] == 1
     assert heat_area["T_TARGET"] == 21.0
     assert (state := hass.states.get(hass.states.async_entity_ids(climate.DOMAIN)[0]))
+    assert state.attributes[climate.ATTR_PRESET_MODE] == PRESET_DAY
+
+
+async def test_reject_preset_with_target_temperature_outside_limits(
+    hass: HomeAssistant,
+) -> None:
+    """Test a preset with an out-of-range temperature is not activated."""
+    with patch(
+        "homeassistant.components.moehlenhoff_alpha2.PLATFORMS",
+        [Platform.CLIMATE, Platform.NUMBER],
+    ):
+        entry = await init_integration(hass)
+
+    climate_entity_id = hass.states.async_entity_ids(climate.DOMAIN)[0]
+    with patch(
+        "homeassistant.components.moehlenhoff_alpha2.coordinator.Alpha2Base.update_heat_area"
+    ) as mock_update_heat_area:
+        await hass.services.async_call(
+            number.DOMAIN,
+            SERVICE_SET_VALUE,
+            {
+                ATTR_ENTITY_ID: "number.buro_heating_temperature_night",
+                ATTR_VALUE: 40.0,
+            },
+            blocking=True,
+        )
+
+        with pytest.raises(
+            HomeAssistantError,
+            match="The target temperature must be within the current limits",
+        ):
+            await hass.services.async_call(
+                climate.DOMAIN,
+                climate.SERVICE_SET_PRESET_MODE,
+                {
+                    ATTR_ENTITY_ID: climate_entity_id,
+                    climate.ATTR_PRESET_MODE: PRESET_NIGHT,
+                },
+                blocking=True,
+            )
+
+    assert mock_update_heat_area.await_args_list == [
+        call("Alpha2Test:1", {"T_HEAT_NIGHT": 40.0})
+    ]
+    heat_area = entry.runtime_data.data["heat_areas"]["Alpha2Test:1"]
+    assert heat_area["HEATAREA_MODE"] == 1
+    assert heat_area["T_TARGET"] == 21.0
+    assert (state := hass.states.get(climate_entity_id))
     assert state.attributes[climate.ATTR_PRESET_MODE] == PRESET_DAY
