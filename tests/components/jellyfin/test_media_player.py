@@ -1,11 +1,17 @@
 """Tests for the Jellyfin media_player platform."""
 
+from collections.abc import Generator
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.jellyfin.const import DOMAIN
 from homeassistant.components.media_player import (
@@ -31,18 +37,33 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
     ATTR_ENTITY_PICTURE,
     ATTR_FRIENDLY_NAME,
     ATTR_ICON,
     ATTR_SUPPORTED_FEATURES,
     CommonServiceArgument,
+    Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.dt import utcnow
 
 from . import async_load_json_fixture
+
+
+@pytest.fixture(autouse=True)
+def override_platforms() -> Generator[None]:
+    """Override PLATFORMS."""
+    with patch("homeassistant.components.jellyfin.PLATFORMS", [Platform.MEDIA_PLAYER]):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def media_proxy_token() -> Generator[None]:
+    """Freeze the media proxy token, which otherwise varies per run."""
+    with patch("secrets.token_hex", return_value="mock_token"):
+        yield
 
 
 async def test_media_player(
@@ -52,31 +73,13 @@ async def test_media_player(
     init_integration: MockConfigEntry,
     mock_jellyfin: MagicMock,
     mock_api: MagicMock,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the Jellyfin media player."""
-    state = hass.states.get("media_player.jellyfin_device")
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
-    assert state
-    assert state.state == MediaPlayerState.PAUSED
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "JELLYFIN-DEVICE"
-    assert state.attributes.get(ATTR_ICON) is None
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) == 0.0
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_MUTED) is True
-    assert state.attributes.get(ATTR_MEDIA_DURATION) == 60
-    assert state.attributes.get(ATTR_MEDIA_POSITION) == 10
-    assert state.attributes.get(ATTR_MEDIA_POSITION_UPDATED_AT)
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_ID) == "EPISODE-UUID"
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) == MediaType.TVSHOW
-    assert state.attributes.get(ATTR_MEDIA_SERIES_TITLE) == "SERIES"
-    assert state.attributes.get(ATTR_MEDIA_SEASON) == 1
-    assert state.attributes.get(ATTR_MEDIA_EPISODE) == 3
-
-    entry = entity_registry.async_get(state.entity_id)
+    entry = entity_registry.async_get("media_player.jellyfin_device")
     assert entry
-    assert entry.device_id
-    assert entry.entity_category is None
-    assert entry.unique_id == "SERVER-UUID-SESSION-UUID"
 
     assert len(mock_api.sessions.mock_calls) == 1
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
@@ -157,7 +160,7 @@ async def test_services(
         MP_DOMAIN,
         "play_media",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "media_content_type": "",
             "media_content_id": "ITEM-UUID",
         },
@@ -174,7 +177,7 @@ async def test_services(
         MP_DOMAIN,
         "media_pause",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
         },
         blocking=True,
     )
@@ -184,7 +187,7 @@ async def test_services(
         MP_DOMAIN,
         "media_play",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
         },
         blocking=True,
     )
@@ -194,7 +197,7 @@ async def test_services(
         MP_DOMAIN,
         "media_play_pause",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
         },
         blocking=True,
     )
@@ -204,7 +207,7 @@ async def test_services(
         MP_DOMAIN,
         "media_seek",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "seek_position": 10,
         },
         blocking=True,
@@ -219,7 +222,7 @@ async def test_services(
         MP_DOMAIN,
         "media_stop",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
         },
         blocking=True,
     )
@@ -229,7 +232,7 @@ async def test_services(
         MP_DOMAIN,
         "volume_set",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "volume_level": 0.5,
         },
         blocking=True,
@@ -240,7 +243,7 @@ async def test_services(
         MP_DOMAIN,
         "volume_mute",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "is_volume_muted": True,
         },
         blocking=True,
@@ -251,7 +254,7 @@ async def test_services(
         MP_DOMAIN,
         "volume_mute",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "is_volume_muted": False,
         },
         blocking=True,
@@ -282,7 +285,7 @@ async def test_services_enqueue(
             MP_DOMAIN,
             "play_media",
             {
-                ATTR_ENTITY_ID: state.entity_id,
+                TargetKey.ENTITY_ID: state.entity_id,
                 "media_content_type": "",
                 "media_content_id": "ITEM-UUID",
                 "enqueue": enqueue_val,
@@ -335,6 +338,18 @@ async def test_browse_media(
     """Test Jellyfin browse media."""
     client = await hass_ws_client()
 
+    folders = mock_api.get_media_folders.return_value["Items"]
+    folders.append(
+        {
+            "Id": "music-without-art",
+            "Name": "Music",
+            "Type": "CollectionFolder",
+            "CollectionType": "music",
+            "IsFolder": True,
+            "ImageTags": {},
+        }
+    )
+
     # browse root folder
     await client.send_json(
         {
@@ -361,6 +376,10 @@ async def test_browse_media(
     assert response["result"]["media_content_id"] == ""
     assert response["result"]["media_content_type"] == "root"
     assert response["result"]["title"] == "Jellyfin"
+    assert (
+        response["result"]["children"][1]["thumbnail"]
+        == "/api/brands/integration/jellyfin/logo.png"
+    )
     assert response["result"]["can_search"] is False
     assert response["result"]["children"][0] == expected_child_item
 

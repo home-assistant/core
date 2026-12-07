@@ -126,6 +126,7 @@ class PipelineRun:
     """Thread that records audio to debug_recording_dir."""
     debug_recording_queue: Queue[str | bytes | None] | None = None
     """Queue to communicate with the debug recording thread."""
+    wake_word_verification: str | None = field(init=False, default=None)
     _device_id: str | None = None
     _satellite_id: str | None = None
     _processor: _PipelineProcessor = field(init=False, repr=False)
@@ -223,7 +224,12 @@ class PipelineRun:
         try:
             self.capture_audio(None)
             await self._stop_debug_recording_thread()
-            self.process_event(PipelineEvent(PipelineEventType.RUN_END))
+            data = (
+                {"wake_word_verification": self.wake_word_verification}
+                if self.wake_word_verification is not None
+                else None
+            )
+            self.process_event(PipelineEvent(PipelineEventType.RUN_END, data))
         finally:
             self._unregister()
 
