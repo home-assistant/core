@@ -7,10 +7,8 @@ from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
     UpdateServiceArgument,
 )
@@ -77,11 +75,11 @@ async def test_qnap_qsw_update(
     assert update is not None
     assert update.state == STATE_OFF
     assert (
-        update.attributes[ATTR_INSTALLED_VERSION]
+        update.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
         == FIRMWARE_UPDATE_CHECK_MOCK[API_RESULT][API_VERSION]
     )
     assert (
-        update.attributes[ATTR_LATEST_VERSION]
+        update.attributes[UpdateEntityStateAttribute.LATEST_VERSION]
         == FIRMWARE_UPDATE_CHECK_MOCK[API_RESULT][API_VERSION]
     )
-    assert update.attributes[ATTR_IN_PROGRESS] is False
+    assert update.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
