@@ -1262,7 +1262,9 @@ async def websocket_provision_smart_start_node(
         additional_properties["device_id"] = device.id
 
     await driver.controller.async_provision_smart_start_node(
-        # Send the whole QR info so the entry keeps supportedProtocols and the device IDs
+        # Provision with every field from the QR code
+        # Replace the protocol with the one the user picked, if any
+        # Set additional_properties because it may now hold the HA device ID
         dataclasses.replace(
             qr_info,
             protocol=msg.get(PROTOCOL, qr_info.protocol),
