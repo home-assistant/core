@@ -162,6 +162,10 @@ class ViCareClimate(ViCareEntity, ClimateEntity):
                 )
 
             with suppress(PyViCareNotSupportedFeatureError):
+                if (stepping := self._api.getActiveProgramStepping()) is not None:
+                    self._attr_target_temperature_step = stepping
+
+            with suppress(PyViCareNotSupportedFeatureError):
                 self._attributes["active_vicare_mode"] = self._current_mode = (
                     self._api.getActiveMode()
                 )
