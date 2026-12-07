@@ -397,7 +397,7 @@ class NetatmoCamera(NetatmoBaseCamera):
                 return
 
             if event_type == EVENT_TYPE_DISCONNECTION:
-                _LOGGER.debug(
+                _LOGGER.info(
                     "Camera %s has received %s event, marking as unavailable",
                     data["camera_id"],
                     event_type,
@@ -412,7 +412,7 @@ class NetatmoCamera(NetatmoBaseCamera):
                 )
                 self._override_on = False
             elif event_type == EVENT_TYPE_CONNECTION:
-                _LOGGER.debug(
+                _LOGGER.info(
                     "Camera %s has received %s event, marking as available",
                     data["camera_id"],
                     event_type,
@@ -584,7 +584,7 @@ class NetatmoDoorbell(NetatmoBaseCamera):
                 return
 
             if event_type == EVENT_TYPE_DISCONNECTION:
-                _LOGGER.debug(
+                _LOGGER.info(
                     "Doorbell %s has received %s event, marking as unavailable",
                     data["camera_id"],
                     event_type,
@@ -593,7 +593,7 @@ class NetatmoDoorbell(NetatmoBaseCamera):
                 self.device.mark_unreachable()
 
             elif event_type == EVENT_TYPE_CONNECTION:
-                _LOGGER.debug(
+                _LOGGER.info(
                     "Doorbell %s has received %s event, marking as available",
                     data["camera_id"],
                     event_type,
