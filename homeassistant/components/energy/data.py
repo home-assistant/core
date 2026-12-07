@@ -323,7 +323,7 @@ class FixedCostType(TypedDict):
     """Dictionary holding a fixed cost, like a standing charge."""
 
     id: str
-    type: Literal["grid", "gas", "water"]
+    type: Literal["grid", "gas", "water", "heat"]
     name: str
 
     # Charged at the start of each period, exactly one of these is set
@@ -919,7 +919,7 @@ FIXED_COST_SCHEMA = probatio.All(
     probatio.Schema(
         {
             probatio.Required("id"): probatio.All(str, probatio.Length(min=1)),
-            probatio.Required("type"): probatio.In(("grid", "gas", "water")),
+            probatio.Required("type"): probatio.In(("grid", "gas", "water", "heat")),
             probatio.Required("name"): probatio.All(str, probatio.Length(min=1)),
             probatio.Optional("number_amount", default=None): probatio.Any(
                 None, probatio.All(probatio.Coerce(float), _fixed_cost_finite_amount)
