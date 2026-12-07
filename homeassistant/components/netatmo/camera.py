@@ -502,7 +502,7 @@ class NetatmoCamera(NetatmoBaseCamera):
     @override
     def motion_detection_enabled(self) -> bool:
         """Return motion detection state derived directly from camera state."""
-        return self.is_on
+        return self._is_monitoring
 
     @property
     @override
