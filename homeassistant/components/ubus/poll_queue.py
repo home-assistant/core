@@ -72,7 +72,10 @@ class PollQueue:
         the next submit.
         """
         if len(self._pending) >= MAX_CONCURRENT_POLLS:
-            _LOGGER.warning(
+            # Deferred by the cap, not failed: the settle which frees a
+            # slot drains this router at once, so a healthy setup hits
+            # the cap routinely and the skip is not a warning.
+            _LOGGER.debug(
                 "Skipping poll of %s: %d router polls are in flight",
                 host.host,
                 MAX_CONCURRENT_POLLS,

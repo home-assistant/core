@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from datetime import timedelta
+import logging
 import threading
 from types import CoroutineType, MappingProxyType
 from typing import Any
@@ -2188,7 +2189,7 @@ async def test_responsive_router_result_publishes_without_waiting_for_the_slow_r
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_router_beyond_the_poll_cap_is_skipped_with_a_warning(
+async def test_router_beyond_the_poll_cap_is_skipped_at_debug_level(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     entity_registry: er.EntityRegistry,
@@ -2196,15 +2197,16 @@ async def test_router_beyond_the_poll_cap_is_skipped_with_a_warning(
     caplog: pytest.LogCaptureFixture,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a router beyond the poll cap is skipped, with a warning.
+    """Test a router beyond the poll cap is skipped, logged at debug.
 
     The cap bounds the polls running in the shared executor, so a
-    router beyond it is not polled on the tick, and the skip is
-    logged naming the host and the cap, as a skipped submit must be
-    visible, not silent. The skip does not stand the router unpolled
-    for a tick: the settle whose poll freed the slot drains it at
-    once, so every router is polled on every tick.
+    router beyond it is not polled on the tick. The skip is deferred
+    by the cap, not failed — the settle whose poll freed the slot
+    drains it at once, so every router is polled on every tick — and
+    a healthy large setup hits the cap routinely, so the skip is
+    logged at debug: traceable, but not a warning.
     """
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.ubus.poll_queue")
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -2230,18 +2232,21 @@ async def test_router_beyond_the_poll_cap_is_skipped_with_a_warning(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    # The setup's tick polled A and B under the cap and skipped C
-    # with a warning naming the host and the cap; the settle that
-    # freed the slot drained C, so the skip stood no router unpolled
-    # for the interval.
+    # The setup's tick polled A and B under the cap and skipped C at
+    # debug naming the host and the cap; the settle that freed the
+    # slot drained C, so the skip stood no router unpolled for the
+    # interval.
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 1
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 1
     assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 1
-    assert "Skipping poll of 192.168.1.3" in caplog.text
+    assert any(
+        r.levelname == "DEBUG" and "Skipping poll of 192.168.1.3" in r.getMessage()
+        for r in caplog.records
+    )
 
     with HeldPolls(ubus, hass) as held:
-        # The tick polls A and B under the cap and skips C again,
-        # with its warning; the cap holds the two polls in flight.
+        # The tick polls A and B under the cap and skips C again at
+        # debug; the cap holds the two polls in flight.
         freezer.tick(timedelta(seconds=31))
         async_fire_time_changed(hass)
         await held.await_started(MOCK_HOST)
