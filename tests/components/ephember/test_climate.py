@@ -10,6 +10,9 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
+    PRESET_BOOST,
+    PRESET_NONE,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
@@ -24,6 +27,7 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
 
@@ -83,6 +87,62 @@ async def test_set_temperature_and_mode(
         blocking=True,
     )
     mock_ember.set_zone_mode.assert_called_once_with("zone1", ZoneMode.OFF)
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_boost_preset(hass: HomeAssistant, mock_ember: MagicMock) -> None:
+    """Test the boost preset shows and starts or ends a boost."""
+
+    state = hass.states.get("climate.radiators")
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
+        PRESET_NONE,
+        PRESET_BOOST,
+    ]
+    state = hass.states.get("climate.hot_water")
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_BOOST
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: "climate.radiators",
+            ClimateServiceArgument.PRESET_MODE: PRESET_BOOST,
+        },
+        blocking=True,
+    )
+    mock_ember.activate_zone_boost.assert_called_once_with("zone1", num_hours=1)
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: "climate.hot_water",
+            ClimateServiceArgument.PRESET_MODE: PRESET_NONE,
+        },
+        blocking=True,
+    )
+    mock_ember.deactivate_zone_boost.assert_called_once_with("zone2")
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_boost_preset_not_confirmed(
+    hass: HomeAssistant, mock_ember: MagicMock
+) -> None:
+    """Test an error is raised when the gateway doesn't confirm a boost."""
+
+    mock_ember.activate_zone_boost.return_value = False
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_PRESET_MODE,
+            {
+                TargetKey.ENTITY_ID: "climate.radiators",
+                ClimateServiceArgument.PRESET_MODE: PRESET_BOOST,
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "boost_not_confirmed"
 
 
 @pytest.mark.usefixtures("init_integration")

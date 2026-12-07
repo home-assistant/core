@@ -35,6 +35,11 @@
       }
     }
   },
+  "exceptions": {
+    "boost_not_confirmed": {
+      "message": "{zone} did not confirm the boost change. Check that the EPH Ember gateway is online and try again."
+    }
+  },
   "issues": {
     "deprecated_yaml_import_issue_cannot_connect": {
       "description": "Configuring {integration_title} using YAML is being removed but there was a connection error importing your YAML configuration.\n\nEnsure the EPH Ember cloud is reachable and restart Home Assistant to try again, or remove the `{domain}` climate platform from your `configuration.yaml` and set up the integration through the UI.",
