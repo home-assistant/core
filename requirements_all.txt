@@ -467,7 +467,7 @@ aiosaj==0.2.2
 aioseafile==0.1.3
 
 # homeassistant.components.shelly
-aioshelly==14.7.0
+aioshelly==14.8.0
 
 # homeassistant.components.skybell
 aioskybell==23.12.0
@@ -488,7 +488,7 @@ aiosteamist==1.0.1
 aiostreammagic==2.13.2
 
 # homeassistant.components.switcher_kis
-aioswitcher==6.7.0
+aioswitcher==6.8.0
 
 # homeassistant.components.syncthing
 aiosyncthing==0.7.1
@@ -635,7 +635,7 @@ asusrouter==1.21.3
 # homeassistant.components.upnp
 # homeassistant.components.wiim
 # homeassistant.components.yeelight
-async-upnp-client==0.49.0
+async-upnp-client==0.49.1
 
 # homeassistant.components.arve
 asyncarve==0.1.1
@@ -1751,7 +1751,7 @@ mozart-api==6.5.0.26.0
 mullvad-api==1.0.0
 
 # homeassistant.components.music_assistant
-music-assistant-client==1.9.0
+music-assistant-client==1.10.0
 
 # homeassistant.components.tts
 mutagen==1.48.1
@@ -2278,7 +2278,7 @@ pyebox==1.1.4
 pyecoforest==0.4.0
 
 # homeassistant.components.econet
-pyeconet==0.3.1
+pyeconet==0.3.3
 
 # homeassistant.components.ista_ecotrend
 pyecotrend-ista==3.4.0
