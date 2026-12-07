@@ -1,10 +1,12 @@
 """Offer API to configure Home Assistant auth."""
 
+from functools import partial
 import logging
 from typing import Any
 
 import probatio
 
+from homeassistant.auth import InvalidAuthError
 from homeassistant.auth.models import User
 from homeassistant.components import websocket_api
 from homeassistant.core import Context, HomeAssistant, callback
@@ -241,7 +243,22 @@ async def websocket_impersonate(
 
     impersonator = connection.user
     refresh_token = await hass.auth.async_create_refresh_token(
-        user, current.client_id, impersonator=impersonator
+        user,
+        current.client_id,
+        credential=current.credential,
+        impersonator=impersonator,
+    )
+    try:
+        access_token = hass.auth.async_create_access_token(
+            refresh_token, connection.remote
+        )
+    except InvalidAuthError as err:
+        hass.auth.async_remove_refresh_token(refresh_token)
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, str(err))
+        return
+
+    unsub_session_revoked = hass.auth.async_register_revoke_token_callback(
+        current.id, partial(hass.auth.async_remove_refresh_token, refresh_token)
     )
     event_data = {
         "user_id": user.id,
@@ -256,6 +273,8 @@ async def websocket_impersonate(
 
     @callback
     def impersonation_ended() -> None:
+        if hass.auth.async_get_refresh_token(current.id):
+            unsub_session_revoked()
         _LOGGER.info("%s stopped impersonating %s", impersonator.name, user.name)
         hass.bus.async_fire(
             EVENT_USER_IMPERSONATION_ENDED,
@@ -269,7 +288,7 @@ async def websocket_impersonate(
     connection.send_result(
         msg["id"],
         {
-            "access_token": hass.auth.async_create_access_token(refresh_token),
+            "access_token": access_token,
             "token_type": "Bearer",
             "refresh_token": refresh_token.token,
             "expires_in": int(refresh_token.access_token_expiration.total_seconds()),

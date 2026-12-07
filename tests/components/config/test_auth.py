@@ -560,7 +560,10 @@ async def test_impersonate_self_or_unknown(
 
 
 async def test_impersonate(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
+    hass_admin_credential: auth_models.Credentials,
 ) -> None:
     """Test impersonating a user."""
     user = MockUser(name="Kid").add_to_hass(hass)
@@ -587,6 +590,7 @@ async def test_impersonate(
     assert refresh_token.token == data["refresh_token"]
     assert refresh_token.client_id == CLIENT_ID
     assert refresh_token.impersonator_user_id == hass_admin_user.id
+    assert refresh_token.credential is hass_admin_credential
 
     event_data = {
         "user_id": user.id,
@@ -604,6 +608,30 @@ async def test_impersonate(
     assert len(ended) == 1
     assert ended[0].data == event_data
     assert ended[0].context.user_id == hass_admin_user.id
+
+
+async def test_impersonation_ends_with_admin_session(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_access_token: str
+) -> None:
+    """Test revoking the session of the administrator ends the impersonation."""
+    user = MockUser().add_to_hass(hass)
+    ended = async_capture_events(hass, auth_config.EVENT_USER_IMPERSONATION_ENDED)
+    client = await hass_ws_client(hass, hass_access_token)
+
+    await client.send_json(
+        {"id": 5, "type": "config/auth/impersonate", "user_id": user.id}
+    )
+
+    result = await client.receive_json()
+    assert result["success"], result
+    assert len(user.refresh_tokens) == 1
+
+    hass.auth.async_remove_refresh_token(
+        hass.auth.async_validate_access_token(hass_access_token)
+    )
+    await hass.async_block_till_done()
+    assert not user.refresh_tokens
+    assert len(ended) == 1
 
 
 async def test_impersonate_requires_login_session(

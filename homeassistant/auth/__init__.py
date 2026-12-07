@@ -206,11 +206,17 @@ class AuthManager:
         """Set up the auth manager."""
         hass = self.hass
         hass.async_add_shutdown_job(
-            HassJob(
-                self._async_cancel_expiration_schedule, job_type=HassJobType.Callback
-            )
+            HassJob(self._async_shutdown, job_type=HassJobType.Callback)
         )
         self._async_track_next_refresh_token_expiration()
+
+    @callback
+    def _async_shutdown(self) -> None:
+        """Stop tracking expirations and end impersonation sessions."""
+        self._async_cancel_expiration_schedule()
+        for refresh_token in self._store.async_get_refresh_tokens():
+            if refresh_token.impersonator_user_id is not None:
+                self.async_remove_refresh_token(refresh_token)
 
     @property
     def auth_providers(self) -> list[AuthProvider]:
@@ -564,14 +570,33 @@ class AuthManager:
     @callback
     def async_get_refresh_token(self, token_id: str) -> models.RefreshToken | None:
         """Get refresh token by id."""
-        return self._store.async_get_refresh_token(token_id)
+        return self._async_drop_expired_impersonation(
+            self._store.async_get_refresh_token(token_id)
+        )
 
     @callback
     def async_get_refresh_token_by_token(
         self, token: str
     ) -> models.RefreshToken | None:
         """Get refresh token by token."""
-        return self._store.async_get_refresh_token_by_token(token)
+        return self._async_drop_expired_impersonation(
+            self._store.async_get_refresh_token_by_token(token)
+        )
+
+    @callback
+    def _async_drop_expired_impersonation(
+        self, refresh_token: models.RefreshToken | None
+    ) -> models.RefreshToken | None:
+        """Remove an impersonation refresh token that is past its expiry."""
+        if (
+            refresh_token is not None
+            and refresh_token.impersonator_user_id is not None
+            and refresh_token.expire_at is not None
+            and refresh_token.expire_at <= time.time()
+        ):
+            self.async_remove_refresh_token(refresh_token)
+            return None
+        return refresh_token
 
     @callback
     def async_remove_refresh_token(self, refresh_token: models.RefreshToken) -> None:

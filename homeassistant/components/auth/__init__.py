@@ -524,9 +524,13 @@ class LinkUserView(HomeAssistantView):
         hass = request.app[KEY_HASS]
         user: User = request["hass_user"]
 
-        if async_get_impersonation_token(hass, request.get(KEY_HASS_REFRESH_TOKEN_ID)):
+        if (refresh_token_id := request.get(KEY_HASS_REFRESH_TOKEN_ID)) and (
+            (refresh_token := hass.auth.async_get_refresh_token(refresh_token_id))
+            is None
+            or refresh_token.impersonator_user_id
+        ):
             return self.json_message(
-                "Unable to link credentials while impersonating",
+                "Unable to link credentials with this session",
                 status_code=HTTPStatus.FORBIDDEN,
             )
 

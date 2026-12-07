@@ -823,7 +823,30 @@ async def test_impersonation_refresh_token(hass: HomeAssistant) -> None:
     with freeze_time(now + timedelta(hours=1, seconds=5)):
         async_fire_time_changed(hass, now + timedelta(hours=1, seconds=5))
         await hass.async_block_till_done()
-        assert manager.async_get_refresh_token(refresh_token.id) is None
+        assert refresh_token.id not in user.refresh_tokens
+
+
+async def test_impersonation_refresh_token_expired_or_shutdown(
+    hass: HomeAssistant,
+) -> None:
+    """Test impersonation tokens end at expiry without cleanup and at shutdown."""
+    manager = await auth.auth_manager_from_config(hass, [], [])
+    admin = MockUser().add_to_auth_manager(manager)
+    user = MockUser().add_to_auth_manager(manager)
+    now = dt_util.utcnow()
+    with freeze_time(now):
+        expired = await manager.async_create_refresh_token(
+            user, CLIENT_ID, impersonator=admin
+        )
+
+    with freeze_time(now + timedelta(hours=1, seconds=5)):
+        assert manager.async_get_refresh_token(expired.id) is None
+        assert expired.id not in user.refresh_tokens
+
+    own_token = await manager.async_create_refresh_token(user, CLIENT_ID)
+    await manager.async_create_refresh_token(user, CLIENT_ID, impersonator=admin)
+    manager._async_shutdown()
+    assert list(user.refresh_tokens) == [own_token.id]
 
 
 async def test_impersonation_tokens_removed_with_impersonator(
