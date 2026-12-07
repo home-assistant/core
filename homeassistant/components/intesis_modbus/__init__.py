@@ -43,7 +43,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: IntesisConfigEntry) -> N
         )
     except HomeAssistantError as err:
         raise ConfigEntryError(
-            translation_domain=DOMAIN, translation_key="device_in_use"
+            translation_domain=err.translation_domain,
+            translation_key=err.translation_key,
+            translation_placeholders=err.translation_placeholders,
         ) from err
     device = IntesisSingleUnitGateway(
         unit,
