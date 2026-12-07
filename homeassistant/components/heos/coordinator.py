@@ -105,7 +105,7 @@ class HeosCoordinator(DataUpdateCoordinator[None]):
         """Set up the coordinator; connect to the host; and retrieve initial data."""
         # Add before connect as it may occur during initial connection
         self.heos.add_on_user_credentials_invalid(
-            self._async_sign_in_with_stored_credentials
+            self._async_on_user_credentials_invalid
         )
         # Connect to the device
         try:
@@ -246,6 +246,10 @@ class HeosCoordinator(DataUpdateCoordinator[None]):
     def _is_stored_credential_recovery_suppressed(self) -> bool:
         return self._suppress_stored_credential_recovery
 
+    async def _async_on_user_credentials_invalid(self) -> None:
+        self._async_reset_sign_in_retries()
+        await self._async_sign_in_with_stored_credentials()
+
     async def _async_sign_in_with_stored_credentials(self) -> None:
         assert self.config_entry is not None
         if self._is_stored_credential_recovery_suppressed():
@@ -330,6 +334,7 @@ class HeosCoordinator(DataUpdateCoordinator[None]):
                 and not self._suppress_stored_credential_recovery
                 and self._has_stored_credentials()
             ):
+                self._async_reset_sign_in_retries()
                 await self._async_sign_in_with_stored_credentials()
             # Debounce because we may have received multiple
             # qualifying events in rapid succession.

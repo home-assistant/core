@@ -1,5 +1,6 @@
 """Config flow to configure Heos."""
 
+import asyncio
 from collections.abc import Mapping
 import logging
 from typing import TYPE_CHECKING, Any, override
@@ -81,6 +82,9 @@ async def _validate_auth(
             errors["base"] = "unknown"
             _LOGGER.exception("Unexpected error occurred during sign-out")
             return False
+        except asyncio.CancelledError:
+            entry.runtime_data.resume_stored_credential_recovery()
+            raise
         else:
             _LOGGER.debug("Successfully signed-out of HEOS Account")
             return True
@@ -112,6 +116,9 @@ async def _validate_auth(
         errors["base"] = "unknown"
         _LOGGER.exception("Unexpected error occurred during sign-in")
         return False
+    except asyncio.CancelledError:
+        entry.runtime_data.resume_stored_credential_recovery()
+        raise
     else:
         _LOGGER.debug(
             "Successfully signed-in to HEOS Account: %s",
