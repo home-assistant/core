@@ -149,7 +149,7 @@
       "message": "{host} answered with an error"
     },
     "forge_invalid_repository": {
-      "message": "{host} answered with a repository name that cannot be used"
+      "message": "{host} answered with repository data that cannot be used"
     },
     "forge_tree_too_large": {
       "message": "The repository on {host} has too many files to read"
