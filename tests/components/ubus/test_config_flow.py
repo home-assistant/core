@@ -36,7 +36,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, UnknownHandler
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.translation import async_get_translations
-from homeassistant.setup import async_setup_component
 
 from .conftest import (
     MAC_PHONE,
@@ -525,7 +524,7 @@ async def test_subentry_reconfigure_keeps_host_collision_repair_while_duplicate_
         entry_id="00000000000000000000000000B",
     )
     duplicate.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     kept = next(
@@ -580,7 +579,7 @@ async def test_subentry_reconfigure_clears_host_collision_repair_once_host_free(
         entry_id="00000000000000000000000000B",
     )
     duplicate.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     kept = next(

@@ -210,10 +210,10 @@ async def test_reenabled_entry_racing_hub_reload_merges_into_hub(
 ) -> None:
     """Test an entry re-enabled during a hub reload merges into the hub.
 
-    The startup consolidation may have run before a hub existed, so a
-    late entry set up while the hub reloads must wait for the hub
-    instead of starting its own coordinator, or the two entries would
-    track separate presence views.
+    The startup consolidation runs as the hub is enabled, before the
+    late entry exists, so a late entry set up while the hub reloads
+    must wait for the hub instead of starting its own coordinator, or
+    the two entries would track separate presence views.
     """
     hub = MockConfigEntry(
         domain=DOMAIN,
@@ -224,9 +224,6 @@ async def test_reenabled_entry_racing_hub_reload_merges_into_hub(
         subentries_data=[router_subentry_data(MOCK_CONFIG)],
     )
     hub.add_to_hass(hass)
-    # The component is set up before the hub, so the startup
-    # consolidation consolidates nothing.
-    assert await async_setup_component(hass, DOMAIN, {})
     assert await hass.config_entries.async_set_disabled_by(hub.entry_id, None)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hub.state is ConfigEntryState.LOADED
@@ -545,6 +542,11 @@ async def test_hub_merge_skips_candidate_reenabled_mid_loop(
         disabled_by=ConfigEntryDisabler.USER,
     )
     re_enabled.add_to_hass(hass)
+    # The startup consolidation must run with no enabled entry, so
+    # it elects no hub and leaves the disabled candidates to the
+    # hub's entry setup under test; an entry setup would run the
+    # migration with the hub present and absorb them itself.
+    # pylint: disable-next=home-assistant-tests-setup-component-config-entry
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done(wait_background_tasks=True)
     hub = MockConfigEntry(
@@ -619,7 +621,7 @@ async def test_late_merge_hub_disabled_mid_merge_keeps_entrant(
         subentries_data=[router_subentry_data(MOCK_CONFIG)],
     )
     hub.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hub.state is ConfigEntryState.LOADED
 
@@ -751,7 +753,9 @@ async def test_migration_survives_candidate_removal_winning_lock_queue(
         )
 
     with patch.object(ConfigEntries, "async_entries", side_effect=gate_entries):
-        setup_task = hass.async_create_task(async_setup_component(hass, DOMAIN, {}))
+        setup_task = hass.async_create_task(
+            hass.config_entries.async_setup(hub.entry_id)
+        )
         async with asyncio.timeout(10):
             await listed.wait()
         release.set()
@@ -788,7 +792,7 @@ async def test_merge_into_failed_unload_hub_defers_removal(
         subentries_data=[router_subentry_data(MOCK_CONFIG)],
     )
     hub.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hub.state is ConfigEntryState.LOADED
 
@@ -844,7 +848,7 @@ async def test_late_merge_hub_removal_winning_lock_queue_keeps_entrant(
         subentries_data=[router_subentry_data(MOCK_CONFIG)],
     )
     hub.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hub.state is ConfigEntryState.LOADED
 
@@ -914,7 +918,7 @@ async def test_late_merge_hub_removed_after_transfer_leaves_no_repair(
         subentries_data=[router_subentry_data(MOCK_CONFIG)],
     )
     hub.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hub.state is ConfigEntryState.LOADED
 
@@ -981,7 +985,7 @@ async def test_two_entrants_waiting_on_removed_hub_merge_into_one(
         subentries_data=[router_subentry_data(MOCK_CONFIG)],
     )
     hub.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hub.state is ConfigEntryState.LOADED
 
@@ -1064,7 +1068,7 @@ async def test_consolidation_covers_hub_and_migrating_entry_only(
         subentries_data=[router_subentry_data(MOCK_CONFIG)],
     )
     hub.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     # The hub's device carries both clients' connections, as do the
@@ -1202,8 +1206,11 @@ async def test_consolidation_skips_disabled_entry_in_unload_race(
         disabled_by=ConfigEntryDisabler.USER,
     )
     candidate.add_to_hass(hass)
-    # The component is set up before the hub, so the startup
-    # consolidation elects no hub and consolidates nothing.
+    # The consolidation under test must be the first pass touching
+    # the candidate: an entry setup would run the startup migration
+    # with the hub present, which would try to absorb the candidate
+    # and leave a migration-failed repair for the refused unload.
+    # pylint: disable-next=home-assistant-tests-setup-component-config-entry
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done(wait_background_tasks=True)
     hub = MockConfigEntry(
@@ -1261,7 +1268,7 @@ async def test_consolidation_retries_disabled_entry_after_hub_claim(
         entry_id="00000000000000000000000000B",
     )
     legacy.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(legacy.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     # The startup migration made the legacy entry the hub, so its router
     # is its own subentry and its reservation is what the next setup
@@ -1343,7 +1350,7 @@ async def test_hub_property_excludes_merging_entries(
         subentries_data=[router_subentry_data(MOCK_CONFIG)],
     )
     hub.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hub.state is ConfigEntryState.LOADED
     entrant = MockConfigEntry(
@@ -1469,7 +1476,7 @@ async def test_entry_setup_refuses_newer_schema_entries(
         version=3,
     )
     legacy.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     # The entry was left in place, on the schema which owns it.
@@ -1521,7 +1528,9 @@ async def test_collision_notice_survives_hub_removal(
         return await real_remove(hass.config_entries, entry_id)
 
     with patch.object(ConfigEntries, "async_remove", side_effect=take_the_hub_first):
-        assert await async_setup_component(hass, DOMAIN, {})
+        # The migration removes the hub with its routers, so the
+        # setup started for it returns the entry unloaded.
+        await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     # The hub went with its routers, so the colliding entry was
@@ -1569,7 +1578,7 @@ async def test_host_collision_issue_keeps_differing_configuration_visible(
         entry_id="00000000000000000000000000B",
     )
     duplicate.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     # The duplicate's entry survives with its configuration, and the
@@ -1633,7 +1642,7 @@ async def test_host_collision_kept_duplicate_removed_clears_repair(
         entry_id="00000000000000000000000000B",
     )
     duplicate.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     kept = next(
@@ -1681,7 +1690,7 @@ async def test_host_collision_repair_cleared_when_remerge_completes(
         entry_id="00000000000000000000000000B",
     )
     duplicate.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     kept = next(
@@ -1745,7 +1754,7 @@ async def test_host_collision_issue_absent_for_omitted_default_settings(
         entry_id="00000000000000000000000000B",
     )
     duplicate.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     # The duplicate is discarded with the entry; its omitted settings
@@ -1789,7 +1798,7 @@ async def test_host_collision_issue_absent_for_identical_configuration(
         entry_id="00000000000000000000000000B",
     )
     duplicate.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.config_entries.async_get_entry(duplicate.entry_id) is None
@@ -2756,7 +2765,7 @@ async def test_merged_entry_removal_does_not_log_platform_unload(
         subentries_data=[router_subentry_data(MOCK_CONFIG)],
     )
     hub.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     migrator = MockConfigEntry(
