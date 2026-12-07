@@ -84,7 +84,7 @@ from .rules import (
     entry_is_hidden,
 )
 from .store import AppleHomeData, AppleHomeStore
-from .util import state_needs_accessory_mode
+from .util import state_needs_accessory_mode, with_yaml_identity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -195,6 +195,14 @@ class AppleHomeManager:
             _schedule(event)
 
         @callback
+        def _entity_updated(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+            if event.data["action"] == "update" and (
+                old_entity_id := event.data.get("old_entity_id")
+            ):
+                self._async_entity_renamed(old_entity_id, event.data["entity_id"])
+            _schedule(event)
+
+        @callback
         def _entity_matters(event_data: er.EventEntityRegistryUpdatedData) -> bool:
             return event_data[
                 "action"
@@ -218,7 +226,7 @@ class AppleHomeManager:
             async_track_state_removed_domain(hass, MATCH_ALL, _schedule),
             hass.bus.async_listen(
                 er.EVENT_ENTITY_REGISTRY_UPDATED,
-                _schedule,
+                _entity_updated,
                 event_filter=_entity_matters,
             ),
             hass.bus.async_listen(
@@ -237,6 +245,30 @@ class AppleHomeManager:
             ),
         ]
         async_at_started(hass, self._async_started)
+
+    @callback
+    def _async_entity_renamed(self, old_entity_id: str, new_entity_id: str) -> None:
+        """Keep a renamed entity on its bridge, with its exceptions.
+
+        Its accessory keeps its ID, so the Apple Home app sees no change.
+        """
+        data = self.data
+        for entities in data.bridges.values():
+            if old_entity_id in entities:
+                entities[entities.index(old_entity_id)] = new_entity_id
+        for entry_id in data.bridges:
+            rules = self.bridge_rules(entry_id)
+            if (renamed := rules.with_renamed(old_entity_id, new_entity_id)) != rules:
+                self._async_write_bridge_rules(entry_id, renamed)
+        for suggestions in (data.dismissed_suggestions, data.known_suggestions):
+            if suggestions is not None and old_entity_id in suggestions:
+                suggestions.discard(old_entity_id)
+                suggestions.add(new_entity_id)
+        if old_entity_id in data.new_accessories:
+            data.new_accessories[data.new_accessories.index(old_entity_id)] = (
+                new_entity_id
+            )
+        self._store.async_schedule_save()
 
     async def _async_started(self, _hass: HomeAssistant) -> None:
         """Convert legacy bridges once every entity had the chance to load."""
@@ -679,7 +711,9 @@ class AppleHomeManager:
     @callback
     def _async_rename(self, entry: HomeKitConfigEntry, name: str) -> None:
         self.hass.config_entries.async_update_entry(
-            entry, title=name, data={**entry.data, CONF_NAME: name}
+            entry,
+            title=name,
+            data=with_yaml_identity(entry, {**entry.data, CONF_NAME: name}),
         )
 
     async def async_create_bridge_entry(
@@ -1018,8 +1052,16 @@ class AppleHomeManager:
                 rules = rules.with_always([entity_id])
             self._async_store_rules(None, rules)
         else:
-            targets: list[str | None] = list(bridged_on) or [None]
-            for target in targets:
+            targets: list[str | None] = list(bridged_on)
+            # Another bridge whose rules pick it would take it otherwise
+            if self.data.management == MANAGEMENT_MANUAL and state is not None:
+                targets.extend(
+                    entry_id
+                    for entry_id in self.data.bridges
+                    if entry_id not in bridged_on
+                    and async_match_state(self.bridge_rules(entry_id), state, lookup)
+                )
+            for target in targets or [None]:
                 rules = self.rules_for(target).without_exception(entity_id)
                 if state is None or async_match_state(rules, state, lookup):
                     rules = rules.with_never([entity_id])

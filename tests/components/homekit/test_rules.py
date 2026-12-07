@@ -212,6 +212,16 @@ async def test_rules_from_filter_share_the_same(
             {"include_domains": ["switch"], "include_entity_globs": ["input_*.guest"]},
             id="include_glob_of_left_out_domain",
         ),
+        # Included entities alone don't stop excluded domains sharing the rest
+        pytest.param(
+            {"include_entities": ["light.kitchen"], "exclude_domains": ["remote"]},
+            id="include_entity_and_exclude_domain",
+        ),
+        # Included domains win over excluded ones
+        pytest.param(
+            {"include_domains": ["switch"], "exclude_domains": ["switch"]},
+            id="include_and_exclude_domain",
+        ),
     ],
 )
 async def test_rules_from_filter_leave_out_new_domains(

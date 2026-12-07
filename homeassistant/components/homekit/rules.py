@@ -174,6 +174,16 @@ class Rules:
             never=tuple(e for e in self.never if e != entity_id),
         )
 
+    def with_renamed(self, old_entity_id: str, new_entity_id: str) -> Self:
+        """Return the rules with the exceptions of a renamed entity moved."""
+        return replace(
+            self,
+            always=tuple(
+                new_entity_id if e == old_entity_id else e for e in self.always
+            ),
+            never=tuple(new_entity_id if e == old_entity_id else e for e in self.never),
+        )
+
     def always_matches(self, entity_id: str) -> bool:
         """Return if an exception always shares the entity."""
         return self._exceptions.explicitly_included(entity_id)
@@ -369,12 +379,16 @@ def rules_from_filter(entity_filter: Mapping[str, list[str]]) -> Rules:
     exclude_domains = entity_filter.get(CONF_EXCLUDE_DOMAINS, [])
     include_entities = entity_filter.get(CONF_INCLUDE_ENTITIES, [])
     include_globs = entity_filter.get(CONF_INCLUDE_ENTITY_GLOBS, [])
-    if include_domains or include_entities or include_globs:
+    exclude_globs = entity_filter.get(CONF_EXCLUDE_ENTITY_GLOBS, [])
+    # The cases of the legacy filter: included domains or patterns ignore the
+    # excluded domains, excluded ones alone share every other domain, and
+    # included entities alone share only those
+    if include_domains or include_globs:
         domains = set(include_domains)
+    elif exclude_domains or exclude_globs or not include_entities:
+        domains = set(SHARE_TYPE_DOMAINS).difference(exclude_domains)
     else:
-        # A filter without includes shares every domain it does not exclude
-        domains = set(SHARE_TYPE_DOMAINS)
-    domains.difference_update(exclude_domains)
+        domains = set()
     types = share_types_for_domains(domains)
     # Types are wider than domains, so the domains the filter left out stay
     # out, unless an include pattern may pick them
@@ -390,7 +404,7 @@ def rules_from_filter(entity_filter: Mapping[str, list[str]]) -> Rules:
         never=tuple(entity_filter.get(CONF_EXCLUDE_ENTITIES, [])),
         always_globs=tuple(include_globs),
         never_globs=(
-            *entity_filter.get(CONF_EXCLUDE_ENTITY_GLOBS, []),
+            *exclude_globs,
             *(f"{domain}.*" for domain in left_out),
         ),
     )

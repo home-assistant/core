@@ -53,7 +53,11 @@ from .manager import (
 from .models import HomeKitConfigEntry
 from .rules import LocationLookup, Rules, async_state_is_bridgeable, entry_is_hidden
 from .share_types import SHARE_TYPES, state_share_type
-from .util import async_get_trigger_devices, state_needs_accessory_mode
+from .util import (
+    async_get_trigger_devices,
+    state_needs_accessory_mode,
+    with_yaml_identity,
+)
 
 ERR_NAME_IN_USE = "name_in_use"
 ERR_PORT_IN_USE = "port_in_use"
@@ -553,7 +557,7 @@ def ws_entry_update(
 
     title = data[CONF_NAME] if CONF_NAME in msg else entry.title
     hass.config_entries.async_update_entry(
-        entry, title=title, data=data, options=options
+        entry, title=title, data=with_yaml_identity(entry, data), options=options
     )
     # After the update, since a new main bridge can take over the rules
     if msg.get("main"):
@@ -603,9 +607,14 @@ async def ws_accessory_create(
     if hass.data[DATA_MANAGER].paused:
         _send_paused(connection, msg)
         return
-    if hass.states.get(msg[CONF_ENTITY_ID]) is None:
+    if (state := hass.states.get(msg[CONF_ENTITY_ID])) is None:
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_FOUND, "Entity not found"
+        )
+        return
+    if not async_state_is_bridgeable(state):
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_SUPPORTED, "HomeKit cannot share this"
         )
         return
     entry = await hass.data[DATA_MANAGER].async_create_accessory_entry(

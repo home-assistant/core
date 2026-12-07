@@ -1795,29 +1795,6 @@ async def test_homekit_async_get_integration_fails(
     )
 
 
-async def test_yaml_import_failure_raises_its_own_issue(
-    hass: HomeAssistant, issue_registry: ir.IssueRegistry
-) -> None:
-    """Test a YAML bridge that cannot be imported keeps the YAML in place."""
-    with patch(
-        "homeassistant.components.homekit.config_flow.HomeKitConfigFlow._async_is_unique_name_port",
-        return_value=False,
-    ):
-        assert await async_setup_component(
-            hass, DOMAIN, {"homekit": {CONF_NAME: BRIDGE_NAME, CONF_PORT: 12345}}
-        )
-        await hass.async_block_till_done()
-
-    assert hass.config_entries.async_entries(DOMAIN) == []
-    assert issue_registry.async_get_issue(
-        DOMAIN, "deprecated_yaml_import_issue_port_name_in_use"
-    )
-    # Removing the YAML would lose the bridge, so that is not asked
-    assert not issue_registry.async_get_issue(
-        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
-    )
-
-
 @pytest.mark.parametrize(
     ("source", "data", "issue"),
     [

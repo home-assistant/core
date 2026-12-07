@@ -22,6 +22,7 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.rules import Rules
 from homeassistant.components.homekit.store import STORAGE_KEY
+from homeassistant.components.homekit.util import async_import_new_bridges_from_yaml
 from homeassistant.components.media_player import MediaPlayerDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, ConfigEntryState
@@ -777,6 +778,14 @@ async def test_accessory_create_and_delete(
         )
         == "not_found"
     )
+    # An accessory of it would never start
+    assert (
+        await ws_client.error(
+            type="homekit/accessory/create",
+            entity_id="sensor.unsupported",
+        )
+        == "not_supported"
+    )
 
 
 def _add_device_entity(
@@ -919,6 +928,38 @@ async def test_entity_share_switch(
     )
     assert info["kind"] == "accessory"
     assert await _shared(ws_client) == {}
+
+
+async def test_stop_sharing_on_every_bridge_you_manage(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test switching sharing off keeps another bridge whose rules pick it from taking it."""
+    _set_states(hass)
+    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first.add_to_hass(hass)
+    second = _legacy_bridge(
+        "Second", 21070, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
+    )
+    second.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    await ws_client.command(
+        type="homekit/rules/update",
+        entry_id=second.entry_id,
+        rules=Rules(types=frozenset({"lights"}), always=("switch.fountain",)).as_dict(),
+    )
+    await async_reconcile(hass, freezer)
+    # The lights stay on the bridge they were first put on
+    assert bridged_entities(hass, second.entry_id) == {"switch.fountain"}
+
+    await ws_client.command(
+        type="homekit/entity/share", entity_id="light.kitchen", share=False
+    )
+    await async_reconcile(hass, freezer)
+
+    assert bridged_entities(hass, first.entry_id) == {"light.porch"}
+    assert bridged_entities(hass, second.entry_id) == {"switch.fountain"}
 
 
 async def test_entity_config_round_trip(
@@ -1210,9 +1251,16 @@ async def test_yaml_accessory_by_domain_pairs_first_match(
         },
     )
     entry.add_to_hass(hass)
-    await async_setup_homekit(hass)
+    with patch.object(
+        hass.config_entries,
+        "async_reload",
+        wraps=hass.config_entries.async_reload,
+    ) as reload:
+        await async_setup_homekit(hass)
 
     assert entry.options[CONF_FILTER][CONF_INCLUDE_ENTITIES] == ["media_player.tv"]
+    # It starts with the entity it pinned, without restarting
+    reload.assert_not_called()
     driver = entry.runtime_data.homekit.driver
     assert driver is not None
     assert driver.accessory.entity_id == "media_player.tv"
@@ -1281,6 +1329,97 @@ async def test_renamed_entity_follows_on_its_bridge(
     await async_reconcile(hass, freezer)
 
     assert bridged_entities(hass, bridge_id) == {"light.reading_lamp"}
+
+
+@pytest.mark.usefixtures("bridge_size")
+async def test_renamed_entity_stays_on_its_bridge(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a renamed entity stays on its bridge, though another has room.
+
+    The Apple Home app knows its accessory on that bridge.
+    """
+    entity_registry.async_get_or_create(
+        "switch", "demo", "fountain", suggested_object_id="fountain"
+    )
+    _set_states(hass)
+    main = await _set_up_recommended(hass, ws_client)
+    await async_reconcile(hass, freezer)
+    extra = (await ws_client.overview())["bridges"][1]["entry_id"]
+    assert bridged_entities(hass, extra) == {"switch.fountain"}
+    hass.states.async_remove("light.porch")
+    await async_reconcile(hass, freezer)
+
+    entity_registry.async_update_entity(
+        "switch.fountain", new_entity_id="switch.garden_fountain"
+    )
+    hass.states.async_remove("switch.fountain")
+    hass.states.async_set("switch.garden_fountain", "off")
+    await async_reconcile(hass, freezer)
+
+    assert bridged_entities(hass, main) == {"light.kitchen"}
+    assert bridged_entities(hass, extra) == {"switch.garden_fountain"}
+
+
+async def test_renamed_entity_keeps_its_exception(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a renamed entity that is always shared stays shared."""
+    entity_registry.async_get_or_create(
+        "light", "demo", "porch", suggested_object_id="porch"
+    )
+    _set_states(hass)
+    main = await async_set_up_apple_home(hass, "empty")
+    await ws_client.command(
+        type="homekit/entity/share", entity_id="light.porch", share=True
+    )
+
+    entity_registry.async_update_entity(
+        "light.porch", new_entity_id="light.front_porch"
+    )
+    hass.states.async_remove("light.porch")
+    hass.states.async_set("light.front_porch", "on")
+    await async_reconcile(hass, freezer)
+
+    assert bridged_entities(hass, main) == {"light.front_porch"}
+    assert (await ws_client.overview())["rules"]["always"] == ["light.front_porch"]
+
+
+async def test_changing_a_yaml_bridge_keeps_its_yaml_identity(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a bridge YAML imported keeps the name and port YAML gave it.
+
+    Imports from before these were stored would otherwise be imported again
+    once both change.
+    """
+    _set_states(hass)
+    bridge = _legacy_bridge(
+        "Living room", 21063, {CONF_INCLUDE_DOMAINS: ["light"]}, source=SOURCE_IMPORT
+    )
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    await ws_client.command(
+        type="homekit/entry/update",
+        entry_id=bridge.entry_id,
+        name="Lounge",
+        port=21064,
+    )
+
+    assert (
+        await async_import_new_bridges_from_yaml(
+            hass, {DOMAIN: [{CONF_NAME: "Living room", CONF_PORT: 21063}]}
+        )
+        == set()
+    )
+    assert hass.config_entries.async_entries(DOMAIN) == [bridge]
 
 
 async def test_merging_reports_duplicates(

@@ -355,18 +355,17 @@ def _async_pin_legacy_accessory(hass: HomeAssistant, entry: HomeKitConfigEntry) 
     )
     if entity_id is None:
         return
-    hass.config_entries.async_update_entry(
-        entry,
-        options={
-            **entry.options,
-            CONF_FILTER: {
-                **config.get(CONF_FILTER, {}),
-                CONF_INCLUDE_ENTITIES: [entity_id],
-            },
+    options = {
+        **entry.options,
+        CONF_FILTER: {
+            **config.get(CONF_FILTER, {}),
+            CONF_INCLUDE_ENTITIES: [entity_id],
         },
-    )
-    # The accessory starts with it right away, without a reload
-    entry.runtime_data.saved_config = _saved_config(entry)
+    }
+    # The accessory starts with it right away, so saved first to keep the
+    # update listener from reloading it
+    entry.runtime_data.saved_config = deepcopy({**entry.data, **options})
+    hass.config_entries.async_update_entry(entry, options=options)
     hass.data[DATA_MANAGER].async_schedule_reconcile()
 
 
