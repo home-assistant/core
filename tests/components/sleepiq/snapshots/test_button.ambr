@@ -1,0 +1,103 @@
+# serializer version: 1
+# name: test_button_calibrate[button.test_bed_sleepnumber_test_bed_calibrate-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', '12:34:56:78:ab:cd')]>,
+    'disabled_by': None,
+    'domain': 'button',
+    'entity_category': None,
+    'entity_id': 'button.test_bed_sleepnumber_test_bed_calibrate',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'SleepNumber Test Bed Calibrate',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': 'mdi:target',
+    'original_name': 'SleepNumber Test Bed Calibrate',
+    'platform': 'sleepiq',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': '123456-calibrate',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_button_calibrate[button.test_bed_sleepnumber_test_bed_calibrate-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Bed SleepNumber Test Bed Calibrate',
+      <EntityStateAttribute.ICON: 'icon'>: 'mdi:target',
+    }),
+    'context': <ANY>,
+    'entity_id': 'button.test_bed_sleepnumber_test_bed_calibrate',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
+# name: test_button_calibrate[button.test_bed_sleepnumber_test_bed_stop_pump-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', '12:34:56:78:ab:cd')]>,
+    'disabled_by': None,
+    'domain': 'button',
+    'entity_category': None,
+    'entity_id': 'button.test_bed_sleepnumber_test_bed_stop_pump',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'SleepNumber Test Bed Stop Pump',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': 'mdi:stop',
+    'original_name': 'SleepNumber Test Bed Stop Pump',
+    'platform': 'sleepiq',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': '123456-stop-pump',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_button_calibrate[button.test_bed_sleepnumber_test_bed_stop_pump-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Bed SleepNumber Test Bed Stop Pump',
+      <EntityStateAttribute.ICON: 'icon'>: 'mdi:stop',
+    }),
+    'context': <ANY>,
+    'entity_id': 'button.test_bed_sleepnumber_test_bed_stop_pump',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
