@@ -208,7 +208,16 @@ class GoogleConfig(AbstractConfig):
             return
 
         changes = set(event.data["changes"])
-        if not changes & (er.ENTITY_DESCRIBING_ATTRIBUTES | EXPOSURE_ATTRIBUTES):
+        # Disabling removes the state right away; enabling waits for the
+        # config entry reload, so only the disable can be synced here.
+        entity_disabled = (
+            "disabled_by" in changes
+            and (entry := er.async_get(self.hass).async_get(entity_id)) is not None
+            and entry.disabled
+        )
+        if not entity_disabled and not changes & (
+            er.ENTITY_DESCRIBING_ATTRIBUTES | EXPOSURE_ATTRIBUTES
+        ):
             return
 
         exposure_changed = bool(changes & EXPOSURE_ATTRIBUTES)

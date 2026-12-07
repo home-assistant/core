@@ -673,6 +673,48 @@ async def test_registry_update_triggers_sync_only_for_aliases(
     assert mock_sync.call_args_list == expected_calls
 
 
+@pytest.mark.parametrize(
+    ("domain", "disabled_by", "sync_count"),
+    [
+        pytest.param("light", er.RegistryEntryDisabler.USER, 1, id="disable_exposed"),
+        pytest.param(
+            "automation", er.RegistryEntryDisabler.USER, 0, id="disable_not_exposed"
+        ),
+        pytest.param("light", None, 0, id="enable"),
+    ],
+)
+async def test_registry_disable_triggers_sync(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    domain: str,
+    disabled_by: er.RegistryEntryDisabler | None,
+    sync_count: int,
+) -> None:
+    """Test disabling an exposed entity schedules a sync, enabling does not."""
+    config = GoogleConfig(hass, DUMMY_CONFIG)
+    await config.async_initialize()
+    await config.async_connect_agent_user("mock-user-id")
+
+    entry = entity_registry.async_get_or_create(
+        domain,
+        "test",
+        "unique",
+        disabled_by=None if disabled_by else er.RegistryEntryDisabler.USER,
+    )
+    hass.states.async_set(entry.entity_id, "on")
+
+    with (
+        patch.object(config, "async_sync_entities") as mock_sync,
+        patch.object(helpers, "SYNC_DELAY", 0),
+    ):
+        entity_registry.async_update_entity(entry.entity_id, disabled_by=disabled_by)
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+
+    assert mock_sync.call_count == sync_count
+
+
 async def test_registry_rename_transfers_yaml_lock(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
