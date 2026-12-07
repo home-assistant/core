@@ -15,8 +15,8 @@
     },
     "step": {
       "auth_url": {
-        "description": "Select the link below to open Last.fm and authorize Home Assistant with your account, then return here and select Submit. Setup may continue automatically once the authorization is detected.",
-        "title": "Authorize Home Assistant with Last.fm"
+        "title": "Authorize Home Assistant with Last.fm",
+        "description": "Select the link below to open Last.fm and authorize Home Assistant with your account, then return here and select Submit. Setup may continue automatically once the authorization is detected."
       },
       "friends": {
         "data": {
@@ -25,28 +25,29 @@
         "description": "Fill in other users you want to add."
       },
       "reauth_confirm": {
-        "description": "Your Last.fm account needs to be authorized again. Select Submit to start authorization.",
-        "title": "Reconnect to Last.fm"
+        "title": "Reconnect to Last.fm",
+        "description": "Your Last.fm account needs to be authorized again. Select Submit to start authorization."
       },
       "reconfigure": {
         "data": {
+          "main_user": "[%key:component::lastfm::config::step::user::data::main_user%]",
           "api_key": "[%key:common::config_flow::data::api_key%]",
           "api_secret": "[%key:component::lastfm::config::step::user::data::api_secret%]",
-          "enable_authentication": "Enable authenticated access",
-          "main_user": "[%key:component::lastfm::config::step::user::data::main_user%]"
+          "enable_authentication": "Enable authenticated access"
         },
         "data_description": {
+          "main_user": "Select the Last.fm account to authorize.",
           "api_secret": "When authenticated access is enabled, leave blank to keep the existing secret. When changing the API key, enter its matching secret.",
-          "enable_authentication": "Allows access to your own hidden listening information. Disabling this removes the saved authentication credentials; hidden listening information will no longer be accessible.",
-          "main_user": "Select the Last.fm account to authorize."
+          "enable_authentication": "Allows access to your own hidden listening information. Disabling this removes the saved authentication credentials; hidden listening information will no longer be accessible."
+
         },
         "description": "Update the API credentials for this integration. Request an API account at {api_account_url}."
       },
       "user": {
         "data": {
+          "main_user": "Last.fm username",
           "api_key": "[%key:common::config_flow::data::api_key%]",
-          "api_secret": "API secret",
-          "main_user": "Last.fm username"
+          "api_secret": "API secret"
         },
         "data_description": {
           "api_secret": "Optional. Lets the integration read listening information hidden by the user's Last.fm privacy settings."
@@ -87,54 +88,54 @@
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
-	  "authorize": {
-        "description": "Log in as the selected user on Last.fm, then [open the authorization page]({auth_url}), allow access and press Submit.",
-        "title": "Authorize on Last.fm"
-      },
-      "init": {
-        "data": {
-          "users": "[%key:component::lastfm::config::step::friends::data::users%]"
+      "authorize": {
+          "title": "Authorize on Last.fm",
+          "description": "Log in as the selected user on Last.fm, then [open the authorization page]({auth_url}), allow access and press Submit."
         },
-        "description": "[%key:component::lastfm::config::step::friends::description%]"
-      },
+        "init": {
+          "data": {
+            "users": "[%key:component::lastfm::config::step::friends::data::users%]"
+          },
+          "description": "[%key:component::lastfm::config::step::friends::description%]"
+        },
       "scrobble_failed": {
+        "title": "Authorization failed",
         "description": "Authorization did not complete. Make sure you are logged in as the correct user.",
         "menu_options": {
           "scrobble_menu": "Back",
           "scrobble_user": "Try again"
-        },
-        "title": "Authorization failed"
+        }
       },
       "scrobble_menu": {
+        "title": "Scrobbling (optional)",
         "description": "You can enable manual scrobbling for additional users, one at a time. Each user has to authorize this integration on Last.fm.\n\nAuthorized for scrobbling: {authorized_users}",
         "menu_options": {
           "finish": "Finish",
           "scrobble_user": "Authorize a user for scrobbling"
-        },
-        "title": "Scrobbling (optional)"
+        }
       },
       "scrobble_user": {
+        "title": "Authorize a user",
+        "description": "Choose the user to authorize.",
         "data": {
           "username": "Username"
-        },
-        "description": "Choose the user to authorize.",
-        "title": "Authorize a user"
+        }
       }
     }
   },
   "services": {
     "scrobble": {
+      "name": "Scrobble",
       "description": "Manually scrobbles a track to the Last.fm account of the selected user.",
       "fields": {
-        "album": { "description": "Album name.", "name": "Album" },
         "artist": { "description": "Artist name.", "name": "Artist" },
+        "title": { "description": "Track name.", "name": "Title" },
+        "album": { "description": "Album name.", "name": "Album" },
         "timestamp": {
           "description": "When the track was played. Defaults to now. Must be within the past 14 days.",
           "name": "Timestamp"
-        },
-        "title": { "description": "Track name.", "name": "Title" }
-      },
-      "name": "Scrobble"
+        }
+      }
     }
   }
 }
