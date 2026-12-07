@@ -4,6 +4,7 @@ Support for controlling power supply of clients which are powered over Ethernet 
 Support for controlling network access of clients selected in option flow.
 Support for controlling deep packet inspection (DPI) restriction groups.
 Support for controlling WLAN availability.
+Support for controlling internet access of networks.
 Support for controlling zone based traffic rules.
 Support for controlling Policy Engine rules.
 """
@@ -19,6 +20,7 @@ from aiounifi.interfaces.api_handlers import APIHandler, ItemEvent
 from aiounifi.interfaces.clients import Clients
 from aiounifi.interfaces.dpi_restriction_groups import DPIRestrictionGroups
 from aiounifi.interfaces.firewall_policies import FirewallPolicies
+from aiounifi.interfaces.networks import Networks
 from aiounifi.interfaces.object_oriented_network_configs import (
     ObjectOrientedNetworkConfigs,
 )
@@ -38,6 +40,7 @@ from aiounifi.models.dpi_restriction_app import DPIRestrictionAppEnableRequest
 from aiounifi.models.dpi_restriction_group import DPIRestrictionGroup
 from aiounifi.models.event import Event, EventKey
 from aiounifi.models.firewall_policy import SCHEDULE_WEEKDAYS, FirewallPolicy
+from aiounifi.models.network import Network
 from aiounifi.models.object_oriented_network_config import (
     ObjectOrientedNetworkConfig,
     ObjectOrientedNetworkInternetMode,
@@ -157,6 +160,21 @@ async def async_firewall_policy_schedule_day_control_fn(
 ) -> None:
     """Add a day to a firewall policy's schedule, or remove it."""
     await async_save_firewall_policy_schedule(hub, obj_id, set_day=(day, target))
+
+
+async def async_network_internet_access_control_fn(
+    hub: UnifiHub, obj_id: str, target: bool
+) -> None:
+    """Allow or block internet access of a network."""
+    network = hub.api.networks[obj_id]
+    await hub.api.networks.save(network, internet_access_enabled=target)
+
+
+@callback
+def async_network_internet_access_supported_fn(hub: UnifiHub, obj_id: str) -> bool:
+    """Check if the internet access of a network can be controlled."""
+    network = hub.api.networks[obj_id]
+    return not network.is_wan and network.internet_access_enabled is not None
 
 
 async def async_object_oriented_network_config_control_fn(
@@ -336,6 +354,22 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSwitchEntityDescription, ...] = (
         object_fn=lambda api, obj_id: api.firewall_policies[obj_id],
         unique_id_fn=lambda hub, obj_id: f"firewall_policy-{obj_id}",
         supported_fn=async_firewall_policy_supported_fn,
+    ),
+    UnifiSwitchEntityDescription[Networks, Network](
+        key="Network internet access",
+        translation_key="network_internet_access",
+        device_class=SwitchDeviceClass.SWITCH,
+        entity_category=EntityCategory.CONFIG,
+        api_handler_fn=lambda api: api.networks,
+        control_fn=async_network_internet_access_control_fn,
+        device_info_fn=async_unifi_network_device_info_fn,
+        is_on_fn=lambda hub, network: network.internet_access_enabled,
+        object_fn=lambda api, obj_id: api.networks[obj_id],
+        supported_fn=async_network_internet_access_supported_fn,
+        translation_placeholders_fn=lambda network: {
+            "network": network.name or network.id
+        },
+        unique_id_fn=lambda hub, obj_id: f"network_internet_access-{obj_id}",
     ),
     UnifiSwitchEntityDescription[
         ObjectOrientedNetworkConfigs, ObjectOrientedNetworkConfig

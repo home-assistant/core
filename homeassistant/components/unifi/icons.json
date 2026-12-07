@@ -106,6 +106,12 @@
       "firewall_policy_schedule_day_wed": {
         "default": "mdi:calendar-week"
       },
+      "network_internet_access": {
+        "default": "mdi:web",
+        "state": {
+          "off": "mdi:web-off"
+        }
+      },
       "poe_port_control": {
         "default": "mdi:ethernet",
         "state": {
