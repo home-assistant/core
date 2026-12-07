@@ -417,6 +417,103 @@ async def test_differing_collision_entry_merge_skips_hub_reload(
     }
 
 
+@pytest.mark.usefixtures("mock_ubus_by_host")
+async def test_shell_merge_preserves_polling_disabled_hub(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test merging an empty shell leaves the hub's polling preference.
+
+    A routerless leftover with the default polling-enabled preference
+    reaches the shell-path reconciliation, and would flip the
+    polling-disabled hub on, enabling every hub router plus its warning
+    and a refresh. The shell absorbs nothing, so the preference stands.
+    """
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        pref_disable_polling=True,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(hub.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hub.state is ConfigEntryState.LOADED
+
+    shell = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title="Shell",
+        entry_id="00000000000000000000000000B",
+    )
+    shell.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(shell.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The shell merged and is gone; the hub kept its polling preference,
+    # enabled no router against it, and left nothing to repair.
+    assert hass.config_entries.async_get_entry(shell.entry_id) is None
+    assert hub.pref_disable_polling
+    assert hub.state is ConfigEntryState.LOADED
+    assert issue_registry.issues == {}
+
+
+@pytest.mark.usefixtures("mock_ubus_by_host")
+async def test_identical_collision_shell_still_reconciles_polling(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a shell whose absorbed identical collisions still reconcile.
+
+    The absorbed duplicates' source preference counts for the routers
+    the merge absorbed: an entrant which polled on its own flips the
+    polling-disabled hub on, even though the identical collisions left
+    the entrant a shell with nothing created.
+    """
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        pref_disable_polling=True,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(hub.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    duplicate = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=MOCK_HOST,
+        entry_id="00000000000000000000000000B",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    duplicate.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(duplicate.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The identical collision left the entrant a shell and was removed;
+    # its absorbed router polled on its own entry, so the hub's
+    # preference flipped and the hub's routers carry the warning.
+    assert hass.config_entries.async_get_entry(duplicate.entry_id) is None
+    assert not hub.pref_disable_polling
+    assert hub.state is ConfigEntryState.LOADED
+    kept = next(
+        subentry
+        for subentry in hub.subentries.values()
+        if subentry.unique_id == MOCK_HOST
+    )
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"migration_polling_enabled_{kept.subentry_id}"
+        )
+        is not None
+    )
+
+
 async def test_hub_merge_skips_candidate_reenabled_mid_loop(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],

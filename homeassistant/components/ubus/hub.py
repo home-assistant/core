@@ -635,7 +635,11 @@ class HubLifecycleManager:
         # deferred task.
         hass.async_create_task(self._deferred_removal(entry))
         self._async_log_collisions(collision_subentries, entry_kept=False)
-        if self._async_reconcile_polling(hub, [entry]):
+        # A routerless leftover absorbs nothing, so the hub's polling
+        # preference stands; only absorbed routers or collisions count.
+        if (created or collision_subentries) and self._async_reconcile_polling(
+            hub, [entry]
+        ):
             for subentry in hub_subentries:
                 self._async_create_polling_enabled_issue(hub, subentry)
             # A collision-only merge adds no subentry, so nothing else
