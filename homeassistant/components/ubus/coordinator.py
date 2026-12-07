@@ -810,33 +810,43 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
 
     @callback
     def async_schedule_expiry_signal(self) -> None:
-        """Signal when a stamp leaves the keep-home window, re-arming per deadline.
+        """Signal when a stamp or a reporter record leaves its window.
 
         Without this signal the trackers would stay home in the state
         machine until the next tick re-signals, which with polling
         disabled never comes and with polling enabled can land a full
-        interval past the window. The signal deduplicates on the
-        per-client state, so a deadline whose change it already
-        reflects sends nothing.
+        interval past the window. The reporter provenance lapses later
+        than the stamps it backs; a lapsed record falls the client back
+        to the fleet's completeness, so its deadlines are armed too.
+        The signal deduplicates on the per-client state, so a deadline
+        whose change it already reflects sends nothing.
         """
         self._cancel_expiry_handle()
         if self._shutdown_requested or self.hass.is_stopping:
             return
+        data = self.data_or_none
+        if data is None:
+            # Nothing is published yet; there are no deadlines to arm.
+            return
         consider_home = self.consider_home()
+        retention = LAST_SEEN_BY_RETENTION_MULTIPLIER * consider_home
         now = dt_util.utcnow()
-        data = self.data_or_none or ClientPresence()
         # A deadline which arrived while the loop was busy still needs its
         # signal; the signal re-evaluates the trackers and sends nothing if
         # an earlier signal already reflects the expiry.
-        next_deadline = min(
-            (
-                stamp.last_seen + consider_home
-                for per_host in data.values()
-                for stamp in per_host.values()
-                if stamp.last_seen + consider_home >= now
-            ),
-            default=None,
+        stamp_deadlines = (
+            stamp.last_seen + consider_home
+            for per_host in data.values()
+            for stamp in per_host.values()
+            if stamp.last_seen + consider_home >= now
         )
+        retention_deadlines = (
+            seen + retention
+            for seen_by in data.last_seen_by.values()
+            for seen in seen_by.values()
+            if seen + retention >= now
+        )
+        next_deadline = min([*stamp_deadlines, *retention_deadlines], default=None)
         if next_deadline is None:
             return
         delay = (

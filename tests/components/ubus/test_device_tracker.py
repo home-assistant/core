@@ -4144,6 +4144,71 @@ async def test_reporter_provenance_pruned_after_the_retention(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_reporter_retention_expiry_signals_with_polling_disabled(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the reporter retention's own deadline signals, polling disabled.
+
+    Once every stamp has expired no keep-home deadline stands, yet the
+    reporter record lapses later, when the client falls back to the
+    fleet's completeness: the retention deadline must signal it, or the
+    tracker stands not_home until an unrelated publication.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[
+            router_subentry_data(MOCK_CONFIG),
+            router_subentry_data(MOCK_HOST_CONFIG_B),
+        ],
+        pref_disable_polling=True,
+    )
+    entry.add_to_hass(hass)
+    # Router B is down from the start; the phone stands on router A
+    # only, so its absence is established against A alone.
+    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = ConnectionError
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    # The stamp leaves the keep-home window: the expiry signal moves
+    # the tracker not_home, and no stamp deadline stands afterwards.
+    freezer.tick(DEFAULT_CONSIDER_HOME + timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_NOT_HOME
+
+    # The reporter record lapses with the retention: only its own
+    # deadline can signal the fallback to the fleet's completeness,
+    # which the downed router withholds.
+    freezer.tick(
+        LAST_SEEN_BY_RETENTION_MULTIPLIER * DEFAULT_CONSIDER_HOME
+        - DEFAULT_CONSIDER_HOME
+        + timedelta(minutes=1)
+    )
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert "source" not in state.attributes
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_removed_reporter_falls_back_to_fleet_completeness(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
