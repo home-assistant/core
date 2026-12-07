@@ -182,6 +182,20 @@ BLOCKED_CUSTOM_INTEGRATIONS: dict[str, BlockedIntegration] = {
     ),
 }
 
+
+@dataclass(frozen=True, slots=True)
+class MovedIntegration:
+    """The custom integration in the Marketplace that replaces a built-in one."""
+
+    repository: str
+    # A tested release, so the existing config entries are known to work with it
+    version: str
+
+
+# Built-in integrations that continue as a custom integration with the same
+# domain. New config entries are refused while the built-in one is loaded.
+MOVED_INTEGRATIONS: dict[str, MovedIntegration] = {}
+
 # Custom integrations that a built-in integration took over. Their config
 # entries are rewritten to the built-in domain when they are loaded.
 MIGRATED_CUSTOM_INTEGRATIONS: dict[str, str] = {
