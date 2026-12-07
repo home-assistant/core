@@ -160,7 +160,7 @@ class EsphomeAssistSatellite(
         self._audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._tts_streaming_task: asyncio.Task | None = None
         self._udp_server: VoiceAssistantUDPServer | None = None
-        self._udp_start_generation = 0
+        self._pipeline_request_generation = 0
 
         # Empty config. Updated when added to HA.
         self._satellite_config = assist_satellite.AssistSatelliteConfiguration(
@@ -395,6 +395,7 @@ class EsphomeAssistSatellite(
 
         self._is_running = False
         self._stop_pipeline()
+        await self._cancel_tts_stream()
 
     @override
     def on_pipeline_event(self, event: PipelineEvent) -> None:
@@ -592,27 +593,16 @@ class EsphomeAssistSatellite(
         """Handle pipeline run request."""
         self._forward_pipeline_events = False
         self._cancel_pipeline_request()
+        generation = self._pipeline_request_generation
         self._stop_udp_server()
         audio_queue = self._audio_queue = asyncio.Queue()
 
-        if self._tts_streaming_task is not None:
-            # Cancel current TTS response
-            self._tts_streaming_task.cancel()
-            self._tts_streaming_task = None
-
-        # API or UDP output audio
-        port: int = 0
         assert self._entry_data.device_info is not None
         feature_flags = (
             self._entry_data.device_info.voice_assistant_feature_flags_compat(
                 self._entry_data.api_version
             )
         )
-        if (feature_flags & VoiceAssistantFeature.SPEAKER) and not (
-            feature_flags & VoiceAssistantFeature.API_AUDIO
-        ):
-            port = await self._start_udp_server(audio_queue)
-            _LOGGER.debug("Started UDP server on port %s", port)
 
         # Device triggered pipeline (wake word, etc.)
         if flags & VoiceAssistantCommandFlag.USE_WAKE_WORD:
@@ -688,6 +678,17 @@ class EsphomeAssistSatellite(
             self._active_audio_channel,
         )
 
+        await self._cancel_tts_stream()
+        if generation != self._pipeline_request_generation or not self._is_running:
+            raise asyncio.CancelledError
+
+        port = 0
+        if (feature_flags & VoiceAssistantFeature.SPEAKER) and not (
+            feature_flags & VoiceAssistantFeature.API_AUDIO
+        ):
+            port = await self._start_udp_server(audio_queue)
+            _LOGGER.debug("Started UDP server on port %s", port)
+
         async def run_pipeline() -> None:
             task = asyncio.current_task()
             try:
@@ -711,7 +712,11 @@ class EsphomeAssistSatellite(
                         self._udp_server is not None
                         and self._tts_streaming_task is not None
                     ):
-                        await self._tts_streaming_task
+                        try:
+                            await asyncio.wait((self._tts_streaming_task,))
+                        except asyncio.CancelledError:
+                            await self._cancel_tts_stream()
+                            raise
             finally:
                 if self._active_request_task is task:
                     self._active_request_task = None
@@ -781,8 +786,24 @@ class EsphomeAssistSatellite(
         """Handle request for pipeline to stop."""
         if abort:
             self._abort_pipeline()
+            await self._cancel_tts_stream()
         else:
             self._stop_pipeline()
+
+    async def _cancel_tts_stream(self) -> None:
+        """Cancel and wait for the current TTS stream to finish."""
+        if (task := self._tts_streaming_task) is None:
+            return
+        if not task.done():
+            if not task.cancelling():
+                task.cancel()
+            # Cancellation of a waiter must not interrupt the stream's cleanup.
+            await asyncio.wait((task,))
+        if self._tts_streaming_task is task:
+            self._tts_streaming_task = None
+            if task.cancelled():
+                self.tts_response_finished()
+                self._entry_data.async_set_assist_pipeline_state(False)
 
     def handle_pipeline_finished(self) -> None:
         """Handle when pipeline has finished running."""
@@ -933,8 +954,8 @@ class EsphomeAssistSatellite(
         _LOGGER.debug("Requested pipeline stop")
 
     def _cancel_pipeline_request(self, reason: str | None = None) -> None:
-        """Invalidate pending UDP setup and cancel the pipeline request once."""
-        self._udp_start_generation += 1
+        """Invalidate pending setup and cancel the pipeline request once."""
+        self._pipeline_request_generation += 1
         if (task := self._run_pipeline_task) is not None and not task.cancelling():
             task.cancel(reason)
 
@@ -965,7 +986,7 @@ class EsphomeAssistSatellite(
 
     async def _start_udp_server(self, audio_queue: asyncio.Queue[bytes | None]) -> int:
         """Start a UDP server on a random free port."""
-        generation = self._udp_start_generation
+        generation = self._pipeline_request_generation
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.setblocking(False)
         sock.bind(("", 0))  # random free port
@@ -978,7 +999,7 @@ class EsphomeAssistSatellite(
         )
 
         assert isinstance(protocol, VoiceAssistantUDPServer)
-        if generation != self._udp_start_generation:
+        if generation != self._pipeline_request_generation:
             protocol.close()
             raise asyncio.CancelledError
         self._udp_server = protocol
