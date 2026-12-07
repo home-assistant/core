@@ -453,6 +453,10 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # the follow-up's missed-change chase judges a change against
         # them with polling disabled.
         self._submitted_signatures: dict[str, tuple] = {}
+        # The routers the last tick's cap skipped, as the drains poll
+        # them in the slots their settles free, instead of standing
+        # them unpolled for the next tick.
+        self._deferred: set[str] = set()
         # The submit round, so the oldest-unserved router submits
         # first and the cap's skips rotate instead of starving one
         # router behind the config order.
@@ -678,37 +682,51 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         self.async_schedule_expiry_signal()
         return presence
 
+    def _router_submit_order(self) -> list[tuple[str, _RouterState]]:
+        """Return the routers in submit order, the oldest-unserved first.
+
+        A router never submitted stands ahead of the rest, ordered by
+        the submit round it last got a poll started in, so the tick's
+        and the drain's submits serve the routers waiting longest.
+        """
+        return sorted(
+            self._routers.items(),
+            key=lambda item: (
+                item[1].last_submitted is not None,
+                item[1].last_submitted or 0,
+            ),
+        )
+
     @override
     async def _async_update_data(self) -> ClientPresence:
         """Submit every router to the shared poll queue, and publish as it stands.
 
         The queue starts at most one poll per host, and at most
         MAX_CONCURRENT_POLLS across every coordinator: a host it
-        skips logs a warning, and polls on the next submit, the
-        oldest-unserved router first, so the skips rotate instead of
-        a config-order tail standing unpolled. Every settled poll
-        publishes through its callback, so a router's response
-        reaches the trackers without waiting for the fleet's slowest
-        wave, and a subentry added, removed or rehosted mid-tick is
-        reconciled and published at once by the entry's update
-        listener, whose late settle is a no-op.
+        skips logs a warning, and the drain started by the next
+        settle polls it in the freed slot, so the skip does not stand
+        a router unpolled for a tick. Every settled poll publishes
+        through its callback, so a router's response reaches the
+        trackers without waiting for the fleet's slowest wave, and a
+        subentry added, removed or rehosted mid-tick is reconciled and
+        published at once by the entry's update listener, whose late
+        settle is a no-op.
         """
         self._reconcile_routers()
         queue = poll_queue(self.hass)
         self._submit_round += 1
-        for subentry_id, state in sorted(
-            self._routers.items(),
-            key=lambda item: (
-                item[1].last_submitted is not None,
-                item[1].last_submitted or 0,
-            ),
-        ):
+        self._deferred.clear()
+        for subentry_id, state in self._router_submit_order():
             if queue.submit(
                 state.host,
                 partial(self._on_poll_result, subentry_id, state.host.signature),
             ):
                 state.last_submitted = self._submit_round
                 self._submitted_signatures[subentry_id] = state.host.signature
+            elif queue.async_pending_poll(state.host.host) is None:
+                # The cap turned this submit down, not an in-flight
+                # poll; a settle's drain polls it in a freed slot.
+                self._deferred.add(subentry_id)
         return self._publish()
 
     @callback
@@ -751,6 +769,37 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             if isinstance(exc, InvalidCredentialsError):
                 self._async_create_credentials_issue(state.host)
         self._publish()
+        self._drain_deferred_polls(subentry_id)
+
+    @callback
+    def _drain_deferred_polls(self, settled: str) -> None:
+        """Start one cap-deferred router's poll now that a settle freed a slot.
+
+        The tick submits without awaiting, so a router the cap
+        skipped stands unpolled until the next tick — a gap which,
+        past the keep-home window, flips its clients to not_home. A
+        settle frees its slot before the callback runs, so the
+        oldest-unserved router this tick deferred submits at once,
+        one per settle in the tick's own order, and the gap falls to
+        the poll latency. The router that just settled is excluded:
+        its response stands, and the next tick polls it fresh.
+        """
+        queue = poll_queue(self.hass)
+        for subentry_id, state in self._router_submit_order():
+            if subentry_id not in self._deferred:
+                continue
+            if subentry_id == settled:
+                continue
+            if queue.async_pending_poll(state.host.host) is not None:
+                continue
+            self._deferred.discard(subentry_id)
+            if queue.submit(
+                state.host,
+                partial(self._on_poll_result, subentry_id, state.host.signature),
+            ):
+                state.last_submitted = self._submit_round
+                self._submitted_signatures[subentry_id] = state.host.signature
+            return
 
     @callback
     def _record_reporter(self, subentry_id: str, view: ClientView) -> None:
