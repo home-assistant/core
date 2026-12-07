@@ -124,11 +124,6 @@ ROOM_HUMIDITY_SENSOR: ViCareSensorEntityDescription = ViCareSensorEntityDescript
 )
 
 
-def _get_fuel_value(api: PyViCareDevice, feature: str) -> float:
-    """Return the numeric value of a fuel storage feature."""
-    return api.getProperty(feature)["properties"]["value"]["value"]
-
-
 def _to_date(value: str | None) -> date | None:
     """Return a date the API reports as an ISO string, None when unset."""
     return date.fromisoformat(value) if value else None
@@ -1259,7 +1254,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.WEIGHT,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfMass.KILOGRAMS,
-        value_getter=lambda api: _get_fuel_value(api, "heating.device.fuel.current"),
+        value_getter=lambda api: api.getFuelCurrent(),
     ),
     ViCareSensorEntityDescription(
         key="fuel_capacity",
@@ -1267,9 +1262,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.WEIGHT,
         entity_category=EntityCategory.DIAGNOSTIC,
         native_unit_of_measurement=UnitOfMass.KILOGRAMS,
-        value_getter=lambda api: _get_fuel_value(
-            api, "heating.configuration.fuel.capacity"
-        ),
+        value_getter=lambda api: api.getFuelCapacity(),
         entity_registry_enabled_default=False,
     ),
     ViCareSensorEntityDescription(
@@ -1278,7 +1271,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.WEIGHT,
         entity_category=EntityCategory.DIAGNOSTIC,
         native_unit_of_measurement=UnitOfMass.KILOGRAMS,
-        value_getter=lambda api: _get_fuel_value(api, "heating.device.fuel.minimal"),
+        value_getter=lambda api: api.getFuelMinimal(),
         entity_registry_enabled_default=False,
     ),
     ViCareSensorEntityDescription(
