@@ -67,22 +67,6 @@ _XFAIL_REMOVED = pytest.mark.xfail(
         "cv.removed with raise_if_present=False pops the key from the dict it is given"
     ),
 )
-_XFAIL_CONDITION_CHILDREN = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "condition.async_validate_condition_config writes the validated"
-        " conditions of and, or and not back to the dict it is given"
-    ),
-)
-_XFAIL_NESTED_BLOCKS = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "script._async_validate_nested_blocks writes the validated nested"
-        " blocks back to the action it is given"
-    ),
-)
 
 _TRIGGER = {"trigger": "event", "event_type": "test_event"}
 _LEGACY_TRIGGER = {"platform": "event", "event_type": "test_event"}
@@ -986,7 +970,6 @@ async def test_validator_keeps_input(
                 condition.async_validate_conditions_config,
                 [{"condition": key, "conditions": [_CONDITION]}],
                 does_not_raise(),
-                marks=_XFAIL_CONDITION_CHILDREN,
                 id=f"conditions, {key}",
             )
             for key in ("and", "or", "not")
@@ -1007,7 +990,6 @@ async def test_validator_keeps_input(
                 }
             ],
             does_not_raise(),
-            marks=_XFAIL_CONDITION_CHILDREN,
             id="conditions, nested and, or and not",
         ),
         pytest.param(
@@ -1022,7 +1004,6 @@ async def test_validator_keeps_input(
                 }
             ],
             pytest.raises(HomeAssistantError),
-            marks=_XFAIL_CONDITION_CHILDREN,
             id="conditions, invalid item after or",
         ),
         pytest.param(
@@ -1041,7 +1022,6 @@ async def test_validator_keeps_input(
             condition.async_validate_condition_config,
             {"condition": "and", "conditions": [_CONDITION]},
             does_not_raise(),
-            marks=_XFAIL_CONDITION_CHILDREN,
             id="condition, and",
         ),
         pytest.param(
@@ -1061,14 +1041,12 @@ async def test_validator_keeps_input(
             script.async_validate_actions_config,
             [{"condition": "and", "conditions": [_CONDITION]}],
             does_not_raise(),
-            marks=_XFAIL_CONDITION_CHILDREN,
             id="actions, and condition",
         ),
         pytest.param(
             script.async_validate_actions_config,
             [{"wait_for_trigger": [{"platform": "sun", "event": "sunset"}]}],
             does_not_raise(),
-            marks=_XFAIL_NESTED_BLOCKS,
             id="actions, wait_for_trigger",
         ),
         pytest.param(
@@ -1083,7 +1061,6 @@ async def test_validator_keeps_input(
                 }
             ],
             does_not_raise(),
-            marks=_XFAIL_NESTED_BLOCKS,
             id="actions, repeat conditions",
         ),
         pytest.param(
@@ -1096,7 +1073,6 @@ async def test_validator_keeps_input(
             script.async_validate_actions_config,
             [{"if": [_CONDITION], "then": [{"condition": "unknown"}]}],
             pytest.raises(HomeAssistantError),
-            marks=_XFAIL_NESTED_BLOCKS,
             id="actions, invalid action after if",
         ),
         *(
@@ -1104,7 +1080,6 @@ async def test_validator_keeps_input(
                 script.async_validate_actions_config,
                 actions,
                 does_not_raise(),
-                marks=_XFAIL_NESTED_BLOCKS,
                 id=f"actions, action in {name}",
             )
             for name, actions in _nested(_ACTION)
@@ -1120,7 +1095,6 @@ async def test_validator_keeps_input(
             script.async_validate_action_config,
             {"if": [_CONDITION], "then": [_ACTION]},
             does_not_raise(),
-            marks=_XFAIL_NESTED_BLOCKS,
             id="action, if/then",
         ),
         pytest.param(
@@ -1393,7 +1367,6 @@ async def test_async_validator_keeps_input(
             cv.CONDITIONS_SCHEMA,
             condition.async_validate_conditions_config,
             _CONDITIONS,
-            marks=_XFAIL_CONDITION_CHILDREN,
             id="conditions, and, or and not",
         ),
         pytest.param(
@@ -1412,14 +1385,12 @@ async def test_async_validator_keeps_input(
             cv.SCRIPT_SCHEMA,
             script.async_validate_actions_config,
             [{"and": [_CONDITION]}],
-            marks=_XFAIL_CONDITION_CHILDREN,
             id="actions, and condition",
         ),
         pytest.param(
             cv.SCRIPT_SCHEMA,
             script.async_validate_actions_config,
             [{"wait_for_trigger": [_TRIGGER, {"trigger": "sun", "event": "sunset"}]}],
-            marks=_XFAIL_NESTED_BLOCKS,
             id="actions, wait_for_trigger",
         ),
         *(
@@ -1427,7 +1398,6 @@ async def test_async_validator_keeps_input(
                 cv.SCRIPT_SCHEMA,
                 script.async_validate_actions_config,
                 actions,
-                marks=_XFAIL_NESTED_BLOCKS,
                 id=f"actions, action in {name}",
             )
             for name, actions in _nested(_ACTION)
