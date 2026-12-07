@@ -1,9 +1,13 @@
 """Test the Victron Modbus integration setup."""
 
+import logging
+
+from freezegun.api import FrozenDateTimeFactory
 from modbus_connection import IllegalDataAddressError, ModbusTimeoutError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from homeassistant.components.victron_modbus.const import POWER_SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
@@ -68,6 +72,32 @@ async def test_setup_retries_when_the_device_stops_answering(
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
     assert mock_config_entry.error_reason_translation_key == "cannot_connect"
+
+
+async def test_unreachable_device_is_logged_at_info(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    mock_config_entry: MockConfigEntry,
+    mock_unit,
+) -> None:
+    """A device that stops answering is logged at info level, not as an error."""
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_unit.fail_requests(ModbusTimeoutError())
+    freezer.tick(POWER_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    records = [
+        record
+        for record in caplog.records
+        if record.name.startswith("homeassistant.components.victron_modbus")
+    ]
+    assert any(record.levelno == logging.INFO for record in records)
+    assert all(record.levelno < logging.WARNING for record in records)
 
 
 async def test_setup_retries_when_identification_fails(

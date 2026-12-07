@@ -11,7 +11,11 @@ from victron_modbus import FAST_SUB_SYSTEMS, SLOW_SUB_SYSTEMS, UpdateReport
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import DOMAIN, POWER_SCAN_INTERVAL, READINGS_SCAN_INTERVAL
 from .models import VictronDevice
@@ -70,13 +74,14 @@ class VictronModbusCoordinator(DataUpdateCoordinator[UpdateReport]):
         if not report.updated:
             # An exception response means the device answered; anything else,
             # such as a timeout, means it couldn't be reached.
-            answered = any(
-                isinstance(err, ModbusExceptionError) for err in failed.values()
-            )
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="no_readings" if answered else "cannot_connect",
-            ) from ExceptionGroup("every read failed", list(failed.values()))
+            group = ExceptionGroup("every read failed", list(failed.values()))
+            if any(isinstance(err, ModbusExceptionError) for err in failed.values()):
+                raise UpdateFailed(
+                    translation_domain=DOMAIN, translation_key="no_readings"
+                ) from group
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN, translation_key="cannot_connect"
+            ) from group
         # The coordinator logs a failed poll once; do the same per sub-system.
         for name in report.failed.keys() - self._failed:
             _LOGGER.warning("Could not read %s: %s", name, report.failed[name])
