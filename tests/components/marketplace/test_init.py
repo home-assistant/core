@@ -297,6 +297,43 @@ async def test_custom_repositories_are_looked_at_after_a_start(
 
 
 @pytest.mark.usefixtures("stored_repositories")
+async def test_custom_repository_update_waits_for_an_install(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the background refresh does not change the tree an install is reading."""
+    await setup_integration(hass, mock_config_entry)
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    lock = marketplace.filesystem_lock
+
+    async def update_repository(**kwargs: Any) -> None:
+        # Held for this repository only, an install waits for one refresh
+        assert lock.locked()
+
+    with (
+        patch.object(marketplace.repositories, "is_default", return_value=False),
+        patch.object(
+            repository, "update_repository", side_effect=update_repository
+        ) as update,
+    ):
+        await marketplace.async_update_installed_custom_repositories()
+        async with lock:
+            execute = hass.async_create_task(marketplace.queue.execute())
+            async with asyncio.timeout(5):
+                while not lock._waiters:
+                    await asyncio.sleep(0)
+            update.assert_not_called()
+
+        await execute
+        async with asyncio.timeout(5):
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    update.assert_called_once_with(ignore_issues=True)
+    assert not lock.locked()
+
+
+@pytest.mark.usefixtures("stored_repositories")
 async def test_custom_repository_update_failure_still_updates_entities(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

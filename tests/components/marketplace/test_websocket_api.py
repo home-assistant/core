@@ -1076,6 +1076,80 @@ async def test_repository_refresh(
     assert update.call_args.kwargs == {"ignore_issues": True, "force": True}
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        pytest.param(
+            {
+                "type": "marketplace/repository/info",
+                "repository_id": REPOSITORY_INTEGRATION_ID,
+            },
+            id="info",
+        ),
+        pytest.param(
+            {
+                "type": "marketplace/repository/version",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "version": "1.5.0",
+            },
+            id="version",
+        ),
+        pytest.param(
+            {
+                "type": "marketplace/repository/beta",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "show_beta": True,
+            },
+            id="beta",
+        ),
+        pytest.param(
+            {
+                "type": "marketplace/repository/refresh",
+                "repository": REPOSITORY_INTEGRATION_ID,
+            },
+            id="refresh",
+        ),
+        pytest.param(
+            {
+                "type": "marketplace/repository/uninstall",
+                "repository": REPOSITORY_INTEGRATION_ID,
+            },
+            id="uninstall",
+        ),
+    ],
+)
+async def test_repository_refresh_waits_for_an_install(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+    message: dict[str, Any],
+) -> None:
+    """Test the repository page does not change the tree an install is reading."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.installed = True
+    lock = marketplace.filesystem_lock
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(repository, "update_repository") as update,
+        patch.object(repository, "uninstall"),
+    ):
+        # An install holds the lock while it reads the archive it downloaded
+        async with lock:
+            await client.send_json_auto_id(message)
+            async with asyncio.timeout(5):
+                while not lock._waiters:
+                    await asyncio.sleep(0)
+            update.assert_not_called()
+            # The version is chosen once the install is done with the tree
+            assert repository.data.selected_tag is None
+            assert not repository.data.show_beta
+
+        assert (await client.receive_json())["success"]
+
+    update.assert_called_once()
+
+
 async def test_repository_install(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,

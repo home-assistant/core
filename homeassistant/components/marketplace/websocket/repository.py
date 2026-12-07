@@ -98,7 +98,8 @@ async def marketplace_repository_info(
 
     if not repository.updated_info:
         try:
-            await repository.update_repository(ignore_issues=True, force=True)
+            async with marketplace.filesystem_lock:
+                await repository.update_repository(ignore_issues=True, force=True)
         except GitHubAnonymousRateLimitError:
             # Show what is known, the next visit tries again
             repository.logger.debug("%s Rate limited", repository.string)
@@ -199,22 +200,24 @@ async def marketplace_repository_version(
         send_repository_not_found(connection, msg["id"], msg["repository"])
         return
 
-    selected_tag = repository.data.selected_tag
-    if msg["version"] == repository.data.default_branch:
-        repository.data.selected_tag = None
-    else:
-        repository.data.selected_tag = msg["version"]
+    # Not while an install or another refresh changes the tree of the repository
+    async with marketplace.filesystem_lock:
+        selected_tag = repository.data.selected_tag
+        if msg["version"] == repository.data.default_branch:
+            repository.data.selected_tag = None
+        else:
+            repository.data.selected_tag = msg["version"]
 
-    try:
-        await repository.update_repository(force=True)
-    except GitHubAnonymousRateLimitError:
-        repository.data.selected_tag = selected_tag
-        _send_rate_limited(connection, msg["id"])
-        return
-    except MarketplaceError as exception:
-        repository.data.selected_tag = selected_tag
-        _send_refresh_failed(connection, msg["id"], repository, exception)
-        return
+        try:
+            await repository.update_repository(force=True)
+        except GitHubAnonymousRateLimitError:
+            repository.data.selected_tag = selected_tag
+            _send_rate_limited(connection, msg["id"])
+            return
+        except MarketplaceError as exception:
+            repository.data.selected_tag = selected_tag
+            _send_refresh_failed(connection, msg["id"], repository, exception)
+            return
 
     await marketplace.data.async_write()
     connection.send_message(websocket_api.result_message(msg["id"]))
@@ -242,19 +245,20 @@ async def marketplace_repository_beta(
         send_repository_not_found(connection, msg["id"], msg["repository"])
         return
 
-    show_beta = repository.data.show_beta
-    repository.data.show_beta = msg["show_beta"]
+    async with marketplace.filesystem_lock:
+        show_beta = repository.data.show_beta
+        repository.data.show_beta = msg["show_beta"]
 
-    try:
-        await repository.update_repository(force=True)
-    except GitHubAnonymousRateLimitError:
-        repository.data.show_beta = show_beta
-        _send_rate_limited(connection, msg["id"])
-        return
-    except MarketplaceError as exception:
-        repository.data.show_beta = show_beta
-        _send_refresh_failed(connection, msg["id"], repository, exception)
-        return
+        try:
+            await repository.update_repository(force=True)
+        except GitHubAnonymousRateLimitError:
+            repository.data.show_beta = show_beta
+            _send_rate_limited(connection, msg["id"])
+            return
+        except MarketplaceError as exception:
+            repository.data.show_beta = show_beta
+            _send_refresh_failed(connection, msg["id"], repository, exception)
+            return
 
     await marketplace.data.async_write()
     connection.send_message(websocket_api.result_message(msg["id"]))
@@ -380,7 +384,9 @@ async def marketplace_repository_uninstall(
     )
     if marketplace.github_connected or theme_without_file_name:
         try:
-            await repository.update_repository(ignore_issues=True, force=True)
+            # Released before uninstall() takes it
+            async with marketplace.filesystem_lock:
+                await repository.update_repository(ignore_issues=True, force=True)
         except MarketplaceError as exception:
             repository.logger.error("%s %s", repository.string, exception)
 
@@ -425,7 +431,8 @@ async def marketplace_repository_refresh(
         return
 
     try:
-        await repository.update_repository(ignore_issues=True, force=True)
+        async with marketplace.filesystem_lock:
+            await repository.update_repository(ignore_issues=True, force=True)
     except GitHubAnonymousRateLimitError:
         _send_rate_limited(connection, msg["id"])
         return

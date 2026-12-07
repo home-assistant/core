@@ -1449,7 +1449,9 @@ class MarketplaceManager:
             """Update a repository."""
             nonlocal repositories_to_update
             try:
-                await repository.update_repository(ignore_issues=True)
+                # Per repository, installs wait for one refresh, not the batch
+                async with self.filesystem_lock:
+                    await repository.update_repository(ignore_issues=True)
             finally:
                 # A repository that fails still counts, or the wait never ends
                 repositories_to_update -= 1

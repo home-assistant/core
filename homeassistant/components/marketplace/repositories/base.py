@@ -387,6 +387,18 @@ class RepositoryData:
                 setattr(self, key, value)
 
 
+# What a refresh changes before it has the tree of the version to install, the
+# etag too, or the next refresh would find nothing changed and skip it
+_REFRESHED_DATA = (
+    "downloads",
+    "etag_repository",
+    "last_version",
+    "prerelease",
+    "published_tags",
+    "releases",
+    "selected_tag",
+)
+
 _REPOSITORY_DATA_FIELDS = frozenset(
     data_field.name for data_field in fields(RepositoryData)
 )
@@ -726,14 +738,19 @@ class Repository:
         self.logger.debug("%s Getting repository information", self.string)
 
         current_etag = self.data.etag_repository
+        refreshed = True
         try:
-            await self.common_update_data(ignore_issues=ignore_issues, force=force)
+            refreshed = await self.common_update_data(
+                ignore_issues=ignore_issues, force=force
+            )
         except RepositoryExistsError:
             self.marketplace.repositories.rename(
                 self,
                 self.marketplace.common.renamed_repositories[self.data.full_name],
             )
-            await self.common_update_data(ignore_issues=ignore_issues, force=force)
+            refreshed = await self.common_update_data(
+                ignore_issues=ignore_issues, force=force
+            )
 
         except GitHubAnonymousRateLimitError:
             raise
@@ -741,6 +758,10 @@ class Repository:
         except MarketplaceError:
             if not ignore_issues and not force:
                 return False
+
+        # Without the tree of the new version the last refresh still holds
+        if not refreshed:
+            return False
 
         if (
             not self.data.installed
@@ -1610,22 +1631,37 @@ class Repository:
 
     async def common_update_data(
         self, ignore_issues: bool = False, force: bool = False
-    ) -> None:
-        """Refresh the repository, its releases and the tree of the version to install."""
+    ) -> bool:
+        """Refresh the repository, its releases and the tree of the version to install.
+
+        Return False when the tree could not be fetched, nothing changed then.
+        """
+        # A new version with the tree of the old one would install the wrong files
+        known = {key: getattr(self.data, key) for key in _REFRESHED_DATA}
+        known_releases, known_ref = self.releases.objects, self.ref
+
         if not await self._async_update_repository_object(
             ignore_issues=ignore_issues, force=force
         ):
-            return
+            return True
 
         if not ignore_issues:
             self._raise_when_unusable()
 
-        await self._async_update_releases()
-        if not self.force_branch:
-            self.ref = self.version_to_install()
-        self._update_download_count()
+        fetched = False
+        try:
+            await self._async_update_releases()
+            if not self.force_branch:
+                self.ref = self.version_to_install()
+            self._update_download_count()
 
-        await self._async_update_tree(ignore_issues=ignore_issues)
+            fetched = await self._async_update_tree(ignore_issues=ignore_issues)
+        finally:
+            if not fetched:
+                for key, value in known.items():
+                    setattr(self.data, key, value)
+                self.releases.objects, self.ref = known_releases, known_ref
+        return fetched
 
     async def _async_update_repository_object(
         self, *, ignore_issues: bool, force: bool
@@ -1715,7 +1751,7 @@ class Repository:
             self.logger.debug("%s Rate limited, keeping the releases", self.string)
             return
         except MarketplaceError:
-            self.data.releases = False
+            # Neither does a request that failed, keep what is known
             return
 
         if not releases:
@@ -1752,7 +1788,7 @@ class Repository:
                 self.data.downloads = target_asset.download_count
             return
 
-    async def _async_update_tree(self, *, ignore_issues: bool) -> None:
+    async def _async_update_tree(self, *, ignore_issues: bool) -> bool:
         """Fetch the tree of the version to install, the default one when it is gone."""
         try:
             try:
@@ -1776,10 +1812,11 @@ class Repository:
             raise
         except MarketplaceError as exception:
             if ignore_issues:
-                return
+                return False
             if not self.marketplace.status.startup:
                 self.logger.error("%s %s", self.string, exception)
             raise
+        return True
 
     async def _async_fetch_tree(self) -> None:
         """Fetch the tree of the version to install."""
