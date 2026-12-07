@@ -6,10 +6,13 @@ from pyheos import (
     CommandAuthenticationError,
     CommandFailedError,
     ConnectionState,
+    Credentials,
     HeosError,
     HeosHost,
     HeosSystem,
     NetworkType,
+    SignalType,
+    const,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -587,6 +590,99 @@ async def test_options_flow_signs_out(
     assert controller.sign_in.call_count == 0
     assert controller.sign_out.call_count == 1
     assert result["data"] == user_input
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_options_sign_out_ignores_user_changed(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test an explicit sign-out does not immediately sign in again."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.mock_set_connection_state(ConnectionState.CONNECTED)
+    result = await hass.config_entries.options.async_init(config_entry_options.entry_id)
+
+    async def sign_out_emits_logout() -> None:
+        controller.mock_set_signed_in_username(None)
+        await controller.dispatcher.wait_send(
+            SignalType.CONTROLLER_EVENT, const.EVENT_USER_CHANGED, None
+        )
+
+    controller.sign_in.reset_mock()
+    controller.sign_out.side_effect = sign_out_emits_logout
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+
+    controller.sign_in.assert_not_called()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_options_sign_in_resumes_credential_recovery(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test saving credentials after sign-out re-enables session recovery."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.mock_set_connection_state(ConnectionState.CONNECTED)
+
+    result = await hass.config_entries.options.async_init(config_entry_options.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+    result = await hass.config_entries.options.async_init(config_entry_options.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: "user", CONF_PASSWORD: "pass"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+    controller.sign_in.reset_mock()
+    controller.mock_set_signed_in_username(None)
+    await controller.dispatcher.wait_send(
+        SignalType.CONTROLLER_EVENT, const.EVENT_USER_CHANGED, None
+    )
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_awaited_once_with("user", "pass")
+
+
+async def test_options_sign_in_suppresses_user_changed_recovery(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test options sign-in keeps recovery from applying stored credentials."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.mock_set_connection_state(ConnectionState.CONNECTED)
+    result = await hass.config_entries.options.async_init(config_entry_options.entry_id)
+
+    sign_in_calls = 0
+
+    async def sign_in_emits_user_changed(
+        username: str, password: str, *, update_credential: bool = True
+    ) -> str:
+        nonlocal sign_in_calls
+        sign_in_calls += 1
+        controller.mock_set_signed_in_username(None)
+        await controller.dispatcher.wait_send(
+            SignalType.CONTROLLER_EVENT, const.EVENT_USER_CHANGED, None
+        )
+        controller.mock_set_signed_in_username(username)
+        if update_credential:
+            controller.current_credentials = Credentials(username, password)
+        return username
+
+    controller.sign_in.side_effect = sign_in_emits_user_changed
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: "user", CONF_PASSWORD: "new-pass"},
+    )
+
+    assert sign_in_calls == 1
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
