@@ -59,7 +59,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: DatadogConfigEntry) -> N
             send()
 
     async def drain_queue():
-        while queue:
+        # Sends are queued on the event loop while a job runs, so check here.
+        while queue:  # pylint: disable=home-assistant-executor-job-in-loop
             sends = queue.copy()
             queue.clear()
             await hass.async_add_executor_job(run_sends, sends)
