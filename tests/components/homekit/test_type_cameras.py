@@ -2478,12 +2478,24 @@ async def test_camera_orphaned_ffmpeg_watch_cancels(
 
     session_info = acc.sessions.pop(MOCK_START_STREAM_SESSION_UUID)
     assert FFMPEG_WATCHER in session_info
-    assert FFMPEG_LOGGER in session_info
+    logger_task = session_info[FFMPEG_LOGGER]
 
-    freezer.tick(FFMPEG_WATCH_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    with patch.object(
+        acc, "_async_cancel_ffmpeg_watch", wraps=acc._async_cancel_ffmpeg_watch
+    ) as mock_cancel:
+        freezer.tick(FFMPEG_WATCH_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
 
+        # The watchdog must not fire again once it cancelled itself
+        freezer.tick(FFMPEG_WATCH_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    mock_cancel.assert_called_once_with(session_info)
+    with pytest.raises(asyncio.CancelledError):
+        await logger_task
+    assert logger_task.cancelled()
     assert FFMPEG_WATCHER not in session_info
     assert FFMPEG_LOGGER not in session_info
     assert "KeyError" not in caplog.text
