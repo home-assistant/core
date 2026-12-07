@@ -857,9 +857,16 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 state.last_submitted = self._submit_round
                 self._submitted_signatures[subentry_id] = state.host.signature
                 self._round_polls[subentry_id] = poll
-            elif queue.async_pending_poll(state.host.host) is None:
-                # The cap turned this submit down, not an in-flight
-                # poll; a settle's drain polls it in a freed slot.
+            elif (inflight := queue.async_pending_poll(state.host.host)) is not None:
+                # The submit was skipped because a poll for this host
+                # is already in flight: the round's record stands it,
+                # so the blocking wait watches it instead of returning
+                # before the router answers.
+                self._round_polls[subentry_id] = inflight
+            else:
+                # The cap turned this submit down, and no poll of the
+                # host is in flight; a settle's drain polls it in a
+                # freed slot.
                 self._deferred.add(subentry_id)
         return self._publish()
 

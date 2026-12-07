@@ -8025,6 +8025,71 @@ async def test_update_entity_counts_a_deferral_that_settled_mid_wait(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_update_entity_waits_for_an_already_running_poll_of_its_router(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the blocking update waits for a poll already running on its router.
+
+    The update's round overlaps the periodic poll of the router's host:
+    the queue skips the submit while the host's poll is in flight, and
+    the wait must stand that running poll for the router instead of
+    returning stale presence before the router answers.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    phone = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert phone is not None
+    assert hass.states.get(phone).state == STATE_HOME
+    assert await async_setup_component(hass, "homeassistant", {})
+
+    with HeldPolls(ubus, hass) as held:
+        # The periodic poll of the router's host is held in flight.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+
+        # The update's round overlaps the running poll: the queue
+        # skips its submit while the host is in flight.
+        update = asyncio.create_task(
+            hass.services.async_call(
+                "homeassistant",
+                "update_entity",
+                {"entity_id": phone},
+                blocking=True,
+            )
+        )
+        for _ in range(100):
+            await asyncio.sleep(0)
+        # The wait stands the running poll for the router: the call has
+        # not returned before the router answered. A wait that recorded
+        # neither the running poll nor a deferral returned here, on
+        # stale presence.
+        assert not update.done()
+
+        # The running poll's settle answers the router, and the call
+        # returns with its result applied.
+        await held.settle(MOCK_HOST)
+        await update
+        assert hass.states.get(phone).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
     ("hub_customizations", "legacy_customizations", "expected"),
     [
