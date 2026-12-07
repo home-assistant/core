@@ -34,7 +34,7 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError, Unauthorized, UnknownUser
 from homeassistant.helpers import entity, entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
 
@@ -261,6 +261,57 @@ async def test_entity_update(hass: HomeAssistant) -> None:
 
     assert len(mock_update.mock_calls) == 1
     assert mock_update.mock_calls[0][1][1] == "light.kitchen"
+
+
+async def test_entity_update_user(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test a user with control permission can call entity update."""
+    await async_setup_component(hass, DOMAIN, {})
+
+    with patch(
+        "homeassistant.components.homeassistant.services.async_update_entity",
+        return_value=None,
+    ) as mock_update:
+        await hass.services.async_call(
+            DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {ATTR_ENTITY_ID: ["light.kitchen"]},
+            context=ha.Context(user_id=hass_admin_user.id),
+            blocking=True,
+        )
+
+    assert len(mock_update.mock_calls) == 1
+
+
+async def test_entity_update_read_only_user(
+    hass: HomeAssistant, hass_read_only_user: MockUser
+) -> None:
+    """Test a user without control permission cannot call entity update."""
+    await async_setup_component(hass, DOMAIN, {})
+
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {ATTR_ENTITY_ID: ["light.kitchen"]},
+            context=ha.Context(user_id=hass_read_only_user.id),
+            blocking=True,
+        )
+
+
+async def test_entity_update_unknown_user(hass: HomeAssistant) -> None:
+    """Test an unknown user cannot call entity update."""
+    await async_setup_component(hass, DOMAIN, {})
+
+    with pytest.raises(UnknownUser):
+        await hass.services.async_call(
+            DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {ATTR_ENTITY_ID: ["light.kitchen"]},
+            context=ha.Context(user_id="unknown-user"),
+            blocking=True,
+        )
 
 
 async def test_setting_location(hass: HomeAssistant) -> None:

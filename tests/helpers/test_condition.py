@@ -7849,3 +7849,31 @@ async def test_track_changes_isolates_context(hass: HomeAssistant) -> None:
     assert trace.trace_get(clear=False) is caller_trace
 
     unsub()
+
+
+async def test_validate_condition_config_returns_validated_copy(
+    hass: HomeAssistant,
+) -> None:
+    """Test the validated conditions are in the result, not in the condition given."""
+    config = {
+        "alias": "test",
+        "condition": "or",
+        "conditions": [{"condition": "not", "conditions": [_STATE_CONDITION]}],
+    }
+
+    validated = await async_validate_condition_config(hass, config)
+
+    assert validated == {
+        "alias": "test",
+        "condition": "or",
+        "conditions": [
+            {
+                "condition": "not",
+                "conditions": [{**_STATE_CONDITION, "entity_id": ["light.kitchen"]}],
+            }
+        ],
+    }
+    assert list(validated) == ["alias", "condition", "conditions"]
+    assert config["conditions"] == [
+        {"condition": "not", "conditions": [_STATE_CONDITION]}
+    ]
