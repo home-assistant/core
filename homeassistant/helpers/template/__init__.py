@@ -293,10 +293,7 @@ def _parse_result(render_result: str) -> Any:
             except ValueError:
                 pass
     elif _IS_SCIENTIFIC_NUMERIC.match(render_result):
-        try:
-            return float(render_result)
-        except ValueError:
-            pass
+        return float(render_result)
     result = _cached_parse_result(render_result)
     # The cached result is shared, so hand out containers the caller can mutate
     if (wrapper := RESULT_WRAPPERS.get(type(result))) is not None:
