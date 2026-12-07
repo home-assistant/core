@@ -799,7 +799,7 @@ async def test_set_window_open_good(
     await hass.services.async_call(
         DOMAIN,
         FritzboxService.SET_WINDOW_OPEN,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         True,
     )
     assert device.set_window_open.call_count == 1
@@ -838,7 +838,7 @@ async def test_set_window_open_bad(
         await hass.services.async_call(
             DOMAIN,
             FritzboxService.SET_WINDOW_OPEN,
-            {ATTR_ENTITY_ID: ENTITY_ID, **service_data[0]},
+            {TargetKey.ENTITY_ID: ENTITY_ID, **service_data[0]},
             True,
         )
 
@@ -859,7 +859,7 @@ async def test_set_window_close(
     await hass.services.async_call(
         DOMAIN,
         FritzboxService.SET_WINDOW_CLOSE,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         True,
     )
 
