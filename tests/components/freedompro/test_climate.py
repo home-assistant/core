@@ -13,9 +13,8 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -79,8 +78,8 @@ async def test_climate_get_state(
         assert entry
         assert entry.unique_id == uid
 
-        assert state.attributes[ATTR_TEMPERATURE] == 21
-        assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 20
+        assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
+        assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20
 
 
 async def test_climate_set_off(
@@ -190,7 +189,7 @@ async def test_climate_set_temperature(
         await hass.async_block_till_done()
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 21
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
 
 
 async def test_climate_set_temperature_unsupported_hvac_mode(

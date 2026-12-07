@@ -11,10 +11,10 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.directv.const import DOMAIN
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_POSITION_UPDATED_AT,
     DOMAIN as MP_DOMAIN,
     MediaPlayerDeviceClass,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
@@ -220,7 +220,9 @@ async def test_attributes_paused(
     await setup_integration(hass, aioclient_mock)
 
     state = hass.states.get(CLIENT_ENTITY_ID)
-    last_updated = state.attributes.get(ATTR_MEDIA_POSITION_UPDATED_AT)
+    last_updated = state.attributes.get(
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+    )
 
     # Test to make sure that ATTR_MEDIA_POSITION_UPDATED_AT is not
     # updated if TV is paused.
@@ -230,7 +232,10 @@ async def test_attributes_paused(
 
     state = hass.states.get(CLIENT_ENTITY_ID)
     assert state.state == STATE_PAUSED
-    assert state.attributes.get(ATTR_MEDIA_POSITION_UPDATED_AT) == last_updated
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT)
+        == last_updated
+    )
 
 
 async def test_main_services(
