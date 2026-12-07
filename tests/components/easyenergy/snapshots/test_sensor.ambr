@@ -1,0 +1,2095 @@
+# serializer version: 1
+# name: test_energy_usage_today[sensor.energy_market_price_return_average_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_average_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Average - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Average - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'average_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_average_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_average_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Average - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_average_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.09516',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_current_hour-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_current_hour',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current hour',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current hour',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'current_hour_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_current_hour_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_current_hour-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Current hour',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_current_hour',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '-0.00226',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_current_percentage_of_highest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_current_percentage_of_highest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current percentage of highest price - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current percentage of highest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'percentage_of_max',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_percentage_of_max',
+    'unit_of_measurement': '%',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_current_percentage_of_highest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Current percentage of highest price - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_current_percentage_of_highest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '-1.5',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_highest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_highest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Highest price - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Highest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'max_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_max_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_highest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Highest price - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_highest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.15082',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_lowest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_lowest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Lowest price - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Lowest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'min_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_min_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_lowest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Lowest price - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_lowest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '-0.003',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_next_hour-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_next_hour',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next hour',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Next hour',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'next_hour_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_next_hour_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_next_hour-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Next hour',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_next_hour',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.01631',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_periods_priced_equal_or_higher_than_current_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_periods_priced_equal_or_higher_than_current_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Periods priced equal or higher than current - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Periods priced equal or higher than current - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'hours_priced_equal_or_higher',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_hours_priced_equal_or_higher',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_periods_priced_equal_or_higher_than_current_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Periods priced equal or higher than current - today',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_periods_priced_equal_or_higher_than_current_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '23',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_time_of_highest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_time_of_highest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Time of highest price - today',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Time of highest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'highest_price_time',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_highest_price_time',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_time_of_highest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Time of highest price - today',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_time_of_highest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-04-19T18:00:00+00:00',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_time_of_lowest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_time_of_lowest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Time of lowest price - today',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Time of lowest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'lowest_price_time',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_lowest_price_time',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_return_time_of_lowest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Time of lowest price - today',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_time_of_lowest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-04-19T12:00:00+00:00',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_average_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_average_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Average - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Average - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'average_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_average_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_average_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Average - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_average_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.09516',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_current_hour-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_current_hour',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current hour',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current hour',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'current_hour_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_current_hour_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_current_hour-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Current hour',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_current_hour',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '-0.00226',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_current_percentage_of_highest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_current_percentage_of_highest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current percentage of highest price - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current percentage of highest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'percentage_of_max',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_percentage_of_max',
+    'unit_of_measurement': '%',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_current_percentage_of_highest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Current percentage of highest price - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_current_percentage_of_highest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '-1.5',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_highest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_highest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Highest price - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Highest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'max_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_max_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_highest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Highest price - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_highest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.15082',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_lowest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_lowest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Lowest price - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Lowest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'min_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_min_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_lowest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Lowest price - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_lowest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '-0.003',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_next_hour-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_next_hour',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next hour',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Next hour',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'next_hour_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_next_hour_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_next_hour-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Next hour',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_next_hour',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.01631',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_periods_priced_equal_or_lower_than_current_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_periods_priced_equal_or_lower_than_current_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Periods priced equal or lower than current - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Periods priced equal or lower than current - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'hours_priced_equal_or_lower',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_hours_priced_equal_or_lower',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_periods_priced_equal_or_lower_than_current_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Periods priced equal or lower than current - today',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_periods_priced_equal_or_lower_than_current_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_time_of_highest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_time_of_highest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Time of highest price - today',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Time of highest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'highest_price_time',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_highest_price_time',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_time_of_highest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Time of highest price - today',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_time_of_highest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-04-19T18:00:00+00:00',
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_time_of_lowest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_time_of_lowest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Time of lowest price - today',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Time of lowest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'lowest_price_time',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_lowest_price_time',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_energy_usage_today[sensor.energy_market_price_usage_time_of_lowest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Time of lowest price - today',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_time_of_lowest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-04-19T12:00:00+00:00',
+  })
+# ---
+# name: test_energy_usage_today[sensor.gas_market_price_current_hour-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_gas')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.gas_market_price_current_hour',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current hour',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current hour',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'current_hour_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_gas_current_hour_price',
+    'unit_of_measurement': '€/m³',
+  })
+# ---
+# name: test_energy_usage_today[sensor.gas_market_price_current_hour-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Gas market price Current hour',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/m³',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.gas_market_price_current_hour',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.6169',
+  })
+# ---
+# name: test_energy_usage_today[sensor.gas_market_price_next_hour-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_gas')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.gas_market_price_next_hour',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next hour',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Next hour',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'next_hour_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_gas_next_hour_price',
+    'unit_of_measurement': '€/m³',
+  })
+# ---
+# name: test_energy_usage_today[sensor.gas_market_price_next_hour-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Gas market price Next hour',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/m³',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.gas_market_price_next_hour',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.6169',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_average_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_average_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Average - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Average - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'average_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_average_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_average_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Average - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_average_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.09516',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_current_hour-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_current_hour',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current hour',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current hour',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'current_hour_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_current_hour_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_current_hour-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Current hour',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_current_hour',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.00975',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_current_percentage_of_highest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_current_percentage_of_highest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current percentage of highest price - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current percentage of highest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'percentage_of_max',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_percentage_of_max',
+    'unit_of_measurement': '%',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_current_percentage_of_highest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Current percentage of highest price - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_current_percentage_of_highest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '6.46',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_highest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_highest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Highest price - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Highest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'max_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_max_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_highest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Highest price - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_highest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.15082',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_lowest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_lowest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Lowest price - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Lowest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'min_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_min_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_lowest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Lowest price - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_lowest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '-0.003',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_next_hour-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_next_hour',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next hour',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Next hour',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'next_hour_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_next_hour_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_next_hour-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Next hour',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_next_hour',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '-0.00085',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_periods_priced_equal_or_higher_than_current_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_periods_priced_equal_or_higher_than_current_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Periods priced equal or higher than current - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Periods priced equal or higher than current - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'hours_priced_equal_or_higher',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_hours_priced_equal_or_higher',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_periods_priced_equal_or_higher_than_current_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Periods priced equal or higher than current - today',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_periods_priced_equal_or_higher_than_current_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '21',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_time_of_highest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_time_of_highest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Time of highest price - today',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Time of highest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'highest_price_time',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_highest_price_time',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_time_of_highest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Time of highest price - today',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_time_of_highest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-04-19T18:00:00+00:00',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_time_of_lowest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_return')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_return_time_of_lowest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Time of lowest price - today',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Time of lowest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'lowest_price_time',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_return_lowest_price_time',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_return_time_of_lowest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Return Time of lowest price - today',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_return_time_of_lowest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-04-19T12:00:00+00:00',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_average_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_average_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Average - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Average - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'average_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_average_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_average_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Average - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_average_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.09516',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_current_hour-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_current_hour',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current hour',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current hour',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'current_hour_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_current_hour_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_current_hour-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Current hour',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_current_hour',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.00975',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_current_percentage_of_highest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_current_percentage_of_highest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current percentage of highest price - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current percentage of highest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'percentage_of_max',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_percentage_of_max',
+    'unit_of_measurement': '%',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_current_percentage_of_highest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Current percentage of highest price - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_current_percentage_of_highest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '6.46',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_highest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_highest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Highest price - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Highest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'max_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_max_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_highest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Highest price - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_highest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.15082',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_lowest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_lowest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Lowest price - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Lowest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'min_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_min_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_lowest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Lowest price - today',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_lowest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '-0.003',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_next_hour-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_next_hour',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next hour',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Next hour',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'next_hour_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_next_hour_price',
+    'unit_of_measurement': '€/kWh',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_next_hour-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Next hour',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/kWh',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_next_hour',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '-0.00085',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_periods_priced_equal_or_lower_than_current_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_periods_priced_equal_or_lower_than_current_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Periods priced equal or lower than current - today',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Periods priced equal or lower than current - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'hours_priced_equal_or_lower',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_hours_priced_equal_or_lower',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_periods_priced_equal_or_lower_than_current_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Periods priced equal or lower than current - today',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_periods_priced_equal_or_lower_than_current_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '4',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_time_of_highest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_time_of_highest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Time of highest price - today',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Time of highest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'highest_price_time',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_highest_price_time',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_time_of_highest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Time of highest price - today',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_time_of_highest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-04-19T18:00:00+00:00',
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_time_of_lowest_price_today-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_energy_usage')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.energy_market_price_usage_time_of_lowest_price_today',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Time of lowest price - today',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Time of lowest price - today',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'lowest_price_time',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_energy_usage_lowest_price_time',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_gas_today[sensor.energy_market_price_usage_time_of_lowest_price_today-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Energy market price - Usage Time of lowest price - today',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.energy_market_price_usage_time_of_lowest_price_today',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-04-19T12:00:00+00:00',
+  })
+# ---
+# name: test_gas_today[sensor.gas_market_price_current_hour-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_gas')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.gas_market_price_current_hour',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current hour',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current hour',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'current_hour_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_gas_current_hour_price',
+    'unit_of_measurement': '€/m³',
+  })
+# ---
+# name: test_gas_today[sensor.gas_market_price_current_hour-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Gas market price Current hour',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/m³',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.gas_market_price_current_hour',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.6169',
+  })
+# ---
+# name: test_gas_today[sensor.gas_market_price_next_hour-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('easyenergy', '01J0EASYENERGYENTRYID00000_today_gas')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.gas_market_price_next_hour',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next hour',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Next hour',
+    'platform': 'easyenergy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'next_hour_price',
+    'unique_id': '01J0EASYENERGYENTRYID00000_today_gas_next_hour_price',
+    'unit_of_measurement': '€/m³',
+  })
+# ---
+# name: test_gas_today[sensor.gas_market_price_next_hour-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by easyEnergy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Gas market price Next hour',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '€/m³',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.gas_market_price_next_hour',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.6169',
+  })
+# ---

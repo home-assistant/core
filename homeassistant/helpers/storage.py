@@ -642,7 +642,7 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
 
             try:
                 await self._async_write_data(data)
-            except (json_util.SerializationError, WriteError) as err:
+            except WriteError as err:
                 _LOGGER.error("Error writing config for %s: %s", self.key, err)
                 if self._data is None:
                     # Keep the data so a queued save or the final write

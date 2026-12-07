@@ -9,13 +9,12 @@ import probatio
 import prowlpy
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     DOMAIN as NOTIFY_DOMAIN,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
     NotifyEntity,
+    NotifyServiceArgument,
 )
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_API_KEY
@@ -167,10 +166,10 @@ class ProwlNotificationService(BaseNotificationService):
         """Send the message to the user."""
         async_deprecated_notify_action_call(self._hass, self._service_name)
 
-        data = kwargs.get(ATTR_DATA) or {}
+        data = kwargs.get(NotifyServiceArgument.DATA) or {}
         await _async_post(
             self._prowl,
-            kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT),
+            kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT),
             message,
             data.get("priority", 0),
             data.get("url"),

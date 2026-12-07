@@ -18,7 +18,6 @@ from homeassistant.components.nfandroidtv.const import (
     NFAndroidTVServiceArgument,
 )
 from homeassistant.components.notify import (
-    ATTR_MESSAGE,
     DOMAIN as NOTIFY_DOMAIN,
     NotifyService,
     NotifyServiceArgument,
@@ -533,7 +532,7 @@ async def test_deprecated_legacy_notify_action(
     await hass.services.async_call(
         NOTIFY_DOMAIN,
         LEGACY_SERVICE_NAME,
-        {ATTR_MESSAGE: "Hello World"},
+        {NotifyServiceArgument.MESSAGE: "Hello World"},
         blocking=True,
     )
 
