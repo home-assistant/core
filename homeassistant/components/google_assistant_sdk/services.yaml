@@ -1,6 +1,7 @@
 send_text_command:
   fields:
     command:
+      required: true
       example: turn off kitchen TV
       selector:
         text:
