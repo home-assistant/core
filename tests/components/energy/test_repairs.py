@@ -237,7 +237,7 @@ async def test_migrate(
         ],
         "device_consumption": [],
         "device_consumption_water": [],
-        "device_consumption_gas": [{"stat_consumption": "sensor.stove"}],
+        "device_consumption_gas": [],
         "device_consumption_heat": [
             heat_device,
             {"stat_consumption": "sensor.boiler"},
@@ -245,6 +245,7 @@ async def test_migrate(
                 "stat_consumption": "sensor.radiator",
                 "stat_rate": "sensor.radiator_power",
             },
+            {"stat_consumption": "sensor.stove"},
             # A rate sensor of unknown unit is kept
             {"stat_consumption": "sensor.floor", "stat_rate": "sensor.new_power"},
         ],

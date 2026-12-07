@@ -107,7 +107,7 @@
         },
         "step": {
           "init": {
-            "description": "Your gas source **{name}** is measured in energy units, such as kWh. If it is not gas but another heat source, such as district heating or pellets, you can move it to heat. Its usage and cost history are kept.\n\nIf it is your last gas source, your individual gas devices measured in energy units and your gas fixed costs move to heat as well.",
+            "description": "Your gas source **{name}** is measured in energy units, such as kWh. If it is not gas but another heat source, such as district heating or pellets, you can move it to heat. Its usage and cost history are kept.\n\nIf it is your last gas source, your individual gas devices and your gas fixed costs move to heat as well.",
             "menu_options": {
               "ignore": "It is gas, keep it",
               "migrate": "Move it to heat"
