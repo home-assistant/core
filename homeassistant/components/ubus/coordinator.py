@@ -749,6 +749,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             return
         state = self._routers.get(subentry_id)
         if state is None or state.host.signature != signature:
+            self._drain_deferred_polls(subentry_id)
             return
         old_healthy = state.healthy
         if exc is None:

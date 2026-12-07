@@ -2254,6 +2254,88 @@ async def test_a_settle_drains_one_deferred_router_at_a_time(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_a_stale_settle_still_drains_one_deferred_router(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    monkeypatch: pytest.MonkeyPatch,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a settle whose result stands for no router still drains one.
+
+    Removing the router whose poll is in flight frees the queue slot
+    when the poll settles, but the result is discarded: without a
+    drain the freed slot stands unused and the cap-deferred routers
+    wait for another settle or the next tick, which with polling
+    disabled stands until a manual refresh.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[
+            router_subentry_data(MOCK_CONFIG),
+            router_subentry_data(MOCK_HOST_CONFIG_B),
+            router_subentry_data(MOCK_HOST_CONFIG_C),
+        ],
+    )
+    entry.add_to_hass(hass)
+    for host in (MOCK_HOST, MOCK_HOST_B, MOCK_HOST_C):
+        ubus[host].get_hostapd_clients.return_value = {"clients": {}}
+    # Cap the polls at one, so the tick polls a single router and
+    # defers the other two.
+    monkeypatch.setattr(
+        "homeassistant.components.ubus.poll_queue.MAX_CONCURRENT_POLLS", 1
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The setup's tick polled A and deferred B and C; A's settle
+    # drained B, and B's settle drained C.
+    assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 1
+    assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 1
+    assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 1
+
+    with HeldPolls(ubus, hass) as held:
+        # The tick polls A under the cap and defers B and C.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        assert held.submission_count(MOCK_HOST_B) == 0
+        # Remove A's router while its poll is in flight, so A's settle
+        # stands for no router.
+        removed = next(
+            subentry
+            for subentry in entry.subentries.values()
+            if subentry.unique_id == MOCK_HOST
+        )
+        hass.config_entries.async_remove_subentry(entry, removed.subentry_id)
+        # Let the removal's follow-up run first: its tick defers B and
+        # C behind A's held poll instead of polling them.
+        async with asyncio.timeout(10):
+            while (
+                removed.subentry_id in entry.runtime_data._routers
+                or entry.runtime_data._followup is not None
+            ):
+                await asyncio.sleep(0)
+        # A's stale settle spends its freed slot on B, the oldest
+        # deferred router; B's settle drains C.
+        await held.settle(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        assert held.submission_count(MOCK_HOST_C) == 0
+        await held.settle(MOCK_HOST_B)
+        await held.await_started(MOCK_HOST_C)
+        await held.settle(MOCK_HOST_C)
+
+    # A's stale settle drained B and B's settle drained C, without a
+    # tick in between: the removed router stands polled no further, and
+    # the freed slot was never left unused.
+    assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
+    assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 2
+    assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 2
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_host_is_not_repollled_until_its_running_poll_settles(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
