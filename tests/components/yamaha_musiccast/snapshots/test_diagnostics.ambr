@@ -121,6 +121,7 @@
             'step': 1,
           }),
         }),
+        'signal_info': None,
         'sleep_time': None,
         'sound_program': 'music',
         'sound_program_list': list([
@@ -131,6 +132,7 @@
         'surr_decoder_type': None,
         'surr_decoder_type_list': None,
         'surround_3d': None,
+        'surround_ai': None,
         'tone_bass': None,
         'tone_control_mode_list': None,
         'tone_mode': None,
@@ -175,6 +177,7 @@
         'pure_direct': None,
         'range_step': dict({
         }),
+        'signal_info': None,
         'sleep_time': None,
         'sound_program': None,
         'sound_program_list': list([
@@ -183,6 +186,7 @@
         'surr_decoder_type': None,
         'surr_decoder_type_list': None,
         'surround_3d': None,
+        'surround_ai': None,
         'tone_bass': None,
         'tone_control_mode_list': None,
         'tone_mode': None,
