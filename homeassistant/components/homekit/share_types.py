@@ -172,11 +172,13 @@ DEFAULT_SHARE_TYPES = frozenset(
     share_type.id for share_type in SHARE_TYPES if share_type.default
 )
 
+SHARE_TYPE_DOMAINS = frozenset(
+    domain for share_type in SHARE_TYPES for domain in share_type.domains
+)
+
 _SHARE_TYPES_BY_DOMAIN: dict[str, list[ShareType]] = {
     domain: [share_type for share_type in SHARE_TYPES if domain in share_type.domains]
-    for domain in {
-        domain for share_type in SHARE_TYPES for domain in share_type.domains
-    }
+    for domain in SHARE_TYPE_DOMAINS
 }
 
 
@@ -197,4 +199,15 @@ def share_types_for_domains(domains: Iterable[str]) -> frozenset[ShareTypeId]:
     domains = set(domains)
     return frozenset(
         share_type.id for share_type in SHARE_TYPES if share_type.domains & domains
+    )
+
+
+def share_type_domains(type_ids: Iterable[str]) -> frozenset[str]:
+    """Return the domains the types cover."""
+    type_ids = set(type_ids)
+    return frozenset(
+        domain
+        for share_type in SHARE_TYPES
+        if share_type.id in type_ids
+        for domain in share_type.domains
     )

@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.homekit.rules import (
     LocationLookup,
     Rules,
@@ -12,9 +13,14 @@ from homeassistant.components.homekit.rules import (
     async_matching_states,
     async_merge_exceptions,
     async_preview_rules,
+    async_state_is_bridgeable,
     rules_from_filter,
 )
-from homeassistant.components.media_player import MediaPlayerDeviceClass
+from homeassistant.components.media_player import (
+    MediaPlayerDeviceClass,
+    MediaPlayerEntityFeature,
+)
+from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import EntityCategory, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -194,6 +200,79 @@ async def test_rules_from_filter_share_the_same(
     assert set(async_matching_states(hass, rules_from_filter(entity_filter))) == (
         expected
     )
+
+
+@pytest.mark.parametrize(
+    "entity_filter",
+    [
+        pytest.param({"include_domains": ["switch"]}, id="include_domain"),
+        pytest.param({"include_domains": ["binary_sensor"]}, id="include_sensors"),
+        pytest.param({"exclude_domains": ["remote"]}, id="exclude_domain"),
+        pytest.param(
+            {"include_domains": ["switch"], "include_entity_globs": ["input_*.guest"]},
+            id="include_glob_of_left_out_domain",
+        ),
+    ],
+)
+async def test_rules_from_filter_leave_out_new_domains(
+    hass: HomeAssistant, entity_filter: dict[str, Any]
+) -> None:
+    """Test converted filters keep out entities of domains their types also cover.
+
+    The states are set after the conversion, as entities that appear later.
+    """
+    rules = rules_from_filter(entity_filter)
+    hass.states.async_set("switch.fountain", "off")
+    hass.states.async_set("input_boolean.guest", "off")
+    hass.states.async_set("remote.hall", "on")
+    hass.states.async_set(
+        "binary_sensor.door", "off", {"device_class": BinarySensorDeviceClass.DOOR}
+    )
+    hass.states.async_set(
+        "sensor.temperature", "20", {"device_class": SensorDeviceClass.TEMPERATURE}
+    )
+    legacy = FILTER_SCHEMA(entity_filter)
+
+    assert async_matching_states(hass, rules) == {
+        state.entity_id for state in hass.states.async_all() if legacy(state.entity_id)
+    }
+
+
+@pytest.mark.parametrize(
+    ("attributes", "bridgeable"),
+    [
+        pytest.param(
+            {EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV},
+            True,
+            id="tv",
+        ),
+        pytest.param(
+            {EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.RECEIVER},
+            True,
+            id="receiver",
+        ),
+        pytest.param(
+            {EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.PROJECTOR},
+            True,
+            id="projector",
+        ),
+        pytest.param({}, False, id="player_without_features"),
+        pytest.param(
+            {EntityStateAttribute.SUPPORTED_FEATURES: MediaPlayerEntityFeature.PLAY},
+            True,
+            id="player_with_features",
+        ),
+    ],
+)
+async def test_media_player_bridgeable(
+    hass: HomeAssistant, attributes: dict[str, Any], bridgeable: bool
+) -> None:
+    """Test TVs, receivers and projectors need no media player features."""
+    hass.states.async_set("media_player.living_room", "on", attributes)
+    state = hass.states.get("media_player.living_room")
+    assert state is not None
+
+    assert async_state_is_bridgeable(state) is bridgeable
 
 
 async def test_preview_rules(hass: HomeAssistant) -> None:

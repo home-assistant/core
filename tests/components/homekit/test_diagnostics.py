@@ -25,7 +25,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
-from .util import async_init_integration
+from .util import async_init_entry, async_init_integration
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")
@@ -50,6 +50,33 @@ async def test_config_entry_not_running(
             "version": 1,
         },
         "status": 0,
+    }
+
+
+@pytest.mark.usefixtures("mock_async_zeroconf")
+async def test_config_entry_redacts_codes(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hk_driver,
+) -> None:
+    """Test lock codes and camera stream sources are left out of diagnostics."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
+        options={
+            CONF_ENTITY_CONFIG: {
+                "lock.front_door": {"code": "1234"},
+                "camera.porch": {CONF_STREAM_SOURCE: "rtsp://user:secret@camera"},
+            }
+        },
+    )
+    entry = await async_init_entry(hass, entry)
+
+    diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    assert diag["config-entry"]["options"][CONF_ENTITY_CONFIG] == {
+        "lock.front_door": {"code": "**REDACTED**"},
+        "camera.porch": {CONF_STREAM_SOURCE: "**REDACTED**"},
     }
 
 

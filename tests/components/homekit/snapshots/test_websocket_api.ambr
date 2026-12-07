@@ -185,12 +185,19 @@
   dict({
     'light.kitchen': dict({
       'entry_id': '<entry First>',
+      'entry_ids': list([
+        '<entry First>',
+        '<entry Second>',
+      ]),
       'kind': 'bridge',
       'show_as': None,
       'type': 'lights',
     }),
     'media_player.tv': dict({
       'entry_id': '<entry Second>',
+      'entry_ids': list([
+        '<entry Second>',
+      ]),
       'kind': 'bridge',
       'show_as': None,
       'type': 'media_players',
@@ -369,24 +376,36 @@
   dict({
     'light.kitchen': dict({
       'entry_id': '<entry Home Assistant>',
+      'entry_ids': list([
+        '<entry Home Assistant>',
+      ]),
       'kind': 'bridge',
       'show_as': None,
       'type': 'lights',
     }),
     'light.porch': dict({
       'entry_id': '<entry Home Assistant>',
+      'entry_ids': list([
+        '<entry Home Assistant>',
+      ]),
       'kind': 'bridge',
       'show_as': None,
       'type': 'lights',
     }),
     'media_player.tv': dict({
       'entry_id': '<entry media player tv>',
+      'entry_ids': list([
+        '<entry media player tv>',
+      ]),
       'kind': 'accessory',
       'show_as': None,
       'type': 'media_players',
     }),
     'switch.fountain': dict({
       'entry_id': '<entry Home Assistant>',
+      'entry_ids': list([
+        '<entry Home Assistant>',
+      ]),
       'kind': 'bridge',
       'show_as': None,
       'type': 'switches',

@@ -100,6 +100,8 @@ from .const import (
     CONF_VIDEO_MAP,
     CONF_VIDEO_PACKET_SIZE,
     CONF_VIDEO_PROFILE_NAMES,
+    CONF_YAML_NAME,
+    CONF_YAML_PORT,
     DEFAULT_AUDIO_CODEC,
     DEFAULT_AUDIO_MAP,
     DEFAULT_AUDIO_PACKET_SIZE,
@@ -803,9 +805,20 @@ async def async_import_new_bridges_from_yaml(
     hass: HomeAssistant, config: ConfigType
 ) -> set[str]:
     """Import the YAML bridges that have no entry yet, returning why any failed."""
-    entries = hass.config_entries.async_entries(DOMAIN)
-    names = {entry.data.get(CONF_NAME, BRIDGE_NAME) for entry in entries}
-    ports = {entry.data.get(CONF_PORT, DEFAULT_PORT) for entry in entries}
+    # A clash with another entry is left to the import, which reports it
+    entries = [
+        entry
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.source == SOURCE_IMPORT
+    ]
+    names = {
+        entry.data.get(CONF_YAML_NAME, entry.data.get(CONF_NAME, BRIDGE_NAME))
+        for entry in entries
+    }
+    ports = {
+        entry.data.get(CONF_YAML_PORT, entry.data.get(CONF_PORT, DEFAULT_PORT))
+        for entry in entries
+    }
     imports: list[dict[str, Any]] = []
     for index, conf in enumerate(config[DOMAIN]):
         # Imported before

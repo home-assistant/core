@@ -107,7 +107,10 @@ async def test_new_bridge_repair_shows_code(
     await async_reconcile(hass, freezer)
     new_bridge = (await ws_client.overview())["bridges"][1]["entry_id"]
     issue_id = f"new_bridge_to_pair_{new_bridge}"
-    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    # Nothing raises it again after a restart
+    assert issue.is_persistent
 
     client = await hass_client()
     data = await start_repair_fix_flow(client, DOMAIN, issue_id)

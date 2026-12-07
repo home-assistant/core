@@ -20,7 +20,13 @@ from homeassistant.const import (
     MATCH_ALL,
     STATE_UNAVAILABLE,
 )
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -140,6 +146,8 @@ class AppleHomeManager:
         self.no_longer_matching: dict[str, set[str]] = {}
         # Entities the rules share, but that do not fit on a bridge
         self.waiting: dict[str | None, set[str]] = {}
+        # Entities whose state appeared since the last reconcile
+        self._added_states: set[str] = set()
         self._debouncer = Debouncer(
             hass,
             _LOGGER,
@@ -182,6 +190,11 @@ class AppleHomeManager:
             self.async_schedule_reconcile()
 
         @callback
+        def _state_added(event: Event[EventStateChangedData]) -> None:
+            self._added_states.add(event.data["entity_id"])
+            _schedule(event)
+
+        @callback
         def _entity_matters(event_data: er.EventEntityRegistryUpdatedData) -> bool:
             return event_data[
                 "action"
@@ -201,7 +214,7 @@ class AppleHomeManager:
             return event_data["action"] in ("update", "remove")
 
         self._unsubs = [
-            async_track_state_added_domain(hass, MATCH_ALL, _schedule),
+            async_track_state_added_domain(hass, MATCH_ALL, _state_added),
             async_track_state_removed_domain(hass, MATCH_ALL, _schedule),
             hass.bus.async_listen(
                 er.EVENT_ENTITY_REGISTRY_UPDATED,
@@ -383,6 +396,10 @@ class AppleHomeManager:
             data.bridges[entry.entry_id] = []
             if data.main_bridge is None:
                 data.main_bridge = entry.entry_id
+            # Bridges YAML imports on the first start keep what they have,
+            # like the ones that existed before Apple Home
+            if not self._store.loaded_from_disk and CONF_RULES not in entry.options:
+                data.management = MANAGEMENT_MANUAL
         if self.hass.is_running:
             self._async_convert_legacy(entry)
         self._store.async_schedule_save()
@@ -454,6 +471,7 @@ class AppleHomeManager:
         lookup = LocationLookup(hass)
         changed: set[str] = set()
         assigned: set[str] = set()
+        added_states, self._added_states = self._added_states, set()
         for entry_id, entities in data.bridges.items():
             # Entities that are gone, or that got their own pairing, leave the bridge
             keep = [
@@ -464,6 +482,9 @@ class AppleHomeManager:
             ]
             if keep != entities:
                 data.bridges[entry_id] = keep
+                changed.add(entry_id)
+            # A running bridge skips entities without a state, so add them now
+            if not added_states.isdisjoint(keep):
                 changed.add(entry_id)
             assigned.update(keep)
 
@@ -483,6 +504,7 @@ class AppleHomeManager:
         # Nothing is shared before Apple Home is set up
         if not order:
             return changed
+        new: dict[str, str] = {}
         for entity_id, state in states.items():
             if entity_id in assigned or entity_id in accessories:
                 continue
@@ -513,6 +535,16 @@ class AppleHomeManager:
             data.bridges[target].append(entity_id)
             assigned.add(entity_id)
             changed.add(target)
+            new[entity_id] = target
+
+        self._async_move_entity_config(
+            {
+                entity_id: (source, target)
+                for entity_id, target in new.items()
+                if (source := self._entity_config_holder(entity_id, target))
+            },
+            drop_from_source=True,
+        )
 
         if (
             self.waiting.get(None)
@@ -681,9 +713,17 @@ class AppleHomeManager:
                 self._async_write_bridge_rules(
                     entry_id, rules.without_exception(entity_id)
                 )
+        flow_data: dict[str, Any] = {CONF_ENTITY_ID: entity_id}
+        source = self.entry_for_entity_config(entity_id)
+        if source and (
+            config := entry_config(source).get(CONF_ENTITY_CONFIG, {}).get(entity_id)
+        ):
+            flow_data[CONF_ENTITY_CONFIG] = config
         result = await self.hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": "accessory"}, data={CONF_ENTITY_ID: entity_id}
+            DOMAIN, context={"source": "accessory"}, data=flow_data
         )
+        if source and CONF_ENTITY_CONFIG in flow_data and "result" in result:
+            self._async_drop_entity_config(source.entry_id, {entity_id})
         self._store.async_schedule_save()
         await self.async_reconcile()
         return result.get("result")
@@ -805,6 +845,7 @@ class AppleHomeManager:
             plan.moved,
             plan.removed_bridges,
             exceptions,
+            sorted(plan.dropped),
         )
 
     @callback
@@ -828,7 +869,12 @@ class AppleHomeManager:
         data = self.data
         main = data.main_bridge
         order = [main, *(b for b in data.bridges if b != main)] if main else []
-        return plan_consolidation(data.bridges, order, self.capacity)
+        return plan_consolidation(
+            data.bridges,
+            order,
+            self.capacity,
+            {entry_id: len(self._trigger_devices(entry_id)) for entry_id in order},
+        )
 
     async def async_set_management(self, management: str) -> None:
         """Switch between Home Assistant and the user managing the bridges."""
@@ -851,7 +897,9 @@ class AppleHomeManager:
         rules = self.rules_for(None)
         rules = rules.with_always(self._merge_exceptions(rules))
         plan = self._plan_consolidation()
-        devices = self._async_take_trigger_devices(plan.removed_bridges)
+        devices: dict[str, list[str]] = {}
+        for source_id, target_id in plan.device_moves.items():
+            devices.setdefault(target_id, []).extend(self._trigger_devices(source_id))
         self._async_move_entity_config(plan.moves)
         for entry_id in plan.removed_bridges:
             data.bridges.pop(entry_id)
@@ -860,24 +908,43 @@ class AppleHomeManager:
         data.management = MANAGEMENT_AUTO
         if data.main_bridge is not None:
             self._async_write_bridge_rules(data.main_bridge, rules)
+        # Before reconcile, so new entities leave room for them
+        for entry_id, moved_devices in devices.items():
+            self._async_add_trigger_devices(entry_id, moved_devices)
         self._store.async_schedule_save()
         await self.async_reconcile_bridges(data.bridges)
         for entry_id in plan.removed_bridges:
             await self.hass.config_entries.async_remove(entry_id)
         self._async_name_main_bridge()
-        if devices and data.main_bridge:
-            self._async_add_trigger_devices(data.main_bridge, devices)
+
+    def _entity_config_holder(self, entity_id: str, target_id: str) -> str | None:
+        """Return another bridge that holds the HomeKit options of an entity."""
+        for entry_id in self.data.bridges:
+            if (
+                entry_id != target_id
+                and (entry := self.hass.config_entries.async_get_entry(entry_id))
+                and entity_id in entry.options.get(CONF_ENTITY_CONFIG, {})
+            ):
+                return entry_id
+        return None
 
     @callback
-    def _async_move_entity_config(self, moves: dict[str, tuple[str, str]]) -> None:
+    def _async_move_entity_config(
+        self, moves: dict[str, tuple[str, str]], *, drop_from_source: bool = False
+    ) -> None:
         """Take the HomeKit options of moved entities to their new bridge."""
         by_target: dict[str, dict[str, Any]] = {}
+        by_source: dict[str, set[str]] = {}
         for entity_id, (source_id, target_id) in moves.items():
             source = self.hass.config_entries.async_get_entry(source_id)
             if source and (
                 config := source.options.get(CONF_ENTITY_CONFIG, {}).get(entity_id)
             ):
                 by_target.setdefault(target_id, {})[entity_id] = config
+                by_source.setdefault(source_id, set()).add(entity_id)
+        if drop_from_source:
+            for source_id, entity_ids in by_source.items():
+                self._async_drop_entity_config(source_id, entity_ids)
         for target_id, configs in by_target.items():
             if target := self.hass.config_entries.async_get_entry(target_id):
                 self.hass.config_entries.async_update_entry(
@@ -892,13 +959,28 @@ class AppleHomeManager:
                 )
 
     @callback
-    def _async_take_trigger_devices(self, entry_ids: Iterable[str]) -> list[str]:
-        """Return the buttons and doorbells of bridges that go away."""
-        devices: list[str] = []
-        for entry_id in entry_ids:
-            if entry := self.hass.config_entries.async_get_entry(entry_id):
-                devices.extend(entry_config(entry).get(CONF_DEVICES, []))
-        return devices
+    def _async_drop_entity_config(self, entry_id: str, entity_ids: set[str]) -> None:
+        """Remove the HomeKit options of entities from an entry."""
+        if entry := self.hass.config_entries.async_get_entry(entry_id):
+            self.hass.config_entries.async_update_entry(
+                entry,
+                options={
+                    **entry.options,
+                    CONF_ENTITY_CONFIG: {
+                        entity_id: config
+                        for entity_id, config in entry_config(entry)
+                        .get(CONF_ENTITY_CONFIG, {})
+                        .items()
+                        if entity_id not in entity_ids
+                    },
+                },
+            )
+
+    def _trigger_devices(self, entry_id: str) -> list[str]:
+        """Return the buttons and doorbells a bridge shares."""
+        if entry := self.hass.config_entries.async_get_entry(entry_id):
+            return list(entry_config(entry).get(CONF_DEVICES, []))
+        return []
 
     @callback
     def _async_add_trigger_devices(self, entry_id: str, devices: list[str]) -> None:

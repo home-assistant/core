@@ -26,6 +26,7 @@ from homeassistant.util.hass_dict import HassKey
 from .const import (
     CONF_ADVERTISE_IP,
     CONF_ENTITY_CONFIG,
+    CONF_UNIQUE_LINKED_SENSORS,
     DATA_MANAGER,
     DOMAIN,
     MANAGEMENT_AUTO,
@@ -56,6 +57,7 @@ from .util import async_get_trigger_devices, state_needs_accessory_mode
 
 ERR_NAME_IN_USE = "name_in_use"
 ERR_PORT_IN_USE = "port_in_use"
+ERR_BRIDGE_FULL = "bridge_full"
 
 RULES_FIELD = probatio.All(dict, Rules.from_dict)
 UNMATCHED_FIELD = probatio.All(str, probatio.Coerce(Unmatched))
@@ -195,10 +197,15 @@ def _entity_info(
         entry = hass.config_entries.async_get_entry(entry_id)
         entity_config = entry_config(entry).get(CONF_ENTITY_CONFIG, {}) if entry else {}
         for entity_id in entities:
-            if (wanted is not None and entity_id not in wanted) or entity_id in info:
+            if wanted is not None and entity_id not in wanted:
+                continue
+            # Bridges from before Apple Home can share an entity more than once
+            if entity_id in info:
+                info[entity_id]["entry_ids"].append(entry_id)
                 continue
             info[entity_id] = {
                 "entry_id": entry_id,
+                "entry_ids": [entry_id],
                 "kind": "bridge",
                 "type": _entity_type(hass, entity_id),
                 "show_as": entity_config.get(entity_id, {}).get(CONF_TYPE),
@@ -208,6 +215,7 @@ def _entity_info(
             if (wanted is None or entity_id in wanted) and entity_id not in info:
                 info[entity_id] = {
                     "entry_id": key,
+                    "entry_ids": [key] if key else [],
                     "kind": "waiting",
                     "type": _entity_type(hass, entity_id),
                     "show_as": None,
@@ -216,6 +224,7 @@ def _entity_info(
         if wanted is None or entity_id in wanted:
             info[entity_id] = {
                 "entry_id": entry.entry_id,
+                "entry_ids": [entry.entry_id],
                 "kind": "accessory",
                 "type": _entity_type(hass, entity_id),
                 "show_as": entry_config(entry)
@@ -507,7 +516,19 @@ def ws_entry_update(
                 "Only a bridge shares buttons and doorbells",
             )
             return
-        options[CONF_DEVICES] = msg[CONF_DEVICES]
+        devices: list[str] = msg[CONF_DEVICES]
+        current = len(entry_config(entry).get(CONF_DEVICES, []))
+        # The entities already on the bridge stay, so new devices need room
+        room = manager.capacity(entry.entry_id) + current
+        entities = len(manager.bridge_entities(entry.entry_id))
+        if len(devices) > current and entities + len(devices) > room:
+            connection.send_error(
+                msg["id"],
+                ERR_BRIDGE_FULL,
+                "The bridge has no room for these buttons and doorbells",
+            )
+            return
+        options[CONF_DEVICES] = devices
 
     others = [
         entry_config(other)
@@ -607,10 +628,13 @@ async def ws_entity_share(
 ) -> None:
     """Turn sharing an entity with Apple Home on or off."""
     manager = hass.data[DATA_MANAGER]
-    if not manager.data.bridges and not msg["share"]:
+    entity_id = msg[CONF_ENTITY_ID]
+    # An accessory paired on its own is managed without a bridge
+    needs_bridge = entity_id not in manager.accessory_entries()
+    if needs_bridge and not manager.data.bridges and not msg["share"]:
         connection.send_result(msg["id"])
         return
-    if not manager.data.bridges:
+    if needs_bridge and not manager.data.bridges:
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_SUPPORTED, "Apple Home is not set up"
         )
@@ -618,10 +642,9 @@ async def ws_entity_share(
     if msg["share"] and manager.paused:
         _send_paused(connection, msg)
         return
-    await manager.async_share_entity(msg[CONF_ENTITY_ID], msg["share"])
+    await manager.async_share_entity(entity_id, msg["share"])
     connection.send_result(
-        msg["id"],
-        _entity_info(hass, manager, [msg[CONF_ENTITY_ID]]).get(msg[CONF_ENTITY_ID]),
+        msg["id"], _entity_info(hass, manager, [entity_id]).get(entity_id)
     )
 
 
@@ -645,13 +668,19 @@ def ws_entity_config_get(
         return
     entry = hass.data[DATA_MANAGER].entry_for_entity_config(entity_id)
     values: dict[str, Any] = {}
+    # Detect as the bridge does; a disabled entry from before the setting
+    # was added still links the last sensor of each kind
+    unique_only = True
     if entry is not None:
         values = to_form(
             entry_config(entry).get(CONF_ENTITY_CONFIG, {}).get(entity_id, {})
         )
+        unique_only = entry.data.get(CONF_UNIQUE_LINKED_SENSORS, False)
     detected = {
         key: value
-        for key, value in async_detect_linked_sensors(hass, entity_id).items()
+        for key, value in async_detect_linked_sensors(
+            hass, entity_id, unique_only
+        ).items()
         if key not in values
     }
     connection.send_result(
@@ -692,7 +721,7 @@ def ws_entity_config_update(
         return
     all_config = {
         key: value
-        for key, value in entry.options.get(CONF_ENTITY_CONFIG, {}).items()
+        for key, value in entry_config(entry).get(CONF_ENTITY_CONFIG, {}).items()
         if key != entity_id
     }
     if config:

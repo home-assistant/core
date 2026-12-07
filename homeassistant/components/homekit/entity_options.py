@@ -3,6 +3,8 @@
 from collections.abc import Mapping
 from typing import Any
 
+import probatio
+
 from homeassistant.components.alarm_control_panel import (
     DOMAIN as ALARM_CONTROL_PANEL_DOMAIN,
 )
@@ -71,7 +73,6 @@ from .const import (
     SWITCH_TYPES,
     TYPE_TELEVISION,
     VALVE_TYPES,
-    VIDEO_PROFILE_NAMES,
 )
 from .util import (
     VALID_AUDIO_CODECS,
@@ -203,11 +204,11 @@ def entity_option_fields(state: State) -> list[dict[str, Any]]:
                 _number(CONF_MAX_HEIGHT, GROUP_VIDEO_STREAM, 1, unit="px"),
                 _number(CONF_MAX_FPS, GROUP_VIDEO_STREAM, 1),
                 _number(CONF_STREAM_COUNT, GROUP_VIDEO_STREAM, 1, MAX_STREAM_COUNT),
-                _select(
+                # Encoder names for the baseline, main and high profiles, in order
+                _field(
                     CONF_VIDEO_PROFILE_NAMES,
-                    VIDEO_PROFILE_NAMES,
+                    selector.TextSelector(selector.TextSelectorConfig(multiple=True)),
                     GROUP_VIDEO_STREAM,
-                    multiple=True,
                 ),
                 _text(CONF_VIDEO_MAP, GROUP_VIDEO_STREAM),
                 _text(CONF_AUDIO_MAP, GROUP_VIDEO_STREAM),
@@ -269,6 +270,9 @@ def entity_option_fields(state: State) -> list[dict[str, Any]]:
 def entity_option_defaults(state: State) -> dict[str, Any]:
     """Return the values an entity uses when nothing is set."""
     defaults = to_form(validate_entity_config({state.entity_id: {}})[state.entity_id])
+    # Without a type, the accessory picks one from the device class and the
+    # linked sensors, so the schema's default type is not what it uses
+    defaults.pop(CONF_TYPE, None)
     if state.domain == MEDIA_PLAYER_DOMAIN and state.attributes.get(
         EntityStateAttribute.DEVICE_CLASS
     ) in (MediaPlayerDeviceClass.TV, MediaPlayerDeviceClass.PROJECTOR):
@@ -302,10 +306,15 @@ def from_form(entity_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
         config[CONF_FEATURE_LIST] = [
             {CONF_FEATURE: feature} for feature in config[CONF_FEATURE_LIST]
         ]
+    if len(config.get(CONF_VIDEO_PROFILE_NAMES, [None] * 3)) != 3:
+        raise probatio.Invalid("Video profiles need a name for each of the three")
     validated = validate_entity_config({entity_id: config})[entity_id]
     defaults = validate_entity_config({entity_id: {}})[entity_id]
     return {
         key: value
         for key, value in validated.items()
-        if key not in defaults or defaults[key] != value
+        # A type that was picked is kept, as no type means it is detected
+        if key not in defaults
+        or defaults[key] != value
+        or (key == CONF_TYPE and key in config)
     }

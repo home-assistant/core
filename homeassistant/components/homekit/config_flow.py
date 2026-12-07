@@ -34,6 +34,8 @@ from .const import (
     CONF_RULES,
     CONF_UNIQUE_LINKED_SENSORS,
     CONF_VIDEO_CODEC,
+    CONF_YAML_NAME,
+    CONF_YAML_PORT,
     DEFAULT_CONFIG_FLOW_PORT,
     DOMAIN,
     FIRST_BRIDGE_NAME,
@@ -42,6 +44,7 @@ from .const import (
     VIDEO_CODEC_COPY,
 )
 from .linked_sensors import async_detect_linked_sensors
+from .manager import entry_is_accessory
 from .rules import Rules
 from .util import async_find_next_available_port
 
@@ -65,6 +68,12 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Add a bridge that shares the default types, or nothing yet."""
+        # More bridges are added on the Apple Home page, which manages them
+        if any(
+            not entry_is_accessory(entry)
+            for entry in self._async_current_entries(include_ignore=False)
+        ):
+            return self.async_abort(reason="already_set_up")
         name = self._async_available_name(FIRST_BRIDGE_NAME)
         if user_input is not None:
             rules = Rules.empty() if user_input[CONF_SHARE] == SHARE_EMPTY else Rules()
@@ -135,16 +144,20 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_EXCLUDE_ENTITIES: [],
             },
         }
+        entity_config: dict[str, Any] = {}
         if split_entity_id(entity_id)[0] == CAMERA_DOMAIN:
-            camera_config: dict[str, Any] = {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY}
+            entity_config[CONF_VIDEO_CODEC] = VIDEO_CODEC_COPY
             # Kept, so adding a second motion sensor to the device later does
             # not leave recording without one
             if motion := async_detect_linked_sensors(self.hass, entity_id).get(
                 CONF_LINKED_MOTION_SENSOR
             ):
-                camera_config[CONF_LINKED_MOTION_SENSOR] = motion
-                camera_config[CONF_CAMERA_MODE] = CAMERA_MODE_SECURE_VIDEO
-            entry_data[CONF_ENTITY_CONFIG] = {entity_id: camera_config}
+                entity_config[CONF_LINKED_MOTION_SENSOR] = motion
+                entity_config[CONF_CAMERA_MODE] = CAMERA_MODE_SECURE_VIDEO
+        # The options the entity had on its bridge
+        entity_config.update(accessory_input.get(CONF_ENTITY_CONFIG, {}))
+        if entity_config:
+            entry_data[CONF_ENTITY_CONFIG] = {entity_id: entity_config}
 
         return self.async_create_entry(title=name, data=entry_data)
 
@@ -155,7 +168,12 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_create_entry(
             title=f"{import_data[CONF_NAME]}:{import_data[CONF_PORT]}",
             # Bridges from YAML link sensors as they always did
-            data={**import_data, CONF_UNIQUE_LINKED_SENSORS: False},
+            data={
+                **import_data,
+                CONF_UNIQUE_LINKED_SENSORS: False,
+                CONF_YAML_NAME: import_data[CONF_NAME],
+                CONF_YAML_PORT: import_data[CONF_PORT],
+            },
         )
 
     @callback

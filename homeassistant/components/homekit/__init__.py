@@ -53,7 +53,11 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
 )
-from homeassistant.helpers.entityfilter import BASE_FILTER_SCHEMA
+from homeassistant.helpers.entityfilter import (
+    BASE_FILTER_SCHEMA,
+    CONF_INCLUDE_ENTITIES,
+    FILTER_SCHEMA,
+)
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import IntegrationNotFound, async_get_integration
@@ -118,6 +122,7 @@ from .iidmanager import AccessoryIIDStorage
 from .linked_sensors import DeviceLookup, async_device_lookup, linked_sensors
 from .manager import AppleHomeManager, accessory_entity_id, entry_is_accessory
 from .models import HomeKitConfigEntry, HomeKitEntryData
+from .rules import entry_is_hidden
 from .services import async_setup_services
 from .type_triggers import DeviceTriggerAccessory
 from .util import (
@@ -323,9 +328,46 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
     entry.runtime_data = entry_data
 
     async def _async_start_homekit(hass: HomeAssistant) -> None:
+        if entry_is_accessory(entry) and accessory_entity_id(entry) is None:
+            _async_pin_legacy_accessory(hass, entry)
         await homekit.async_start()
 
     entry.async_on_unload(async_at_started(hass, _async_start_homekit))
+
+
+@callback
+def _async_pin_legacy_accessory(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
+    """Store the entity a YAML accessory picks by domain or pattern, as it did."""
+    config = {**entry.data, **entry.options}
+    entity_filter = FILTER_SCHEMA(config.get(CONF_FILTER, {}))
+    ent_reg = er.async_get(hass)
+    entity_id = next(
+        (
+            state.entity_id
+            for state in hass.states.async_all()
+            if entity_filter(state.entity_id)
+            and (
+                not entry_is_hidden(ent_reg.async_get(state.entity_id))
+                or entity_filter.explicitly_included(state.entity_id)
+            )
+        ),
+        None,
+    )
+    if entity_id is None:
+        return
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            **entry.options,
+            CONF_FILTER: {
+                **config.get(CONF_FILTER, {}),
+                CONF_INCLUDE_ENTITIES: [entity_id],
+            },
+        },
+    )
+    # The accessory starts with it right away, without a reload
+    entry.runtime_data.saved_config = _saved_config(entry)
+    hass.data[DATA_MANAGER].async_schedule_reconcile()
 
 
 def _accessory_entity_ids(entry: HomeKitConfigEntry) -> list[str]:
@@ -738,14 +780,18 @@ class HomeKit:
                 return
             entity_ids = self._entity_ids()
             desired = set(entity_ids)
-            current = {
-                acc.entity_id
-                for acc in self.bridge.accessories.values()
-                if isinstance(acc, HomeAccessory) and acc.entity_id
-            }
-            changed = bool(
-                self._async_remove_accessories_by_entity_id(current - desired)
-            )
+            current: set[str] = set()
+            changed = False
+            # By the aid it runs under: the registry no longer knows a renamed
+            # or removed entity by its old id
+            for aid, acc in list(self.bridge.accessories.items()):
+                if not isinstance(acc, HomeAccessory) or not acc.entity_id:
+                    continue
+                if acc.entity_id in desired:
+                    current.add(acc.entity_id)
+                elif removed := self.async_remove_bridge_accessory(aid):
+                    self._async_shutdown_accessory(removed)
+                    changed = True
             device_lookup: dict[str, DeviceLookup] = {}
             for entity_id in entity_ids:
                 if entity_id in current or not (

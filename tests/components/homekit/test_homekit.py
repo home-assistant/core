@@ -56,6 +56,7 @@ from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
+    SOURCE_USER,
     SOURCE_ZEROCONF,
     ConfigEntryState,
 )
@@ -1815,6 +1816,59 @@ async def test_yaml_import_failure_raises_its_own_issue(
     assert not issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )
+
+
+@pytest.mark.parametrize(
+    ("source", "data", "issue"),
+    [
+        # The import reports the clash, so the YAML is not asked to be removed
+        pytest.param(
+            SOURCE_USER,
+            {CONF_NAME: "Living room", CONF_PORT: 12345},
+            (DOMAIN, "deprecated_yaml_import_issue_port_name_in_use"),
+            id="clashes_with_ui_bridge",
+        ),
+        pytest.param(
+            SOURCE_IMPORT,
+            {
+                CONF_NAME: "Renamed",
+                CONF_PORT: 21099,
+                "yaml_name": "Living room",
+                "yaml_port": 12345,
+            },
+            (HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"),
+            id="renamed_on_the_page",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_async_zeroconf")
+async def test_yaml_adds_no_second_entry(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    source: str,
+    data: dict[str, Any],
+    issue: tuple[str, str],
+) -> None:
+    """Test YAML adds no bridge next to the entry that has its name or port."""
+    MockConfigEntry(domain=DOMAIN, source=source, data=data).add_to_hass(hass)
+
+    with (
+        patch(f"{PATH_HOMEKIT}.HomeKit") as mock_homekit,
+        patch(
+            "homeassistant.components.network.async_get_source_ip",
+            return_value="1.2.3.4",
+        ),
+    ):
+        mock_homekit.return_value = homekit = Mock()
+        type(homekit).async_start = AsyncMock()
+        type(homekit).async_stop = AsyncMock()
+        assert await async_setup_component(
+            hass, DOMAIN, {"homekit": {CONF_NAME: "Living room", CONF_PORT: 12345}}
+        )
+        await hass.async_block_till_done()
+
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+    assert issue_registry.async_get_issue(*issue)
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")

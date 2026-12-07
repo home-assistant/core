@@ -1,6 +1,7 @@
 {
   "config": {
     "abort": {
+      "already_set_up": "Apple Home is already set up. Add more bridges on the Apple Home page under **Settings** > **Smart home platforms**.",
       "port_name_in_use": "An accessory or bridge with the same name or port is already configured."
     },
     "step": {
@@ -137,13 +138,6 @@
         "h264_qsv": "H.264, Intel Quick Sync Video",
         "h264_v4l2m2m": "H.264, V4L2 memory-to-memory",
         "libx264": "H.264, software"
-      }
-    },
-    "video_profile_names": {
-      "options": {
-        "baseline": "Baseline",
-        "high": "High",
-        "main": "Main"
       }
     }
   },

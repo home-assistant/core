@@ -19,6 +19,9 @@ PERSIST_LOCK_DATA = f"{DOMAIN}_persist_lock"
 HOMEKIT_FILE = ".homekit.state"
 SHUTDOWN_TIMEOUT = 30
 CONF_ENTRY_INDEX = "index"
+# The name and port YAML imported a bridge with, which the page may change
+CONF_YAML_NAME = "yaml_name"
+CONF_YAML_PORT = "yaml_port"
 EMPTY_MAC = "00:00:00:00:00:00"
 SIGNAL_RELOAD_ENTITIES: SignalTypeFormat[tuple[str, ...]] = SignalTypeFormat(
     "homekit_reload_entities_{}"

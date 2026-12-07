@@ -2,6 +2,7 @@
 
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from fnmatch import fnmatchcase
 from typing import Any, Self
 
 import probatio
@@ -29,7 +30,9 @@ from .accessories import get_accessory_type
 from .const import CONF_EXCLUDE_ACCESSORY_MODE, CONF_FILTER, MAX_DEVICES
 from .share_types import (
     DEFAULT_SHARE_TYPES,
+    SHARE_TYPE_DOMAINS,
     ShareTypeId,
+    share_type_domains,
     share_types_for_domains,
     state_share_type,
 )
@@ -183,8 +186,13 @@ class Rules:
 @callback
 def async_state_is_bridgeable(state: State) -> bool:
     """Return if HomeKit has an accessory type for the state."""
-    # Checked first since the type lookup logs an error for these
-    if state.domain == MEDIA_PLAYER_DOMAIN and not get_media_player_features(state):
+    # Checked first since the type lookup logs an error for these; TVs,
+    # receivers and projectors need no features
+    if (
+        state.domain == MEDIA_PLAYER_DOMAIN
+        and not state_needs_accessory_mode(state)
+        and not get_media_player_features(state)
+    ):
         return False
     return get_accessory_type(state, {}) is not None
 
@@ -287,6 +295,8 @@ class Preview:
     removed_bridges: list[str] = field(default_factory=list)
     # What other bridges share that the main bridge's rules don't
     exceptions: list[str] = field(default_factory=list)
+    # Entities also shared by another bridge, whose extra copy goes away
+    removed_duplicates: list[str] = field(default_factory=list)
 
 
 @callback
@@ -346,6 +356,13 @@ def async_merge_exceptions(
     )
 
 
+def _glob_may_match_domain(glob: str, domain: str) -> bool:
+    """Return if an entity glob may match entities of a domain."""
+    # Without a dot, a wildcard may cover the domain and the dot alike
+    domain_glob, dot, _ = glob.partition(".")
+    return not dot or fnmatchcase(domain, domain_glob)
+
+
 def rules_from_filter(entity_filter: Mapping[str, list[str]]) -> Rules:
     """Convert a legacy include and exclude filter into rules."""
     include_domains = entity_filter.get(CONF_INCLUDE_DOMAINS, [])
@@ -353,17 +370,29 @@ def rules_from_filter(entity_filter: Mapping[str, list[str]]) -> Rules:
     include_entities = entity_filter.get(CONF_INCLUDE_ENTITIES, [])
     include_globs = entity_filter.get(CONF_INCLUDE_ENTITY_GLOBS, [])
     if include_domains or include_entities or include_globs:
-        types = share_types_for_domains(include_domains)
+        domains = set(include_domains)
     else:
-        # A filter without includes shares every type it does not exclude
-        types = frozenset(ShareTypeId)
-    # Types are wider than domains; migration adds exceptions for the difference
+        # A filter without includes shares every domain it does not exclude
+        domains = set(SHARE_TYPE_DOMAINS)
+    domains.difference_update(exclude_domains)
+    types = share_types_for_domains(domains)
+    # Types are wider than domains, so the domains the filter left out stay
+    # out, unless an include pattern may pick them
+    left_out = sorted(
+        domain
+        for domain in share_type_domains(types)
+        if domain not in domains
+        and not any(_glob_may_match_domain(glob, domain) for glob in include_globs)
+    )
     return Rules(
-        types=types - share_types_for_domains(exclude_domains),
+        types=types,
         always=tuple(include_entities),
         never=tuple(entity_filter.get(CONF_EXCLUDE_ENTITIES, [])),
         always_globs=tuple(include_globs),
-        never_globs=tuple(entity_filter.get(CONF_EXCLUDE_ENTITY_GLOBS, [])),
+        never_globs=(
+            *entity_filter.get(CONF_EXCLUDE_ENTITY_GLOBS, []),
+            *(f"{domain}.*" for domain in left_out),
+        ),
     )
 
 

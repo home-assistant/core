@@ -117,6 +117,8 @@ def async_create_new_bridge_issue(
         f"{ISSUE_NEW_BRIDGE}_{entry.entry_id}",
         data={"entry_id": entry.entry_id},
         is_fixable=True,
+        # Nothing raises it again after a restart
+        is_persistent=True,
         severity=ir.IssueSeverity.WARNING,
         translation_key=ISSUE_NEW_BRIDGE,
         translation_placeholders={"bridge": entry.title},

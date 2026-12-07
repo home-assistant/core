@@ -1,7 +1,9 @@
 """Test the HomeKit config flow."""
 
+from typing import Any
 from unittest.mock import patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
@@ -14,9 +16,11 @@ from homeassistant.data_entry_flow import FlowResultType
 
 
 async def test_user_adds_bridge(hass: HomeAssistant) -> None:
-    """Test the user step adds a bridge without a filter."""
+    """Test the user step adds a bridge without a filter, next to an accessory."""
     MockConfigEntry(
-        domain=DOMAIN, data={CONF_NAME: FIRST_BRIDGE_NAME, CONF_PORT: 21063}
+        domain=DOMAIN,
+        data={CONF_NAME: FIRST_BRIDGE_NAME, CONF_PORT: 21063},
+        options={"mode": "accessory"},
     ).add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
@@ -50,6 +54,20 @@ async def test_user_adds_bridge(hass: HomeAssistant) -> None:
     assert result["options"] == {"rules": Rules.empty().as_dict()}
 
 
+async def test_user_aborts_when_set_up(hass: HomeAssistant) -> None:
+    """Test the user step adds no second bridge, which the Apple Home page manages."""
+    MockConfigEntry(
+        domain=DOMAIN, data={CONF_NAME: FIRST_BRIDGE_NAME, CONF_PORT: 21063}
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_set_up"
+
+
 async def test_bridge_step_stores_rules(hass: HomeAssistant) -> None:
     """Test a bridge from the Apple Home page keeps its rules in its options."""
     with (
@@ -77,8 +95,21 @@ async def test_bridge_step_stores_rules(hass: HomeAssistant) -> None:
     assert result["options"] == {"rules": Rules(types=frozenset()).as_dict()}
 
 
-async def test_accessory_step(hass: HomeAssistant) -> None:
-    """Test pairing a camera on its own uses its native stream."""
+@pytest.mark.parametrize(
+    ("entity_config", "expected"),
+    [
+        pytest.param({}, {"video_codec": "copy"}, id="defaults"),
+        pytest.param(
+            {"name": "Front", "video_codec": "libx264"},
+            {"name": "Front", "video_codec": "libx264"},
+            id="options_from_bridge",
+        ),
+    ],
+)
+async def test_accessory_step(
+    hass: HomeAssistant, entity_config: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """Test pairing a camera on its own uses its native stream, unless set before."""
     hass.states.async_set("camera.driveway", "idle", {"friendly_name": "Driveway"})
     with (
         patch(
@@ -91,7 +122,7 @@ async def test_accessory_step(hass: HomeAssistant) -> None:
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": "accessory"},
-            data={"entity_id": "camera.driveway"},
+            data={"entity_id": "camera.driveway", "entity_config": entity_config},
         )
         await hass.async_block_till_done()
 
@@ -108,7 +139,7 @@ async def test_accessory_step(hass: HomeAssistant) -> None:
             "exclude_domains": [],
             "exclude_entities": [],
         },
-        "entity_config": {"camera.driveway": {"video_codec": "copy"}},
+        "entity_config": {"camera.driveway": expected},
     }
 
 
@@ -153,6 +184,8 @@ async def test_import(hass: HomeAssistant) -> None:
         "name": "othername",
         "port": 56789,
         "unique_linked_sensors": False,
+        "yaml_name": "othername",
+        "yaml_port": 56789,
     }
     assert len(mock_setup.mock_calls) == 1
     assert len(mock_setup_entry.mock_calls) == 2
