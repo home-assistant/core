@@ -2,13 +2,19 @@
 
 from unittest.mock import AsyncMock
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
-from homeassistant.components.wake_on_lan.const import CONF_SECUREON_PASSWORD, DOMAIN
+from homeassistant.components.wake_on_lan.const import (
+    CONF_SECUREON_PASSWORD,
+    DEFAULT_NAME,
+    DOMAIN,
+)
 from homeassistant.const import CONF_BROADCAST_ADDRESS, CONF_BROADCAST_PORT, CONF_MAC
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
 
 from .conftest import DEFAULT_MAC
 
@@ -35,6 +41,7 @@ async def test_form(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["version"] == 1
+    assert result["title"] == f"{DEFAULT_NAME} {DEFAULT_MAC.upper()}"
     assert result["options"] == {
         CONF_MAC: DEFAULT_MAC,
         CONF_SECUREON_PASSWORD: "00:aa:22:bb:33:cc",
@@ -110,3 +117,114 @@ async def test_entry_already_exist(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+@pytest.mark.parametrize(
+    "mac",
+    [
+        "00:01:02:03:04:05",
+        "00-01-02-03-04-05",
+        "000102030405",
+        "0001.0203.0405",
+        "  00:01:02:03:04:05  ",
+        "00:01:02:03:04:AB",
+    ],
+)
+async def test_form_mac_normalized(
+    hass: HomeAssistant, mock_setup_entry: AsyncMock, mac: str
+) -> None:
+    """Test the MAC address is normalized."""
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_MAC: mac}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"][CONF_MAC] == dr.format_mac(mac.strip())
+    assert result["title"] == f"{DEFAULT_NAME} {result['options'][CONF_MAC].upper()}"
+
+
+@pytest.mark.parametrize(
+    "mac",
+    ["not-a-mac", "00:01:02:03:04", "00:01:02:03:04:05:06", "00:01:02:03:04:zz"],
+)
+async def test_form_invalid_mac(
+    hass: HomeAssistant, mock_setup_entry: AsyncMock, mac: str
+) -> None:
+    """Test an invalid MAC address is rejected and the flow can be completed."""
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_MAC: mac}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_mac_address"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_MAC: DEFAULT_MAC}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {CONF_MAC: DEFAULT_MAC}
+
+
+async def test_form_invalid_ip(
+    hass: HomeAssistant, mock_setup_entry: AsyncMock
+) -> None:
+    """Test an invalid broadcast address is rejected."""
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_MAC: DEFAULT_MAC, CONF_BROADCAST_ADDRESS: "300.1.1.1"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_ip_address"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_MAC: DEFAULT_MAC, CONF_BROADCAST_ADDRESS: " 192.168.1.255 "},
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"][CONF_BROADCAST_ADDRESS] == "192.168.1.255"
+
+
+async def test_options_flow_invalid_ip(
+    hass: HomeAssistant, loaded_entry: MockConfigEntry
+) -> None:
+    """Test an invalid broadcast address is rejected in the options flow."""
+
+    result = await hass.config_entries.options.async_init(loaded_entry.entry_id)
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_BROADCAST_ADDRESS: "not-an-ip"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_ip_address"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_BROADCAST_ADDRESS: "192.168.255.255"},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert loaded_entry.options[CONF_BROADCAST_ADDRESS] == "192.168.255.255"

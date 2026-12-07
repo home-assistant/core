@@ -3,6 +3,10 @@
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_service%]"
     },
+    "error": {
+      "invalid_ip_address": "The broadcast address is not a valid IP address.",
+      "invalid_mac_address": "The MAC address is not valid. Use the format AA:BB:CC:DD:EE:FF."
+    },
     "step": {
       "user": {
         "data": {
@@ -23,6 +27,9 @@
   "options": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_service%]"
+    },
+    "error": {
+      "invalid_ip_address": "The broadcast address is not a valid IP address."
     },
     "step": {
       "init": {

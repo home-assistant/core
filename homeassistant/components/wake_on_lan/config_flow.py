@@ -1,6 +1,8 @@
 """Config flow for Wake on lan integration."""
 
 from collections.abc import Mapping
+from ipaddress import ip_address
+import re
 from typing import Any, override
 
 import probatio
@@ -11,6 +13,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.schema_config_entry_flow import (
     SchemaCommonFlowHandler,
     SchemaConfigFlowHandler,
+    SchemaFlowError,
     SchemaFlowFormStep,
 )
 from homeassistant.helpers.selector import (
@@ -22,14 +25,19 @@ from homeassistant.helpers.selector import (
 
 from .const import CONF_SECUREON_PASSWORD, DEFAULT_NAME, DOMAIN
 
+MAC_REGEX = re.compile(r"([0-9a-f]{2}:){5}[0-9a-f]{2}")
+
 
 async def validate(
     handler: SchemaCommonFlowHandler, user_input: dict[str, Any]
 ) -> dict[str, Any]:
     """Validate input setup."""
-    user_input = await validate_options(handler, user_input)
+    mac = dr.format_mac(user_input[CONF_MAC].strip())
+    if not MAC_REGEX.fullmatch(mac):
+        raise SchemaFlowError("invalid_mac_address")
+    user_input[CONF_MAC] = mac
 
-    user_input[CONF_MAC] = dr.format_mac(user_input[CONF_MAC])
+    user_input = await validate_options(handler, user_input)
 
     # Mac address needs to be unique
     handler.parent_handler._async_abort_entries_match({CONF_MAC: user_input[CONF_MAC]})  # noqa: SLF001
@@ -44,6 +52,15 @@ async def validate_options(
     if CONF_BROADCAST_PORT in user_input:
         # Convert float to int for broadcast port
         user_input[CONF_BROADCAST_PORT] = int(user_input[CONF_BROADCAST_PORT])
+
+    if CONF_BROADCAST_ADDRESS in user_input:
+        try:
+            user_input[CONF_BROADCAST_ADDRESS] = str(
+                ip_address(user_input[CONF_BROADCAST_ADDRESS].strip())
+            )
+        except ValueError as err:
+            raise SchemaFlowError("invalid_ip_address") from err
+
     return user_input
 
 
@@ -82,4 +99,4 @@ class WakeonLanConfigFlowHandler(SchemaConfigFlowHandler, domain=DOMAIN):
     def async_config_entry_title(self, options: Mapping[str, Any]) -> str:
         """Return config entry title."""
         mac: str = options[CONF_MAC]
-        return f"{DEFAULT_NAME} {mac}"
+        return f"{DEFAULT_NAME} {mac.upper()}"
