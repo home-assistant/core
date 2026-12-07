@@ -77,7 +77,9 @@ async def async_check_gas_in_energy_units(
                 continue
             if units[stat_energy_from] not in _ENERGY_UNITS:
                 continue
-            name = source.get("name") or stat_energy_from
+            if not (name := source.get("name", "")):
+                state = hass.states.get(stat_energy_from)
+                name = state.name if state else stat_energy_from
             ir.async_create_issue(
                 hass,
                 DOMAIN,

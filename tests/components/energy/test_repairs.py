@@ -144,15 +144,20 @@ async def test_issue_from_entity_unit(
     manager: EnergyManager,
     mock_get_metadata: dict[str, Any],
 ) -> None:
-    """Test the unit of the entity counts while there are no statistics yet."""
+    """Test the entity gives the unit without statistics, and the name without one."""
     mock_get_metadata["sensor.district_heating"] = None
     hass.states.async_set(
-        "sensor.district_heating", "1", {"unit_of_measurement": "MWh"}
+        "sensor.district_heating",
+        "1",
+        {"unit_of_measurement": "MWh", "friendly_name": "Heat meter"},
     )
+    source = {key: value for key, value in GAS_SOURCE.items() if key != "name"}
 
-    await manager.async_update({"energy_sources": [GAS_SOURCE]})
+    await manager.async_update({"energy_sources": [source]})
 
-    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID)
+    issue = issue_registry.async_get_issue(DOMAIN, ISSUE_ID)
+    assert issue is not None
+    assert issue.translation_placeholders == {"name": "Heat meter"}
 
 
 async def test_ignore(
