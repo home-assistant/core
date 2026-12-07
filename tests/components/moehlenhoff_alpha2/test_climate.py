@@ -115,10 +115,10 @@ async def test_preset_change_waits_for_number_write(hass: HomeAssistant) -> None
     assert state.attributes[ATTR_TEMPERATURE] == 19.0
 
 
-async def test_preset_write_updates_current_heat_area_after_refresh(
+async def test_preset_write_uses_current_temperature_after_refresh(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Test a preset write updates the current snapshot after a poll."""
+    """Test a preset write uses the current target after a poll."""
     with patch(
         "homeassistant.components.moehlenhoff_alpha2.PLATFORMS",
         [Platform.CLIMATE],
@@ -138,6 +138,7 @@ async def test_preset_write_updates_current_heat_area_after_refresh(
 
     async def update_data(base: Alpha2Base) -> None:
         await mock_update_data(base, hass)
+        base._static_data["Devices"]["Device"]["HEATAREA"][0]["T_HEAT_NIGHT"] = "20.0"
 
     with (
         patch(
@@ -176,10 +177,11 @@ async def test_preset_write_updates_current_heat_area_after_refresh(
 
     heat_area = entry.runtime_data.data["heat_areas"]["Alpha2Test:1"]
     assert heat_area["HEATAREA_MODE"] == 2
-    assert heat_area["T_TARGET"] == 19.0
+    assert heat_area["T_HEAT_NIGHT"] == 20.0
+    assert heat_area["T_TARGET"] == 20.0
     assert (state := hass.states.get(hass.states.async_entity_ids(climate.DOMAIN)[0]))
     assert state.attributes[climate.ATTR_PRESET_MODE] == PRESET_NIGHT
-    assert state.attributes[ATTR_TEMPERATURE] == 19.0
+    assert state.attributes[ATTR_TEMPERATURE] == 20.0
 
 
 async def test_target_temperature_uses_mode_after_waiting_for_preset_write(

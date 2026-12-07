@@ -227,7 +227,10 @@ class Alpha2BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
             updated_attributes: dict[str, float | int] = {
                 "HEATAREA_MODE": heat_area_mode
             }
-            if target_temperature is not None:
+            if active_temperature_attribute := self._get_active_temperature_attribute(
+                heat_area_id, heat_area_mode=heat_area_mode
+            ):
+                target_temperature = heat_area[active_temperature_attribute]
                 heat_area["T_TARGET"] = target_temperature
                 updated_attributes["T_TARGET"] = target_temperature
 
