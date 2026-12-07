@@ -28,7 +28,6 @@ from homeassistant.components.media_player import (
     ATTR_MEDIA_DURATION,
     ATTR_MEDIA_POSITION,
     ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SEEK_POSITION,
     ATTR_MEDIA_SHUFFLE,
     ATTR_MEDIA_TITLE,
     ATTR_MEDIA_VOLUME_LEVEL,
@@ -38,18 +37,10 @@ from homeassistant.components.media_player import (
     RepeatMode,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_ENTITY_PICTURE,
     CONF_HOST,
     EVENT_STATE_CHANGED,
     EVENT_STATE_REPORTED,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_REPEAT_SET,
     STATE_PLAYING,
     TargetKey,
 )
@@ -158,23 +149,29 @@ async def test_album_art(
 @pytest.mark.parametrize(
     ("service", "service_data", "method", "method_args"),
     [
-        pytest.param(SERVICE_MEDIA_PAUSE, {}, "pause", (), id="pause"),
-        pytest.param(SERVICE_MEDIA_PLAY, {}, "resume", (), id="play"),
-        pytest.param(SERVICE_MEDIA_STOP, {}, "stop", (), id="stop"),
-        pytest.param(SERVICE_MEDIA_NEXT_TRACK, {}, "next", (), id="next_track"),
+        pytest.param(MediaPlayerService.MEDIA_PAUSE, {}, "pause", (), id="pause"),
+        pytest.param(MediaPlayerService.MEDIA_PLAY, {}, "resume", (), id="play"),
+        pytest.param(MediaPlayerService.MEDIA_STOP, {}, "stop", (), id="stop"),
         pytest.param(
-            SERVICE_MEDIA_PREVIOUS_TRACK, {}, "previous", (), id="previous_track"
+            MediaPlayerService.MEDIA_NEXT_TRACK, {}, "next", (), id="next_track"
         ),
         pytest.param(
-            SERVICE_MEDIA_SEEK,
-            {ATTR_MEDIA_SEEK_POSITION: 42},
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+            {},
+            "previous",
+            (),
+            id="previous_track",
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_SEEK,
+            {MediaPlayerServiceArgument.SEEK_POSITION: 42},
             "seek",
             (42,),
             id="seek",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.ONE},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.ONE},
             "set_loop_mode",
             (LoopMode.CONTINOUS_PLAY_ONE_SONG,),
             id="repeat_set",
@@ -194,7 +191,7 @@ async def test_follower_transport_commands_go_to_leader(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
 
