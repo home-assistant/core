@@ -184,6 +184,7 @@ Every check has a code following the
 | `W7460` | [`home-assistant-runtime-data-untyped-config-entry`](#w7460-home-assistant-runtime-data-untyped-config-entry) | Config entry that sets `runtime_data` should use a typed config entry instead of `ConfigEntry` |
 | `W7463` | [`home-assistant-callback-override-missing-decorator`](#w7463-home-assistant-callback-override-missing-decorator) | Override of a `@callback` method should be decorated with `@callback` |
 | `W7464` | [`home-assistant-use-typed-config-entry`](#w7464-home-assistant-use-typed-config-entry) | Use the integration's typed config entry instead of `ConfigEntry` |
+| `W7465` | [`home-assistant-tests-setup-component-config-entry`](#w7465-home-assistant-tests-setup-component-config-entry) | Tests should set up the config entry of an integration that is only set up through config entries |
 | `W7466` | [`home-assistant-action-exceptions-exempt`](#w7466-home-assistant-action-exceptions-exempt) | `action-exceptions` should not be exempt when a platform provides entity actions |
 
 ## `home_assistant_logger` checker
@@ -830,6 +831,40 @@ skipped too: they make a mock raise an exception through `side_effect` or
 expect non-empty `errors`. Resetting a `side_effect` to `None`, replacing a
 method with a function or a mock, or returning a list of values doesn't count
 as an error.
+
+
+## `home_assistant_tests_setup_component_config_entry` checker
+
+Detects tests that set up an integration with `async_setup_component` when
+the integration is only set up through config entries.
+
+### `W7465`: `home-assistant-tests-setup-component-config-entry`
+
+When an integration has a config flow and doesn't accept YAML configuration,
+`async_setup_component` only sets up its config entries. Tests should set up
+the config entry directly instead, so it's clear which entry the test sets up:
+
+```python
+# Bad
+entry.add_to_hass(hass)
+await async_setup_component(hass, DOMAIN, {})
+
+# Good
+entry.add_to_hass(hass)
+await hass.config_entries.async_setup(entry.entry_id)
+```
+
+Only modules in `tests/components/<domain>/` are checked, and only calls that
+set up `<domain>` itself, so setting up other integrations, such as
+`homeassistant` or `automation`, is fine. An integration doesn't accept YAML
+when its `manifest.json` sets `config_flow` and its `__init__.py` has no
+`async_setup`, or sets `CONFIG_SCHEMA` with
+`cv.config_entry_only_config_schema` or `cv.empty_config_schema`.
+
+Integrations that are loaded without a config entry in practice are skipped:
+the ones `default_config` sets up, like `bluetooth` and `sun`, ones other
+integrations depend on, like `esphome` and `thread`, and ones the system sets
+up, like `marketplace`.
 
 
 ## `home_assistant_tests_config_flow_error_recovery` checker
@@ -1621,10 +1656,14 @@ could be grouped into a single call.
 
 ### `W7454`: `home-assistant-sequential-add-entities`
 
-Two or more `async_add_entities` (or `add_entities`) calls appearing as
-consecutive statements (uninterrupted by control flow such as
-`if`/`try`/`with`/`for`) should be combined into a single call that adds all
-entities at once. Calls with different arguments besides the entities, such
+Two or more sequential `async_add_entities` (or `add_entities`) calls should
+be combined into a single call that adds all entities at once. Calls are
+sequential when only statements that can't suspend or leave the function run
+between them (no `await`, `async for`, `async with`, `yield`, `return`,
+`raise`, `break` or `continue`), and these statements don't use the names that
+the calls' other arguments, such as `config_subentry_id`, refer to.
+The later call can be nested in an `if`, `with` or `try` block, but not in a
+loop, an `async with` or an `except` handler. Calls with different arguments besides the entities, such
 as a different `config_subentry_id` when adding entities for multiple
 subentries or a different `update_before_add`, cannot be combined and are not
 flagged. Only calls to the callback passed to the platform setup function
