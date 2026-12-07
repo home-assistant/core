@@ -1,7 +1,6 @@
 """Entity suggestions from KNX data sources."""
 
-from functools import cache
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from xknxproject.models import Space
 
@@ -10,7 +9,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from ...const import DOMAIN
-from ..entity_store_schema import KNX_SCHEMA_FOR_PLATFORM
 from .areas import async_suggested_areas
 from .base import SuggestionProvider
 from .const import (
@@ -19,8 +17,12 @@ from .const import (
     ProviderSuggestion,
     SuggestionFilter,
 )
-from .existing_config import ExistingConfigSuggestionProvider, _project_address
-from .functional_blocks import FunctionalBlockSuggestionProvider, _iter_ga_selectors
+from .existing_config import (
+    ExistingConfigSuggestionProvider,
+    _iter_ga_configs,
+    _project_address,
+)
+from .functional_blocks import FunctionalBlockSuggestionProvider
 from .functions import FunctionSuggestionProvider
 
 if TYPE_CHECKING:
@@ -71,59 +73,37 @@ def _existing_entity_ids(
     )
 
 
-@cache
-def _ga_paths(platform: str) -> list[tuple[str, ...]]:
-    """Return the group address keys of a platform schema in schema order."""
-    return list(
-        dict.fromkeys(
-            path
-            for path, _, _ in _iter_ga_selectors(
-                KNX_SCHEMA_FOR_PLATFORM[Platform(platform)], (), None
-            )
-        )
-    )
-
-
-def _ga_config(knx_config: dict[str, Any], path: tuple[str, ...]) -> Any:
-    """Return the value at a path of a `knx` config; None if it isn't set."""
-    value: Any = knx_config
-    for key in path:
-        if not isinstance(value, dict):
-            return None
-        value = value.get(key)
-    return value
+# keys of the `knx` config whose addresses identify the channel of an entity;
+# other keys of these platforms - eg. an operation mode, a central heating/cooling
+# switchover or a slat angle - are often shared by distinct channels. Platforms not
+# listed are identified by all their addresses.
+_CHANNEL_KEYS: dict[str, tuple[str, ...]] = {
+    Platform.CLIMATE: ("target_temperature",),
+    Platform.COVER: ("ga_up_down", "ga_position_set"),
+    Platform.FAN: ("ga_switch", "speed"),
+}
 
 
 def _key_addresses(suggestion: ProviderSuggestion) -> set[str]:
     """Return the addresses identifying the channel a suggestion controls.
 
-    Per platform this is the first write address in schema order - the main
-    command, eg. the switch of a light or the setpoint of a climate - or, for
-    suggestions that only read, the first state address. Further addresses
-    like an operation mode or a central switchover are often shared by
-    distinct channels.
+    These are the write addresses of its channel keys - or, if no platform of
+    the suggestion writes, the state addresses.
     """
-    addresses: set[str] = set()
-    for platform, platform_suggestion in suggestion["suggestions"].items():
-        ga_configs = [
-            ga_config
-            for path in _ga_paths(platform)
-            if isinstance(
-                ga_config := _ga_config(platform_suggestion["knx"], path), dict
-            )
-        ]
-        for slot in ("write", "state"):
-            if address := next(
-                (
-                    address
-                    for ga_config in ga_configs
-                    if (address := _project_address(ga_config.get(slot))) is not None
-                ),
-                None,
-            ):
-                addresses.add(address)
-                break
-    return addresses
+    ga_configs = [
+        ga_config
+        for platform, platform_suggestion in suggestion["suggestions"].items()
+        for path, ga_config in _iter_ga_configs(platform_suggestion["knx"])
+        if platform not in _CHANNEL_KEYS or path[0] in _CHANNEL_KEYS[platform]
+    ]
+    for slot in ("write", "state"):
+        if addresses := {
+            address
+            for ga_config in ga_configs
+            if (address := _project_address(ga_config.get(slot))) is not None
+        }:
+            return addresses
+    return set()
 
 
 def _set_overlapping_suggestion_ids(suggestions: list[EntitySuggestion]) -> None:

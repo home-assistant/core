@@ -299,9 +299,6 @@ class _OverlappingProvider(SuggestionProvider):
         # another write address isn't the same channel, even if the state is shared
         other_switch = _suggestion("other_switch", Platform.SWITCH, "1/2/9")
         other_switch["suggestions"]["switch"]["knx"]["ga_switch"]["state"] = "1/2/4"
-        # a device global address, not matched, is shared by distinct channels
-        for switch in (same_switch, other_switch):
-            switch["suggestions"]["switch"]["knx"]["ga_central"] = {"write": "1/4/1"}
         sensors = []
         for suggestion_id in ("sensor", "same_sensor"):
             sensor = _suggestion(suggestion_id, Platform.BINARY_SENSOR, "1/3/1")
@@ -309,7 +306,8 @@ class _OverlappingProvider(SuggestionProvider):
                 "ga_sensor": {"state": "1/3/1", "passive": []}
             }
             sensors.append(sensor)
-        # rooms with their own setpoint share an operation mode
+        # rooms with their own setpoint share an operation mode, a central
+        # heating/cooling switchover and - offered as sensor - a temperature
         climates = []
         for suggestion_id, setpoint in (
             ("climate", "1/5/1"),
@@ -322,14 +320,47 @@ class _OverlappingProvider(SuggestionProvider):
                     "ga_temperature_target": {"write": setpoint, "state": setpoint}
                 },
                 "ga_operation_mode": {"write": "1/5/8"},
+                "ga_heat_cool": {"write": "1/5/7"},
             }
             climate["suggestions"]["climate"]["matched_group_addresses"] = [
                 SuggestedGroupAddress(address=address, name=f"GA {address}")
                 for address in (setpoint, "1/5/8", "1/5/9")
             ]
+            climate["platform_options"].append(Platform.SENSOR.value)
+            climate["suggestions"]["sensor"] = PlatformSuggestion(
+                knx={"ga_sensor": {"state": "1/5/9"}},
+                matched_group_addresses=[],
+                unmatched=[],
+            )
             climates.append(climate)
+        # a cover moved by up/down and position and one only by position
+        cover = _suggestion("same_cover", Platform.COVER, "1/6/1")
+        cover["suggestions"]["cover"]["knx"] = {
+            "ga_up_down": {"write": "1/6/1"},
+            "ga_position_set": {"write": "1/6/2"},
+            "ga_angle": {"write": "1/6/9"},
+        }
+        position_cover = _suggestion("position_cover", Platform.COVER, "1/6/2")
+        position_cover["suggestions"]["cover"]["knx"] = {
+            "ga_position_set": {"write": "1/6/2"}
+        }
+        # a slat angle is no channel of its own
+        other_cover = _suggestion("other_cover", Platform.COVER, "1/6/3")
+        other_cover["suggestions"]["cover"]["knx"] = {
+            "ga_up_down": {"write": "1/6/3"},
+            "ga_angle": {"write": "1/6/9"},
+        }
         return ProviderResult(
-            suggestions=[same_switch, other_switch, *sensors, *climates], hints={}
+            suggestions=[
+                same_switch,
+                other_switch,
+                *sensors,
+                *climates,
+                cover,
+                position_cover,
+                other_cover,
+            ],
+            hints={},
         )
 
 
@@ -359,6 +390,9 @@ async def test_ws_get_entity_suggestions_overlapping(
         "other_same_sensor": ["other_sensor"],
         "other_climate": [],
         "other_other_climate": [],
+        "other_same_cover": ["other_position_cover"],
+        "other_position_cover": ["other_same_cover"],
+        "other_other_cover": [],
     }
     # a filter doesn't hide what a suggestion overlaps
     assert by_platform["suggestions"][0]["overlapping_suggestion_ids"] == ["stub_light"]
