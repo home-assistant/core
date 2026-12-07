@@ -25,11 +25,8 @@ from homeassistant.components.homeassistant import (
     HomeAssistantService,
 )
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_UPDATE_PERCENTAGE,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.components.zha.helpers import (
@@ -197,11 +194,15 @@ async def test_firmware_update_notification_from_zigpy(
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
     attrs = state.attributes
-    assert attrs[ATTR_INSTALLED_VERSION] == f"0x{installed_fw_version:08x}"
-    assert attrs[ATTR_IN_PROGRESS] is False
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
     assert (
-        attrs[ATTR_LATEST_VERSION] == f"0x{fw_image.firmware.header.file_version:08x}"
+        attrs[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == f"0x{installed_fw_version:08x}"
+    )
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert (
+        attrs[UpdateEntityStateAttribute.LATEST_VERSION]
+        == f"0x{fw_image.firmware.header.file_version:08x}"
     )
 
 
@@ -257,11 +258,14 @@ async def test_firmware_update_notification_from_service_call(
         state = hass.states.get(entity_id)
         assert state.state == STATE_ON
         attrs = state.attributes
-        assert attrs[ATTR_INSTALLED_VERSION] == f"0x{installed_fw_version:08x}"
-        assert attrs[ATTR_IN_PROGRESS] is False
-        assert attrs[ATTR_UPDATE_PERCENTAGE] is None
         assert (
-            attrs[ATTR_LATEST_VERSION]
+            attrs[UpdateEntityStateAttribute.INSTALLED_VERSION]
+            == f"0x{installed_fw_version:08x}"
+        )
+        assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
+        assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+        assert (
+            attrs[UpdateEntityStateAttribute.LATEST_VERSION]
             == f"0x{fw_image.firmware.header.file_version:08x}"
         )
 
@@ -365,11 +369,15 @@ async def test_firmware_update_success(
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
     attrs = state.attributes
-    assert attrs[ATTR_INSTALLED_VERSION] == f"0x{installed_fw_version:08x}"
-    assert attrs[ATTR_IN_PROGRESS] is False
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
     assert (
-        attrs[ATTR_LATEST_VERSION] == f"0x{fw_image.firmware.header.file_version:08x}"
+        attrs[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == f"0x{installed_fw_version:08x}"
+    )
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert (
+        attrs[UpdateEntityStateAttribute.LATEST_VERSION]
+        == f"0x{fw_image.firmware.header.file_version:08x}"
     )
 
     ota_completed = False
@@ -466,12 +474,15 @@ async def test_firmware_update_success(
                     assert state.state == STATE_ON
                     attrs = state.attributes
                     assert (
-                        attrs[ATTR_INSTALLED_VERSION] == f"0x{installed_fw_version:08x}"
+                        attrs[UpdateEntityStateAttribute.INSTALLED_VERSION]
+                        == f"0x{installed_fw_version:08x}"
                     )
-                    assert attrs[ATTR_IN_PROGRESS] is True
-                    assert attrs[ATTR_UPDATE_PERCENTAGE] == pytest.approx(100 * 40 / 70)
+                    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is True
+                    assert attrs[
+                        UpdateEntityStateAttribute.UPDATE_PERCENTAGE
+                    ] == pytest.approx(100 * 40 / 70)
                     assert (
-                        attrs[ATTR_LATEST_VERSION]
+                        attrs[UpdateEntityStateAttribute.LATEST_VERSION]
                         == f"0x{fw_image.firmware.header.file_version:08x}"
                     )
 
@@ -525,20 +536,23 @@ async def test_firmware_update_success(
     assert state.state == STATE_OFF
     attrs = state.attributes
     assert (
-        attrs[ATTR_INSTALLED_VERSION]
+        attrs[UpdateEntityStateAttribute.INSTALLED_VERSION]
         == f"0x{fw_image.firmware.header.file_version:08x}"
     )
-    assert attrs[ATTR_IN_PROGRESS] is False
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
-    assert attrs[ATTR_LATEST_VERSION] == attrs[ATTR_INSTALLED_VERSION]
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert (
+        attrs[UpdateEntityStateAttribute.LATEST_VERSION]
+        == attrs[UpdateEntityStateAttribute.INSTALLED_VERSION]
+    )
 
     # If we send a progress notification incorrectly, it won't be handled
     entity = hass.data[UPDATE_DOMAIN].get_entity(entity_id)
     entity.entity_data.entity._update_progress(50, 100, 0.50)
 
     state = hass.states.get(entity_id)
-    assert attrs[ATTR_IN_PROGRESS] is False
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
     assert state.state == STATE_OFF
 
 
@@ -576,11 +590,15 @@ async def test_firmware_update_raises(
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
     attrs = state.attributes
-    assert attrs[ATTR_INSTALLED_VERSION] == f"0x{installed_fw_version:08x}"
-    assert attrs[ATTR_IN_PROGRESS] is False
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
     assert (
-        attrs[ATTR_LATEST_VERSION] == f"0x{fw_image.firmware.header.file_version:08x}"
+        attrs[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == f"0x{installed_fw_version:08x}"
+    )
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert (
+        attrs[UpdateEntityStateAttribute.LATEST_VERSION]
+        == f"0x{fw_image.firmware.header.file_version:08x}"
     )
 
     async def endpoint_reply(cluster, sequence, data, **kwargs):

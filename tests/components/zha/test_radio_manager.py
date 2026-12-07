@@ -1,6 +1,8 @@
 """Tests for ZHA config flow."""
 
 from collections.abc import Generator
+from contextlib import AbstractContextManager, nullcontext as does_not_raise
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
@@ -365,11 +367,24 @@ async def test_migrate_non_matching_port(
     assert config_entry.title == "Test"
 
 
+@pytest.mark.parametrize(
+    ("stored_backups", "expectation"),
+    [
+        pytest.param([], pytest.raises(OSError), id="no_stored_backup"),
+        pytest.param(
+            [MagicMock(backup_time=1), MagicMock(backup_time=2)],
+            does_not_raise(),
+            id="stored_backup",
+        ),
+    ],
+)
 async def test_migrate_initiate_failure(
     hass: HomeAssistant,
-    mock_create_zigpy_app,
+    mock_create_zigpy_app: MagicMock,
+    stored_backups: list[MagicMock],
+    expectation: AbstractContextManager[Any],
 ) -> None:
-    """Test retries with failure."""
+    """Test retries with failure, falling back to the newest stored backup."""
     # Set up the config entry
     config_entry = MockConfigEntry(
         data={"device": {"path": "/dev/ttyTEST123"}, "radio_type": "ezsp"},
@@ -406,12 +421,20 @@ async def test_migrate_initiate_failure(
     mock_load_info = AsyncMock(side_effect=OSError())
     mock_create_zigpy_app.__aenter__.return_value.load_network_info = mock_load_info
 
+    mock_create_zigpy_app.__aenter__.return_value.backups.backups = stored_backups
+
     migration_helper = radio_manager.ZhaMultiPANMigrationHelper(hass, config_entry)
 
-    with pytest.raises(OSError):
-        await migration_helper.async_initiate_migration(migration_data)
+    with (
+        patch("homeassistant.components.zha.radio_manager.RETRY_DELAY_S", 0),
+        expectation,
+    ):
+        assert await migration_helper.async_initiate_migration(migration_data)
 
     assert len(mock_load_info.mock_calls) == radio_manager.BACKUP_RETRIES
+    assert migration_helper._radio_mgr.chosen_backup == max(
+        stored_backups, key=lambda backup: backup.backup_time, default=None
+    )
 
 
 @pytest.fixture(name="radio_manager")

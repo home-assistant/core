@@ -18,16 +18,14 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.bosch_smart_camera.coordinator import SCAN_INTERVAL
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     EntityCategory,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -61,7 +59,10 @@ async def test_privacy_mode_switch(
 
 @pytest.mark.parametrize(
     ("service", "enabled", "state"),
-    [(SERVICE_TURN_ON, True, STATE_ON), (SERVICE_TURN_OFF, False, STATE_OFF)],
+    [
+        (SwitchService.TURN_ON, True, STATE_ON),
+        (SwitchService.TURN_OFF, False, STATE_OFF),
+    ],
 )
 async def test_set_privacy_mode(
     hass: HomeAssistant,
@@ -75,7 +76,7 @@ async def test_set_privacy_mode(
     await setup_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
 
     assert mock_set_privacy_mode.call_args.args[2:] == (CAMERA_ID, enabled)
@@ -93,7 +94,10 @@ async def test_set_privacy_mode_failure(
 
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
-            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
         )
 
     assert err.value.translation_key == "privacy_mode_failed"
@@ -149,7 +153,10 @@ async def test_set_privacy_mode_auth_error(
 
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
-            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
         )
     await hass.async_block_till_done()
 
@@ -181,7 +188,10 @@ async def test_poll_during_write_keeps_written_state(
     await asyncio.sleep(0)
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     release.set()
     await hass.async_block_till_done()
@@ -225,8 +235,8 @@ async def test_poll_during_write_keeps_other_fields_of_the_poll(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: NOTIFICATIONS_ID},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: NOTIFICATIONS_ID},
         blocking=True,
     )
     release.set()
@@ -258,8 +268,8 @@ async def test_poll_omitting_a_written_camera_keeps_the_write(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: NOTIFICATIONS_ID},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: NOTIFICATIONS_ID},
         blocking=True,
     )
     release.set()
@@ -288,8 +298,8 @@ async def test_poll_omitting_a_camera_during_write_keeps_the_write(
     mock_set_notifications.side_effect = poll_then_ok
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: NOTIFICATIONS_ID},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: NOTIFICATIONS_ID},
         blocking=True,
     )
 
@@ -318,7 +328,10 @@ async def test_camera_removed_during_write(
 
     mock_set_privacy_mode.side_effect = remove_then_ok
     await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
 
     assert hass.states.get(ENTITY_ID) is None
@@ -341,7 +354,10 @@ async def test_notifications_switch(
 
 @pytest.mark.parametrize(
     ("service", "enabled", "state"),
-    [(SERVICE_TURN_ON, True, STATE_ON), (SERVICE_TURN_OFF, False, STATE_OFF)],
+    [
+        (SwitchService.TURN_ON, True, STATE_ON),
+        (SwitchService.TURN_OFF, False, STATE_OFF),
+    ],
 )
 async def test_set_notifications(
     hass: HomeAssistant,
@@ -363,7 +379,7 @@ async def test_set_notifications(
     assert hass.states.get(NOTIFICATIONS_ID).state != state
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: NOTIFICATIONS_ID}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: NOTIFICATIONS_ID}, blocking=True
     )
 
     assert mock_set_notifications.call_args.args[2:] == (CAMERA_ID, enabled)
@@ -382,8 +398,8 @@ async def test_set_notifications_failure(
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: NOTIFICATIONS_ID},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: NOTIFICATIONS_ID},
             blocking=True,
         )
 
@@ -405,8 +421,8 @@ async def test_set_notifications_auth_error(
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: NOTIFICATIONS_ID},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: NOTIFICATIONS_ID},
             blocking=True,
         )
     await hass.async_block_till_done()
@@ -463,8 +479,8 @@ async def test_notifications_camera_removed_during_write(
     mock_set_notifications.side_effect = remove_then_ok
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: NOTIFICATIONS_ID},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: NOTIFICATIONS_ID},
         blocking=True,
     )
 
@@ -490,7 +506,10 @@ async def test_motion_detection_switch(
 
 @pytest.mark.parametrize(
     ("service", "enabled", "state"),
-    [(SERVICE_TURN_ON, True, STATE_ON), (SERVICE_TURN_OFF, False, STATE_OFF)],
+    [
+        (SwitchService.TURN_ON, True, STATE_ON),
+        (SwitchService.TURN_OFF, False, STATE_OFF),
+    ],
 )
 async def test_set_motion_detection(
     hass: HomeAssistant,
@@ -506,7 +525,7 @@ async def test_set_motion_detection(
     await setup_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: MOTION_ID}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: MOTION_ID}, blocking=True
     )
 
     assert mock_set_motion_enabled.call_args.args[2:] == (CAMERA_ID, enabled)
@@ -528,7 +547,10 @@ async def test_set_motion_detection_failure(
 
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
-            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: MOTION_ID}, blocking=True
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: MOTION_ID},
+            blocking=True,
         )
 
     assert err.value.translation_key == "motion_detection_failed"
@@ -546,7 +568,10 @@ async def test_set_motion_detection_auth_error(
 
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
-            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: MOTION_ID}, blocking=True
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: MOTION_ID},
+            blocking=True,
         )
     await hass.async_block_till_done()
 
@@ -622,7 +647,10 @@ async def test_motion_poll_during_write_keeps_written_state(
     await asyncio.sleep(0)
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: MOTION_ID}, blocking=True
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: MOTION_ID},
+        blocking=True,
     )
     release.set()
     await hass.async_block_till_done()
@@ -658,7 +686,10 @@ async def test_motion_camera_removed_during_write(
 
     mock_set_motion_enabled.side_effect = remove_then_ok
     await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: MOTION_ID}, blocking=True
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: MOTION_ID},
+        blocking=True,
     )
 
     assert hass.states.get(MOTION_ID) is None
@@ -701,8 +732,8 @@ async def test_motion_write_during_other_camera_poll(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.yard_motion_detection"},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.yard_motion_detection"},
         blocking=True,
     )
     release.set()
@@ -733,7 +764,10 @@ async def test_motion_write_after_failed_poll_started(
     await asyncio.sleep(0)
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: MOTION_ID}, blocking=True
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: MOTION_ID},
+        blocking=True,
     )
     release.set()
     await hass.async_block_till_done()
@@ -751,7 +785,10 @@ async def test_motion_failed_poll_without_write(
     """Test a failed poll after an earlier write makes the camera unavailable."""
     await setup_integration(hass, mock_config_entry)
     await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: MOTION_ID}, blocking=True
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: MOTION_ID},
+        blocking=True,
     )
     mock_get_motion_settings.side_effect = BoschCameraConnectionError("down")
     freezer.tick(SCAN_INTERVAL)
@@ -778,8 +815,8 @@ async def test_removed_camera_is_logged_unreachable_again_after_return(
     await setup_integration(hass, mock_config_entry)
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.porch_motion_detection"},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.porch_motion_detection"},
         blocking=True,
     )
 
