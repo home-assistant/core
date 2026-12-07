@@ -41,21 +41,6 @@ _XFAIL_RENAMED_AND_SERVICE = pytest.mark.xfail(
     raises=AssertionError,
     reason="cv.renamed renames the key in the dict it is given",
 )
-_XFAIL_DEPRECATED = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "cv.deprecated with a replacement_key moves the value to the"
-        " replacement key in the dict it is given"
-    ),
-)
-_XFAIL_REMOVED = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "cv.removed with raise_if_present=False pops the key from the dict it is given"
-    ),
-)
 
 _TRIGGER = {"trigger": "event", "event_type": "test_event"}
 _LEGACY_TRIGGER = {"platform": "event", "event_type": "test_event"}
@@ -381,14 +366,12 @@ def _copy_containers(value: Any) -> Any:
             cv.deprecated("old", replacement_key="new"),
             {"old": [1], "other": {"a": 1}},
             does_not_raise(),
-            marks=_XFAIL_DEPRECATED,
             id="deprecated with replacement, old key",
         ),
         pytest.param(
             cv.deprecated("old", replacement_key="new"),
             {"old": [1], "new": [2]},
             does_not_raise(),
-            marks=_XFAIL_DEPRECATED,
             id="deprecated with replacement, both keys",
         ),
         pytest.param(
@@ -407,7 +390,6 @@ def _copy_containers(value: Any) -> Any:
             cv.deprecated("old", replacement_key="new", default=3),
             {"other": {"a": 1}},
             does_not_raise(),
-            marks=_XFAIL_DEPRECATED,
             id="deprecated with replacement and default, no key",
         ),
         pytest.param(
@@ -432,7 +414,6 @@ def _copy_containers(value: Any) -> Any:
             cv.removed("old", raise_if_present=False),
             {"old": [1], "other": {"a": 1}},
             does_not_raise(),
-            marks=_XFAIL_REMOVED,
             id="removed not raising, old key",
         ),
         pytest.param(
