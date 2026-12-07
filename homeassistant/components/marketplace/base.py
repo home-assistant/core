@@ -624,6 +624,9 @@ class MarketplaceManager:
 
         try:
             response = await self.async_github_api_method(self.githubapi.rate_limit)
+            # Requests left lift a refusal, the reserve only pauses background work
+            if response.data.resources.core.remaining:
+                self.github_refused_at = None
             if ((limit := response.data.resources.core.remaining or 0) - 1000) >= 10:
                 return math.floor((limit - 1000) / 10)
             reset = dt_util.as_local(

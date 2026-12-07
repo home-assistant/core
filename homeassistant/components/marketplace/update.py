@@ -16,7 +16,11 @@ from .base import MarketplaceConfigEntry
 from .const import DOMAIN, RELEASE_LIMIT, SIGNAL_REPOSITORY_INSTALLED
 from .entity import RepositoryEntity
 from .enums import MarketplaceSignal, RepositoryCategory
-from .exceptions import GitHubAnonymousRateLimitError, MarketplaceError
+from .exceptions import (
+    GitHubAnonymousRateLimitError,
+    GitHubRateLimitError,
+    MarketplaceError,
+)
 from .repositories.base import Repository
 from .utils.logger import LOGGER
 from .utils.validate import valid_ref
@@ -120,8 +124,20 @@ class RepositoryUpdateEntity(RepositoryEntity, UpdateEntity):
 
         try:
             await self.repository.update_repository(ignore_issues=True, force=True)
+        except GitHubRateLimitError:
+            # Kept in github_refused_at, the rest skip their refresh until it resets
+            self.repository.logger.info(
+                "%s GitHub refused the request for the rate limit",
+                self.repository.string,
+            )
+        except MarketplaceError as exception:
+            # Not reaching GitHub was told once, when the repository was not reached
+            if self.repository.unreachable:
+                self.repository.logger.debug("%s %s", self.repository.string, exception)
+            else:
+                self.repository.logger.error("%s %s", self.repository.string, exception)
         # A manifest that is no JSON object raises ValueError
-        except (MarketplaceError, ValueError) as exception:
+        except ValueError as exception:
             self.repository.logger.error("%s %s", self.repository.string, exception)
 
     @override

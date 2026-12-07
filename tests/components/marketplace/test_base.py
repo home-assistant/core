@@ -37,6 +37,7 @@ from homeassistant.components.marketplace.exceptions import (
 from homeassistant.components.marketplace.repositories.base import Repository
 from homeassistant.components.marketplace.utils.url import github_raw_file
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from . import mocked_response
 from .conftest import MarketplaceResponses
@@ -446,10 +447,12 @@ def _rate_limit(remaining: int) -> MagicMock:
 
 
 @pytest.mark.parametrize(
-    ("remaining", "can_update", "reason"),
+    ("remaining", "can_update", "reason", "refusal_lifted"),
     [
-        pytest.param(5000, 400, None, id="room_left"),
-        pytest.param(1005, 0, DisabledReason.RATE_LIMIT, id="nearly_out"),
+        pytest.param(5000, 400, None, True, id="room_left"),
+        # Requests left inside the reserve still let a manual check go on
+        pytest.param(1005, 0, DisabledReason.RATE_LIMIT, True, id="nearly_out"),
+        pytest.param(0, 0, DisabledReason.RATE_LIMIT, False, id="none_left"),
     ],
 )
 async def test_rate_limit_decides_how_much_can_update(
@@ -457,8 +460,10 @@ async def test_rate_limit_decides_how_much_can_update(
     remaining: int,
     can_update: int,
     reason: DisabledReason | None,
+    refusal_lifted: bool,
 ) -> None:
     """Test the rate limit keeps 1000 requests aside, and stops work below that."""
+    refused_at = marketplace.github_refused_at = dt_util.utcnow()
     with patch.object(
         marketplace,
         "async_github_api_method",
@@ -467,6 +472,7 @@ async def test_rate_limit_decides_how_much_can_update(
         assert await marketplace.async_can_update() == can_update
 
     assert marketplace.system.disabled_reason == reason
+    assert marketplace.github_refused_at == (None if refusal_lifted else refused_at)
 
 
 @pytest.mark.parametrize(

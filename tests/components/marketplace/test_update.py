@@ -8,12 +8,17 @@ import re
 from typing import Any
 from unittest.mock import patch
 
+from aiohttp import ClientError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
+from yarl import URL
 
 from homeassistant.auth.models import User
 from homeassistant.components.homeassistant import (
@@ -1191,6 +1196,7 @@ async def test_check_for_updates_stops_at_github_refusal(
     response_mocker: MarketplaceResponses,
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test GitHub refusing the first repository leaves the rest until it resets."""
     for repository in (REPOSITORY_INTEGRATION, REPOSITORY_PLUGIN):
@@ -1217,6 +1223,12 @@ async def test_check_for_updates_stops_at_github_refusal(
     await _check_for_updates(hass, update_entities)
     # Only the first repository asked GitHub, the second was left alone
     assert len(asked_github()) == 1
+    # Told at info once, not as an error of the repository
+    assert not [
+        r
+        for r in caplog.records
+        if r.levelno >= logging.ERROR and r.filename == "update.py"
+    ]
 
     calls_before = len(github_api_calls(aioclient_mock))
     await _check_for_updates(hass, update_entities)
@@ -1245,3 +1257,32 @@ async def test_check_for_updates_after_the_rate_limit_lifted(
         marketplace.enable()
         await _check_for_updates(hass, update_entities[:1])
         update_integration.assert_called_once()
+
+
+async def test_check_for_updates_while_github_is_unreachable(
+    hass: HomeAssistant,
+    update_entities: list[str],
+    response_mocker: MarketplaceResponses,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test GitHub being unreachable is told once, not on every check."""
+    # Fetched once, so the repository object of the last check is at hand
+    await _check_for_updates(hass, update_entities)
+    caplog.clear()
+
+    def unreachable(url: str) -> AiohttpClientMockResponse | None:
+        if URL(url).host != "api.github.com":
+            return None
+        return AiohttpClientMockResponse("get", URL(url), exc=ClientError())
+
+    with patch.object(response_mocker, "pop", unreachable):
+        for _ in range(2):
+            await _check_for_updates(hass, update_entities)
+
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    told = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.INFO and "can not be reached" in r.getMessage()
+    ]
+    assert len(told) == len(update_entities)
