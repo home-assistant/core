@@ -31,43 +31,6 @@ from homeassistant.helpers import (
 
 type AsyncValidator = Callable[[HomeAssistant, Any], Coroutine[Any, Any, Any]]
 
-_XFAIL_RENAMED = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="cv.renamed renames the key in the dict it is given",
-)
-_XFAIL_SERVICE = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "cv._backward_compat_service_schema renames service to action in the"
-        " dict it is given"
-    ),
-)
-_XFAIL_RENAMED_AND_SERVICE = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "cv.renamed and cv._backward_compat_service_schema rename keys in the"
-        " dicts they are given; passes when neither does"
-    ),
-)
-_XFAIL_DEPRECATED = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "cv.deprecated with a replacement_key moves the value to the"
-        " replacement key in the dict it is given"
-    ),
-)
-_XFAIL_REMOVED = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "cv.removed with raise_if_present=False pops the key from the dict it is given"
-    ),
-)
-
 _TRIGGER = {"trigger": "event", "event_type": "test_event"}
 _LEGACY_TRIGGER = {"platform": "event", "event_type": "test_event"}
 _CONDITION = {"condition": "state", "entity_id": "light.kitchen", "state": "on"}
@@ -343,7 +306,6 @@ def _copy_containers(value: Any) -> Any:
             cv.renamed("old", "new"),
             {"old": [1], "other": {"a": 1}},
             does_not_raise(),
-            marks=_XFAIL_RENAMED,
             id="renamed, old key",
         ),
         pytest.param(
@@ -392,14 +354,12 @@ def _copy_containers(value: Any) -> Any:
             cv.deprecated("old", replacement_key="new"),
             {"old": [1], "other": {"a": 1}},
             does_not_raise(),
-            marks=_XFAIL_DEPRECATED,
             id="deprecated with replacement, old key",
         ),
         pytest.param(
             cv.deprecated("old", replacement_key="new"),
             {"old": [1], "new": [2]},
             does_not_raise(),
-            marks=_XFAIL_DEPRECATED,
             id="deprecated with replacement, both keys",
         ),
         pytest.param(
@@ -418,7 +378,6 @@ def _copy_containers(value: Any) -> Any:
             cv.deprecated("old", replacement_key="new", default=3),
             {"other": {"a": 1}},
             does_not_raise(),
-            marks=_XFAIL_DEPRECATED,
             id="deprecated with replacement and default, no key",
         ),
         pytest.param(
@@ -443,7 +402,6 @@ def _copy_containers(value: Any) -> Any:
             cv.removed("old", raise_if_present=False),
             {"old": [1], "other": {"a": 1}},
             does_not_raise(),
-            marks=_XFAIL_REMOVED,
             id="removed not raising, old key",
         ),
         pytest.param(
@@ -459,7 +417,6 @@ def _copy_containers(value: Any) -> Any:
             cv.SERVICE_SCHEMA,
             _LEGACY_ACTION,
             does_not_raise(),
-            marks=_XFAIL_SERVICE,
             id="SERVICE_SCHEMA, legacy service",
         ),
         pytest.param(
@@ -478,14 +435,12 @@ def _copy_containers(value: Any) -> Any:
             cv.SERVICE_SCHEMA,
             {"service": 5, "data": {"brightness": 1}},
             pytest.raises(probatio.Invalid),
-            marks=_XFAIL_SERVICE,
             id="SERVICE_SCHEMA, invalid legacy service",
         ),
         pytest.param(
             cv.SERVICE_SCHEMA,
             {"service": "light.turn_on", "data": {"brightness": "{{ 1"}},
             pytest.raises(probatio.Invalid),
-            marks=_XFAIL_SERVICE,
             id="SERVICE_SCHEMA, legacy service with invalid data",
         ),
         pytest.param(
@@ -501,14 +456,12 @@ def _copy_containers(value: Any) -> Any:
             cv.script_action,
             _LEGACY_ACTION,
             does_not_raise(),
-            marks=_XFAIL_SERVICE,
             id="script_action, legacy service",
         ),
         pytest.param(
             cv.script_action,
             {"service": 5},
             pytest.raises(probatio.Invalid),
-            marks=_XFAIL_SERVICE,
             id="script_action, invalid legacy service",
         ),
         pytest.param(
@@ -537,14 +490,12 @@ def _copy_containers(value: Any) -> Any:
             cv.SCRIPT_SCHEMA,
             _LEGACY_ACTION,
             does_not_raise(),
-            marks=_XFAIL_SERVICE,
             id="SCRIPT_SCHEMA, single legacy service",
         ),
         pytest.param(
             cv.SCRIPT_SCHEMA,
             [*_ACTIONS, _LEGACY_ACTION],
             does_not_raise(),
-            marks=_XFAIL_SERVICE,
             id="SCRIPT_SCHEMA, legacy service last",
         ),
         pytest.param(
@@ -563,14 +514,12 @@ def _copy_containers(value: Any) -> Any:
             cv.SCRIPT_SCHEMA,
             [{"unknown": 1}, _LEGACY_ACTION],
             pytest.raises(probatio.Invalid),
-            marks=_XFAIL_SERVICE,
             id="SCRIPT_SCHEMA, legacy service after invalid item",
         ),
         pytest.param(
             cv.SCRIPT_SCHEMA,
             [_LEGACY_ACTION, {"unknown": 1}],
             pytest.raises(probatio.Invalid),
-            marks=_XFAIL_SERVICE,
             id="SCRIPT_SCHEMA, legacy service before invalid item",
         ),
         *(
@@ -587,7 +536,6 @@ def _copy_containers(value: Any) -> Any:
                 cv.SCRIPT_SCHEMA,
                 actions,
                 does_not_raise(),
-                marks=_XFAIL_SERVICE,
                 id=f"SCRIPT_SCHEMA, legacy service in {name}",
             )
             for name, actions in _nested(_LEGACY_ACTION)
@@ -597,7 +545,6 @@ def _copy_containers(value: Any) -> Any:
                 cv.SCRIPT_SCHEMA,
                 actions,
                 pytest.raises(probatio.Invalid),
-                marks=_XFAIL_SERVICE,
                 id=f"SCRIPT_SCHEMA, invalid legacy service in {name}",
             )
             for name, actions in _nested({"service": 5})
@@ -726,21 +673,18 @@ def _copy_containers(value: Any) -> Any:
             automation_config.PLATFORM_SCHEMA,
             _AUTOMATION_LEGACY_ROOT,
             does_not_raise(),
-            marks=_XFAIL_RENAMED,
             id="automation, legacy root keys",
         ),
         pytest.param(
             automation_config.PLATFORM_SCHEMA,
             _AUTOMATION_LEGACY_SERVICE,
             does_not_raise(),
-            marks=_XFAIL_SERVICE,
             id="automation, legacy service",
         ),
         pytest.param(
             automation_config.PLATFORM_SCHEMA,
             _AUTOMATION_LEGACY,
             does_not_raise(),
-            marks=_XFAIL_RENAMED_AND_SERVICE,
             id="automation, legacy root keys and service",
         ),
         pytest.param(
@@ -753,14 +697,12 @@ def _copy_containers(value: Any) -> Any:
             automation_config.PLATFORM_SCHEMA,
             _AUTOMATION_LEGACY_ROOT | {"mode": "unknown"},
             pytest.raises(probatio.Invalid),
-            marks=_XFAIL_RENAMED,
             id="automation, invalid with legacy root keys",
         ),
         pytest.param(
             automation_config.PLATFORM_SCHEMA,
             _AUTOMATION_LEGACY_SERVICE | {"mode": "unknown"},
             pytest.raises(probatio.Invalid),
-            marks=_XFAIL_SERVICE,
             id="automation, invalid with legacy service",
         ),
         pytest.param(
@@ -779,14 +721,12 @@ def _copy_containers(value: Any) -> Any:
             automation_config.AUTOMATION_BLUEPRINT_SCHEMA,
             _AUTOMATION_BLUEPRINT_LEGACY_ROOT,
             does_not_raise(),
-            marks=_XFAIL_RENAMED,
             id="automation blueprint, legacy root keys",
         ),
         pytest.param(
             automation_config.AUTOMATION_BLUEPRINT_SCHEMA,
             _AUTOMATION_BLUEPRINT_LEGACY_ROOT | {"blueprint": {"name": "Test"}},
             pytest.raises(probatio.Invalid),
-            marks=_XFAIL_RENAMED,
             id="automation blueprint, invalid with legacy root keys",
         ),
         pytest.param(
@@ -815,14 +755,12 @@ def _copy_containers(value: Any) -> Any:
             script_config.SCRIPT_ENTITY_SCHEMA,
             _SCRIPT_LEGACY_SERVICE,
             does_not_raise(),
-            marks=_XFAIL_SERVICE,
             id="script, legacy service",
         ),
         pytest.param(
             script_config.SCRIPT_ENTITY_SCHEMA,
             {"sequence": _LEGACY_ACTION},
             does_not_raise(),
-            marks=_XFAIL_SERVICE,
             id="script, single legacy service",
         ),
         pytest.param(
@@ -835,7 +773,6 @@ def _copy_containers(value: Any) -> Any:
             script_config.SCRIPT_ENTITY_SCHEMA,
             _SCRIPT_LEGACY_SERVICE | {"mode": "unknown"},
             pytest.raises(probatio.Invalid),
-            marks=_XFAIL_SERVICE,
             id="script, invalid with legacy service",
         ),
         pytest.param(
@@ -848,21 +785,18 @@ def _copy_containers(value: Any) -> Any:
             template_config.CONFIG_SECTION_SCHEMA,
             _TEMPLATE_SECTION_LEGACY_ROOT,
             does_not_raise(),
-            marks=_XFAIL_RENAMED,
             id="template section, legacy root keys",
         ),
         pytest.param(
             template_config.CONFIG_SECTION_SCHEMA,
             _TEMPLATE_SECTION_LEGACY_SERVICE,
             does_not_raise(),
-            marks=_XFAIL_SERVICE,
             id="template section, legacy service",
         ),
         pytest.param(
             template_config.CONFIG_SECTION_SCHEMA,
             _TEMPLATE_SECTION_LEGACY_ROOT | {"unknown": 1},
             pytest.raises(probatio.Invalid),
-            marks=_XFAIL_RENAMED,
             id="template section, invalid with legacy root keys",
         ),
         pytest.param(
@@ -1149,7 +1083,6 @@ async def test_validator_keeps_input(
             _collect_errors("actions"),
             _LEGACY_ACTION,
             does_not_raise(),
-            marks=_XFAIL_SERVICE,
             id="collect errors, single legacy service",
         ),
         pytest.param(
@@ -1162,14 +1095,12 @@ async def test_validator_keeps_input(
             _collect_errors("actions"),
             [{"unknown": 1}, _LEGACY_ACTION],
             pytest.raises(HomeAssistantError),
-            marks=_XFAIL_SERVICE,
             id="collect errors, legacy service after invalid item",
         ),
         pytest.param(
             _collect_errors("actions"),
             [_LEGACY_ACTION, {"condition": "unknown"}],
             pytest.raises(HomeAssistantError),
-            marks=_XFAIL_SERVICE,
             id="collect errors, legacy service before invalid condition",
         ),
         *(
@@ -1186,7 +1117,6 @@ async def test_validator_keeps_input(
                 _collect_errors("actions"),
                 actions,
                 does_not_raise(),
-                marks=_XFAIL_SERVICE,
                 id=f"collect errors, legacy service in {name}",
             )
             for name, actions in _nested(_LEGACY_ACTION)
@@ -1196,7 +1126,6 @@ async def test_validator_keeps_input(
                 _collect_errors("actions"),
                 actions,
                 pytest.raises(HomeAssistantError),
-                marks=_XFAIL_SERVICE,
                 id=f"collect errors, invalid legacy service in {name}",
             )
             for name, actions in _nested({"service": 5})
@@ -1211,21 +1140,18 @@ async def test_validator_keeps_input(
             _automation_config_item,
             _AUTOMATION_LEGACY_ROOT,
             does_not_raise(),
-            marks=_XFAIL_RENAMED,
             id="automation config item, legacy root keys",
         ),
         pytest.param(
             _automation_config_item,
             _AUTOMATION_LEGACY_SERVICE,
             does_not_raise(),
-            marks=_XFAIL_SERVICE,
             id="automation config item, legacy service",
         ),
         pytest.param(
             _automation_config_item,
             _AUTOMATION_LEGACY,
             does_not_raise(),
-            marks=_XFAIL_RENAMED_AND_SERVICE,
             id="automation config item, legacy root keys and service",
         ),
         pytest.param(
@@ -1238,14 +1164,12 @@ async def test_validator_keeps_input(
             _automation_config_item,
             _AUTOMATION_LEGACY_ROOT | {"action": [_ACTION, {"delay": "unknown"}]},
             pytest.raises(HomeAssistantError),
-            marks=_XFAIL_RENAMED,
             id="automation config item, invalid with legacy root keys",
         ),
         pytest.param(
             _automation_config_item,
             _AUTOMATION | {"actions": [{"delay": "unknown"}, _LEGACY_ACTION]},
             pytest.raises(HomeAssistantError),
-            marks=_XFAIL_SERVICE,
             id="automation config item, legacy service after invalid item",
         ),
         pytest.param(
@@ -1258,7 +1182,6 @@ async def test_validator_keeps_input(
             _automation_config_item,
             _AUTOMATION_LEGACY_ROOT | {"condition": [{"condition": "unknown"}]},
             pytest.raises(HomeAssistantError),
-            marks=_XFAIL_RENAMED,
             id="automation config item, unknown condition with legacy root keys",
         ),
         pytest.param(
@@ -1283,14 +1206,12 @@ async def test_validator_keeps_input(
             _script_config_item,
             _SCRIPT_LEGACY_SERVICE,
             does_not_raise(),
-            marks=_XFAIL_SERVICE,
             id="script config item, legacy service",
         ),
         pytest.param(
             _script_config_item,
             {"sequence": _LEGACY_ACTION},
             does_not_raise(),
-            marks=_XFAIL_SERVICE,
             id="script config item, single legacy service",
         ),
         pytest.param(
@@ -1303,14 +1224,12 @@ async def test_validator_keeps_input(
             _script_config_item,
             _SCRIPT | {"sequence": [{"delay": "unknown"}, _LEGACY_ACTION]},
             pytest.raises(HomeAssistantError),
-            marks=_XFAIL_SERVICE,
             id="script config item, legacy service after invalid item",
         ),
         pytest.param(
             _script_config_item,
             _SCRIPT | {"sequence": [_LEGACY_ACTION, {"condition": "unknown"}]},
             pytest.raises(HomeAssistantError),
-            marks=_XFAIL_SERVICE,
             id="script config item, legacy service before unknown condition",
         ),
         pytest.param(_prepare_call, _ACTION, does_not_raise(), id="prepare call"),
@@ -1318,7 +1237,6 @@ async def test_validator_keeps_input(
             _prepare_call,
             _LEGACY_ACTION,
             does_not_raise(),
-            marks=_XFAIL_SERVICE,
             id="prepare call, legacy service",
         ),
     ],
@@ -1424,7 +1342,6 @@ async def test_async_validator_keeps_schema_output(
     ]
 
 
-@_XFAIL_SERVICE
 async def test_template_entry_setup_keeps_options(hass: HomeAssistant) -> None:
     """Test setting up a template entry does not change its stored options."""
     options = {

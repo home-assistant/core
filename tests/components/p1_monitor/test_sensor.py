@@ -4,7 +4,8 @@ from unittest.mock import MagicMock
 
 from p1monitor import P1MonitorNoDataError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.p1_monitor.const import DOMAIN
 from homeassistant.components.sensor import (
@@ -27,52 +28,21 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_smartmeter(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     init_integration: MockConfigEntry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the P1 Monitor - SmartMeter sensors."""
     entry_id = init_integration.entry_id
 
-    state = hass.states.get("sensor.smartmeter_power_consumption")
-    entry = entity_registry.async_get("sensor.smartmeter_power_consumption")
-    assert entry
-    assert state
-    assert entry.unique_id == f"{entry_id}_smartmeter_power_consumption"
-    assert state.state == "877"
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "SmartMeter Power consumption"
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.MEASUREMENT
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfPower.WATT
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.POWER
+    await snapshot_platform(hass, entity_registry, snapshot, entry_id)
 
-    state = hass.states.get("sensor.smartmeter_energy_consumption_high_tariff")
-    entry = entity_registry.async_get(
-        "sensor.smartmeter_energy_consumption_high_tariff"
-    )
-    assert entry
-    assert state
-    assert entry.unique_id == f"{entry_id}_smartmeter_energy_consumption_high"
-    assert state.state == "2770.133"
-    assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
-        == "SmartMeter Energy consumption - High tariff"
-    )
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.TOTAL_INCREASING
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfEnergy.KILO_WATT_HOUR
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENERGY
-
-    state = hass.states.get("sensor.smartmeter_energy_tariff_period")
     entry = entity_registry.async_get("sensor.smartmeter_energy_tariff_period")
     assert entry
-    assert state
-    assert entry.unique_id == f"{entry_id}_smartmeter_energy_tariff_period"
-    assert state.state == "high"
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "SmartMeter Energy tariff period"
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
-    assert ATTR_DEVICE_CLASS not in state.attributes
-
     assert entry.device_id
     device_entry = device_registry.async_get(entry.device_id)
     assert device_entry
