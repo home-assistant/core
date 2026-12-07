@@ -110,3 +110,14 @@ def _async_migrate_ids(
         entity_registry.async_update_entity(
             entity.entity_id, new_unique_id=new_unique_id
         )
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: HomevoltConfigEntry, device: dr.DeviceEntry
+) -> bool:
+    """Allow removing devices left behind with an old MAC based identifier."""
+    prefix = f"{entry.unique_id}_"
+    return not any(
+        domain == DOMAIN and identifier.startswith(prefix)
+        for domain, identifier in device.identifiers
+    )

@@ -11,11 +11,14 @@ from homevolt import (
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.homevolt.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_HOST, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
 
 
 async def test_load_unload_entry(
@@ -115,7 +118,7 @@ async def test_migrate_mac_based_ids(
     # Only a MAC based EMS device exists, so it is renamed in place.
     ems_device = device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id,
-        identifiers={(DOMAIN, f"{mac}_ems_{mac}")},
+        identifiers={(DOMAIN, f"{mac}_ems_{mac}"), ("other", "kept")},
     )
     # The serial based clamp device was kept next to the MAC based one.
     clamp_device = device_registry.async_get_or_create(
@@ -154,13 +157,19 @@ async def test_migrate_mac_based_ids(
         config_entry=mock_config_entry,
     )
 
+    unrelated = entity_registry.async_get_or_create(
+        "sensor", DOMAIN, "unrelated", config_entry=mock_config_entry
+    )
+
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert entity_registry.async_get(unrelated.entity_id).unique_id == "unrelated"
 
     assert device_registry.async_get(ems_device.id).identifiers == {
-        (DOMAIN, f"{serial}_ems_{serial}")
+        (DOMAIN, f"{serial}_ems_{serial}"),
+        ("other", "kept"),
     }
     assert device_registry.async_get(clamp_device.id).identifiers == {
         (DOMAIN, f"{serial}_{clamp}")
@@ -186,18 +195,72 @@ async def test_migrate_mac_based_ids(
     )
 
     # No replacement entities or devices were created with MAC based ids.
-    assert not [
-        entry
+    assert {
+        entry.unique_id
         for entry in er.async_entries_for_config_entry(
             entity_registry, mock_config_entry.entry_id
         )
-        if entry.unique_id.startswith(mac) and entry.entity_id != duplicate.entity_id
-    ]
-    assert not [
-        device
+        if entry.unique_id.startswith(mac)
+    } == {f"{mac}_energy_imported"}
+    assert {
+        identifier
         for device in dr.async_entries_for_config_entry(
             device_registry, mock_config_entry.entry_id
         )
-        if device.id != mac_clamp_device.id
-        and any(identifier.startswith(mac) for _, identifier in device.identifiers)
-    ]
+        for _, identifier in device.identifiers
+        if identifier.startswith(mac)
+    } == {f"{mac}_{clamp}"}
+
+
+async def test_migration_skipped_without_entry_unique_id(
+    hass: HomeAssistant,
+    mock_homevolt_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test nothing is migrated when the entry has no unique_id."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: "127.0.0.1", CONF_PASSWORD: "test"}
+    )
+    entry.add_to_hass(hass)
+    mock_homevolt_client.unique_id = "68b6b34d3084"
+    old = entity_registry.async_get_or_create(
+        "switch", DOMAIN, "68b6b34d3084_local_mode", config_entry=entry
+    )
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entity_registry.async_get(old.entity_id).unique_id == (
+        "68b6b34d3084_local_mode"
+    )
+
+
+async def test_remove_stale_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_homevolt_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test only devices with an old identifier can be removed."""
+    assert await async_setup_component(hass, "config", {})
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    serial = mock_config_entry.unique_id
+    stale = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "68b6b34d3084_ems_68b6b34d3084")},
+    )
+    current = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{serial}_ems_{serial}"), mock_config_entry.entry_id
+    )
+    assert current is not None
+
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(current.id)
+    assert not response["success"]
+    response = await client.remove_device(stale.id)
+    assert response["success"]
+    assert device_registry.async_get(stale.id) is None
