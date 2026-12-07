@@ -240,7 +240,6 @@ async def async_cancel_bonus_time(call: ServiceCall) -> None:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="cancel_bonus_time_failed",
-            translation_placeholders={"error": str(err)},
         ) from err
 
 

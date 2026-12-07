@@ -93,7 +93,7 @@
       "message": "The specified bedtime start or end time is outside of the allowed range. Please ensure bedtime start is between {bedtime_alarm_min} and {bedtime_alarm_max}, or {bedtime_alarm_disable}, and bedtime end is between {bedtime_end_time_min} and {bedtime_end_time_max}."
     },
     "cancel_bonus_time_failed": {
-      "message": "Canceling the bonus time failed: {error}"
+      "message": "Nintendo did not cancel the bonus time."
     },
     "config_entry_not_found": {
       "message": "Config entry not found."
