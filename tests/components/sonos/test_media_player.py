@@ -2034,13 +2034,14 @@ async def test_radio_non_didl_metadata(
     """Test radio stream with non-DIDL metadata does not set media_channel."""
     media_event.variables.update(
         {
+            "enqueued_transport_uri": "x-rincon-mp3radio://192.168.1.10:8000/stream",
             "enqueued_transport_uri_meta_data": "My Radio Stream",
-            "current_track_uri": "x-sonosapi-stream:1234",
+            "current_track_uri": "x-rincon-mp3radio://192.168.1.10:8000/stream",
             "current_track_meta_data": "My Radio Stream",
         }
     )
     soco.get_current_track_info.return_value = {
-        "uri": "x-sonosapi-stream:1234",
+        "uri": "x-rincon-mp3radio://192.168.1.10:8000/stream",
         "metadata": "NOT_IMPLEMENTED",
     }
     soco.avTransport.subscribe.return_value.callback(media_event)
