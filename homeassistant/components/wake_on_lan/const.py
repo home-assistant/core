@@ -7,6 +7,7 @@ PLATFORMS = [Platform.BUTTON]
 
 CONF_OFF_ACTION = "turn_off"
 CONF_SECUREON_PASSWORD = "secureon_password"
+CONF_TITLE = "title"
 
 DEFAULT_NAME = "Wake on LAN"
 DEFAULT_PING_TIMEOUT = 1

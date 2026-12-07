@@ -2,10 +2,16 @@
 
 from unittest.mock import AsyncMock
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
-from homeassistant.components.wake_on_lan.const import CONF_SECUREON_PASSWORD, DOMAIN
+from homeassistant.components.wake_on_lan.const import (
+    CONF_SECUREON_PASSWORD,
+    CONF_TITLE,
+    DEFAULT_NAME,
+    DOMAIN,
+)
 from homeassistant.const import CONF_BROADCAST_ADDRESS, CONF_BROADCAST_PORT, CONF_MAC
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -26,6 +32,7 @@ async def test_form(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
         result["flow_id"],
         {
             CONF_MAC: DEFAULT_MAC,
+            CONF_TITLE: "My PC",
             CONF_SECUREON_PASSWORD: "00:aa:22:bb:33:cc",
             CONF_BROADCAST_ADDRESS: "255.255.255.255",
             CONF_BROADCAST_PORT: 9,
@@ -37,6 +44,7 @@ async def test_form(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
     assert result["version"] == 1
     assert result["options"] == {
         CONF_MAC: DEFAULT_MAC,
+        CONF_TITLE: "My PC",
         CONF_SECUREON_PASSWORD: "00:aa:22:bb:33:cc",
         CONF_BROADCAST_ADDRESS: "255.255.255.255",
         CONF_BROADCAST_PORT: 9,
@@ -110,3 +118,29 @@ async def test_entry_already_exist(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+@pytest.mark.parametrize(
+    "user_input",
+    [
+        {CONF_MAC: DEFAULT_MAC},
+        {CONF_MAC: DEFAULT_MAC, CONF_TITLE: "   "},
+    ],
+)
+async def test_form_default_title(
+    hass: HomeAssistant, mock_setup_entry: AsyncMock, user_input: dict[str, str]
+) -> None:
+    """Test the default title is used when no title is given."""
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == f"{DEFAULT_NAME} {DEFAULT_MAC}"
+    assert result["options"] == {CONF_MAC: DEFAULT_MAC}

@@ -20,7 +20,7 @@ from homeassistant.helpers.selector import (
     TextSelector,
 )
 
-from .const import CONF_SECUREON_PASSWORD, DEFAULT_NAME, DOMAIN
+from .const import CONF_SECUREON_PASSWORD, CONF_TITLE, DEFAULT_NAME, DOMAIN
 
 
 async def validate(
@@ -30,6 +30,13 @@ async def validate(
     user_input = await validate_options(handler, user_input)
 
     user_input[CONF_MAC] = dr.format_mac(user_input[CONF_MAC])
+
+    # Drop an empty or whitespace-only name so the default title is used
+    if CONF_TITLE in user_input:
+        if name := user_input[CONF_TITLE].strip():
+            user_input[CONF_TITLE] = name
+        else:
+            del user_input[CONF_TITLE]
 
     # Mac address needs to be unique
     handler.parent_handler._async_abort_entries_match({CONF_MAC: user_input[CONF_MAC]})  # noqa: SLF001
@@ -47,7 +54,10 @@ async def validate_options(
     return user_input
 
 
-DATA_SCHEMA = {probatio.Required(CONF_MAC): TextSelector()}
+DATA_SCHEMA = {
+    probatio.Optional(CONF_TITLE): TextSelector(),
+    probatio.Required(CONF_MAC): TextSelector(),
+}
 OPTIONS_SCHEMA = {
     probatio.Optional(probatio.Secret(CONF_SECUREON_PASSWORD)): TextSelector(),
     probatio.Optional(CONF_BROADCAST_ADDRESS): TextSelector(),
@@ -81,5 +91,7 @@ class WakeonLanConfigFlowHandler(SchemaConfigFlowHandler, domain=DOMAIN):
     @override
     def async_config_entry_title(self, options: Mapping[str, Any]) -> str:
         """Return config entry title."""
+        if name := options.get(CONF_TITLE):
+            return str(name)
         mac: str = options[CONF_MAC]
         return f"{DEFAULT_NAME} {mac}"
