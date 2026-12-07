@@ -1262,11 +1262,9 @@ async def websocket_provision_smart_start_node(
         additional_properties["device_id"] = device.id
 
     await driver.controller.async_provision_smart_start_node(
-        ProvisioningEntry(
-            dsk=qr_info.dsk,
-            security_classes=qr_info.security_classes,
-            requested_security_classes=qr_info.requested_security_classes,
-            protocol=msg.get(PROTOCOL),
+        dataclasses.replace(
+            qr_info,
+            protocol=msg.get(PROTOCOL, qr_info.protocol),
             additional_properties=additional_properties,
         )
     )
