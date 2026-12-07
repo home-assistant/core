@@ -10,12 +10,8 @@ from pytest_homeassistant.common import async_fire_time_changed
 from surepy.exceptions import SurePetcareError
 
 from homeassistant.components.surepetcare.coordinator import SCAN_INTERVAL
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -78,7 +74,10 @@ async def test_turn_on_and_off(
     tag = next(t for t in _cat_flap_tags(api_data) if t["id"] == PET_TAG_ID)
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     surepetcare.set_device_tag_profile.assert_awaited_once_with(
         MOCK_CAT_FLAP["id"], PET_TAG_ID, 3
@@ -96,7 +95,10 @@ async def test_turn_on_and_off(
 
     surepetcare.set_device_tag_profile.reset_mock()
     await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     surepetcare.set_device_tag_profile.assert_awaited_once_with(
         MOCK_CAT_FLAP["id"], PET_TAG_ID, 2
@@ -111,7 +113,10 @@ async def test_turn_on_error(hass: HomeAssistant, surepetcare: MagicMock) -> Non
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
-            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
         )
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
@@ -162,7 +167,10 @@ async def test_follows_new_pet_tag(
     assert hass.states.get(ENTITY_ID).state == STATE_ON
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     surepetcare.set_device_tag_profile.assert_awaited_once_with(
         MOCK_CAT_FLAP["id"], new_tag_id, 2
