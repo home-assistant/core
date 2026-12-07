@@ -3,6 +3,7 @@
 from collections.abc import Callable, Hashable, Iterable, Mapping
 import contextlib
 from contextvars import ContextVar
+import copy
 from datetime import (
     date as date_sys,
     datetime as datetime_sys,
@@ -1567,25 +1568,7 @@ EVENT_SCHEMA = probatio.Schema(
 )
 
 
-def _backward_compat_service_schema(value: Any | None) -> Any:
-    """Backward compatibility for service schemas."""
-
-    if not isinstance(value, dict):
-        return value
-
-    # `service` has been renamed to `action`
-    if CONF_SERVICE in value:
-        if CONF_ACTION in value:
-            raise probatio.Invalid(
-                "Cannot specify both 'service' and 'action'. Please use 'action' only."
-            )
-        value[CONF_ACTION] = value.pop(CONF_SERVICE)
-
-    return value
-
-
-SERVICE_SCHEMA = probatio.All(
-    _backward_compat_service_schema,
+_SERVICE_SCHEMA = probatio.All(
     probatio.Schema(
         {
             **SCRIPT_ACTION_BASE_SCHEMA,
@@ -1613,6 +1596,38 @@ SERVICE_SCHEMA = probatio.All(
     ),
     probatio.AtLeastOne(CONF_ACTION, CONF_SERVICE_TEMPLATE),
 )
+
+
+def SERVICE_SCHEMA(value: Any | None) -> Any:
+    """Validate a service action, which may use the legacy service key.
+
+    Errors about the action key are located at the service key if that is the
+    key which was written.
+    """
+    if not isinstance(value, dict) or CONF_SERVICE not in value:
+        return _SERVICE_SCHEMA(value)
+
+    if CONF_ACTION in value:
+        raise probatio.MultipleInvalid(
+            [
+                probatio.Invalid(
+                    "Cannot specify both 'service' and 'action'. "
+                    "Please use 'action' only."
+                )
+            ]
+        )
+    # `service` has been renamed to `action`
+    config = copy.copy(value)
+    config[CONF_ACTION] = config.pop(CONF_SERVICE)
+    try:
+        return _SERVICE_SCHEMA(config)
+    except probatio.Invalid as err:
+        errors = err.errors if isinstance(err, probatio.MultipleInvalid) else [err]
+        for error in errors:
+            if error.path and error.path[0] == CONF_ACTION:
+                error.path[0] = CONF_SERVICE
+        raise
+
 
 NUMERIC_STATE_THRESHOLD_SCHEMA = probatio.Any(
     probatio.Coerce(float),

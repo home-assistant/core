@@ -115,6 +115,51 @@ async def test_update_automation_config(
     }
 
 
+@pytest.mark.parametrize("automation_config", [{}])
+@pytest.mark.usefixtures("setup_automation")
+async def test_update_automation_config_keeps_legacy_service(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_config_store: dict[str, Any],
+) -> None:
+    """Test the legacy key service of an action is stored as it was sent."""
+    with patch.object(config, "SECTIONS", [automation]):
+        await async_setup_component(hass, DOMAIN, {})
+
+    client = await hass_client()
+    hass_config_store["automations.yaml"] = [{"id": "sun"}, {"id": "moon"}]
+    updated_config = {
+        "triggers": [],
+        "conditions": [],
+        "actions": [
+            {"service": "test.automation", "data": {"brightness": 1}},
+            {
+                "if": [],
+                "then": [{"service": "test.automation"}],
+                "else": {"service": "test.automation"},
+            },
+            {"repeat": {"count": 2, "sequence": [{"service": "test.automation"}]}},
+        ],
+    }
+
+    resp = await client.post(
+        "/api/config/automation/config/moon",
+        data=json.dumps(updated_config),
+    )
+    await hass.async_block_till_done()
+
+    assert resp.status == HTTPStatus.OK
+    stored = hass_config_store["automations.yaml"][1]
+    assert stored == {"id": "moon", **updated_config}
+    assert list(stored["actions"][0]) == ["service", "data"]
+    assert hass.states.get("automation.automation_1").state == STATE_ON
+
+    resp = await client.get("/api/config/automation/config/moon")
+
+    assert resp.status == HTTPStatus.OK
+    assert await resp.json() == {"id": "moon", **updated_config}
+
+
 _EVENT_TRIGGER = {"trigger": "event", "event_type": "test_event"}
 _UNKNOWN_ENTITY_CONDITION = {
     "condition": "state",
@@ -601,16 +646,6 @@ async def test_update_automation_config_validator_unexpected_error(
     assert hass_config_store["automations.yaml"] == [{"id": "moon"}]
 
 
-_LEGACY_SERVICE_XFAIL = pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason=(
-        "An error at the legacy key service is reported at action until "
-        "SERVICE_SCHEMA reports it at service"
-    ),
-)
-
-
 @pytest.mark.parametrize("automation_config", [{}])
 @pytest.mark.parametrize(
     ("updated_config", "expected_path"),
@@ -619,7 +654,6 @@ _LEGACY_SERVICE_XFAIL = pytest.mark.xfail(
             _input_paths_instance({"my_actions": [{"service": 5}]}),
             ["use_blueprint", "input", "my_actions", 0, "service"],
             id="input_with_legacy_service_action",
-            marks=_LEGACY_SERVICE_XFAIL,
         ),
         pytest.param(
             {
@@ -630,7 +664,22 @@ _LEGACY_SERVICE_XFAIL = pytest.mark.xfail(
             },
             ["use_blueprint", "input", "service_to_call"],
             id="input_at_legacy_service_key",
-            marks=_LEGACY_SERVICE_XFAIL,
+        ),
+        pytest.param(
+            {
+                "trigger": [],
+                "action": [{"service": "test.automation"}, {"service": 5}],
+            },
+            ["action", 1, "service"],
+            id="singular_key_legacy_service",
+        ),
+        pytest.param(
+            {
+                "triggers": [],
+                "actions": [{"if": [], "then": [{"delay": 1}, {"service": 5}]}],
+            },
+            ["actions", 0, "then", 1, "service"],
+            id="nested_legacy_service",
         ),
     ],
 )

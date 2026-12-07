@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
+import copy
 from datetime import timedelta
 import logging
 from typing import Any
@@ -2111,6 +2112,22 @@ def _error_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
             "validation_failed_schema",
         ),
         (
+            # The legacy key service is reported as it was written
+            {
+                "triggers": [],
+                "actions": [
+                    {"service": 5},
+                    {"if": [], "then": [{"service": "not_a_service"}]},
+                ],
+            },
+            "could not be validated",
+            "Service 5 does not match format <domain>.<name> at"
+            " 'actions[0].service'. Got 5\n"
+            "Service not_a_service does not match format <domain>.<name> at"
+            " 'actions[1].then[0].service'. Got 'not_a_service'",
+            "validation_failed_schema",
+        ),
+        (
             # A null key, which YAML gives for `~:`, next to a renamed key
             {
                 None: "oops",
@@ -4088,7 +4105,7 @@ async def test_blueprint_automation_override(
             "Blueprint 'Call service based on event' generated invalid automation"
             " with inputs {'trigger_event': 'blueprint_event',"
             " 'service_to_call': {'dict': 'not allowed'}, 'a_number': 5}",
-            "value should be a string at 'actions.action'. Got {'dict': 'not allowed'}",
+            "value should be a string at 'actions.service'. Got {'dict': 'not allowed'}",
         ),
         (
             # Wrong inputs, used in triggers and actions
@@ -4100,7 +4117,7 @@ async def test_blueprint_automation_override(
             "Blueprint 'Call service based on event' generated invalid automation"
             " with inputs {'trigger_event': {'dict': 'not allowed'},"
             " 'service_to_call': {'dict': 'not allowed'}, 'a_number': 5}",
-            "value should be a string at 'actions.action'."
+            "value should be a string at 'actions.service'."
             " Got {'dict': 'not allowed'}\n"
             "template value should be a string at 'triggers.event_type[0]'. Got None",
         ),
@@ -4576,17 +4593,30 @@ async def test_recursive_automation_restart_mode(
         assert "Disallowed recursion detected" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "actions",
+    [
+        pytest.param({"action": "test.automation", "data": 100}, id="action"),
+        pytest.param(
+            [
+                {"service": "test.automation", "data": 100},
+                {"if": [], "then": [{"service": "test.automation"}]},
+            ],
+            id="legacy_service",
+        ),
+    ],
+)
 async def test_websocket_config(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, actions: Any
 ) -> None:
-    """Test config command."""
+    """Test config command gives the config as it was written."""
     config = {
         "alias": "hello",
         "triggers": {"trigger": "event", "event_type": "test_event"},
-        "actions": {"action": "test.automation", "data": 100},
+        "actions": actions,
     }
     assert await async_setup_component(
-        hass, automation.DOMAIN, {automation.DOMAIN: config}
+        hass, automation.DOMAIN, {automation.DOMAIN: copy.deepcopy(config)}
     )
     client = await hass_ws_client(hass)
     await client.send_json(
