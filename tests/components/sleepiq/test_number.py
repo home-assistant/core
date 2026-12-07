@@ -6,7 +6,8 @@ from unittest.mock import MagicMock
 from asyncsleepiq import SleepIQAPIException, SleepIQTimeoutException
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
     ATTR_MAX,
@@ -35,8 +36,6 @@ from .conftest import (
     SLEEPER_L_ID,
     SLEEPER_L_NAME,
     SLEEPER_L_NAME_LOWER,
-    SLEEPER_R_ID,
-    SLEEPER_R_NAME,
     SLEEPER_R_NAME_LOWER,
     setup_platform,
 )
@@ -48,48 +47,15 @@ FAVORITE_L_ENTITY_ID = (
 
 
 async def test_firmness(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry, mock_asyncsleepiq
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_asyncsleepiq,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the SleepIQ firmness number values for a bed with two sides."""
     entry = await setup_platform(hass, NUMBER_DOMAIN)
 
-    state = hass.states.get(
-        f"number.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_{SLEEPER_L_NAME_LOWER}_firmness"
-    )
-    assert state.state == "40.0"
-    assert state.attributes.get(ATTR_ICON) == "mdi:bed"
-    assert state.attributes.get(ATTR_MIN) == 5
-    assert state.attributes.get(ATTR_MAX) == 100
-    assert state.attributes.get(ATTR_STEP) == 5
-    assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
-        == f"{BED_NAME} SleepNumber {BED_NAME} {SLEEPER_L_NAME} Firmness"
-    )
-
-    entry = entity_registry.async_get(
-        f"number.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_{SLEEPER_L_NAME_LOWER}_firmness"
-    )
-    assert entry
-    assert entry.unique_id == f"{SLEEPER_L_ID}_firmness"
-
-    state = hass.states.get(
-        f"number.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_{SLEEPER_R_NAME_LOWER}_firmness"
-    )
-    assert state.state == "80.0"
-    assert state.attributes.get(ATTR_ICON) == "mdi:bed"
-    assert state.attributes.get(ATTR_MIN) == 5
-    assert state.attributes.get(ATTR_MAX) == 100
-    assert state.attributes.get(ATTR_STEP) == 5
-    assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
-        == f"{BED_NAME} SleepNumber {BED_NAME} {SLEEPER_R_NAME} Firmness"
-    )
-
-    entry = entity_registry.async_get(
-        f"number.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_{SLEEPER_R_NAME_LOWER}_firmness"
-    )
-    assert entry
-    assert entry.unique_id == f"{SLEEPER_R_ID}_firmness"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
