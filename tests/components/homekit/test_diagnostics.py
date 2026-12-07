@@ -20,12 +20,17 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.rules import Rules
 from homeassistant.components.homekit.share_types import ShareTypeId
-from homeassistant.const import CONF_NAME, CONF_PORT, EVENT_HOMEASSISTANT_STARTED
+from homeassistant.const import (
+    ATTR_CODE,
+    CONF_NAME,
+    CONF_PORT,
+    EVENT_HOMEASSISTANT_STARTED,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
-from .util import async_init_entry, async_init_integration
+from .util import async_init_integration
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")
@@ -53,31 +58,50 @@ async def test_config_entry_not_running(
     }
 
 
-@pytest.mark.usefixtures("mock_async_zeroconf")
+@pytest.mark.usefixtures("mock_async_zeroconf", "hk_driver")
 async def test_config_entry_redacts_codes(
-    hass: HomeAssistant,
-    hass_client: ClientSessionGenerator,
-    hk_driver,
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test lock codes and camera stream sources are left out of diagnostics."""
+    hass.states.async_set("lock.front_door", "locked")
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={CONF_NAME: "mock_name", CONF_PORT: 12345},
         options={
+            "filter": {
+                "exclude_domains": [],
+                "exclude_entities": [],
+                "include_domains": [],
+                "include_entities": ["lock.front_door"],
+            },
             CONF_ENTITY_CONFIG: {
-                "lock.front_door": {"code": "1234"},
-                "camera.porch": {CONF_STREAM_SOURCE: "rtsp://user:secret@camera"},
-            }
+                "lock.front_door": {ATTR_CODE: "1234"},
+                "camera.porch": {CONF_STREAM_SOURCE: "rtsp://user:secret@porch"},
+            },
         },
     )
-    entry = await async_init_entry(hass, entry)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
 
     diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
 
     assert diag["config-entry"]["options"][CONF_ENTITY_CONFIG] == {
-        "lock.front_door": {"code": "**REDACTED**"},
+        "lock.front_door": {ATTR_CODE: "**REDACTED**"},
         "camera.porch": {CONF_STREAM_SOURCE: "**REDACTED**"},
     }
+    # The accessory's own config holds the code too
+    assert [accessory["config"] for accessory in diag["bridge"].values()] == [
+        {ATTR_CODE: "**REDACTED**"}
+    ]
+    with (
+        patch("pyhap.accessory_driver.AccessoryDriver.async_start"),
+        patch("homeassistant.components.homekit.HomeKit.async_stop"),
+        patch("homeassistant.components.homekit.async_port_is_available"),
+    ):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")
