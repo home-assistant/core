@@ -4,11 +4,9 @@ from typing import override
 
 from pynintendoparental.device import Device
 
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
-from .coordinator import NintendoUpdateCoordinator
+from .coordinator import NintendoUpdateCoordinator, nintendo_device_info
 
 
 class NintendoDevice(CoordinatorEntity[NintendoUpdateCoordinator]):
@@ -23,18 +21,7 @@ class NintendoDevice(CoordinatorEntity[NintendoUpdateCoordinator]):
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_{key}"
-        # Until a console's first update succeeds, the library still holds
-        # its entry from the device list, which nests these under "device".
-        extra = device.extra.get("device", device.extra)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            manufacturer="Nintendo",
-            name=device.name,
-            sw_version=extra.get("firmwareVersion", {}).get("displayedVersion"),
-            model=device.model,
-            model_id=device.generation,
-            serial_number=extra.get("serialNumber"),
-        )
+        self._attr_device_info = nintendo_device_info(device)
 
     @property
     @override

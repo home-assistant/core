@@ -190,6 +190,59 @@ async def test_device_update_failure_on_setup(
     assert device_entry.sw_version == "99.99.99"
 
 
+async def test_device_registry_updated_after_update(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_device: AsyncMock,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test device details are written once updates succeed and when they change."""
+    details = mock_nintendo_device.extra
+    # The device list's entry for this console has no firmware or serial.
+    mock_nintendo_device.extra = {"deviceId": "testdevid", "device": {}}
+    mock_nintendo_device.update.side_effect = HttpException(
+        status_code=500, error_code="unknown", message="Unknown error"
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_nintendo_device.device_id), mock_config_entry.entry_id
+    )
+    assert device_entry
+    assert device_entry.sw_version is None
+    assert device_entry.serial_number is None
+
+    async def _update() -> None:
+        mock_nintendo_device.extra = details
+
+    mock_nintendo_device.update.side_effect = _update
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_nintendo_device.device_id), mock_config_entry.entry_id
+    )
+    assert device_entry
+    assert device_entry.sw_version == "99.99.99"
+    assert device_entry.serial_number == "SN12345678"
+
+    details["firmwareVersion"] = {"displayedVersion": "100.0.0"}
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_nintendo_device.device_id), mock_config_entry.entry_id
+    )
+    assert device_entry
+    assert device_entry.sw_version == "100.0.0"
+    assert device_entry.serial_number == "SN12345678"
+
+
 async def test_device_update_invalid_session_token(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

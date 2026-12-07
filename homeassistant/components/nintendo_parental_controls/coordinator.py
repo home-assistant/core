@@ -11,11 +11,15 @@ from pynintendoauth.exceptions import (
     InvalidSessionTokenException,
 )
 from pynintendoparental import Authenticator, NintendoParental
+from pynintendoparental.device import Device
 from pynintendoparental.exceptions import NoDevicesFoundException
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.typing import UNDEFINED
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
@@ -24,6 +28,22 @@ type NintendoParentalControlsConfigEntry = ConfigEntry[NintendoUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 UPDATE_INTERVAL = timedelta(seconds=60)
+
+
+def nintendo_device_info(device: Device) -> DeviceInfo:
+    """Return the device info of a console."""
+    # Until a console's first update succeeds, the library still holds
+    # its entry from the device list, which nests these under "device".
+    extra = device.extra.get("device", device.extra)
+    return DeviceInfo(
+        identifiers={(DOMAIN, device.device_id)},
+        manufacturer="Nintendo",
+        name=device.name,
+        sw_version=extra.get("firmwareVersion", {}).get("displayedVersion"),
+        model=device.model,
+        model_id=device.generation,
+        serial_number=extra.get("serialNumber"),
+    )
 
 
 class NintendoUpdateCoordinator(DataUpdateCoordinator[None]):
@@ -100,6 +120,28 @@ class NintendoUpdateCoordinator(DataUpdateCoordinator[None]):
                         err,
                     )
             else:
+                self._async_update_device_registry(device)
                 if was_unavailable:
                     self._unavailable_devices.discard(device.device_id)
                     _LOGGER.info("Nintendo device %s is available again", device.name)
+
+    def _async_update_device_registry(self, device: Device) -> None:
+        """Write a console's updated details, like its firmware, to the registry."""
+        device_registry = dr.async_get(self.hass)
+        device_entry = device_registry.async_get_device_by_identifier(
+            (DOMAIN, device.device_id), self.config_entry.entry_id
+        )
+        if device_entry is None:
+            # Not set up yet: the entities will register the current details.
+            return
+        info = nintendo_device_info(device)
+        # The registry only writes values that changed. Keep a known value
+        # rather than clearing it if an update leaves it out.
+        device_registry.async_update_device(
+            device_entry.id,
+            name=info.get("name") or UNDEFINED,
+            sw_version=info.get("sw_version") or UNDEFINED,
+            model=info.get("model") or UNDEFINED,
+            model_id=info.get("model_id") or UNDEFINED,
+            serial_number=info.get("serial_number") or UNDEFINED,
+        )
