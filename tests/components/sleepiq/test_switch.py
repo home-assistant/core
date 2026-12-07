@@ -3,7 +3,8 @@
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sleepiq.coordinator import LONGER_UPDATE_INTERVAL
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
@@ -34,19 +35,15 @@ RESPONSIVE_AIR_R = (
 
 
 async def test_setup(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry, mock_asyncsleepiq
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_asyncsleepiq,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test for successfully setting up the SleepIQ platform."""
     entry = await setup_platform(hass, SWITCH_DOMAIN)
 
-    assert len(entity_registry.entities) == 3
-
-    entry = entity_registry.async_get(
-        f"switch.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_pause_mode"
-    )
-    assert entry
-    assert entry.original_name == f"SleepNumber {BED_NAME} Pause Mode"
-    assert entry.unique_id == f"{BED_ID}-pause-mode"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
 
 async def test_switch_set_states(hass: HomeAssistant, mock_asyncsleepiq) -> None:

@@ -1,9 +1,11 @@
 """Tests for Microsoft text-to-speech."""
 
+from datetime import timedelta
 from http import HTTPStatus
 from typing import Any
 from unittest.mock import MagicMock
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -61,6 +63,13 @@ ENTITY_SPEAK_KWARGS = {
     "contour": "(0%,+20Hz)",
     "text": MESSAGE,
 }
+
+
+async def async_synthesize(hass: HomeAssistant, message: str) -> bytes:
+    """Synthesize a message with the entity and return the audio."""
+    stream = tts.async_create_stream(hass, ENTITY_ID)
+    stream.async_set_message(message)
+    return b"".join([chunk async for chunk in stream.async_stream_result()])
 
 
 async def setup_legacy_platform(hass: HomeAssistant, config: dict[str, Any]) -> None:
@@ -194,13 +203,54 @@ async def test_tts_speak_error(
     mock_tts_translator.return_value.speak.side_effect = speak_side_effect
     mock_tts_translator.return_value.speak.return_value = speak_return_value
 
-    stream = tts.async_create_stream(hass, ENTITY_ID)
-    stream.async_set_message(MESSAGE)
-
     with pytest.raises(HomeAssistantError) as exc_info:
-        b"".join([chunk async for chunk in stream.async_stream_result()])
+        await async_synthesize(hass, MESSAGE)
 
     assert exc_info.value.translation_key == translation_key
+
+
+@pytest.mark.usefixtures("setup_entry")
+@pytest.mark.parametrize(
+    ("elapsed", "expected_translators"),
+    [
+        pytest.param(timedelta(minutes=8, seconds=59), 1, id="token_valid"),
+        pytest.param(timedelta(minutes=9), 2, id="token_expired"),
+    ],
+)
+async def test_tts_translator_reuse(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_tts_translator: MagicMock,
+    elapsed: timedelta,
+    expected_translators: int,
+) -> None:
+    """Test the translator is reused until its access token expires."""
+    # Ignore the translator the setup builds to check the credentials
+    mock_tts_translator.reset_mock()
+
+    assert await async_synthesize(hass, "First message") == b"audio"
+    freezer.tick(elapsed)
+    assert await async_synthesize(hass, "Second message") == b"audio"
+
+    assert mock_tts_translator.call_count == expected_translators
+    assert mock_tts_translator.return_value.speak.call_count == 2
+
+
+@pytest.mark.usefixtures("setup_entry")
+async def test_tts_translator_renewed_after_failed_synthesis(
+    hass: HomeAssistant, mock_tts_translator: MagicMock
+) -> None:
+    """Test a new translator is built after the synthesis failed."""
+    mock_tts_translator.reset_mock()
+    mock_tts_translator.return_value.speak.return_value = None
+
+    with pytest.raises(HomeAssistantError):
+        await async_synthesize(hass, "First message")
+
+    mock_tts_translator.return_value.speak.return_value = b"audio"
+    assert await async_synthesize(hass, "Second message") == b"audio"
+
+    assert mock_tts_translator.call_count == 2
 
 
 @pytest.mark.usefixtures("mock_tts_translator")
