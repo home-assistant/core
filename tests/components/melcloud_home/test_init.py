@@ -18,19 +18,14 @@ from pytest_homeassistant.common import (
     async_load_json_object_fixture,
 )
 
-from homeassistant.components.climate import ATTR_CURRENT_TEMPERATURE, HVACMode
+from homeassistant.components.climate import ClimateEntityStateAttribute, HVACMode
 from homeassistant.components.melcloud_home.const import DOMAIN
 from homeassistant.components.melcloud_home.coordinator import (
     TELEMETRY_UPDATE_INTERVAL,
     UPDATE_INTERVAL,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    EVENT_STATE_CHANGED,
-    STATE_UNAVAILABLE,
-    Platform,
-)
+from homeassistant.const import EVENT_STATE_CHANGED, STATE_UNAVAILABLE, Platform
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -331,7 +326,7 @@ async def test_websocket_delta_updates_ata_state(
 
     state = hass.states.get(ATA_ENTITY_ID)
     assert state.state == HVACMode.OFF
-    assert state.attributes[ATTR_TEMPERATURE] == 25.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 25.0
     assert mock_melcloud_client.get_context.call_count == 1
 
 
@@ -345,8 +340,8 @@ async def test_websocket_delta_updates_atw_zone_state(
     await setup_integration(hass, mock_config_entry)
 
     state = hass.states.get(ATW_ZONE1_ENTITY_ID)
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 20.0
-    assert state.attributes[ATTR_TEMPERATURE] == 21.0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0
 
     _send_delta(
         mock_websocket,
@@ -359,8 +354,8 @@ async def test_websocket_delta_updates_atw_zone_state(
     await hass.async_block_till_done()
 
     state = hass.states.get(ATW_ZONE1_ENTITY_ID)
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 21.5
-    assert state.attributes[ATTR_TEMPERATURE] == 22.0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 21.5
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.0
 
 
 @pytest.mark.parametrize(
@@ -453,7 +448,7 @@ async def test_websocket_delta_skips_none_values(
 
     state = hass.states.get(ATA_ENTITY_ID)
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 25.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 25.0
 
 
 async def test_websocket_delta_during_fetch_kept(

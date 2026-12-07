@@ -1,6 +1,8 @@
 """Test DoorBird init."""
 
+from doorbirdpy import DoorBirdScheduleEntry
 import pytest
+from pytest_homeassistant.common import load_json_value_fixture
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.doorbird.const import CONF_EVENTS, DOMAIN
@@ -19,6 +21,20 @@ async def test_basic_setup(
     doorbird_entry = await doorbird_mocker()
     entry = doorbird_entry.entry
     assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_setup_schedule_output_without_param(
+    doorbird_mocker: DoorbirdMockerType,
+) -> None:
+    """Test setup when schedule outputs omit the param field.
+
+    Older devices such as the D101 return notify outputs without a param.
+    """
+    schedule = DoorBirdScheduleEntry.parse_all(
+        load_json_value_fixture("schedule_missing_param.json", DOMAIN)
+    )
+    doorbird_entry = await doorbird_mocker(schedule=schedule)
+    assert doorbird_entry.entry.state is ConfigEntryState.LOADED
 
 
 async def test_auth_fails(

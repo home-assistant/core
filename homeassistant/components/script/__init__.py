@@ -15,6 +15,7 @@ from .const import (
     EVENT_SCRIPT_STARTED,
     LOGGER,
     ScriptService,
+    ScriptServiceArgument,
 )
 from .entity import BaseScriptEntity, UnavailableScriptEntity
 from .helpers import async_get_blueprints
@@ -29,6 +30,7 @@ __all__ = [
     "BaseScriptEntity",
     "ScriptConfig",
     "ScriptService",
+    "ScriptServiceArgument",
     "UnavailableScriptEntity",
     "areas_in_script",
     "async_get_blueprints",

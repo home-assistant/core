@@ -394,11 +394,12 @@ async def _async_validate_nested_blocks(
     config: ConfigType,
     layout: _Layout,
     path: tuple[str | int, ...] = (),
-) -> None:
-    """Validate the blocks in config in place, following layout.
+) -> ConfigType:
+    """Return a copy of config with its blocks validated, following layout.
 
     The path of config in the action is prepended to validation errors.
     """
+    config = copy(config)
     for key, nested in layout.items():
         if isinstance(nested, _Block):
             if nested.optional and key not in config:
@@ -411,12 +412,17 @@ async def _async_validate_nested_blocks(
                 err.prepend([*path, key])
                 raise
         elif isinstance(nested, list):
-            for index, item in enumerate(config[key]):
+            config[key] = [
                 await _async_validate_nested_blocks(
                     hass, item, nested[0], (*path, key, index)
                 )
+                for index, item in enumerate(config[key])
+            ]
         else:
-            await _async_validate_nested_blocks(hass, config[key], nested, (*path, key))
+            config[key] = await _async_validate_nested_blocks(
+                hass, config[key], nested, (*path, key)
+            )
+    return config
 
 
 async def async_validate_actions_config(
@@ -455,8 +461,7 @@ async def async_validate_action_config(
 
     # Only the nested blocks are validated: _async_collect_platform_errors
     # relies on an action with nested blocks having no errors of its own
-    await _async_validate_nested_blocks(hass, config, layout)
-    return config
+    return await _async_validate_nested_blocks(hass, config, layout)
 
 
 _BLOCK_SCHEMAS: dict[_BlockKind, Callable[[Any], list[Any]]] = {
