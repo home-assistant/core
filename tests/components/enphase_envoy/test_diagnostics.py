@@ -1,11 +1,13 @@
 """Test Enphase Envoy diagnostics."""
 
-from unittest.mock import AsyncMock
+from http import HTTPStatus
+from unittest.mock import ANY, AsyncMock
 
 from aiohttp import ClientConnectionError, ClientResponseError
 from aiohttp.client import RequestInfo
 from freezegun.api import FrozenDateTimeFactory
 import orjson
+from pyenphase import EnvoyTokenAuth
 from pyenphase.exceptions import EnvoyAuthenticationRequired, EnvoyError
 from pyenphase.models.meters import CtType
 import pytest
@@ -14,12 +16,18 @@ from pytest_homeassistant.components.diagnostics import get_diagnostics_for_conf
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.diagnostics import DOMAIN as DIAGNOSTICS_DOMAIN, REDACTED
 from homeassistant.components.enphase_envoy.const import (
     DOMAIN,
     OPTION_DIAGNOSTICS_INCLUDE_FIXTURES,
 )
-from homeassistant.components.enphase_envoy.coordinator import MAC_VERIFICATION_DELAY
+from homeassistant.components.enphase_envoy.coordinator import (
+    MAC_VERIFICATION_DELAY,
+    TOKEN_REPAIR_ID,
+)
+from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
+from homeassistant.setup import async_setup_component
 
 from . import setup_integration
 
@@ -291,3 +299,51 @@ async def test_entry_diagnostics_ct_presence(
     # are no more ct in diagnostic report as in ctpresent
     for ct in diagnostics["envoy_model_data"]["ctmeters"]:
         assert ct in ctpresent
+
+
+@pytest.mark.parametrize(
+    ("config_entry"),
+    [["manual", 25]],  # expires in 25 days
+    indirect=True,
+)
+async def test_entry_diagnostics_redacts_token_expiry_issue(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    mock_envoy: AsyncMock,
+) -> None:
+    """Test the token expiry repair issue is exported without name or serial."""
+    mock_envoy.auth = EnvoyTokenAuth(
+        "127.0.0.1",
+        token=config_entry.data[CONF_TOKEN],
+        envoy_serial="1234",
+    )
+    await setup_integration(hass, config_entry)
+    assert await async_setup_component(hass, DIAGNOSTICS_DOMAIN, {})
+
+    client = await hass_client()
+    response = await client.get(
+        f"/api/diagnostics/config_entry/{config_entry.entry_id}"
+    )
+    assert response.status == HTTPStatus.OK
+    issues = (await response.json())["issues"]
+
+    assert issues == [
+        {
+            "breaks_in_ha_version": None,
+            "config_entry_id": config_entry.entry_id,
+            "config_subentry_id": None,
+            "created": ANY,
+            "data": None,
+            "dismissed_version": None,
+            "domain": DOMAIN,
+            "is_fixable": False,
+            "is_persistent": True,
+            "issue_domain": None,
+            "issue_id": f"{TOKEN_REPAIR_ID}_{config_entry.entry_id}",
+            "learn_more_url": "https://www.home-assistant.io/integrations/enphase_envoy",
+            "severity": "warning",
+            "translation_key": "token_expiry",
+            "translation_placeholders": {"name": REDACTED, "token_lifetime": "25"},
+        }
+    ]

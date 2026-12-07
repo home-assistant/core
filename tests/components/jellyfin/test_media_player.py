@@ -31,12 +31,12 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
     ATTR_ENTITY_PICTURE,
     ATTR_FRIENDLY_NAME,
     ATTR_ICON,
     ATTR_SUPPORTED_FEATURES,
     CommonServiceArgument,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -157,7 +157,7 @@ async def test_services(
         MP_DOMAIN,
         "play_media",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "media_content_type": "",
             "media_content_id": "ITEM-UUID",
         },
@@ -174,7 +174,7 @@ async def test_services(
         MP_DOMAIN,
         "media_pause",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
         },
         blocking=True,
     )
@@ -184,7 +184,7 @@ async def test_services(
         MP_DOMAIN,
         "media_play",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
         },
         blocking=True,
     )
@@ -194,7 +194,7 @@ async def test_services(
         MP_DOMAIN,
         "media_play_pause",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
         },
         blocking=True,
     )
@@ -204,7 +204,7 @@ async def test_services(
         MP_DOMAIN,
         "media_seek",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "seek_position": 10,
         },
         blocking=True,
@@ -219,7 +219,7 @@ async def test_services(
         MP_DOMAIN,
         "media_stop",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
         },
         blocking=True,
     )
@@ -229,7 +229,7 @@ async def test_services(
         MP_DOMAIN,
         "volume_set",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "volume_level": 0.5,
         },
         blocking=True,
@@ -240,7 +240,7 @@ async def test_services(
         MP_DOMAIN,
         "volume_mute",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "is_volume_muted": True,
         },
         blocking=True,
@@ -251,7 +251,7 @@ async def test_services(
         MP_DOMAIN,
         "volume_mute",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "is_volume_muted": False,
         },
         blocking=True,
@@ -282,7 +282,7 @@ async def test_services_enqueue(
             MP_DOMAIN,
             "play_media",
             {
-                ATTR_ENTITY_ID: state.entity_id,
+                TargetKey.ENTITY_ID: state.entity_id,
                 "media_content_type": "",
                 "media_content_id": "ITEM-UUID",
                 "enqueue": enqueue_val,

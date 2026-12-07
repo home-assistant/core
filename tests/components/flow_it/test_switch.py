@@ -7,13 +7,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
-from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -40,10 +35,10 @@ async def test_switch_setup(
 @pytest.mark.parametrize(
     ("entity_id", "service", "expected_flow_in", "expected_flow_out"),
     [
-        (AIR_INTAKE_ENTITY_ID, SERVICE_TURN_ON, True, True),
-        (AIR_INTAKE_ENTITY_ID, SERVICE_TURN_OFF, False, True),
-        (AIR_EXHAUST_ENTITY_ID, SERVICE_TURN_ON, True, True),
-        (AIR_EXHAUST_ENTITY_ID, SERVICE_TURN_OFF, True, False),
+        (AIR_INTAKE_ENTITY_ID, SwitchService.TURN_ON, True, True),
+        (AIR_INTAKE_ENTITY_ID, SwitchService.TURN_OFF, False, True),
+        (AIR_EXHAUST_ENTITY_ID, SwitchService.TURN_ON, True, True),
+        (AIR_EXHAUST_ENTITY_ID, SwitchService.TURN_OFF, True, False),
     ],
 )
 async def test_switch_turn_on_off(
@@ -62,7 +57,7 @@ async def test_switch_turn_on_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     mock_ariaq.return_value.send_command.assert_awaited_once_with(

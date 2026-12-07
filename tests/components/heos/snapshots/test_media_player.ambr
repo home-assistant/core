@@ -89,7 +89,7 @@
         'media_content_id': 'heos://media/1/music_service?name=Pandora&image_url=&available=True&service_username=user',
         'media_content_type': '',
         'search_media_classes': None,
-        'thumbnail': '',
+        'thumbnail': '/api/brands/integration/heos/logo.png',
         'title': 'Pandora',
       }),
       dict({
@@ -101,7 +101,7 @@
         'media_content_id': 'heos://media/3/music_service?name=TuneIn&image_url=&available=False',
         'media_content_type': '',
         'search_media_classes': None,
-        'thumbnail': '',
+        'thumbnail': '/api/brands/integration/heos/logo.png',
         'title': 'TuneIn',
       }),
       dict({
@@ -142,7 +142,7 @@
         'media_content_id': 'heos://media/1/music_service?name=Pandora&image_url=&available=True&service_username=user',
         'media_content_type': '',
         'search_media_classes': None,
-        'thumbnail': '',
+        'thumbnail': '/api/brands/integration/heos/logo.png',
         'title': 'Pandora',
       }),
       dict({
@@ -154,7 +154,7 @@
         'media_content_id': 'heos://media/3/music_service?name=TuneIn&image_url=&available=False',
         'media_content_type': '',
         'search_media_classes': None,
-        'thumbnail': '',
+        'thumbnail': '/api/brands/integration/heos/logo.png',
         'title': 'TuneIn',
       }),
     ]),
