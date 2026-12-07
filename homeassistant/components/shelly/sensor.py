@@ -1176,6 +1176,19 @@ RPC_SENSORS: Final = (
         use_polling_coordinator=True,
     ),
     RpcSensorDescription(
+        key="bssid",
+        components=("wifi",),
+        sub_key="bssid",
+        translation_key="wifi_bssid",
+        # The device omits bssid while Wi-Fi is disconnected, and a device
+        # on Ethernet keeps updating in that state
+        value=lambda status, _: status,
+        entity_registry_enabled_default=False,
+        removal_condition=is_rpc_wifi_stations_disabled,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        use_polling_coordinator=True,
+    ),
+    RpcSensorDescription(
         key="uptime",
         components=("sys",),
         sub_key="uptime",
