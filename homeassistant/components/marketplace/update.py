@@ -1,5 +1,6 @@
 """Update entities for the Marketplace."""
 
+from datetime import timedelta
 from typing import Any, override
 
 import probatio
@@ -9,6 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .base import MarketplaceConfigEntry
 from .const import DOMAIN, RELEASE_LIMIT, SIGNAL_REPOSITORY_INSTALLED
@@ -19,8 +21,12 @@ from .repositories.base import Repository
 from .utils.logger import LOGGER
 from .utils.validate import valid_ref
 
-# Installs write to disk and reload integrations, one at a time
+# Installs write to disk and reload integrations, one at a time. Refreshes go
+# one at a time too, so a rate limit stops them at the first refusal.
 PARALLEL_UPDATES = 1
+
+# GitHub's rate limits reset within the hour
+GITHUB_RATE_LIMIT_WINDOW = timedelta(hours=1)
 
 
 async def async_setup_entry(
@@ -102,6 +108,21 @@ class RepositoryUpdateEntity(RepositoryEntity, UpdateEntity):
 
         # Served by Home Assistant, which prefers the icon an integration ships
         return f"/api/brands/integration/{self.repository.data.domain}/icon.png"
+
+    @override
+    async def async_update(self) -> None:
+        """Refresh the repository, Check for updates asks every entity in turn."""
+        # Once GitHub refused, the rest wait for the limit to reset
+        if (
+            refused_at := self.marketplace.github_refused_at
+        ) and dt_util.utcnow() - refused_at < GITHUB_RATE_LIMIT_WINDOW:
+            return
+
+        try:
+            await self.repository.update_repository(ignore_issues=True, force=True)
+        # A manifest that is no JSON object raises ValueError
+        except (MarketplaceError, ValueError) as exception:
+            self.repository.logger.error("%s %s", self.repository.string, exception)
 
     @override
     async def async_install(
