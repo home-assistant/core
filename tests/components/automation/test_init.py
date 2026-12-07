@@ -2351,6 +2351,17 @@ _GOOD_AUTOMATION = {
 }
 
 
+def _logged_exceptions(
+    caplog: pytest.LogCaptureFixture,
+) -> list[tuple[str, str, type[BaseException] | None]]:
+    """Return the logger, the message and the class of each logged exception."""
+    return [
+        (record.name, record.getMessage(), record.exc_info[0])
+        for record in caplog.records
+        if record.exc_info
+    ]
+
+
 def _unexpected_error(key: str, item: dict[str, str]) -> str:
     """Return the error of an item whose validator raised an unexpected exception."""
     return (
@@ -2383,13 +2394,6 @@ async def _assert_only_bad_automation_is_disabled(
     assert len(calls) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "An unexpected exception of a trigger, condition or action validator"
-        " fails the setup of the automation integration"
-    ),
-)
 @pytest.mark.parametrize(
     ("key", "item_name"),
     [
@@ -2428,13 +2432,6 @@ async def test_automation_validator_unexpected_error(
     await _assert_only_bad_automation_is_disabled(hass, caplog, calls, key, error)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "An unexpected exception of a trigger, condition or action validator"
-        " fails the reload of all automations"
-    ),
-)
 async def test_reload_automation_validator_unexpected_error(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
@@ -2463,6 +2460,84 @@ async def test_reload_automation_validator_unexpected_error(
     await _assert_only_bad_automation_is_disabled(
         hass, caplog, calls, "triggers", error
     )
+
+
+@pytest.mark.parametrize(
+    ("items", "logged_items"),
+    [
+        pytest.param(
+            {"triggers": ["device_trigger", "device_trigger"]},
+            [("trigger", "device_trigger"), ("trigger", "device_trigger")],
+            id="trigger",
+        ),
+        pytest.param(
+            {"conditions": ["condition", "condition"]},
+            [("condition", "condition"), ("condition", "condition")],
+            id="condition",
+        ),
+        pytest.param(
+            {"actions": ["device_action", "device_action"]},
+            [("action", "device_action"), ("action", "device_action")],
+            id="action",
+        ),
+        pytest.param(
+            {"triggers": ["missing_event_type", "legacy_trigger"]},
+            [("trigger", "legacy_trigger")],
+            id="after_schema_error",
+        ),
+        pytest.param(
+            {"triggers": ["missing_event_type"], "conditions": ["condition"]},
+            [("condition", "condition")],
+            id="after_error_in_other_block",
+        ),
+    ],
+)
+async def test_automation_validator_unexpected_error_logged_once(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    broken_items: dict[str, dict[str, str]],
+    items: dict[str, list[str]],
+    logged_items: list[tuple[str, str]],
+) -> None:
+    """Test each unexpected exception is logged once each time the config is loaded."""
+    known_items = {**broken_items, "missing_event_type": {"trigger": "event"}}
+    config = {
+        automation.DOMAIN: [
+            {
+                **_GOOD_AUTOMATION,
+                "alias": "bad_automation",
+                **{
+                    key: [known_items[name] for name in names]
+                    for key, names in items.items()
+                },
+            }
+        ]
+    }
+    expected = [
+        (
+            "homeassistant.helpers.script",
+            f"Unexpected error validating {item_kind}: {broken_items[name]}",
+            KeyError,
+        )
+        for item_kind, name in logged_items
+    ]
+
+    assert await async_setup_component(hass, automation.DOMAIN, config)
+
+    # The automation is validated again to collect all its errors
+    assert _logged_exceptions(caplog) == expected
+
+    caplog.clear()
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value=config,
+    ):
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, blocking=True
+        )
+
+    assert _logged_exceptions(caplog) == expected
 
 
 async def test_automation_with_error_in_script(
@@ -4594,27 +4669,42 @@ async def test_recursive_automation_restart_mode(
 
 
 @pytest.mark.parametrize(
-    "actions",
+    "config",
     [
-        pytest.param({"action": "test.automation", "data": 100}, id="action"),
         pytest.param(
-            [
-                {"service": "test.automation", "data": 100},
-                {"if": [], "then": [{"service": "test.automation"}]},
-            ],
+            {
+                "alias": "hello",
+                "triggers": {"trigger": "event", "event_type": "test_event"},
+                "actions": {"action": "test.automation", "data": 100},
+            },
+            id="plural_keys",
+        ),
+        pytest.param(
+            {
+                "alias": "hello",
+                "trigger": {"trigger": "event", "event_type": "test_event"},
+                "condition": [],
+                "action": {"action": "test.automation", "data": 100},
+            },
+            id="singular_keys",
+        ),
+        pytest.param(
+            {
+                "alias": "hello",
+                "triggers": {"trigger": "event", "event_type": "test_event"},
+                "actions": [
+                    {"service": "test.automation", "data": 100},
+                    {"if": [], "then": [{"service": "test.automation"}]},
+                ],
+            },
             id="legacy_service",
         ),
     ],
 )
 async def test_websocket_config(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, actions: Any
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, config: dict[str, Any]
 ) -> None:
-    """Test config command gives the config as it was written."""
-    config = {
-        "alias": "hello",
-        "triggers": {"trigger": "event", "event_type": "test_event"},
-        "actions": actions,
-    }
+    """Test config command returns the config as it is written."""
     assert await async_setup_component(
         hass, automation.DOMAIN, {automation.DOMAIN: copy.deepcopy(config)}
     )

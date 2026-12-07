@@ -2,6 +2,7 @@
 
 from collections import OrderedDict
 from collections.abc import Callable
+import copy
 from datetime import date, timedelta
 import enum
 from functools import partial
@@ -2940,6 +2941,107 @@ def test_script_parallel_branches_invalid(parallel: Any, error: str) -> None:
     assert str(excinfo.value) == error
 
 
+_DEVICE_ACTION = {
+    "device_id": "abc",
+    "domain": "light",
+    "type": "turn_on",
+    "enabled": "{{ false }}",
+    "metadata": {},
+    "note": "A note",
+}
+_DEVICE_CONDITION = {
+    "condition": "device",
+    "device_id": "abc",
+    "domain": "light",
+    "type": "is_on",
+    "enabled": "{{ false }}",
+    "metadata": {},
+}
+
+
+@pytest.mark.parametrize(
+    ("schema", "config", "path", "expected"),
+    [
+        pytest.param(
+            cv.SCRIPT_SCHEMA, [_DEVICE_ACTION], [0], _DEVICE_ACTION, id="action"
+        ),
+        pytest.param(
+            cv.SCRIPT_SCHEMA,
+            [_DEVICE_CONDITION],
+            [0],
+            _DEVICE_CONDITION,
+            id="condition_action",
+        ),
+        pytest.param(
+            cv.SCRIPT_SCHEMA,
+            [{"if": [_DEVICE_CONDITION], "then": []}],
+            [0, "if", 0],
+            _DEVICE_CONDITION,
+            id="if_condition",
+        ),
+        pytest.param(
+            cv.SCRIPT_SCHEMA,
+            [{"if": [], "then": [_DEVICE_ACTION]}],
+            [0, "then", 0],
+            _DEVICE_ACTION,
+            id="if_action",
+        ),
+        pytest.param(
+            cv.CONDITIONS_SCHEMA,
+            [_DEVICE_CONDITION],
+            [0],
+            _DEVICE_CONDITION,
+            id="condition",
+        ),
+        pytest.param(
+            cv.CONDITION_SCHEMA,
+            {"condition": "not", "conditions": [_DEVICE_CONDITION]},
+            ["conditions", 0],
+            _DEVICE_CONDITION,
+            id="not_condition",
+        ),
+        pytest.param(
+            cv.CONDITION_SCHEMA,
+            {"or": [_DEVICE_CONDITION]},
+            ["conditions", 0],
+            _DEVICE_CONDITION,
+            id="or_shorthand",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("hass")
+def test_device_automation_validated_as_written(
+    schema: Callable[[Any], Any],
+    config: Any,
+    path: list[str | int],
+    expected: dict[str, Any],
+) -> None:
+    """Test device actions and conditions are returned as written.
+
+    device_automation and the platform of the action or condition convert them.
+    """
+    validated = schema(copy.deepcopy(config))
+    for key in path:
+        validated = validated[key]
+    assert validated == expected
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param(_DEVICE_ACTION, id="action"),
+        pytest.param(_DEVICE_CONDITION, id="condition_action"),
+    ],
+)
+@pytest.mark.usefixtures("hass")
+def test_device_automation_invalid(config: dict[str, Any]) -> None:
+    """Test device actions and conditions are validated as written."""
+    with pytest.raises(
+        probatio.Invalid, match="invalid boolean value {{ invalid at 'enabled'"
+    ):
+        cv.script_action({**config, "enabled": "{{ invalid"})
+
+
 _STATE_CONDITION = {"condition": "state", "entity_id": "light.a", "state": "on"}
 _VALIDATED_STATE_CONDITION = {
     "condition": "state",
@@ -4317,6 +4419,22 @@ def test_renamed(caplog: pytest.LogCaptureFixture, schema) -> None:
     # Check error handling if data is not a dict
     with pytest.raises(probatio.Invalid, match="expected a mapping"):
         renamed_schema([])
+
+
+def test_renamed_copy_keeps_location(
+    caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
+    """Test the renamed copy has the location, for the next validator in a chain."""
+    config_file = tmp_path / "configuration.yaml"
+    config_file.write_text("mors: blah\nvenus: blah\n", encoding="utf8")
+    config = load_yaml_dict(str(config_file))
+
+    validated = probatio.All(cv.renamed("mors", "mars"), cv.deprecated("venus"))(config)
+
+    assert type(validated) is type(config)
+    assert list(validated) == ["venus", "mars"]
+    assert list(config) == ["mors", "venus"]
+    assert f"The 'venus' option near {config_file}:1 is deprecated" in caplog.text
 
 
 def test_stop_action_schema_error_false_with_response() -> None:

@@ -600,13 +600,6 @@ async def _assert_only_bad_script_is_disabled(
     assert len(calls) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "An unexpected exception of a trigger, condition or action validator"
-        " fails the setup of the script integration"
-    ),
-)
 @pytest.mark.parametrize(
     ("item_name", "as_action", "path"),
     [
@@ -665,13 +658,6 @@ async def test_script_validator_unexpected_error(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "An unexpected exception of a trigger, condition or action validator"
-        " fails the reload of all scripts"
-    ),
-)
 async def test_reload_script_validator_unexpected_error(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
@@ -698,6 +684,81 @@ async def test_reload_script_validator_unexpected_error(
         "Unexpected error during validation: KeyError('subtype') at 'sequence[0]'."
         f" Got {item}",
     )
+
+
+def _logged_exceptions(
+    caplog: pytest.LogCaptureFixture,
+) -> list[tuple[str, str, type[BaseException] | None]]:
+    """Return the logger, the message and the class of each logged exception."""
+    return [
+        (record.name, record.getMessage(), record.exc_info[0])
+        for record in caplog.records
+        if record.exc_info
+    ]
+
+
+@pytest.mark.parametrize(
+    ("actions", "logged_items"),
+    [
+        pytest.param(
+            [("device_action", dict), ("device_action", dict)],
+            [("action", "device_action"), ("action", "device_action")],
+            id="action",
+        ),
+        pytest.param(
+            [("condition", dict), ("condition", dict)],
+            [("action", "condition"), ("action", "condition")],
+            id="condition",
+        ),
+        pytest.param(
+            [
+                ("device_trigger", _wait_for_trigger),
+                ("device_trigger", _wait_for_trigger),
+            ],
+            [("trigger", "device_trigger"), ("trigger", "device_trigger")],
+            id="trigger",
+        ),
+        pytest.param(
+            [("invalid_delay", dict), ("device_action", dict)],
+            [("action", "device_action")],
+            id="after_schema_error",
+        ),
+    ],
+)
+async def test_script_validator_unexpected_error_logged_once(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    broken_items: dict[str, dict[str, str]],
+    actions: list[tuple[str, Callable[[dict[str, str]], dict[str, Any]]]],
+    logged_items: list[tuple[str, str]],
+) -> None:
+    """Test each unexpected exception is logged once each time the config is loaded."""
+    known_items = {**broken_items, "invalid_delay": {"delay": "not a delay"}}
+    sequence = [as_action(known_items[name]) for name, as_action in actions]
+    config = {DOMAIN: {"bad_script": {"sequence": sequence}}}
+    expected = [
+        (
+            "homeassistant.helpers.script",
+            f"Unexpected error validating {item_kind}: {broken_items[name]}",
+            KeyError,
+        )
+        for item_kind, name in logged_items
+    ]
+
+    assert await async_setup_component(hass, DOMAIN, config)
+
+    # The script is validated again to collect all its errors
+    assert _logged_exceptions(caplog) == expected
+
+    caplog.clear()
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value=config,
+    ):
+        await hass.services.async_call(DOMAIN, ScriptService.RELOAD, blocking=True)
+
+    assert _logged_exceptions(caplog) == expected
 
 
 @pytest.mark.parametrize("running", ["no", "same", "different"])
