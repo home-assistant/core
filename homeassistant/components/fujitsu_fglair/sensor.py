@@ -10,7 +10,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import FGLairConfigEntry, FGLairCoordinator
@@ -23,11 +23,25 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up one Fujitsu HVAC device."""
-    async_add_entities(
-        FGLairOutsideTemperature(entry.runtime_data, device)
-        for device in entry.runtime_data.data.values()
-        if device.outdoor_temperature is not None
-    )
+    coordinator = entry.runtime_data
+    known_devices: set[str] = set()
+
+    @callback
+    def _add_new_devices() -> None:
+        new_devices = [
+            device
+            for serial, device in coordinator.data.items()
+            if serial not in known_devices
+        ]
+        known_devices.update(device.device_serial_number for device in new_devices)
+        async_add_entities(
+            FGLairOutsideTemperature(coordinator, device)
+            for device in new_devices
+            if device.outdoor_temperature is not None
+        )
+
+    _add_new_devices()
+    entry.async_on_unload(coordinator.async_add_listener(_add_new_devices))
 
 
 class FGLairOutsideTemperature(FGLairEntity, SensorEntity):
