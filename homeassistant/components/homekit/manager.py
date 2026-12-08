@@ -674,14 +674,16 @@ class AppleHomeManager:
             await self._async_push(changed.union(push))
             # Dropped here, so no later reconcile assigns to them while they go
             unused = self._unused_bridges()
+            # Their repairs stay until they are gone, as one may stay yet
             for entry_id in unused:
-                self._async_drop_bridge(entry_id)
+                self.data.bridges.pop(entry_id, None)
         for entry_id in unused:
             # One paired while another was being removed stays
             if not self._unpaired(entry_id):
                 self.data.bridges.setdefault(entry_id, [])
                 continue
             await self._async_remove_entry(entry_id)
+            self._rules_cache.pop(entry_id, None)
         self.async_notify()
 
     def _unused_bridges(self) -> list[str]:
@@ -934,7 +936,7 @@ class AppleHomeManager:
         return f"{FIRST_BRIDGE_NAME} {len(taken) + 1}"
 
     @callback
-    def _main_bridge_names(self) -> dict[str, str]:
+    def _main_bridge_names(self, going: Collection[str] = ()) -> dict[str, str]:
         """Return the names that give the main bridge Home Assistant's name.
 
         Only done as Home Assistant starts managing the bridges: a bridge that
@@ -952,7 +954,9 @@ class AppleHomeManager:
         holders = [
             other
             for other in hass.config_entries.async_entries(DOMAIN)
-            if other is not main and other.data.get(CONF_NAME) == FIRST_BRIDGE_NAME
+            if other is not main
+            and other.entry_id not in going
+            and other.data.get(CONF_NAME) == FIRST_BRIDGE_NAME
         ]
         # An accessory paired on its own keeps its name
         if any(entry_is_accessory(other) for other in holders):
@@ -1225,10 +1229,21 @@ class AppleHomeManager:
     async def _async_take_over(self) -> None:
         """Let Home Assistant manage the bridges, merging what fits."""
         data = self.data
-        # Awaited before the plan is made, so what changes meanwhile, like a
-        # renamed entity, is in it
-        await self._async_keep_climate_types(self._plan_take_over()[1].moves)
-        rules, plan = self._plan_take_over()
+        # Awaited before the plan is applied, so what changes meanwhile, like
+        # a renamed entity, is in it; again until no new climate entity moves
+        copied: dict[str, tuple[str, str]] = {}
+        while True:
+            rules, plan = self._plan_take_over()
+            if not (
+                moves := {
+                    entity_id: move
+                    for entity_id, move in plan.moves.items()
+                    if copied.get(entity_id) != move
+                }
+            ):
+                break
+            await self._async_keep_climate_types(moves)
+            copied.update(moves)
         for entry_id in plan.removed_bridges:
             self._async_drop_bridge(entry_id)
         for entry_id, entities in plan.entities.items():
@@ -1237,18 +1252,19 @@ class AppleHomeManager:
         data.rules = rules
         # Saved before the merged bridges and their pairings go
         await self._store.async_save()
-        for entry_id in plan.removed_bridges:
-            await self._async_remove_entry(entry_id)
         devices: dict[str, list[str]] = {}
         for device_id, target_id in plan.device_moves.items():
             devices.setdefault(target_id, []).append(device_id)
-        # Before reconcile, so new entities leave room for the moved buttons
-        # and doorbells, and no bridge it adds takes Home Assistant's name
-        names = self._main_bridge_names()
+        # The buttons and doorbells reach their bridge before the one they
+        # leave goes; also before reconcile, so new entities leave room for
+        # them, and no bridge it adds takes Home Assistant's name
+        names = self._main_bridge_names(plan.removed_bridges)
         for entry_id in devices.keys() | names.keys():
             self._async_update_bridge(
                 entry_id, name=names.get(entry_id), devices=devices.get(entry_id, [])
             )
+        for entry_id in plan.removed_bridges:
+            await self._async_remove_entry(entry_id)
 
     async def _async_keep_climate_types(
         self, moves: Mapping[str, tuple[str, str]]
