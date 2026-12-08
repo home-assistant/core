@@ -29,7 +29,7 @@ from homeassistant.components.http.const import MAX_UNAUTHENTICATED_BODY_SIZE
 from homeassistant.components.onboarding import DOMAIN, const, views
 from homeassistant.const import EVENT_COMPONENT_LOADED
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, storage
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import (
     EventComponentLoaded,
@@ -37,6 +37,7 @@ from homeassistant.setup import (
     async_setup_component,
     async_wait_component,
 )
+from homeassistant.util.file import WriteError
 
 from . import mock_storage
 
@@ -288,7 +289,6 @@ async def test_onboarding_user_invalid_name(
     [
         pytest.param("Test-User", "username_not_normalized", id="uppercase"),
         pytest.param("test-user ", "username_not_normalized", id="whitespace"),
-        pytest.param("existing-user", "username_already_exists", id="duplicate"),
     ],
 )
 async def test_onboarding_user_invalid_username(
@@ -688,6 +688,249 @@ async def test_onboarding_analytics(
 
     resp = await client.post("/api/onboarding/analytics")
     assert resp.status == 403
+
+
+def _fail_store_write(key: str = DOMAIN) -> Any:
+    """Patch store writes to fail only for the given store."""
+    original = storage.Store._async_write_data
+
+    async def _write(self: storage.Store, data: dict[str, Any]) -> None:
+        if self.key == key:
+            raise WriteError("simulated write failure")
+        await original(self, data)
+
+    return patch.object(storage.Store, "_async_write_data", _write)
+
+
+def _fail_onboarding_write() -> Any:
+    """Patch store writes to fail only for the onboarding store."""
+    return _fail_store_write(DOMAIN)
+
+
+async def test_onboarding_step_save_failure_allows_retry(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    hass_client: ClientSessionGenerator,
+    hass_admin_user: MockUser,
+) -> None:
+    """Test a failed step save rolls back so onboarding can be retried."""
+    mock_storage(hass_storage, {"done": [const.STEP_USER]})
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    client = await hass_client()
+
+    with patch.object(
+        storage.Store,
+        "_async_write_data",
+        side_effect=WriteError("simulated write failure"),
+    ):
+        resp = await client.post("/api/onboarding/analytics")
+    assert resp.status == 500
+    assert const.STEP_ANALYTICS not in hass_storage[const.DOMAIN]["data"]["done"]
+
+    resp = await client.post("/api/onboarding/analytics")
+    assert resp.status == 200
+    assert const.STEP_ANALYTICS in hass_storage[const.DOMAIN]["data"]["done"]
+
+
+async def test_onboarding_user_retry_after_save_failure(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test a retry of the user step reuses the account a failed save left behind."""
+    mock_storage(hass_storage, {"done": []})
+
+    assert await async_setup_component(hass, "person", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    cur_users = len(await hass.auth.async_get_users())
+    client = await hass_client_no_auth()
+    payload = {
+        "client_id": CLIENT_ID,
+        "name": "Test Name",
+        "username": "test-user",
+        "password": "test-pass",
+        "language": "en",
+    }
+
+    with _fail_onboarding_write():
+        resp = await client.post("/api/onboarding/users", json=payload)
+    assert resp.status == 500
+    assert const.STEP_USER not in hass_storage[const.DOMAIN]["data"]["done"]
+
+    resp = await client.post("/api/onboarding/users", json=payload)
+    assert resp.status == 200
+    data = await resp.json()
+    assert "auth_code" in data
+    assert len(await hass.auth.async_get_users()) == cur_users + 1
+    assert const.STEP_USER in hass_storage[const.DOMAIN]["data"]["done"]
+
+
+async def test_onboarding_user_retry_orphaned_auth(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test a username left behind without a linked user can be resumed."""
+    mock_storage(hass_storage, {"done": []})
+
+    assert await async_setup_component(hass, "person", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    provider = views._async_get_hass_provider(hass)
+    await provider.async_initialize()
+    await provider.async_add_auth("test-user", "test-pass")
+
+    cur_users = len(await hass.auth.async_get_users())
+    client = await hass_client_no_auth()
+
+    resp = await client.post(
+        "/api/onboarding/users",
+        json={
+            "client_id": CLIENT_ID,
+            "name": "Test Name",
+            "username": "test-user",
+            "password": "test-pass",
+            "language": "en",
+        },
+    )
+
+    assert resp.status == 200
+    data = await resp.json()
+    assert "auth_code" in data
+    assert len(await hass.auth.async_get_users()) == cur_users + 1
+    assert const.STEP_USER in hass_storage[const.DOMAIN]["data"]["done"]
+
+
+async def test_onboarding_user_retry_wrong_password_rejected(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test a retry with a different password does not hand out the account."""
+    mock_storage(hass_storage, {"done": []})
+
+    assert await async_setup_component(hass, "person", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    cur_users = len(await hass.auth.async_get_users())
+    client = await hass_client_no_auth()
+    payload = {
+        "client_id": CLIENT_ID,
+        "name": "Test Name",
+        "username": "test-user",
+        "password": "test-pass",
+        "language": "en",
+    }
+
+    with _fail_onboarding_write():
+        resp = await client.post("/api/onboarding/users", json=payload)
+    assert resp.status == 500
+
+    resp = await client.post(
+        "/api/onboarding/users", json={**payload, "password": "other-pass"}
+    )
+    assert resp.status == 403
+    assert len(await hass.auth.async_get_users()) == cur_users + 1
+    assert const.STEP_USER not in hass_storage[const.DOMAIN]["data"]["done"]
+
+
+async def test_onboarding_user_retry_wrong_password_counts_failed_login(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test a rejected resume password is counted as a failed login."""
+    mock_storage(hass_storage, {"done": []})
+
+    assert await async_setup_component(hass, "person", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    client = await hass_client_no_auth()
+    payload = {
+        "client_id": CLIENT_ID,
+        "name": "Test Name",
+        "username": "test-user",
+        "password": "test-pass",
+        "language": "en",
+    }
+
+    with _fail_onboarding_write():
+        resp = await client.post("/api/onboarding/users", json=payload)
+    assert resp.status == 500
+
+    with patch(
+        "homeassistant.components.onboarding.views.process_wrong_login"
+    ) as mock_wrong_login:
+        resp = await client.post(
+            "/api/onboarding/users", json={**payload, "password": "other-pass"}
+        )
+    assert resp.status == 403
+    assert mock_wrong_login.await_count == 1
+
+
+async def test_onboarding_user_retry_provider_save_failure(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test a retry persists the auth entry a failed provider save left in memory."""
+    mock_storage(hass_storage, {"done": []})
+
+    assert await async_setup_component(hass, "person", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    client = await hass_client_no_auth()
+    payload = {
+        "client_id": CLIENT_ID,
+        "name": "Test Name",
+        "username": "test-user",
+        "password": "test-pass",
+        "language": "en",
+    }
+
+    with _fail_store_write("auth_provider.homeassistant"):
+        resp = await client.post("/api/onboarding/users", json=payload)
+    assert resp.status == 500
+
+    resp = await client.post("/api/onboarding/users", json=payload)
+    assert resp.status == 200
+    users = hass_storage["auth_provider.homeassistant"]["data"]["users"]
+    assert any(user["username"] == "test-user" for user in users)
+
+
+async def test_onboarding_concurrent_steps_finish_consistently(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    hass_client: ClientSessionGenerator,
+    hass_admin_user: MockUser,
+) -> None:
+    """Test concurrent step posts serialize and persist a consistent done list."""
+    mock_storage(hass_storage, {"done": [const.STEP_USER]})
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    client = await hass_client()
+
+    resp_analytics, resp_core_config = await asyncio.gather(
+        client.post("/api/onboarding/analytics"),
+        client.post("/api/onboarding/core_config"),
+    )
+
+    assert resp_analytics.status == 200
+    assert resp_core_config.status == 200
+    done = hass_storage[const.DOMAIN]["data"]["done"]
+    assert const.STEP_ANALYTICS in done
+    assert const.STEP_CORE_CONFIG in done
 
 
 async def test_onboarding_installation_type(

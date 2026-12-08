@@ -18,6 +18,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
+from homeassistant.util.file import WriteError
 from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.ssl import SSLProfile
 
@@ -614,7 +615,15 @@ class HTTPConfigStore:
             pending[HTTP_CONFIG_ERROR_MESSAGE] = str(err)
             self.async_cancel_revert()
             # Persist the pending config with its error so it is not tried again.
-            await self._async_persist()
+            # A write failure must not abort the fallback: the stable config is
+            # known to work, and the error annotation is retried on next boot.
+            try:
+                await self._async_persist()
+            except WriteError:
+                _LOGGER.warning(
+                    "Could not persist the failed HTTP configuration state",
+                    exc_info=True,
+                )
             self._active_config_type = ActiveConfigType.STABLE
             return self._stable
 

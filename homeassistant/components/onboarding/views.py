@@ -10,7 +10,11 @@ from aiohttp.web_exceptions import HTTPUnauthorized
 import probatio
 
 from homeassistant.auth.const import GROUP_ID_ADMIN
-from homeassistant.auth.providers.homeassistant import HassAuthProvider, InvalidUsername
+from homeassistant.auth.providers.homeassistant import (
+    HassAuthProvider,
+    InvalidAuth,
+    InvalidUsername,
+)
 from homeassistant.components import person
 from homeassistant.components.auth import indieauth
 from homeassistant.components.http import (
@@ -18,6 +22,7 @@ from homeassistant.components.http import (
     KEY_HASS_REFRESH_TOKEN_ID,
     HomeAssistantView,
 )
+from homeassistant.components.http.ban import process_wrong_login
 from homeassistant.components.http.const import MAX_UNAUTHENTICATED_BODY_SIZE
 from homeassistant.components.http.data_validator import RequestDataValidator
 from homeassistant.core import HomeAssistant, callback
@@ -25,6 +30,8 @@ from homeassistant.helpers import area_registry as ar, integration_platform
 from homeassistant.helpers.system_info import async_get_system_info
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.setup import async_setup_component, async_wait_component
+from homeassistant.util import json as json_util
+from homeassistant.util.file import WriteError
 
 from .const import (
     DEFAULT_AREAS,
@@ -47,12 +54,15 @@ async def async_setup(
 ) -> None:
     """Set up the onboarding view."""
     await async_process_onboarding_platforms(hass)
+    # One lock for all steps: the shared done list is copied into each save
+    # snapshot, so interleaved steps must not capture one that later fails
+    lock = asyncio.Lock()
     hass.http.register_view(OnboardingStatusView(data, store))
     hass.http.register_view(InstallationTypeOnboardingView(data))
-    hass.http.register_view(UserOnboardingView(data, store))
-    hass.http.register_view(CoreConfigOnboardingView(data, store))
-    hass.http.register_view(IntegrationOnboardingView(data, store))
-    hass.http.register_view(AnalyticsOnboardingView(data, store))
+    hass.http.register_view(UserOnboardingView(data, store, lock))
+    hass.http.register_view(CoreConfigOnboardingView(data, store, lock))
+    hass.http.register_view(IntegrationOnboardingView(data, store, lock))
+    hass.http.register_view(AnalyticsOnboardingView(data, store, lock))
     hass.http.register_view(WaitIntegrationOnboardingView(data))
 
 
@@ -150,11 +160,13 @@ class _BaseOnboardingStepView(BaseOnboardingView):
 
     step: str
 
-    def __init__(self, data: OnboardingStoreData, store: OnboardingStorage) -> None:
+    def __init__(
+        self, data: OnboardingStoreData, store: OnboardingStorage, lock: asyncio.Lock
+    ) -> None:
         """Initialize the onboarding view."""
         super().__init__(data)
         self._store = store
-        self._lock = asyncio.Lock()
+        self._lock = lock
 
     @callback
     def _async_is_done(self) -> bool:
@@ -164,7 +176,16 @@ class _BaseOnboardingStepView(BaseOnboardingView):
     async def _async_mark_done(self, hass: HomeAssistant) -> None:
         """Mark step as done."""
         self._data["done"].append(self.step)
-        await self._store.async_save(self._data)
+        try:
+            # Save a copy: the store retries failed writes with the object
+            # it was given, and the rollback below mutates this one
+            await self._store.async_save(
+                {**self._data, "done": list(self._data["done"])}
+            )
+        except json_util.SerializationError, WriteError:
+            # Roll back so a retry is not rejected once storage recovers
+            self._data["done"].remove(self.step)
+            raise
 
         if set(self._data["done"]) == set(STEPS):
             data: OnboardingData = hass.data[DOMAIN]
@@ -204,24 +225,58 @@ class UserOnboardingView(_BaseOnboardingStepView):
             provider = _async_get_hass_provider(hass)
             await provider.async_initialize()
 
-            # Add the auth before creating the user, as it validates the
-            # username, to avoid leaving an orphaned user behind on failure.
-            try:
-                await provider.async_add_auth(data["username"], data["password"])
-            except InvalidUsername as err:
-                return self.json_message(
-                    str(err), HTTPStatus.BAD_REQUEST, err.translation_key
-                )
-
-            user = await hass.auth.async_create_user(
-                data["name"], group_ids=[GROUP_ID_ADMIN]
-            )
             credentials = await provider.async_get_or_create_credentials(
                 {"username": data["username"]}
             )
-            await hass.auth.async_link_user(user, credentials)
-            if await async_wait_component(hass, "person"):
-                await person.async_create_person(hass, data["name"], user_id=user.id)
+            user = await hass.auth.async_get_user_by_credentials(credentials)
+
+            if user is None:
+                # Add the auth before creating the user, as it validates the
+                # username, to avoid leaving an orphaned user behind on failure.
+                try:
+                    await provider.async_add_auth(data["username"], data["password"])
+                except InvalidUsername as err:
+                    if err.translation_key != "username_already_exists":
+                        return self.json_message(
+                            str(err), HTTPStatus.BAD_REQUEST, err.translation_key
+                        )
+                    # An earlier attempt registered the username but failed
+                    # before linking it to a user; validated below like a resume
+                    resuming = True
+                else:
+                    resuming = False
+            else:
+                # An earlier attempt created the account but failed before the
+                # step was saved. Resume with the existing user.
+                resuming = True
+
+            if resuming:
+                # This endpoint is unauthenticated, so the password is the
+                # only thing keeping a retry from handing out the account
+                try:
+                    await provider.async_validate_login(
+                        data["username"], data["password"]
+                    )
+                except InvalidAuth:
+                    await process_wrong_login(request)
+                    return self.json_message(
+                        "Invalid username or password", HTTPStatus.FORBIDDEN
+                    )
+                # The first attempt may have failed inside the provider's own
+                # save, leaving the auth entry in memory only
+                if TYPE_CHECKING:
+                    assert provider.data is not None
+                await provider.data.async_save()
+
+            if user is None:
+                user = await hass.auth.async_create_user(
+                    data["name"], group_ids=[GROUP_ID_ADMIN]
+                )
+                await hass.auth.async_link_user(user, credentials)
+                if await async_wait_component(hass, "person"):
+                    await person.async_create_person(
+                        hass, data["name"], user_id=user.id
+                    )
 
             # Create default areas using the users supplied language.
             translations = await async_get_translations(
