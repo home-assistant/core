@@ -8,7 +8,7 @@ from pysmartthings import Attribute, Capability, Command, SmartThings, SmartThin
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -437,11 +437,17 @@ class SmartThingsOcfDisplayLightingSwitch(
             # The display is lit by default when the unit is powered
             self._attr_is_on = True
         self.async_write_ha_state()
-        self._entry.async_create_background_task(
+        task = self._entry.async_create_background_task(
             self.hass,
             self._async_request_state(),
             f"smartthings_ocf_display_lighting_{self.device.device.device_id}",
         )
+
+        @callback
+        def _cancel_state_request() -> None:
+            task.cancel()
+
+        self.async_on_remove(_cancel_state_request)
 
     async def _async_request_state(self) -> None:
         """Ask the device to report the OCF mode resource."""

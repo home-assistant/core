@@ -455,6 +455,35 @@ async def test_ac_ocf_display_lighting_request_cancelled_on_unload(
     assert cancelled.is_set()
 
 
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000003"])
+async def test_ac_ocf_display_lighting_request_cancelled_on_entity_removal(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the startup state request is cancelled when the entity is removed."""
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def _hang(*args: Any, **kwargs: Any) -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    devices.execute_device_command.side_effect = _hang
+    await setup_integration(hass, mock_config_entry)
+    await started.wait()
+
+    entity_registry.async_remove("switch.clim_salon_display_lighting")
+    await hass.async_block_till_done()
+
+    assert cancelled.is_set()
+
+
 @pytest.mark.parametrize("device_fixture", ["c2c_arlo_pro_3_switch"])
 async def test_state_update(
     hass: HomeAssistant,
