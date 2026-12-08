@@ -2,6 +2,8 @@
 
 from typing import override
 
+from aioseafile import HISTORY_KEEP_DAYS_NONE, LibraryHistoryMode
+
 from homeassistant.components.number import (
     NumberDeviceClass,
     NumberEntity,
@@ -74,7 +76,12 @@ class SeafileHistoryDaysNumber(SeafileEntity, NumberEntity):
         """Return if the library keeps a period of history."""
         return (
             super().available
-            and self.coordinator.data.history_limits.get(self.library_id, 0) > 0
+            and LibraryHistoryMode.from_keep_days(
+                self.coordinator.data.history_limits.get(
+                    self.library_id, HISTORY_KEEP_DAYS_NONE
+                )
+            )
+            is LibraryHistoryMode.LIMITED
         )
 
     @property

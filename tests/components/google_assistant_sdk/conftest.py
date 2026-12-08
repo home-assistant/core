@@ -80,7 +80,7 @@ async def mock_setup_integration(
     config_entry.add_to_hass(hass)
 
     async def func() -> None:
-        assert await async_setup_component(hass, DOMAIN, {})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     return func

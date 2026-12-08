@@ -69,7 +69,9 @@ rules:
   docs-supported-functions: done
   docs-troubleshooting: done
   docs-use-cases: done
-  dynamic-devices: done
+  dynamic-devices:
+    status: exempt
+    comment: There is always one device per config entry.
   entity-category:
     status: exempt
     comment: Entities do not require a specific category.
@@ -83,10 +85,10 @@ rules:
   exception-translations: done
   icon-translations: done
   reconfiguration-flow: done
-  repair-issues:
+  repair-issues: done
+  stale-devices:
     status: exempt
-    comment: Integration does not raise repair issues.
-  stale-devices: done
+    comment: only one device per entry, is deleted with the entry.
 
   # Platinum
   async-dependency: done

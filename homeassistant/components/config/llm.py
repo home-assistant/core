@@ -1813,6 +1813,7 @@ def _format_area_settings(area: ar.AreaEntry) -> JsonObjectType:
         "labels": list[JsonValueType](sorted(area.labels)),
         "temperature_entity_id": area.temperature_entity_id,
         "humidity_entity_id": area.humidity_entity_id,
+        "occupancy_entity_id": area.occupancy_entity_id,
     }
 
 
@@ -1856,6 +1857,13 @@ _AREA_SETTINGS: VolDictType = {
     probatio.Optional(
         "humidity_entity_id",
         description="The sensor that gives the humidity of the area. null removes it.",
+    ): _NULLABLE_STRING,
+    probatio.Optional(
+        "occupancy_entity_id",
+        description=(
+            "The motion or occupancy binary sensor that tells if the area is "
+            "occupied. null removes it."
+        ),
     ): _NULLABLE_STRING,
 }
 

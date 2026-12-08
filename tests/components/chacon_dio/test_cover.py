@@ -7,14 +7,14 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
 )
-from homeassistant.components.homeassistant import SERVICE_UPDATE_ENTITY
-from homeassistant.const import ATTR_ENTITY_ID, TargetKey
+from homeassistant.components.homeassistant import HomeAssistantService
+from homeassistant.const import CommonServiceArgument, TargetKey
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -59,14 +59,14 @@ async def test_update(
     await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: COVER_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: COVER_ENTITY_ID},
         blocking=True,
     )
 
     state = hass.states.get(COVER_ENTITY_ID)
     assert state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 51
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 51
     assert state.state == CoverState.OPEN
 
 
@@ -154,19 +154,19 @@ async def test_cover_callbacks(
     await _callback_device_state_function(79, "stop")
     state = hass.states.get(COVER_ENTITY_ID)
     assert state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 79
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 79
     assert state.state == CoverState.OPEN
 
     await _callback_device_state_function(90, "up")
     state = hass.states.get(COVER_ENTITY_ID)
     assert state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 90
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 90
     assert state.state == CoverState.OPENING
 
     await _callback_device_state_function(60, "down")
     state = hass.states.get(COVER_ENTITY_ID)
     assert state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 60
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 60
     assert state.state == CoverState.CLOSING
 
 

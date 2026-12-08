@@ -8,6 +8,7 @@ from skoda_public_api.models.enums import (
     AirConditioningState,
     AuxiliaryHeatingState,
     LockState,
+    MovementState,
     OnOffState,
     OpenCloseState,
     PlugConnectionState,
@@ -110,6 +111,14 @@ def _auxiliary_heating_value(vehicle: VehicleObject) -> bool | None:
     return _AUXILIARY_HEATING_RUNNING_MAP.get(vehicle.auxiliary_heating.state)
 
 
+def _moving_value(vehicle: VehicleObject) -> bool | None:
+    if (parking_position := vehicle.parking_position) is None:
+        return None
+    if parking_position.state is MovementState.UNKNOWN:
+        return None
+    return parking_position.state is MovementState.IN_MOTION
+
+
 BINARY_SENSOR_TYPES: tuple[SkodaBinarySensorEntityDescription, ...] = (
     SkodaBinarySensorEntityDescription(
         key="lock",
@@ -185,6 +194,12 @@ BINARY_SENSOR_TYPES: tuple[SkodaBinarySensorEntityDescription, ...] = (
         device_class=BinarySensorDeviceClass.RUNNING,
         required_capabilities=frozenset({VehicleCapability.AUXILIARY_HEATING}),
         is_on_fn=_auxiliary_heating_value,
+    ),
+    SkodaBinarySensorEntityDescription(
+        key="moving",
+        device_class=BinarySensorDeviceClass.MOVING,
+        required_capabilities=frozenset({VehicleCapability.PARKING_POSITION}),
+        is_on_fn=_moving_value,
     ),
 )
 

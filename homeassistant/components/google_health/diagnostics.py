@@ -62,9 +62,19 @@ async def async_get_config_entry_diagnostics(
             "sleep": sleep_data.sleep is not None,
         }
 
+    heart_rate_diagnostics = None
+    if (heart_rate_coordinator := data.heart_rate_coordinator) is not None:
+        heart_rate_data = heart_rate_coordinator.data
+        heart_rate_diagnostics = {
+            "last_update_success": heart_rate_coordinator.last_update_success,
+            "heart_rate": heart_rate_data.heart_rate is not None,
+            "heart_rate_rollup": heart_rate_data.heart_rate_rollup is not None,
+        }
+
     return {
         "config_entry": async_redact_data(dict(entry.data), TO_REDACT),
         "activity_coordinator": activity_diagnostics,
         "body_coordinator": body_diagnostics,
+        "heart_rate_coordinator": heart_rate_diagnostics,
         "sleep_coordinator": sleep_diagnostics,
     }

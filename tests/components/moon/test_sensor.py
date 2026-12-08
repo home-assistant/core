@@ -3,7 +3,8 @@
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.moon.helpers import (
     STATE_FIRST_QUARTER,
@@ -15,10 +16,24 @@ from homeassistant.components.moon.helpers import (
     STATE_WAXING_CRESCENT,
     STATE_WAXING_GIBBOUS,
 )
-from homeassistant.components.sensor import ATTR_OPTIONS, SensorDeviceClass
-from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_FRIENDLY_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+
+async def test_sensor(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the Moon sensor entities."""
+    mock_config_entry.add_to_hass(hass)
+
+    with patch("homeassistant.components.moon.helpers.moon.phase", return_value=14.3):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
 @pytest.mark.parametrize(
@@ -54,23 +69,9 @@ async def test_moon_day(
     state = hass.states.get("sensor.moon_phase")
     assert state
     assert state.state == native_value
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Moon Phase"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
-    assert state.attributes[ATTR_OPTIONS] == [
-        STATE_NEW_MOON,
-        STATE_WAXING_CRESCENT,
-        STATE_FIRST_QUARTER,
-        STATE_WAXING_GIBBOUS,
-        STATE_FULL_MOON,
-        STATE_WANING_GIBBOUS,
-        STATE_LAST_QUARTER,
-        STATE_WANING_CRESCENT,
-    ]
 
     entry = entity_registry.async_get("sensor.moon_phase")
     assert entry
-    assert entry.unique_id == mock_config_entry.entry_id
-    assert entry.translation_key == "phase"
 
     assert entry.device_id
     device_entry = device_registry.async_get(entry.device_id)
