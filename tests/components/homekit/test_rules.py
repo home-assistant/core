@@ -1,6 +1,7 @@
 """Test the rules that decide what Apple Home shares."""
 
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -13,6 +14,7 @@ from homeassistant.components.homekit.rules import (
     async_matching_states,
     async_merge_exceptions,
     async_preview_rules,
+    async_rules_from_legacy_config,
     async_state_is_bridgeable,
     rules_from_filter,
 )
@@ -184,6 +186,10 @@ def test_rules_round_trip() -> None:
             {"include_entity_globs": ["light.*"], "exclude_entities": ["light.porch"]},
             id="globs",
         ),
+        pytest.param(
+            {"include_entities": ["light.porch"], "exclude_entities": ["light.porch"]},
+            id="entity_included_and_excluded",
+        ),
     ],
 )
 async def test_rules_from_filter_share_the_same(
@@ -306,13 +312,25 @@ async def test_preview_rules(hass: HomeAssistant) -> None:
     assert preview.no_longer_matching == []
 
 
-async def test_merge_exceptions(hass: HomeAssistant) -> None:
-    """Test merging keeps what other bridges share or pick, but not accessories."""
+async def test_merge_exceptions(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test merging keeps what other bridges share or pick, but not accessories.
+
+    An entity whose integration has not loaded yet stays too, while one that
+    is gone does not.
+    """
     hass.states.async_set("light.kitchen", "on")
     hass.states.async_set("switch.fountain", "off")
     hass.states.async_set("switch.pump", "off")
     hass.states.async_set("cover.garage", "closed")
-    bridges = {"main": ["light.kitchen"], "other": ["switch.fountain"]}
+    entity_registry.async_get_or_create(
+        "switch", "test", "heater", suggested_object_id="heater"
+    )
+    bridges = {
+        "main": ["light.kitchen"],
+        "other": ["switch.fountain", "switch.heater", "switch.removed"],
+    }
 
     exceptions = async_merge_exceptions(
         hass,
@@ -322,4 +340,100 @@ async def test_merge_exceptions(hass: HomeAssistant) -> None:
         {"switch.pump"},
     )
 
-    assert exceptions == ["switch.fountain"]
+    assert exceptions == ["switch.fountain", "switch.heater"]
+
+
+def test_exceptions() -> None:
+    """Test adding, removing and renaming the exceptions of an entity."""
+    rules = Rules(always=("light.kitchen",), never=("light.porch",))
+
+    assert rules.with_never(["light.kitchen"]) == Rules(
+        never=("light.porch", "light.kitchen")
+    )
+    assert rules.with_always(["light.porch"]) == Rules(
+        always=("light.kitchen", "light.porch")
+    )
+    assert rules.without_exception("light.kitchen") == Rules(never=("light.porch",))
+    assert rules.with_renamed("light.porch", "light.front_porch") == Rules(
+        always=("light.kitchen",), never=("light.front_porch",)
+    )
+
+
+@pytest.fixture
+def legacy_states(hass: HomeAssistant, entity_registry: er.EntityRegistry) -> None:
+    """Set up entities, with a hidden one and a configuration one."""
+    hass.states.async_set("light.kitchen", "on")
+    hass.states.async_set("light.porch", "on")
+    hass.states.async_set("switch.fountain", "off")
+    hass.states.async_set("media_player.tv", "on", TV_ATTRIBUTES)
+    hidden = entity_registry.async_get_or_create(
+        "light",
+        "test",
+        "hidden",
+        suggested_object_id="hidden",
+        hidden_by=er.RegistryEntryHider.USER,
+    )
+    hass.states.async_set(hidden.entity_id, "on")
+    config = entity_registry.async_get_or_create(
+        "switch",
+        "test",
+        "config",
+        suggested_object_id="config",
+        entity_category=EntityCategory.CONFIG,
+    )
+    hass.states.async_set(config.entity_id, "off")
+
+
+@pytest.mark.usefixtures("legacy_states")
+@pytest.mark.parametrize(
+    ("config", "shared"),
+    [
+        pytest.param(
+            {"filter": {"include_domains": ["light", "switch"]}},
+            ["light.kitchen", "light.porch", "switch.fountain"],
+            id="hidden_and_config_left_out",
+        ),
+        pytest.param(
+            {"filter": {"include_entities": ["light.hidden", "switch.config"]}},
+            ["light.hidden", "switch.config"],
+            id="included_by_name",
+        ),
+        pytest.param(
+            {"filter": {"exclude_domains": ["light", "switch"]}},
+            ["media_player.tv"],
+            id="tv_on_the_bridge",
+        ),
+        pytest.param(
+            {
+                "filter": {"exclude_domains": ["light", "switch"]},
+                "exclude_accessory_mode": True,
+            },
+            [],
+            id="tv_paired_on_its_own",
+        ),
+    ],
+)
+async def test_rules_from_legacy_config(
+    hass: HomeAssistant, config: dict[str, Any], shared: list[str]
+) -> None:
+    """Test a legacy bridge's rules share exactly what its filter shared."""
+    rules, legacy_shared = async_rules_from_legacy_config(hass, config)
+
+    assert sorted(legacy_shared) == shared
+    assert async_matching_states(hass, rules) == set(shared)
+
+
+@pytest.mark.usefixtures("legacy_states")
+async def test_rules_from_legacy_config_over_the_limit(hass: HomeAssistant) -> None:
+    """Test entities over the bridge's limit stay matched, to go to another bridge."""
+    config = {"filter": {"include_domains": ["light", "switch"]}}
+
+    with patch("homeassistant.components.homekit.rules.MAX_DEVICES", 3):
+        rules, shared = async_rules_from_legacy_config(hass, config)
+
+    assert len(shared) == 2
+    assert async_matching_states(hass, rules) == {
+        "light.kitchen",
+        "light.porch",
+        "switch.fountain",
+    }
