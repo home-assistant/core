@@ -7,7 +7,6 @@ from typing import Any, TypedDict, override
 
 import probatio
 
-from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
     CONF_ENTITY_ID,
@@ -15,19 +14,14 @@ from homeassistant.const import (
     CONF_PORT,
     EntityStateAttribute,
 )
-from homeassistant.core import callback, split_entity_id
+from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
-    CAMERA_MODE_SECURE_VIDEO,
-    CONF_CAMERA_MODE,
-    CONF_ENTITY_CONFIG,
     CONF_FILTER,
     CONF_HOMEKIT_MODE,
-    CONF_LINKED_MOTION_SENSOR,
     CONF_RULES,
     CONF_UNIQUE_LINKED_SENSORS,
-    CONF_VIDEO_CODEC,
     CONF_YAML_NAME,
     CONF_YAML_PORT,
     DEFAULT_CONFIG_FLOW_PORT,
@@ -35,9 +29,7 @@ from .const import (
     FIRST_BRIDGE_NAME,
     HOMEKIT_MODE_ACCESSORY,
     HOMEKIT_MODE_BRIDGE,
-    VIDEO_CODEC_COPY,
 )
-from .linked_sensors import async_detect_linked_sensors
 from .manager import entry_is_accessory
 from .rules import Rules
 from .util import async_find_next_available_port
@@ -148,29 +140,13 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
             state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) or entity_id
         )
 
-        entry_data: dict[str, Any] = {
+        entry_data = {
             CONF_PORT: port,
             CONF_NAME: name,
             CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
             CONF_UNIQUE_LINKED_SENSORS: True,
             CONF_FILTER: _make_entity_filter(include_entities=[entity_id]),
         }
-        # The options the entity had on a bridge, also none, keep what it used
-        previous: dict[str, Any] | None = accessory_input.get(CONF_ENTITY_CONFIG)
-        entity_config: dict[str, Any] = {}
-        if previous is None and split_entity_id(entity_id)[0] == CAMERA_DOMAIN:
-            entity_config[CONF_VIDEO_CODEC] = VIDEO_CODEC_COPY
-            # Kept, so adding a second motion sensor to the device later does
-            # not leave recording without one
-            if motion := async_detect_linked_sensors(self.hass, entity_id).get(
-                CONF_LINKED_MOTION_SENSOR
-            ):
-                entity_config[CONF_LINKED_MOTION_SENSOR] = motion
-                entity_config[CONF_CAMERA_MODE] = CAMERA_MODE_SECURE_VIDEO
-        entity_config.update(previous or {})
-        if entity_config:
-            entry_data[CONF_ENTITY_CONFIG] = {entity_id: entity_config}
-
         return self.async_create_entry(title=name, data=entry_data)
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:

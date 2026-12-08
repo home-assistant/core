@@ -26,7 +26,6 @@ from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     CONF_ADVERTISE_IP,
-    CONF_ENTITY_CONFIG,
     CONF_UNIQUE_LINKED_SENSORS,
     DATA_MANAGER,
     DEFAULT_SHARED_DOMAINS,
@@ -208,6 +207,19 @@ def _not_added(entry: HomeKitConfigEntry) -> set[str]:
     return entry.runtime_data.homekit.not_added
 
 
+def _sharing_entry(
+    hass: HomeAssistant, manager: AppleHomeManager, entity_id: str
+) -> HomeKitConfigEntry | None:
+    """Return the accessory or bridge that shares an entity, or would."""
+    if entry := manager.accessory_entries().get(entity_id):
+        return entry
+    if entry_id := next(
+        iter(manager.bridges_sharing(entity_id)), manager.data.main_bridge
+    ):
+        return hass.config_entries.async_get_entry(entry_id)
+    return None
+
+
 @callback
 def _entity_info(
     hass: HomeAssistant,
@@ -216,10 +228,10 @@ def _entity_info(
 ) -> dict[str, dict[str, Any]]:
     """Return where Apple Home shares entities."""
     wanted = set(entity_ids) if entity_ids is not None else None
+    entity_config = manager.data.entity_config
     info: dict[str, dict[str, Any]] = {}
     for entry_id, entities in manager.data.bridges.items():
         entry = hass.config_entries.async_get_entry(entry_id)
-        entity_config = entry_config(entry).get(CONF_ENTITY_CONFIG, {}) if entry else {}
         not_added = _not_added(entry) if entry else set()
         for entity_id in entities:
             if wanted is not None and entity_id not in wanted:
@@ -260,10 +272,7 @@ def _entity_info(
                 "entry_id": entry.entry_id,
                 "entry_ids": [entry.entry_id],
                 "kind": "accessory",
-                "show_as": entry_config(entry)
-                .get(CONF_ENTITY_CONFIG, {})
-                .get(entity_id, {})
-                .get(CONF_TYPE),
+                "show_as": entity_config.get(entity_id, {}).get(CONF_TYPE),
             }
     return info
 
@@ -681,16 +690,12 @@ def ws_entity_config_get(
             msg["id"], websocket_api.ERR_NOT_FOUND, "Entity not found"
         )
         return
-    entry = hass.data[DATA_MANAGER].entry_for_entity_config(entity_id)
-    values: dict[str, Any] = {}
+    manager = hass.data[DATA_MANAGER]
+    entry = _sharing_entry(hass, manager, entity_id)
+    values = to_form(manager.data.entity_config.get(entity_id, {}))
     # Detect as the bridge does; a disabled entry from before the setting
     # was added still links the last sensor of each kind
-    unique_only = True
-    if entry is not None:
-        values = to_form(
-            entry_config(entry).get(CONF_ENTITY_CONFIG, {}).get(entity_id, {})
-        )
-        unique_only = entry.data.get(CONF_UNIQUE_LINKED_SENSORS, False)
+    unique_only = entry.data.get(CONF_UNIQUE_LINKED_SENSORS, False) if entry else True
     detected = {
         key: value
         for key, value in async_detect_linked_sensors(
@@ -718,32 +723,18 @@ def ws_entity_config_get(
         probatio.Required("config"): dict,
     }
 )
-@callback
-def ws_entity_config_update(
+@websocket_api.async_response
+async def ws_entity_config_update(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Change the HomeKit options of an entity."""
     entity_id: str = msg[CONF_ENTITY_ID]
-    if (entry := hass.data[DATA_MANAGER].entry_for_entity_config(entity_id)) is None:
-        connection.send_error(
-            msg["id"], websocket_api.ERR_NOT_SUPPORTED, "Apple Home is not set up"
-        )
-        return
     try:
         config = from_form(entity_id, msg["config"])
     except probatio.Invalid as err:
         connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
         return
-    all_config = {
-        key: value
-        for key, value in entry_config(entry).get(CONF_ENTITY_CONFIG, {}).items()
-        if key != entity_id
-    }
-    if config:
-        all_config[entity_id] = config
-    hass.config_entries.async_update_entry(
-        entry, options={**entry.options, CONF_ENTITY_CONFIG: all_config}
-    )
+    await hass.data[DATA_MANAGER].async_set_entity_config(entity_id, config)
     connection.send_result(msg["id"])
 
 

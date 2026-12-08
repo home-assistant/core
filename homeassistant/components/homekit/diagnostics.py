@@ -10,7 +10,7 @@ from homeassistant.const import ATTR_CODE
 from homeassistant.core import HomeAssistant
 
 from .accessories import HomeAccessory, HomeBridge
-from .const import CONF_STREAM_SOURCE
+from .const import CONF_STREAM_SOURCE, DATA_MANAGER
 from .models import HomeKitConfigEntry
 
 # Lock and alarm codes, and camera stream sources that can hold credentials
@@ -30,6 +30,8 @@ async def async_get_config_entry_diagnostics(
             "data": dict(entry.data),
             "options": dict(entry.options),
         },
+        # Apple Home keeps them for every bridge and accessory
+        "entity_config": hass.data[DATA_MANAGER].data.entity_config,
     }
     if homekit.iid_storage:
         data["iid_storage"] = homekit.iid_storage.allocations

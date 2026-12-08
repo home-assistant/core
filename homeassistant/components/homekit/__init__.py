@@ -287,6 +287,8 @@ async def async_migrate_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) ->
 
 async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
     """Set up HomeKit from a config entry."""
+    manager: AppleHomeManager = hass.data[DATA_MANAGER]
+    manager.async_take_entity_config(entry)
     _async_import_options_from_data_if_missing(hass, entry)
 
     conf = entry.data
@@ -302,14 +304,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
     ) or await network.async_get_announce_addresses(hass)
 
     homekit_mode: str = options.get(CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE)
-    entity_config: dict[str, Any] = deepcopy(options.get(CONF_ENTITY_CONFIG, {}))
+    entity_config = deepcopy(manager.data.entity_config)
     devices: list[str] = options.get(CONF_DEVICES, [])
     entity_ids: Callable[[], list[str]]
     if entry_is_accessory(entry):
         entity_ids = partial(_accessory_entity_ids, entry)
     else:
         # Apple Home decides what a bridge shares
-        manager: AppleHomeManager = hass.data[DATA_MANAGER]
         manager.async_add_bridge(entry)
         entity_ids = partial(manager.bridge_entities, entry.entry_id)
 
@@ -433,7 +434,10 @@ async def _async_update_listener(
         await hass.config_entries.async_reload(entry.entry_id)
         return
     entry_data.saved_config = new
-    await entry_data.homekit.async_update_entity_config(new.get(CONF_ENTITY_CONFIG, {}))
+    # The options flow still edits entity options in the entry
+    manager: AppleHomeManager = hass.data[DATA_MANAGER]
+    if manager.async_take_entity_config(entry):
+        await manager.async_push_entity_config()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
