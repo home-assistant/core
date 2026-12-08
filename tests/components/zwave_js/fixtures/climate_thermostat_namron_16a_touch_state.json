@@ -638,10 +638,7 @@
   "interviewAttempts": 0,
   "isFrequentListening": false,
   "maxDataRate": 100000,
-  "supportedDataRates": [
-    40000,
-    100000
-  ],
+  "supportedDataRates": [40000, 100000],
   "protocolVersion": 3,
   "supportsBeaming": true,
   "supportsSecurity": false,
@@ -681,13 +678,9 @@
     },
     "nlwr": {
       "protocolDataRate": 3,
-      "repeaters": [
-        29
-      ],
+      "repeaters": [29],
       "rssi": -92,
-      "repeaterRSSI": [
-        -58
-      ]
+      "repeaterRSSI": [-58]
     }
   },
   "highestSecurityClass": 0,
@@ -1596,9 +1589,7 @@
         "stateful": true,
         "secret": false
       },
-      "value": [
-        "1.31"
-      ]
+      "value": ["1.31"]
     },
     {
       "endpoint": 0,
