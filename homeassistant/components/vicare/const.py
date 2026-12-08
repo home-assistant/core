@@ -41,13 +41,6 @@ CONF_CIRCUIT = "circuit"
 
 DEFAULT_CACHE_DURATION = 60
 
-HA_TO_VICARE_HOT_WATER_MODE = {
-    "on": "on",
-    "normal": "normal",
-    "top": "top",
-    "temp_2": "temp-2",
-}
-
 VICARE_API_ERRORS = (
     PyViCareDeviceCommunicationError,
     PyViCareInternalServerError,

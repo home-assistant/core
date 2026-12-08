@@ -156,6 +156,7 @@ def write_schedule(write: Callable[[], Any], not_set_key: str) -> None:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key=not_set_key,
+            translation_placeholders={"error": err.message},
         ) from err
     except VICARE_API_ERRORS as err:
         raise HomeAssistantError(

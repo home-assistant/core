@@ -5,10 +5,7 @@ import logging
 from typing import Any, override
 
 from PyViCare.PyViCareHeatingDevice import HeatingCircuit as PyViCareHeatingCircuit
-from PyViCare.PyViCareUtils import (
-    PyViCareCommandError,
-    PyViCareNotSupportedFeatureError,
-)
+from PyViCare.PyViCareUtils import PyViCareNotSupportedFeatureError
 
 from homeassistant.components.water_heater import (
     WaterHeaterEntity,
@@ -17,10 +14,10 @@ from homeassistant.components.water_heater import (
 )
 from homeassistant.const import ATTR_MODE, PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant, ServiceResponse
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN, HA_TO_VICARE_HOT_WATER_MODE, VICARE_API_ERRORS
+from .const import DOMAIN
 from .entity import ViCareEntity
 from .schedule import (
     ScheduleConstraints,
@@ -30,7 +27,7 @@ from .schedule import (
     validate_slots,
     write_schedule,
 )
-from .services import HA_TO_VICARE_CIRCULATION_MODE
+from .services import HA_TO_VICARE_CIRCULATION_MODE, HA_TO_VICARE_HOT_WATER_MODE
 from .types import ViCareConfigEntry, ViCareDevice
 from .utils import get_circuits
 
@@ -196,19 +193,10 @@ class ViCareWater(ViCareEntity, WaterHeaterEntity):
         new_schedule = to_vicare_schedule(
             schedule, slots_by_day, HA_TO_VICARE_CIRCULATION_MODE
         )
-        try:
-            self._api.setDomesticHotWaterCirculationSchedule(new_schedule)
-        except PyViCareCommandError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="circulation_schedule_not_set",
-                translation_placeholders={"error": err.message},
-            ) from err
-        except VICARE_API_ERRORS as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error",
-            ) from err
+        write_schedule(
+            lambda: self._api.setDomesticHotWaterCirculationSchedule(new_schedule),
+            "circulation_schedule_not_set",
+        )
 
     def _get_circulation_schedule(self) -> dict[str, Any]:
         """Return the raw circulation schedule or raise if unsupported."""

@@ -13,7 +13,7 @@ from homeassistant.const import ATTR_MODE
 from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.helpers import config_validation as cv, service
 
-from .const import DOMAIN, HA_TO_VICARE_HOT_WATER_MODE
+from .const import DOMAIN
 
 
 class ViCareService(StrEnum):
@@ -49,6 +49,15 @@ HA_TO_VICARE_CIRCULATION_MODE = {
     "on": "on",
     "cycles_5_25": "5/25-cycles",
     "cycles_5_10": "5/10-cycles",
+}
+
+# Every mode in the PyViCare device dumps. top, normal and temp-2 are the time
+# phase statuses of the Vitotronic 200 WO1C heat pump control unit.
+HA_TO_VICARE_HOT_WATER_MODE = {
+    "on": "on",
+    "normal": "normal",
+    "top": "top",
+    "temp_2": "temp-2",
 }
 
 

@@ -837,7 +837,7 @@
       "message": "This device does not support a domestic hot water circulation schedule"
     },
     "hot_water_schedule_not_set": {
-      "message": "The device rejected the domestic hot water schedule"
+      "message": "Unable to set the domestic hot water schedule: {error}"
     },
     "hot_water_schedule_not_supported": {
       "message": "This device does not support a domestic hot water schedule"
@@ -885,8 +885,8 @@
       "options": {
         "normal": "Normal",
         "on": "[%key:common::state::on%]",
-        "temp_2": "Secondary temperature",
-        "top": "Top"
+        "temp_2": "Temp. 2",
+        "top": "Top section"
       }
     }
   },

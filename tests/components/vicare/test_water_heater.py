@@ -666,18 +666,18 @@ async def test_set_hot_water_schedule_constraint_violation(
 
 
 @pytest.mark.parametrize(
-    ("side_effect", "translation_key"),
+    ("side_effect", "message"),
     [
         pytest.param(
             PyViCareCommandError("invalid schedule"),
-            "hot_water_schedule_not_set",
+            'Unable to set the domestic hot water schedule: Command failed with message "invalid schedule"',
             id="command_error",
         ),
         pytest.param(
             PyViCareInternalServerError(
                 {"statusCode": 0, "message": "unreachable", "viErrorId": "n/a"}
             ),
-            "api_error",
+            "Unable to communicate with the ViCare API",
             id="server_error",
         ),
     ],
@@ -686,7 +686,7 @@ async def test_set_hot_water_schedule_error(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     side_effect: Exception,
-    translation_key: str,
+    message: str,
 ) -> None:
     """Test a failing schedule write is reported to the user."""
     mock_vicare = MockPyViCare(HOT_WATER_SCHEDULE_FIXTURES)
@@ -703,7 +703,7 @@ async def test_set_hot_water_schedule_error(
             },
             blocking=True,
         )
-    assert exc_info.value.translation_key == translation_key
+    assert str(exc_info.value) == message
 
 
 @pytest.mark.parametrize(
