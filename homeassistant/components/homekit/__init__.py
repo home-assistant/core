@@ -354,6 +354,11 @@ def _async_pin_legacy_accessory(hass: HomeAssistant, entry: HomeKitConfigEntry) 
         None,
     )
     if entity_id is None:
+        _LOGGER.warning(
+            "HomeKit accessory %s pairs no entity, nothing matches its filter: %s",
+            entry.title,
+            config.get(CONF_FILTER, {}),
+        )
         return
     options = {
         **entry.options,
@@ -843,6 +848,9 @@ class HomeKit:
                 await self._async_prepare_entity(state, device_lookup)
         if self.status == STATUS_RUNNING:
             await self.async_reload_accessories(changed)
+            # Reloading only recreates accessories, so try the ones it could not add
+            if not changed.isdisjoint(self.not_added):
+                await self.async_sync_bridged_entities()
 
     async def async_start(self, *args: Any) -> None:
         """Load storage and start."""
