@@ -5,6 +5,7 @@ from homeassistant.util.signal_type import SignalTypeFormat
 
 # #### Misc ####
 DEBOUNCE_TIMEOUT = 0.5
+MAX_DEVICES = 150  # includes the bridge
 DEVICE_PRECISION_LEEWAY = 6
 DOMAIN = "homekit"
 PERSIST_LOCK_DATA = f"{DOMAIN}_persist_lock"
