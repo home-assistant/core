@@ -1313,6 +1313,31 @@ async def test_two_yaml_alarms_set_up_together_import_the_first(
 
 
 @pytest.mark.usefixtures("mock_concord232_client")
+@pytest.mark.parametrize(
+    ("yaml_mode", "expected"),
+    [
+        ("silent", MODE_SILENT),
+        ("Silent", MODE_SILENT),
+        (" SILENT ", MODE_SILENT),
+        ("audible", MODE_AUDIBLE),
+        ("loud", MODE_AUDIBLE),
+        ("", MODE_AUDIBLE),
+    ],
+)
+async def test_import_normalizes_mode(
+    hass: HomeAssistant, yaml_mode: str, expected: str
+) -> None:
+    """Test the free-text YAML mode becomes a mode the options flow knows."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_IMPORT},
+        data={**ALARM_YAML, CONF_MODE: yaml_mode},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"][CONF_MODE] == expected
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
 async def test_options_flow_preserves_panel_name(hass: HomeAssistant) -> None:
     """Test saving code and mode keeps the imported panel name and entity."""
     await async_import_yaml(hass, ALARM_YAML)

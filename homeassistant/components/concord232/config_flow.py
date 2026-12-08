@@ -85,6 +85,16 @@ OPTIONS_SCHEMA = probatio.Schema(
 IMPORT_ERRORS = ("cannot_connect", "invalid_host")
 
 
+def _normalize_mode(mode: str) -> str:
+    """Return the arm-home mode for the mode of a YAML alarm panel.
+
+    The YAML schema accepted any string and only an exact "silent" armed
+    silently. The options flow only offers the known modes.
+    """
+    mode = mode.strip().lower()
+    return mode if mode in (MODE_AUDIBLE, MODE_SILENT) else DEFAULT_MODE
+
+
 def _try_connect(host: str, port: int) -> str | None:
     """Return an error key, or None when a Concord232 server answers."""
     try:
@@ -214,7 +224,7 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
                     key: block[key] for key in (CONF_NAME, CONF_CODE) if key in block
                 }
                 if CONF_MODE in block:
-                    alarm_options[CONF_MODE] = block[CONF_MODE]
+                    alarm_options[CONF_MODE] = _normalize_mode(block[CONF_MODE])
         if not platforms:
             return self.async_abort(reason="already_configured")
 
