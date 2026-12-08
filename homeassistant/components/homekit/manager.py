@@ -754,9 +754,7 @@ class AppleHomeManager:
 
     async def _async_add_overflow_bridge(self) -> None:
         try:
-            entry = await self.async_create_bridge_entry(
-                self._next_bridge_name(), Rules.empty()
-            )
+            entry = await self.async_create_bridge_entry(None, Rules.empty())
         # Not expected: the bridge step does not abort, and reconcile asks for
         # no bridge while Apple Home is switched off
         except EntryNotCreated as err:
