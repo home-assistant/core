@@ -5,10 +5,9 @@ from typing import Any, override
 import probatio
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
@@ -43,12 +42,14 @@ class MatrixNotificationService(BaseNotificationService):
     @override
     def send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send the message to the Matrix server."""
-        target_rooms: list[RoomID] = kwargs.get(ATTR_TARGET) or [self._default_room]
+        target_rooms: list[RoomID] = kwargs.get(NotifyServiceArgument.TARGET) or [
+            self._default_room
+        ]
         service_data: dict[str, Any] = {
             MatrixServiceArgument.TARGET: target_rooms,
             MatrixServiceArgument.MESSAGE: message,
         }
-        if (data := kwargs.get(ATTR_DATA)) is not None:
+        if (data := kwargs.get(NotifyServiceArgument.DATA)) is not None:
             service_data[MatrixServiceArgument.DATA] = data
         self.hass.services.call(
             DOMAIN, MatrixService.SEND_MESSAGE, service_data=service_data

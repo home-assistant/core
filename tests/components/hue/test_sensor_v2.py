@@ -4,11 +4,9 @@ from unittest.mock import Mock
 
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components import hue
 from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonArrayType
 
 from .conftest import setup_bridge, setup_platform
@@ -88,8 +86,6 @@ async def test_enable_sensor(
     """Test enabling of the by default disabled zigbee_connectivity sensor."""
     await mock_bridge_v2.api.load_test_data(v2_resources_test_data)
     await setup_bridge(hass, mock_bridge_v2, mock_config_entry_v2)
-
-    assert await async_setup_component(hass, hue.DOMAIN, {}) is True
     await hass.async_block_till_done()
     await hass.config_entries.async_forward_entry_setups(
         mock_config_entry_v2, [Platform.SENSOR]

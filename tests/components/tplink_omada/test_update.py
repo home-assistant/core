@@ -23,20 +23,18 @@ from homeassistant.components.tplink_omada.coordinator import (
     POLL_DEVICES,
 )
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
     DOMAIN as UPDATE_DOMAIN,
     UpdateEntityFeature,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
-    CommonServiceArgument,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -116,7 +114,7 @@ async def test_firmware_download_in_progress(
     # Verify update entity shows in progress
     entity = hass.states.get(entity_id)
     assert entity is not None
-    assert entity.attributes.get(ATTR_IN_PROGRESS) is True
+    assert entity.attributes.get(UpdateEntityStateAttribute.IN_PROGRESS) is True
 
 
 async def test_install_firmware_success(
@@ -136,7 +134,7 @@ async def test_install_firmware_success(
     await hass.services.async_call(
         UPDATE_DOMAIN,
         UpdateService.INSTALL,
-        {CommonServiceArgument.ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -191,9 +189,14 @@ async def test_install_controller_firmware_success(
     entity = hass.states.get(entity_id)
     assert entity is not None
     assert entity.state == STATE_ON
-    assert entity.attributes[ATTR_INSTALLED_VERSION] == expected_installed_version
-    assert entity.attributes[ATTR_LATEST_VERSION] == latest_version
-    assert entity.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert (
+        entity.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == expected_installed_version
+    )
+    assert (
+        entity.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == latest_version
+    )
+    assert entity.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         UpdateEntityFeature.RELEASE_NOTES | UpdateEntityFeature.INSTALL
     )
 
@@ -202,7 +205,7 @@ async def test_install_controller_firmware_success(
     await hass.services.async_call(
         UPDATE_DOMAIN,
         UpdateService.INSTALL,
-        {CommonServiceArgument.ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -294,8 +297,13 @@ async def test_controller_update_without_current_version(
     entity = hass.states.get("update.oc200_test_omada_controller_firmware")
     assert entity is not None
     assert entity.state == expected_state
-    assert entity.attributes[ATTR_INSTALLED_VERSION] == "6.2.10.17"
-    assert entity.attributes[ATTR_LATEST_VERSION] == expected_latest_version
+    assert (
+        entity.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "6.2.10.17"
+    )
+    assert (
+        entity.attributes[UpdateEntityStateAttribute.LATEST_VERSION]
+        == expected_latest_version
+    )
     assert "download_url" not in entity.attributes
 
     client = await hass_ws_client(hass)
@@ -304,7 +312,7 @@ async def test_controller_update_without_current_version(
     )
     result = await client.receive_json()
     assert result["success"]
-    assert result["result"] is None
+    assert result["result"]["release_notes"] is None
 
     device_entity = hass.states.get("update.test_poe_switch_firmware")
     assert device_entity is not None
@@ -339,9 +347,11 @@ async def test_controller_update_without_update_sections(
     entity = hass.states.get("update.oc200_test_omada_controller_firmware")
     assert entity is not None
     assert entity.state == STATE_OFF
-    assert entity.attributes[ATTR_INSTALLED_VERSION] == "6.2.10.17"
-    assert entity.attributes[ATTR_LATEST_VERSION] == "6.2.10.17"
-    assert entity.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert (
+        entity.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "6.2.10.17"
+    )
+    assert entity.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "6.2.10.17"
+    assert entity.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
     assert "download_url" not in entity.attributes
 
     mock_omada_client.install_controller_firmware.assert_not_awaited()
@@ -379,9 +389,7 @@ async def test_install_controller_firmware_without_latest_version(
         await hass.services.async_call(
             UPDATE_DOMAIN,
             UpdateService.INSTALL,
-            {
-                CommonServiceArgument.ENTITY_ID: "update.oc200_test_omada_controller_firmware"
-            },
+            {TargetKey.ENTITY_ID: "update.oc200_test_omada_controller_firmware"},
             blocking=True,
         )
     assert err.value.translation_key == "no_update_available"
@@ -431,8 +439,8 @@ async def test_controller_software_update_installed_version_prefers_status_coord
     entity = hass.states.get(entity_id)
     assert entity is not None
     assert entity.state == STATE_OFF
-    assert entity.attributes[ATTR_INSTALLED_VERSION] == "6.3.0.45"
-    assert entity.attributes[ATTR_LATEST_VERSION] == "6.3.0.45"
+    assert entity.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "6.3.0.45"
+    assert entity.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "6.3.0.45"
 
 
 async def test_controller_device_sw_version_updates_with_status_coordinator(
@@ -511,7 +519,7 @@ async def test_install_firmware_exceptions(
         await hass.services.async_call(
             UPDATE_DOMAIN,
             UpdateService.INSTALL,
-            {CommonServiceArgument.ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -566,7 +574,7 @@ async def test_install_controller_firmware_exceptions(
         await hass.services.async_call(
             UPDATE_DOMAIN,
             UpdateService.INSTALL,
-            {CommonServiceArgument.ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -585,7 +593,10 @@ async def test_controller_update_without_hardware_does_not_support_install(
     """Test software-only updates do not expose firmware installation."""
     entity = hass.states.get("update.oc200_test_omada_controller_firmware")
     assert entity is not None
-    assert not entity.attributes[ATTR_SUPPORTED_FEATURES] & UpdateEntityFeature.INSTALL
+    assert (
+        not entity.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & UpdateEntityFeature.INSTALL
+    )
 
 
 @pytest.mark.parametrize(
@@ -624,7 +635,7 @@ async def test_release_notes(
     )
     result = await client.receive_json()
 
-    assert expected_notes == result["result"]
+    assert expected_notes == result["result"]["release_notes"]
 
 
 @pytest.mark.parametrize(
@@ -721,7 +732,7 @@ async def test_controller_release_notes_content(
     result = await client.receive_json()
     assert result["success"]
     assert (
-        result["result"]
+        result["result"]["release_notes"]
         == {
             "software": software_notes,
             "hardware": hardware_notes,

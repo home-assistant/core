@@ -4,16 +4,19 @@ from unittest.mock import Mock
 
 from dynalite_devices_lib.switch import DynalitePresetSwitchDevice
 import pytest
-from pytest_homeassistant.common import mock_restore_cache
+from pytest_homeassistant.common import mock_restore_cache, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import ATTR_FRIENDLY_NAME, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers import entity_registry as er
 
 from .common import (
     ATTR_METHOD,
     ATTR_SERVICE,
     create_entity_from_device,
     create_mock_device,
+    get_entry_id_from_hass,
     run_service_tests,
 )
 
@@ -31,12 +34,17 @@ def mock_device():
     return mock_dev
 
 
-async def test_switch_setup(hass: HomeAssistant, mock_device) -> None:
+async def test_switch_setup(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    mock_device,
+) -> None:
     """Test a successful setup."""
     await create_entity_from_device(hass, mock_device)
-    entity_state = hass.states.get("switch.name")
-    assert entity_state.attributes[ATTR_FRIENDLY_NAME] == mock_device.name
-    assert entity_state.state == STATE_OFF
+    await snapshot_platform(
+        hass, entity_registry, snapshot, await get_entry_id_from_hass(hass)
+    )
     await run_service_tests(
         hass,
         mock_device,
