@@ -255,7 +255,9 @@ class AppleHomeManager:
 
         Its accessory keeps its ID, so the Apple Home app sees no change.
         """
-        for entry_id, entities in self.data.bridges.items():
+        data = self.data
+        data.rules = data.rules.with_renamed(old_entity_id, new_entity_id)
+        for entry_id, entities in data.bridges.items():
             if old_entity_id in entities:
                 entities[entities.index(old_entity_id)] = new_entity_id
             rules = self.bridge_rules(entry_id)
