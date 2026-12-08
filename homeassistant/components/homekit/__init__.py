@@ -135,6 +135,7 @@ from .util import (
     remove_state_files_for_entry_id,
     validate_entity_config,
 )
+from .websocket_api import async_setup_websocket_api
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -214,6 +215,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         manager.async_shutdown()
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_shutdown)
+    async_setup_websocket_api(hass)
     if DOMAIN not in config:
         return True
 
