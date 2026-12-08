@@ -5694,6 +5694,17 @@ async def test_vacuum_discovery_without_power_controller(
     assert_endpoint_capabilities(appliance, "Alexa.EndpointHealth", "Alexa")
 
 
+@pytest.fixture
+def mock_supports_hls() -> Generator[None]:
+    """Let a camera state without a camera entity play HLS."""
+    with patch(
+        "homeassistant.components.alexa.entities.CameraCapabilities._supports_hls",
+        return_value=True,
+    ):
+        yield
+
+
+@pytest.mark.usefixtures("mock_supports_hls")
 async def test_camera_discovery(hass: HomeAssistant, mock_stream: None) -> None:
     """Test camera discovery."""
     device = (
@@ -5752,6 +5763,7 @@ async def test_camera_discovery_without_stream(hass: HomeAssistant) -> None:
         ("https://correctschemaandport.org", 3),
     ],
 )
+@pytest.mark.usefixtures("mock_supports_hls")
 async def test_camera_hass_urls(
     hass: HomeAssistant, mock_stream: None, url: str, result: int
 ) -> None:
@@ -5945,6 +5957,13 @@ RTC_SESSION_CAPABILITY = {
             ("Alexa.RTCSessionController",),
             RTC_SESSION_CAPABILITY,
             id="webrtc_only",
+        ),
+        pytest.param(
+            {camera.StreamType.WEB_RTC},
+            "https://example.nabu.casa",
+            ("Alexa.RTCSessionController",),
+            RTC_SESSION_CAPABILITY,
+            id="webrtc_only_https",
         ),
         pytest.param(
             {camera.StreamType.HLS, camera.StreamType.WEB_RTC},
