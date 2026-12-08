@@ -807,17 +807,21 @@ async def test_yaml_platforms_spelling_host_differently_share_entry(
 async def test_import_invalid_host_creates_issue(
     hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:
-    """Test a malformed YAML host fails the import like an unreachable one."""
+    """Test a malformed YAML host fails the import with its own issue."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_IMPORT},
         data={CONF_HOST: "bad host", CONF_PORT: DEFAULT_PORT},
     )
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "cannot_connect"
-    assert issue_registry.async_get_issue(
-        DOMAIN, "deprecated_yaml_import_issue_cannot_connect_bad host_5007"
+    assert result["reason"] == "invalid_host"
+    issue = issue_registry.async_get_issue(
+        DOMAIN, "deprecated_yaml_import_issue_invalid_host_bad host_5007"
     )
+    assert issue is not None
+    assert issue.translation_key == "deprecated_yaml_import_issue_invalid_host"
+    assert issue.translation_placeholders == {"host": "bad host", "port": "5007"}
+    assert not hass.config_entries.async_entries(DOMAIN)
 
 
 @pytest.mark.usefixtures("mock_concord232_client")

@@ -81,6 +81,10 @@ OPTIONS_SCHEMA = probatio.Schema(
 )
 
 
+# The abort reasons of an import that failed, each with its own repair issue
+IMPORT_ERRORS = ("cannot_connect", "invalid_host")
+
+
 def _try_connect(host: str, port: int) -> str | None:
     """Return an error key, or None when a Concord232 server answers."""
     try:
@@ -145,28 +149,32 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
         pending.clear()
         result = await self._async_handle_import(host, port, blocks)
 
-        # Scoped per server: several YAML endpoints can import independently
-        issue_id = f"deprecated_yaml_import_issue_cannot_connect_{host}_{port}"
         if (
             result["type"] is FlowResultType.ABORT
-            and result["reason"] == "cannot_connect"
+            and (reason := result["reason"]) in IMPORT_ERRORS
         ):
+            # Scoped per server: several YAML endpoints can import independently
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
-                issue_id,
+                f"deprecated_yaml_import_issue_{reason}_{host}_{port}",
                 breaks_in_ha_version="2027.6.0",
                 is_fixable=False,
                 issue_domain=DOMAIN,
                 severity=ir.IssueSeverity.WARNING,
-                translation_key="deprecated_yaml_import_issue_cannot_connect",
+                translation_key=f"deprecated_yaml_import_issue_{reason}",
                 translation_placeholders={"host": host, "port": str(port)},
             )
             return result
 
         if any(CONF_NAME in block for block in blocks):
             self.hass.data.setdefault(DATA_IMPORTED_ALARMS, set()).add((host, port))
-        ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+        # A malformed host never imports, so only this issue can be outdated
+        ir.async_delete_issue(
+            self.hass,
+            DOMAIN,
+            f"deprecated_yaml_import_issue_cannot_connect_{host}_{port}",
+        )
         ir.async_create_issue(
             self.hass,
             HOMEASSISTANT_DOMAIN,
@@ -220,8 +228,8 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             return self.async_abort(reason="already_configured")
 
-        if await self.hass.async_add_executor_job(_try_connect, host, port):
-            return self.async_abort(reason="cannot_connect")
+        if error := await self.hass.async_add_executor_job(_try_connect, host, port):
+            return self.async_abort(reason=error)
 
         options = dict(alarm_options)
         if zone_options is not None:
