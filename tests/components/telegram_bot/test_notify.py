@@ -74,21 +74,28 @@ async def test_send_message(
 
 @pytest.mark.usefixtures("webhook_bot")
 @pytest.mark.parametrize(
-    "error",
+    ("error", "translation_key", "translation_placeholders"),
     [
         pytest.param(
             NetworkError("httpx.ConnectError: All connection attempts failed"),
+            "cannot_connect",
+            None,
             id="network_error",
         ),
-        pytest.param(TimedOut("Timed out"), id="timed_out"),
+        pytest.param(TimedOut("Timed out"), "cannot_connect", None, id="timed_out"),
         pytest.param(
-            Forbidden("Forbidden: bot was blocked by the user"), id="forbidden"
+            Forbidden("Forbidden: bot was blocked by the user"),
+            "action_failed",
+            {"error": "Forbidden: bot was blocked by the user"},
+            id="forbidden",
         ),
     ],
 )
 async def test_send_message_telegram_error(
     hass: HomeAssistant,
     error: Exception,
+    translation_key: str,
+    translation_placeholders: dict[str, str] | None,
 ) -> None:
     """Test a Telegram error is raised as HomeAssistantError."""
 
@@ -112,8 +119,8 @@ async def test_send_message_telegram_error(
     mock_send_message.assert_called_once()
     assert err.value.__cause__ is error
     assert err.value.translation_domain == DOMAIN
-    assert err.value.translation_key == "action_failed"
-    assert err.value.translation_placeholders == {"error": str(error)}
+    assert err.value.translation_key == translation_key
+    assert err.value.translation_placeholders == translation_placeholders
 
     # A failed send is not recorded as a notification
     state = hass.states.get("notify.mock_chat")
