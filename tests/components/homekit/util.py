@@ -13,6 +13,7 @@ from syrupy.types import PropertyMatcher, PropertyPath, SerializableData
 from homeassistant.components.homekit.accessories import HomeAccessory
 from homeassistant.components.homekit.const import DOMAIN, MANAGEMENT_AUTO
 from homeassistant.components.homekit.manager import NOTIFY_COOLDOWN
+from homeassistant.components.homekit.rules import Rules
 from homeassistant.components.homekit.store import STORAGE_KEY
 from homeassistant.const import CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
@@ -190,8 +191,10 @@ def stored_apple_home(
         "key": STORAGE_KEY,
         "data": {
             "management": MANAGEMENT_AUTO,
+            "rules": Rules().as_dict(),
             "main_bridge": main_bridge,
             "bridges": bridges,
+            "entity_config": {},
             "dismissed_suggestions": [],
             "known_suggestions": None,
             "new_accessories": [],

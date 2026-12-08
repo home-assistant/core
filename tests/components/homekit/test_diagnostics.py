@@ -54,6 +54,7 @@ async def test_config_entry_not_running(
             "title": "Mock Title",
             "version": 1,
         },
+        "entity_config": {},
         "status": 0,
     }
 
@@ -87,7 +88,7 @@ async def test_config_entry_redacts_codes(
 
     diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
 
-    assert diag["config-entry"]["options"][CONF_ENTITY_CONFIG] == {
+    assert diag["entity_config"] == {
         "lock.front_door": {ATTR_CODE: "**REDACTED**"},
         "camera.porch": {CONF_STREAM_SOURCE: "**REDACTED**"},
     }
@@ -209,6 +210,7 @@ async def test_config_entry_running(
         },
         "config_version": 2,
         "pairing_id": ANY,
+        "entity_config": {},
         "status": 1,
     }
 
@@ -376,6 +378,7 @@ async def test_config_entry_accessory(
                 "A2___": 8,
             }
         },
+        "entity_config": {},
         "status": 1,
     }
     with (
@@ -721,6 +724,7 @@ async def test_config_entry_with_trigger_accessory(
         },
         "config_version": 2,
         "pairing_id": ANY,
+        "entity_config": {},
         "status": 1,
     }
 

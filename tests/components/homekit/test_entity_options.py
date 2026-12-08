@@ -9,6 +9,7 @@ from homeassistant.components.homekit.const import (
     CONF_ENTITY_CONFIG,
     CONF_RULES,
     CONF_UNIQUE_LINKED_SENSORS,
+    DATA_MANAGER,
     DOMAIN,
     MANAGEMENT_MANUAL,
 )
@@ -238,7 +239,7 @@ async def test_editing_keeps_options_of_a_bridge_not_loaded(
     hass_storage: dict[str, Any],
     ws_client: AppleHomeClient,
 ) -> None:
-    """Test editing one entity keeps the others' options of a disabled bridge.
+    """Test a disabled bridge's options from YAML are kept, and can be edited.
 
     A bridge that was not set up since it got options from YAML still has
     them in its data.
@@ -271,7 +272,8 @@ async def test_editing_keeps_options_of_a_bridge_not_loaded(
         config={CONF_NAME: "Kitchen light"},
     )
 
-    assert bridge.options[CONF_ENTITY_CONFIG] == {
+    assert hass.data[DATA_MANAGER].data.entity_config == {
         "light.kitchen": {CONF_NAME: "Kitchen light"},
         "light.porch": {CONF_NAME: "Porch"},
     }
+    assert CONF_ENTITY_CONFIG not in bridge.data
