@@ -26,6 +26,7 @@ from homeassistant.components.concord232 import (
     async_import_yaml,
     binary_sensor,
 )
+from homeassistant.components.concord232.config_flow import Concord232ConfigFlow
 from homeassistant.components.concord232.const import (
     CONF_EXCLUDE_ZONES,
     CONF_PLATFORMS,
@@ -326,14 +327,17 @@ async def test_yaml_sensor_platform_creates_no_alarm_panel(
     assert hass.states.get("binary_sensor.front_door") is not None
     assert not hass.states.async_entity_ids(ALARM_DOMAIN)
 
-    # Reloading or changing the options does not add the panel either
-    result = await hass.config_entries.options.async_init(entries[0].entry_id)
-    await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_MODE: MODE_SILENT}
-    )
+    # Reloading does not add the panel either
+    await hass.config_entries.async_reload(entries[0].entry_id)
     await hass.async_block_till_done()
     assert hass.states.get("binary_sensor.front_door") is not None
     assert not hass.states.async_entity_ids(ALARM_DOMAIN)
+
+    # The options only configure the panel, so there are none to change
+    assert not Concord232ConfigFlow.async_supports_options_flow(entries[0])
+    result = await hass.config_entries.options.async_init(entries[0].entry_id)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_alarm_panel"
 
     assert await hass.config_entries.async_unload(entries[0].entry_id)
     await hass.async_block_till_done()
@@ -369,19 +373,17 @@ async def test_later_alarm_import_adds_panel_with_its_yaml_code(
     hass: HomeAssistant, mock_concord232_client: MagicMock
 ) -> None:
     """Test alarm YAML added later adds the panel, protected by its code."""
-    await import_yaml(hass, {**USER_INPUT, CONF_EXCLUDE_ZONES: [2]})
-    await hass.async_block_till_done()
-    entry = hass.config_entries.async_entries(DOMAIN)[0]
-    assert not hass.states.async_entity_ids(ALARM_DOMAIN)
-
-    # Options saved while the entry had no panel must not strip the code,
-    # mode or name the alarm YAML asks for when it adds the panel
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_MODE: MODE_AUDIBLE}
+    # A code and mode the entry stored while it had no panel must not strip
+    # or replace the code, mode or name the alarm YAML asks for
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        title="localhost",
+        data={**USER_INPUT, CONF_PLATFORMS: SENSORS_ONLY},
+        options={CONF_CODE: "", CONF_MODE: MODE_AUDIBLE, CONF_EXCLUDE_ZONES: [2]},
     )
-    await hass.async_block_till_done()
-    assert entry.options[CONF_CODE] == ""
+    await setup_integration(hass, entry)
+    assert not hass.states.async_entity_ids(ALARM_DOMAIN)
 
     await import_yaml(hass, ALARM_YAML)
     await hass.async_block_till_done()
@@ -408,6 +410,45 @@ async def test_later_alarm_import_adds_panel_with_its_yaml_code(
         blocking=True,
     )
     mock_concord232_client.arm.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+async def test_later_alarm_import_drops_stale_code_and_mode(
+    hass: HomeAssistant, mock_concord232_client: MagicMock
+) -> None:
+    """Test a code stored without a panel does not gate a panel without code."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        title="localhost",
+        data={**USER_INPUT, CONF_PLATFORMS: SENSORS_ONLY},
+        options={CONF_CODE: "9999", CONF_MODE: MODE_SILENT, CONF_EXCLUDE_ZONES: [2]},
+    )
+    await setup_integration(hass, entry)
+
+    # As the alarm platform schema passes a panel without code and mode
+    await import_yaml(
+        hass, {**USER_INPUT, CONF_NAME: "Test Alarm", CONF_MODE: MODE_AUDIBLE}
+    )
+
+    assert entry.data == {**USER_INPUT, CONF_PLATFORMS: BOTH_PLATFORMS}
+    assert entry.options == {
+        CONF_NAME: "Test Alarm",
+        CONF_MODE: MODE_AUDIBLE,
+        CONF_EXCLUDE_ZONES: [2],
+    }
+    state = hass.states.get("alarm_control_panel.test_alarm")
+    assert state is not None
+    assert state.attributes[ATTR_CODE_ARM_REQUIRED] is False
+    assert Concord232ConfigFlow.async_supports_options_flow(entry)
+
+    await hass.services.async_call(
+        ALARM_DOMAIN,
+        AlarmControlPanelService.ARM_HOME,
+        {TargetKey.ENTITY_ID: "alarm_control_panel.test_alarm"},
+        blocking=True,
+    )
+    mock_concord232_client.arm.assert_called_once_with("stay")
 
 
 @pytest.mark.usefixtures("mock_concord232_client")
@@ -464,6 +505,7 @@ async def test_options_flow(
 ) -> None:
     """Test the options flow sets code and mode."""
     await setup_integration(hass, mock_config_entry)
+    assert Concord232ConfigFlow.async_supports_options_flow(mock_config_entry)
 
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
@@ -1678,8 +1720,8 @@ async def test_two_yaml_alarms_set_up_together_import_the_first(
     ("yaml_mode", "expected"),
     [
         ("silent", MODE_SILENT),
-        ("Silent", MODE_SILENT),
-        (" SILENT ", MODE_SILENT),
+        ("Silent", MODE_AUDIBLE),
+        (" silent ", MODE_AUDIBLE),
         ("audible", MODE_AUDIBLE),
         ("loud", MODE_AUDIBLE),
         ("", MODE_AUDIBLE),
@@ -1688,7 +1730,10 @@ async def test_two_yaml_alarms_set_up_together_import_the_first(
 async def test_import_normalizes_mode(
     hass: HomeAssistant, yaml_mode: str, expected: str
 ) -> None:
-    """Test the free-text YAML mode becomes a mode the options flow knows."""
+    """Test the free-text YAML mode keeps arming the way it did in YAML.
+
+    Only an exact "silent" armed silently.
+    """
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_IMPORT},

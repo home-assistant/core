@@ -30,6 +30,9 @@ from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
 )
 from homeassistant.util.hass_dict import HassKey
 
@@ -73,7 +76,9 @@ USER_SCHEMA = probatio.Schema(
 
 OPTIONS_SCHEMA = probatio.Schema(
     {
-        probatio.Optional(CONF_CODE): str,
+        probatio.Optional(CONF_CODE): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
         probatio.Required(CONF_MODE, default=DEFAULT_MODE): SelectSelector(
             SelectSelectorConfig(
                 options=[MODE_AUDIBLE, MODE_SILENT],
@@ -93,10 +98,10 @@ def _normalize_mode(mode: str) -> str:
     """Return the arm-home mode for the mode of a YAML alarm panel.
 
     The YAML schema accepted any string and only an exact "silent" armed
-    silently. The options flow only offers the known modes.
+    silently, so every other value keeps arming audibly. The options flow
+    only offers the known modes.
     """
-    mode = mode.strip().lower()
-    return mode if mode in (MODE_AUDIBLE, MODE_SILENT) else DEFAULT_MODE
+    return MODE_SILENT if mode == MODE_SILENT else MODE_AUDIBLE
 
 
 def _try_connect(host: str, port: int, platforms: Collection[Platform]) -> str | None:
@@ -147,6 +152,17 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> Concord232OptionsFlow:
         """Create the options flow."""
         return Concord232OptionsFlow()
+
+    @classmethod
+    @callback
+    @override
+    def async_supports_options_flow(cls, config_entry: Concord232ConfigEntry) -> bool:
+        """Return options flow support for this entry.
+
+        The options configure the alarm control panel, which an entry
+        imported from YAML without one does not have.
+        """
+        return Platform.ALARM_CONTROL_PANEL in entry_platforms(config_entry)
 
     @override
     async def async_step_user(
@@ -301,8 +317,14 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
             and Platform.ALARM_CONTROL_PANEL not in current_platforms
         ):
             # The YAML adds the alarm panel to an entry that only had zone
-            # sensors: the new panel gets the name, code and mode of its YAML
-            options = {**entry.options, **alarm_options}
+            # sensors: the new panel gets the name, code and mode of its YAML.
+            # A code or mode the entry stored without a panel is dropped, so
+            # it cannot gate a panel whose YAML sets no code
+            options = {
+                key: value
+                for key, value in entry.options.items()
+                if key not in (CONF_CODE, CONF_MODE)
+            } | alarm_options
         else:
             # Name, code, mode and title only fill gaps: the UI can change
             # code and mode, and the name must stay what the panel started with
@@ -381,6 +403,8 @@ class Concord232OptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage the options."""
+        if Platform.ALARM_CONTROL_PANEL not in entry_platforms(self.config_entry):
+            return self.async_abort(reason="no_alarm_panel")
         if user_input is not None:
             options = {**user_input}
             # An explicit "" keeps a later YAML import from refilling a cleared code
