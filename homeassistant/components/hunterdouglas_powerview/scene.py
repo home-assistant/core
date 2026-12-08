@@ -36,7 +36,9 @@ async def async_setup_entry(
             for room_id in scene.room_id
         )
         pvscenes.append(
-            PowerViewScene(pv_entry.coordinator, pv_entry.device_info, room_name, scene)
+            PowerViewScene(
+                pv_entry.shade_coordinator, pv_entry.device_info, room_name, scene
+            )
         )
     async_remove_stale_scenes(hass, entry, pvscenes)
     async_add_entities(pvscenes)

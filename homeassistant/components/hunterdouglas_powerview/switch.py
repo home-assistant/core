@@ -1,10 +1,10 @@
-"""Switches for Hunter Douglas Powerview advanced features."""
+"""Switches for Hunter Douglas PowerView schedules."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final, override
 
-from aiopvapi.helpers.constants import ATTR_NAME, FUNCTION_SCHEDULE
+from aiopvapi.helpers.constants import FUNCTION_SCHEDULE
 from aiopvapi.resources.automation import Automation
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
@@ -12,7 +12,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import PowerviewShadeUpdateCoordinator
+from .coordinator import PowerviewScheduleUpdateCoordinator
 from .entity import HDEntity
 from .model import PowerviewConfigEntry, PowerviewDeviceInfo
 
@@ -24,8 +24,6 @@ class PowerviewSwitchDescription(SwitchEntityDescription):
     entity_category: EntityCategory = EntityCategory.CONFIG
     fn_create_entity: Callable[[Automation], bool]
     fn_isenabled: Callable[[Automation], bool]
-    fn_off: Callable[[Automation], Awaitable[None]]
-    fn_on: Callable[[Automation], Awaitable[None]]
 
 
 SWITCHES: Final = (
@@ -35,8 +33,6 @@ SWITCHES: Final = (
         icon="mdi:calendar-clock",
         fn_create_entity=lambda automation: automation.is_supported(FUNCTION_SCHEDULE),
         fn_isenabled=lambda automation: automation.enabled,
-        fn_off=lambda automation: automation.set_state(False),
-        fn_on=lambda automation: automation.set_state(True),
     ),
 )
 
@@ -46,71 +42,66 @@ async def async_setup_entry(
     entry: PowerviewConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the hunter douglas advanced feature switches."""
+    """Set up the PowerView schedule switches."""
     pv_entry = entry.runtime_data
+    if (coordinator := pv_entry.schedule_coordinator) is None:
+        return
+
     entities: list[SwitchEntity] = []
-    for automation in pv_entry.automation_data.values():
-        scene = pv_entry.scene_data[automation.scene_id]
-        room_name = ", ".join(
-            getattr(pv_entry.room_data.get(room_id), ATTR_NAME, "")
-            for room_id in scene.room_id
-        )
+    for automation in coordinator.data.values():
+        if pv_entry.scene_data.get(automation.scene_id) is None:
+            continue
+        await automation.fetch_associated_scene_data()
         entities.extend(
-            PowerViewSwitch(
-                pv_entry.coordinator,
-                pv_entry.device_info,
-                room_name,
-                automation,
-                description,
-            )
+            PowerViewSwitch(coordinator, pv_entry.device_info, automation, description)
             for description in SWITCHES
             if description.fn_create_entity(automation)
         )
     async_add_entities(entities)
 
 
-class PowerViewSwitch(HDEntity, SwitchEntity):
-    """Representation of a PowerView scheduled event."""
+class PowerViewSwitch(HDEntity[PowerviewScheduleUpdateCoordinator], SwitchEntity):
+    """Represent a PowerView scheduled event."""
 
     entity_description: PowerviewSwitchDescription
 
     def __init__(
         self,
-        coordinator: PowerviewShadeUpdateCoordinator,
+        coordinator: PowerviewScheduleUpdateCoordinator,
         device_info: PowerviewDeviceInfo,
-        room_name: str,
         automation: Automation,
         description: PowerviewSwitchDescription,
     ) -> None:
         """Initialize the schedule switch."""
-        super().__init__(coordinator, device_info, room_name, str(automation.id))
-        self._automation: Automation = automation
-        self._attr_translation_placeholders = {"schedule_name": str(automation.name)}
+        super().__init__(
+            coordinator, device_info, coordinator.hub.url, str(automation.id)
+        )
         self.entity_description = description
+        self._schedule_id = automation.id
+        self._attr_translation_placeholders = {
+            "schedule": automation.get_execution_string()
+        }
 
     @property
     @override
-    def is_on(self) -> bool:
-        """Return True if the schedule is enabled."""
-        return self.entity_description.fn_isenabled(self._automation)
+    def available(self) -> bool:
+        """Return whether the hub still reports the schedule."""
+        return super().available and self._schedule_id in self.coordinator.data
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return whether the schedule is enabled."""
+        if (schedule := self.coordinator.data.get(self._schedule_id)) is not None:
+            return self.entity_description.fn_isenabled(schedule)
+        return None
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable the schedule."""
-        async with self.coordinator.radio_operation_lock:
-            await self.entity_description.fn_on(self._automation)
-        self.async_write_ha_state()
+        await self.coordinator.async_set_schedule_state(self._schedule_id, True)
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable the schedule."""
-        async with self.coordinator.radio_operation_lock:
-            await self.entity_description.fn_off(self._automation)
-        self.async_write_ha_state()
-
-    @override
-    async def async_update(self) -> None:
-        """Refresh automation state."""
-        async with self.coordinator.radio_operation_lock:
-            await self._automation.refresh()
-        self.async_write_ha_state()
+        await self.coordinator.async_set_schedule_state(self._schedule_id, False)

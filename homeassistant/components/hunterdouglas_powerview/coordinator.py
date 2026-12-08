@@ -1,16 +1,20 @@
 """Coordinate data for powerview devices."""
 
 import asyncio
+from copy import copy
 from datetime import timedelta
 import logging
 from typing import TYPE_CHECKING, override
 
-from aiopvapi.helpers.aiorequest import PvApiMaintenance
+from aiopvapi.automations import Automations
+from aiopvapi.helpers.aiorequest import AioRequest, PvApiMaintenance
 from aiopvapi.hub import Hub
+from aiopvapi.resources.automation import Automation
 from aiopvapi.resources.shade_data import PowerviewShadeData
 from aiopvapi.shades import Shades
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -89,3 +93,54 @@ class PowerviewShadeUpdateCoordinator(DataUpdateCoordinator[PowerviewShadeData])
             if not get_shade_ids(device) & current_shade_ids:
                 _LOGGER.debug("removing stale shade device %s", device.name)
                 device_registry.async_remove_device(device.id)
+
+
+class PowerviewScheduleUpdateCoordinator(DataUpdateCoordinator[dict[int, Automation]]):
+    """Fetch scheduled events from a Gen 1 or Gen 2 hub."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: PowerviewConfigEntry,
+        request: AioRequest,
+        hub: Hub,
+    ) -> None:
+        """Initialize the schedule coordinator."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=f"PowerView schedules at {hub.hub_address}",
+            update_interval=timedelta(seconds=60),
+        )
+        self.hub = hub
+        self._automations = Automations(request)
+        self._schedule_lock = asyncio.Lock()
+
+    @override
+    async def _async_update_data(self) -> dict[int, Automation]:
+        """Fetch schedules without requesting each associated scene."""
+        async with self._schedule_lock:
+            try:
+                data = await self._automations.get_automations(fetch_scene_data=False)
+            except HUB_EXCEPTIONS as err:
+                raise UpdateFailed(err) from err
+        return data.processed
+
+    async def async_set_schedule_state(self, schedule_id: int, enabled: bool) -> None:
+        """Set the enabled state of a schedule."""
+        async with self._schedule_lock:
+            if (schedule := self.data.get(schedule_id)) is None:
+                raise HomeAssistantError(
+                    "The PowerView schedule is no longer available"
+                )
+            # The library changes the enabled flag before sending the request.
+            updated_schedule = copy(schedule)
+            updated_schedule.raw_data = schedule.raw_data
+            try:
+                await updated_schedule.set_state(enabled)
+            except HUB_EXCEPTIONS as err:
+                raise HomeAssistantError(
+                    "Could not update the PowerView schedule"
+                ) from err
+            self.async_set_updated_data({**self.data, schedule_id: updated_schedule})

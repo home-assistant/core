@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING
 
 from aiopvapi.helpers.aiorequest import AioRequest
 from aiopvapi.hub import Hub
-from aiopvapi.resources.automation import Automation
 from aiopvapi.resources.room import Room
 from aiopvapi.resources.scene import Scene
 from aiopvapi.resources.shade import BaseShade
@@ -13,7 +12,10 @@ from aiopvapi.resources.shade import BaseShade
 from homeassistant.config_entries import ConfigEntry
 
 if TYPE_CHECKING:
-    from .coordinator import PowerviewShadeUpdateCoordinator
+    from .coordinator import (
+        PowerviewScheduleUpdateCoordinator,
+        PowerviewShadeUpdateCoordinator,
+    )
 
 type PowerviewConfigEntry = ConfigEntry[PowerviewEntryData]
 
@@ -23,11 +25,11 @@ class PowerviewEntryData:
     """Define class for main domain information."""
 
     api: AioRequest
-    room_data: dict[int, Room]
-    scene_data: dict[int, Scene]
-    shade_data: dict[int, BaseShade]
-    automation_data: dict[int, Automation]
-    coordinator: PowerviewShadeUpdateCoordinator
+    room_data: dict[str, Room]
+    scene_data: dict[str, Scene]
+    shade_data: dict[str, BaseShade]
+    schedule_coordinator: PowerviewScheduleUpdateCoordinator | None
+    shade_coordinator: PowerviewShadeUpdateCoordinator
     device_info: PowerviewDeviceInfo
 
 
