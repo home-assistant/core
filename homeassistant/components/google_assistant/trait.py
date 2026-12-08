@@ -143,6 +143,7 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.network import get_url
 from homeassistant.util import color as color_util, dt as dt_util
@@ -356,6 +357,13 @@ class _Trait(ABC):
         self.state = state
         self.config = config
 
+    def supported_by_entity(self) -> bool:
+        """Return if the entity behind the state supports the trait.
+
+        For checks that need more than the state, e.g. the entity itself.
+        """
+        return True
+
     def sync_attributes(self) -> dict[str, Any]:
         """Return attributes for a sync request."""
         raise NotImplementedError
@@ -456,6 +464,23 @@ class CameraStreamTrait(_Trait):
             return features & CameraEntityFeature.STREAM
 
         return False
+
+    @override
+    def supported_by_entity(self) -> bool:
+        """Return if the camera can play an HLS stream.
+
+        A camera that only streams over WebRTC has no HLS stream.
+        """
+        try:
+            camera_entity = camera.get_camera_from_entity_id(
+                self.hass, self.state.entity_id
+            )
+        except HomeAssistantError:
+            return False
+        return (
+            camera.StreamType.HLS
+            in camera_entity.camera_capabilities.frontend_stream_types
+        )
 
     @override
     def sync_attributes(self) -> dict[str, Any]:

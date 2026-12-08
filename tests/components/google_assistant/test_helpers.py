@@ -12,7 +12,12 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant.components.google_assistant import helpers
+from homeassistant.components.camera import (
+    CameraCapabilities,
+    CameraEntityFeature,
+    StreamType,
+)
+from homeassistant.components.google_assistant import helpers, trait
 from homeassistant.components.google_assistant.const import (
     EVENT_COMMAND_RECEIVED,
     NOT_EXPOSE_LOCAL,
@@ -566,3 +571,44 @@ def test_async_get_entities_cached(hass: HomeAssistant) -> None:
         "light.ceiling_lights": (None, True),
         "not_supported.not_supported": (None, False),
     }
+
+
+@pytest.mark.parametrize(
+    ("stream_types", "expected"),
+    [
+        pytest.param({StreamType.HLS}, True, id="hls"),
+        pytest.param({StreamType.HLS, StreamType.WEB_RTC}, True, id="hls_and_webrtc"),
+        pytest.param({StreamType.WEB_RTC}, False, id="webrtc_only"),
+        pytest.param(set(), False, id="none"),
+    ],
+)
+async def test_camera_stream_trait_needs_hls(
+    hass: HomeAssistant, stream_types: set[StreamType], expected: bool
+) -> None:
+    """Test cameras get the camera stream trait only when they can play HLS."""
+    hass.states.async_set(
+        "camera.office", "idle", {"supported_features": CameraEntityFeature.STREAM}
+    )
+    camera_entity = Mock(camera_capabilities=CameraCapabilities(stream_types))
+
+    with patch(
+        "homeassistant.components.camera.get_camera_from_entity_id",
+        return_value=camera_entity,
+    ):
+        entity = helpers.GoogleEntity(
+            hass, MockConfig(), hass.states.get("camera.office")
+        )
+        names = [trait_.name for trait_ in entity.traits()]
+
+    assert (trait.TRAIT_CAMERA_STREAM in names) is expected
+
+
+async def test_camera_stream_trait_without_camera_entity(hass: HomeAssistant) -> None:
+    """Test a camera state without a camera entity gets no camera stream trait."""
+    hass.states.async_set(
+        "camera.office", "idle", {"supported_features": CameraEntityFeature.STREAM}
+    )
+
+    entity = helpers.GoogleEntity(hass, MockConfig(), hass.states.get("camera.office"))
+
+    assert trait.TRAIT_CAMERA_STREAM not in [t.name for t in entity.traits()]

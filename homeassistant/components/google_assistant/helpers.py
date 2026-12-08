@@ -534,8 +534,9 @@ class GoogleEntity:
             return self._traits
         state = self.state
         self._traits = [
-            Trait(self.hass, state, self.config)
+            trait_
             for Trait in supported_traits_for_state(state)
+            if (trait_ := Trait(self.hass, state, self.config)).supported_by_entity()
         ]
         return self._traits
 
