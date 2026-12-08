@@ -7,11 +7,10 @@ from aioamazondevices.exceptions import (
     CannotConnect,
     CannotRetrieveData,
 )
+from aioamazondevices.structures import AmazonListInfo, AmazonListType
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
-
-from aioamazondevices.structures import AmazonListInfo, AmazonListType
 
 from homeassistant.components.alexa_devices.const import DOMAIN
 from homeassistant.components.alexa_devices.coordinator import SCAN_INTERVAL
@@ -347,12 +346,8 @@ async def test_coordinator_polls_todo_lists(
 ) -> None:
     """Test coordinator refresh polls todo list items as push fallback."""
     mock_amazon_devices_client.todo_lists = [
-        AmazonListInfo(
-            id="shopping_list_id", name=None, list_type=AmazonListType.SHOP
-        ),
-        AmazonListInfo(
-            id="todo_list_id", name=None, list_type=AmazonListType.TODO
-        ),
+        AmazonListInfo(id="shopping_list_id", name=None, list_type=AmazonListType.SHOP),
+        AmazonListInfo(id="todo_list_id", name=None, list_type=AmazonListType.TODO),
     ]
     mock_amazon_devices_client.get_todo_list_items = AsyncMock(return_value={})
 
@@ -360,6 +355,7 @@ async def test_coordinator_polls_todo_lists(
     mock_amazon_devices_client.get_todo_list_items.reset_mock()
 
     freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert mock_amazon_devices_client.get_todo_list_items.await_count == 2
@@ -378,16 +374,10 @@ async def test_coordinator_todo_poll_failure_is_isolated(
 ) -> None:
     """Test a failing todo list poll does not fail the coordinator refresh."""
     mock_amazon_devices_client.todo_lists = [
-        AmazonListInfo(
-            id="shopping_list_id", name=None, list_type=AmazonListType.SHOP
-        ),
-        AmazonListInfo(
-            id="todo_list_id", name=None, list_type=AmazonListType.TODO
-        ),
+        AmazonListInfo(id="shopping_list_id", name=None, list_type=AmazonListType.SHOP),
+        AmazonListInfo(id="todo_list_id", name=None, list_type=AmazonListType.TODO),
     ]
-    mock_amazon_devices_client.get_todo_list_items = AsyncMock(
-        side_effect=[CannotRetrieveData("boom"), {}]
-    )
+    mock_amazon_devices_client.get_todo_list_items = AsyncMock(return_value={})
 
     await setup_integration(hass, mock_config_entry)
     mock_amazon_devices_client.get_todo_list_items.reset_mock()
@@ -397,6 +387,9 @@ async def test_coordinator_todo_poll_failure_is_isolated(
     ]
 
     freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert mock_config_entry.state == ConfigEntryState.LOADED
+    # Polling continued to the second list after the first one failed
+    assert mock_amazon_devices_client.get_todo_list_items.await_count == 2
