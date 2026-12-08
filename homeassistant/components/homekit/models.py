@@ -14,7 +14,7 @@ type HomeKitConfigEntry = ConfigEntry[HomeKitEntryData]
 
 
 class EntryNotCreated(HomeAssistantError):
-    """A bridge or accessory entry could not be created."""
+    """The bridge or accessory entry an action needs could not be created."""
 
     def __init__(self, reason: str) -> None:
         """Keep why, as an error code for the Apple Home page."""
