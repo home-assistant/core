@@ -45,6 +45,7 @@ def async_update_bridge_issues(hass: HomeAssistant, manager: AppleHomeManager) -
                 hass,
                 DOMAIN,
                 issue_id,
+                config_entry_id=entry_id,
                 data={"entry_id": entry_id},
                 is_fixable=True,
                 is_persistent=False,
@@ -71,6 +72,7 @@ def async_update_bridge_issues(hass: HomeAssistant, manager: AppleHomeManager) -
                 hass,
                 DOMAIN,
                 issue_id,
+                config_entry_id=entry_id,
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
                 translation_key=ISSUE_BRIDGE_FULL,
@@ -115,6 +117,8 @@ def async_create_new_bridge_issue(
         hass,
         DOMAIN,
         f"{ISSUE_NEW_BRIDGE}_{entry.entry_id}",
+        # Removing the entry also removes the reminder
+        config_entry_id=entry.entry_id,
         data={"entry_id": entry.entry_id},
         is_fixable=True,
         # Nothing raises it again after a restart
