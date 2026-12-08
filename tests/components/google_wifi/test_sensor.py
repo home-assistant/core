@@ -5,14 +5,15 @@ from typing import Any
 from unittest.mock import patch
 
 import aiohttp
-from googlewifiapi.exception import GoogleWifiException
+from googlewifiapi.exception import GoogleWifiException, GoogleWifiResponseError
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
-    assert_setup_component,
     async_fire_time_changed,
+    snapshot_platform,
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.google_wifi import const
 from homeassistant.config_entries import ConfigEntryState
@@ -79,50 +80,53 @@ async def test_setup_minimum(hass: HomeAssistant) -> None:
     assert len(hass.states.async_all("sensor")) == SENSOR_COUNT
 
 
+@pytest.mark.freeze_time("2026-01-02 00:00:00+00:00")
 @pytest.mark.usefixtures("mock_success")
-async def test_setup_default_monitored_conditions(hass: HomeAssistant) -> None:
-    """Test YAML without monitored conditions creates all sensors."""
-    assert await async_setup_component(
-        hass, "sensor", {"sensor": {"platform": "google_wifi"}}
-    )
-    await hass.async_block_till_done()
-
-    assert len(hass.states.async_all("sensor")) == SENSOR_COUNT
-
-
-@pytest.mark.usefixtures("mock_success")
-async def test_config_entry_setup(
+async def test_all_entities(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
-    """Test config-entry setup creates and links entities to the router device."""
+    """Test the sensors created for a config entry are linked to its device."""
     mock_config_entry.add_to_hass(hass)
 
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    entity_entry = entity_registry.async_get("sensor.google_wifi_uptime")
-    assert entity_entry is not None
-    assert entity_entry.config_entry_id == mock_config_entry.entry_id
-    assert entity_entry.unique_id == f"{mock_config_entry.entry_id}_{const.ATTR_UPTIME}"
-    assert entity_entry.device_id is not None
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
-    device_entry = device_registry.async_get(entity_entry.device_id)
-    assert device_entry is not None
-    assert (const.DOMAIN, mock_config_entry.entry_id) in device_entry.identifiers
-    assert device_entry.manufacturer == "Google"
-    assert device_entry.model_id == "modelId"
-    assert device_entry.sw_version == "softwareVersion"
+    device = device_registry.async_get_device_by_identifier(
+        (const.DOMAIN, mock_config_entry.entry_id),
+        mock_config_entry.entry_id,
+    )
+    assert device is not None
+    assert device.manufacturer == "Google"
+    assert device.model_id == "modelId"
+    assert device.name == "Google Wifi"
+    assert device.sw_version == "softwareVersion"
 
 
-async def test_config_entry_setup_creates_separate_devices_for_same_hardware_id(
+async def test_invalid_host_on_update(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a host the HTTP client rejects fails setup without retrying."""
+    aioclient_mock.get(RESOURCE_URL, exc=aiohttp.InvalidURL(RESOURCE_URL))
+    mock_config_entry.add_to_hass(hass)
+
+    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+
+async def test_config_entries_keep_separate_unique_ids(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test units with a shared hardware ID retain separate device identities."""
+    """Test each config entry gets its own entity ids and device."""
     second_host = "192.168.86.2"
     aioclient_mock.get(RESOURCE_URL, json=DEFAULT_RESPONSE)
     aioclient_mock.get(f"http://{second_host}/api/v1/status", json=DEFAULT_RESPONSE)
@@ -145,8 +149,9 @@ async def test_config_entry_setup_creates_separate_devices_for_same_hardware_id(
         for entry in entries
     ]
     assert entity_entries[0].unique_id != entity_entries[1].unique_id
-    assert entity_entries[0].device_id != entity_entries[1].device_id
     assert entity_entries[0].device_id is not None
+    assert entity_entries[1].device_id is not None
+    assert entity_entries[0].device_id != entity_entries[1].device_id
 
 
 @pytest.mark.usefixtures("mock_success")
@@ -173,7 +178,6 @@ async def test_setup_get(hass: HomeAssistant) -> None:
         name="Test Wifi",
     )
 
-    assert_setup_component(6, "sensor")
     assert hass.states.get("sensor.test_wifi_current_version") is not None
 
 
@@ -264,23 +268,6 @@ async def test_unload_reload_keeps_entity_ids(
     assert restored is not None
     assert restored.state == "1.0"
     assert "restored" not in restored.attributes
-
-
-@pytest.mark.usefixtures("mock_success")
-async def test_sensor_states_update_from_router_data(hass: HomeAssistant) -> None:
-    """Test the entities expose the current router data through Home Assistant."""
-    await setup_sensor_platform(
-        hass,
-        name="Test Wifi",
-    )
-
-    assert (
-        hass.states.get("sensor.test_wifi_current_version").state == "softwareVersion"
-    )
-    assert hass.states.get("sensor.test_wifi_new_version").state == "Latest"
-    assert hass.states.get("sensor.test_wifi_uptime").state == "1.0"
-    assert hass.states.get("sensor.test_wifi_local_ip").state == "10.0.0.10"
-    assert hass.states.get("sensor.test_wifi_status").state == "Online"
 
 
 @pytest.mark.parametrize(
@@ -407,13 +394,20 @@ async def test_yaml_import_already_configured_creates_deprecation_issue(
 @pytest.mark.parametrize(
     ("host", "side_effect", "reason"),
     [
-        ("not a host", None, "invalid_host"),
-        (
+        pytest.param("not a host", None, "invalid_host", id="invalid_host"),
+        pytest.param(
+            "192.168.86.1",
+            GoogleWifiResponseError(),
+            "invalid_response",
+            id="invalid_response",
+        ),
+        pytest.param(
             "192.168.86.1",
             GoogleWifiException(
                 "Something went wrong while reading the router status."
             ),
             "unknown",
+            id="unknown",
         ),
     ],
 )

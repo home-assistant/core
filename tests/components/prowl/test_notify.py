@@ -233,7 +233,7 @@ async def test_other_exception_send_notification(
     ("service_data", "expected_send_parameters"),
     [
         pytest.param(
-            {notify.ATTR_MESSAGE: "Test Notification"},
+            {ProwlServiceArgument.MESSAGE: "Test Notification"},
             {
                 "application": "Home-Assistant",
                 "event": notify.ATTR_TITLE_DEFAULT,
@@ -245,8 +245,8 @@ async def test_other_exception_send_notification(
         ),
         pytest.param(
             {
-                notify.ATTR_MESSAGE: "Test Notification",
-                notify.ATTR_TITLE: "Test Title",
+                ProwlServiceArgument.MESSAGE: "Test Notification",
+                ProwlServiceArgument.TITLE: "Test Title",
                 "priority": "emergency",
                 "url": "https://www.home-assistant.io",
             },
@@ -260,7 +260,7 @@ async def test_other_exception_send_notification(
             id="all_options",
         ),
         pytest.param(
-            {notify.ATTR_MESSAGE: "Test Notification", "priority": "very_low"},
+            {ProwlServiceArgument.MESSAGE: "Test Notification", "priority": "very_low"},
             {
                 "application": "Home-Assistant",
                 "event": notify.ATTR_TITLE_DEFAULT,
@@ -272,7 +272,7 @@ async def test_other_exception_send_notification(
         ),
         pytest.param(
             {
-                notify.ATTR_MESSAGE: "Test Notification",
+                ProwlServiceArgument.MESSAGE: "Test Notification",
                 "url": "shortcuts://run-shortcut?name=Lights",
             },
             {

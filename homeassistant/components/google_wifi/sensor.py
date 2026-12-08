@@ -48,6 +48,8 @@ from .const import (
 )
 from .coordinator import GoogleWifiCoordinator
 
+PARALLEL_UPDATES = 0  # Coordinator fetches the data
+
 
 @dataclass(frozen=True, kw_only=True)
 class GoogleWifiSensorEntityDescription(SensorEntityDescription):
@@ -131,7 +133,7 @@ async def async_setup_platform(
         DOMAIN, context={"source": SOURCE_IMPORT}, data=dict(config)
     )
     if (
-        result.get("type") is FlowResultType.ABORT
+        result["type"] is FlowResultType.ABORT
         and result["reason"] != "already_configured"
     ):
         reason = result["reason"]
@@ -178,34 +180,23 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
         """Initialize a Google Wifi sensor."""
         super().__init__(coordinator)
         self.entity_description = description
-        data = self.coordinator.data
-        if data is None:
-            raise RuntimeError("Coordinator data is None, cannot initialize sensor")
         self._attr_name = (
             f"{coordinator.config_entry.title} "
             f"{description.key.replace('_', ' ').title()}"
         )
         self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
+        # Metadata is registered in async_setup_entry and refreshed with the
+        # coordinator. Identifiers link each sensor to that device.
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, coordinator.config_entry.entry_id)},
-            name=self.coordinator.config_entry.title,
-            manufacturer="Google",
-            model_id=data.system.model_id,
-            sw_version=data.software.software_version,
         )
-        # A device prefixes object_id_base with its name. Set the entity id so a
+        # A device name is prefixed onto object_id_base. Set the entity id so a
         # legacy YAML namespace stays the full id, for example sensor.lab_google_wifi_uptime.
         if namespace := coordinator.config_entry.data.get(CONF_ENTITY_NAMESPACE):
             self.entity_id = (
                 f"{SENSOR_DOMAIN}."
                 f"{slugify(f'{namespace} {coordinator.config_entry.title}_{description.key}')}"
             )
-
-    @property
-    @override
-    def available(self) -> bool:
-        """Check if the entity is available."""
-        return super().available and self.coordinator.data is not None
 
     @property
     @override
