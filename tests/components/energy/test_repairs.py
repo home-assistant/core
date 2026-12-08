@@ -1,5 +1,7 @@
 """Tests for the energy repairs."""
 
+import asyncio
+import threading
 from typing import Any
 from unittest.mock import patch
 
@@ -9,9 +11,10 @@ from pytest_homeassistant.components.repairs import (
     process_repair_fix_flow,
     start_repair_fix_flow,
 )
-from pytest_homeassistant.typing import ClientSessionGenerator
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
-from homeassistant.components.energy import DOMAIN, async_get_manager, repairs
+from homeassistant.components import recorder
+from homeassistant.components.energy import DOMAIN, async_get_manager
 from homeassistant.components.energy.data import ENERGY_SOURCE_SCHEMA, EnergyManager
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
@@ -286,22 +289,46 @@ async def test_migrate_converts_price_to_kwh(
 async def test_migrate_preferences_changed_during_lookup(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
+    hass_ws_client: WebSocketGenerator,
     manager: EnergyManager,
 ) -> None:
     """Test the units are looked up again for preferences saved meanwhile."""
     await manager.async_update({"energy_sources": [GAS_SOURCE]})
     radiator = {"stat_consumption": "sensor.radiator"}
-    get_units = repairs._async_get_units
+    lookup_started = threading.Event()
+    resume = threading.Event()
+    get_metadata = recorder.statistics.get_metadata
 
-    async def add_device_once(
-        hass: HomeAssistant, statistic_ids: set[str]
-    ) -> dict[str, str | None]:
-        if manager.data and not manager.data["device_consumption_gas"]:
-            manager.data = {**manager.data, "device_consumption_gas": [radiator]}
-        return await get_units(hass, statistic_ids)
+    def pause_first_lookup(
+        hass: HomeAssistant, *, statistic_ids: set[str]
+    ) -> dict[str, Any]:
+        if not lookup_started.is_set():
+            lookup_started.set()
+            resume.wait(5)
+        return get_metadata(hass, statistic_ids=statistic_ids)
 
-    with patch.object(repairs, "_async_get_units", add_device_once):
-        await _async_fix(hass, hass_client, "migrate")
+    client = await hass_client()
+    ws_client = await hass_ws_client(hass)
+    result = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)
+    with patch(
+        "homeassistant.components.recorder.statistics.get_metadata",
+        side_effect=pause_first_lookup,
+    ):
+        migrate = asyncio.create_task(
+            process_repair_fix_flow(
+                client, result["flow_id"], {"next_step_id": "migrate"}
+            )
+        )
+        await hass.async_add_executor_job(lookup_started.wait, 5)
+        await ws_client.send_json(
+            {"id": 1, "type": "energy/save_prefs", "device_consumption_gas": [radiator]}
+        )
+        async with asyncio.timeout(5):
+            while manager.data and not manager.data["device_consumption_gas"]:
+                await asyncio.sleep(0)
+        resume.set()
+        await migrate
+        assert (await ws_client.receive_json())["success"]
 
     assert manager.data is not None
     assert manager.data["device_consumption_heat"] == [radiator]
