@@ -152,7 +152,7 @@ async def test_step_reauth_different_account(
     laundrify_config_entry: MockConfigEntry,
     laundrify_api_mock: LaundrifyAPI,
 ) -> None:
-    """Test reauth with an Auth Code of another account keeps the entry unchanged."""
+    """Test reauth with an Auth Code of another account asks for another code."""
     laundrify_api_mock.exchange_auth_code.return_value = "otherAccessToken"
     laundrify_api_mock.get_account_id.return_value = 5678
     result = await laundrify_config_entry.start_reauth_flow(hass)
@@ -162,9 +162,20 @@ async def test_step_reauth_different_account(
         result["flow_id"], user_input=VALID_USER_INPUT
     )
 
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "unique_id_mismatch"
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_CODE: "wrong_account"}
     assert laundrify_config_entry.data == {CONF_ACCESS_TOKEN: VALID_ACCESS_TOKEN}
+
+    laundrify_api_mock.exchange_auth_code.return_value = "newAccessToken"
+    laundrify_api_mock.get_account_id.return_value = 1234
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=VALID_USER_INPUT
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert laundrify_config_entry.data == {CONF_ACCESS_TOKEN: "newAccessToken"}
 
 
 async def test_integration_already_exists(

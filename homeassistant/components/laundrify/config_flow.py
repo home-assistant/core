@@ -64,19 +64,23 @@ class LaundrifyConfigFlow(ConfigFlow, domain=DOMAIN):
         else:
             entry_data = {CONF_ACCESS_TOKEN: access_token}
 
-            await self.async_set_unique_id(str(account_id))
             if self.source == SOURCE_REAUTH:
-                self._abort_if_unique_id_mismatch()
-                return self.async_update_reload_and_abort(
-                    self._get_reauth_entry(), data_updates=entry_data
-                )
-            self._abort_if_unique_id_configured()
+                reauth_entry = self._get_reauth_entry()
+                if reauth_entry.unique_id == str(account_id):
+                    return self.async_update_reload_and_abort(
+                        reauth_entry, data_updates=entry_data
+                    )
+                # Keep the form open: aborting would drop the reauth repair
+                errors[CONF_CODE] = "wrong_account"
+            else:
+                await self.async_set_unique_id(str(account_id))
+                self._abort_if_unique_id_configured()
 
-            # Create a new entry if it doesn't exist
-            return self.async_create_entry(
-                title=DOMAIN,
-                data=entry_data,
-            )
+                # Create a new entry if it doesn't exist
+                return self.async_create_entry(
+                    title=DOMAIN,
+                    data=entry_data,
+                )
 
         return self.async_show_form(
             step_id="init", data_schema=CONFIG_SCHEMA, errors=errors
