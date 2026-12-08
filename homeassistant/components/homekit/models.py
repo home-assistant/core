@@ -3,7 +3,8 @@
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 if TYPE_CHECKING:
@@ -43,3 +44,11 @@ class HomeKitEntryData:
         if self.pairing_qr_secret is None:
             return None
         return f"/api/homekit/pairingqr?{entry_id}-{self.pairing_qr_secret}"
+
+
+def loaded_entry_data(hass: HomeAssistant, entry_id: str) -> HomeKitEntryData | None:
+    """Return the runtime data of a bridge or accessory that is loaded."""
+    entry: HomeKitConfigEntry | None = hass.config_entries.async_get_entry(entry_id)
+    if entry is None or entry.state is not ConfigEntryState.LOADED:
+        return None
+    return entry.runtime_data
