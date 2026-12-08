@@ -1152,13 +1152,27 @@ async def test_get_lock_users_with_fabric_indices(
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_PIN}])
 @pytest.mark.parametrize(
-    ("service_name", "service_data", "return_response"),
+    ("service_name", "service_data", "return_response", "attributes"),
     [
-        ("set_lock_user", {MatterServiceArgument.USER_NAME: "Test"}, False),
-        ("clear_lock_user", {MatterServiceArgument.USER_INDEX: 1}, False),
-        ("get_lock_users", {}, True),
+        (
+            "set_lock_user",
+            {MatterServiceArgument.USER_NAME: "Test"},
+            False,
+            {"1/257/65532": _FEATURE_USR_PIN},
+        ),
+        (
+            "clear_lock_user",
+            {MatterServiceArgument.USER_INDEX: 1},
+            False,
+            {"1/257/65532": _FEATURE_USR_PIN},
+        ),
+        (
+            "get_lock_users",
+            {},
+            True,
+            {"1/257/65532": _FEATURE_USR_PIN},
+        ),
         (
             "set_lock_credential",
             {
@@ -1167,6 +1181,7 @@ async def test_get_lock_users_with_fabric_indices(
                 MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             True,
+            {"1/257/65532": _FEATURE_USR_PIN},
         ),
         (
             "clear_lock_credential",
@@ -1175,6 +1190,7 @@ async def test_get_lock_users_with_fabric_indices(
                 MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             False,
+            {"1/257/65532": _FEATURE_USR_PIN},
         ),
         (
             "get_lock_credential_status",
@@ -1183,6 +1199,86 @@ async def test_get_lock_users_with_fabric_indices(
                 MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             True,
+            {"1/257/65532": _FEATURE_USR_PIN},
+        ),
+        pytest.param(
+            "set_week_day_schedule",
+            {
+                ATTR_WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                ATTR_DAYS: ["monday"],
+                ATTR_START_TIME: "08:00:00",
+                ATTR_END_TIME: "17:00:00",
+            },
+            False,
+            {"1/257/65532": _FEATURE_USR_WDSCH},
+            id="set_week_day_schedule",
+        ),
+        pytest.param(
+            "get_week_day_schedule",
+            {ATTR_WEEK_DAY_INDEX: 1, MatterServiceArgument.USER_INDEX: 2},
+            True,
+            {"1/257/65532": _FEATURE_USR_WDSCH},
+            id="get_week_day_schedule",
+        ),
+        pytest.param(
+            "clear_week_day_schedule",
+            {ATTR_WEEK_DAY_INDEX: 1, MatterServiceArgument.USER_INDEX: 2},
+            False,
+            {"1/257/65532": _FEATURE_USR_WDSCH},
+            id="clear_week_day_schedule",
+        ),
+        pytest.param(
+            "set_year_day_schedule",
+            {
+                ATTR_YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                ATTR_START_DATE_TIME: "2024-01-01 08:00:00",
+                ATTR_END_DATE_TIME: "2024-06-01 18:00:00",
+            },
+            False,
+            {"1/257/65532": _FEATURE_USR_YDSCH},
+            id="set_year_day_schedule",
+        ),
+        pytest.param(
+            "get_year_day_schedule",
+            {ATTR_YEAR_DAY_INDEX: 1, MatterServiceArgument.USER_INDEX: 2},
+            True,
+            {"1/257/65532": _FEATURE_USR_YDSCH},
+            id="get_year_day_schedule",
+        ),
+        pytest.param(
+            "clear_year_day_schedule",
+            {ATTR_YEAR_DAY_INDEX: 1, MatterServiceArgument.USER_INDEX: 2},
+            False,
+            {"1/257/65532": _FEATURE_USR_YDSCH},
+            id="clear_year_day_schedule",
+        ),
+        pytest.param(
+            "set_holiday_schedule",
+            {
+                ATTR_HOLIDAY_INDEX: 1,
+                ATTR_START_DATE_TIME: "2024-01-01 08:00:00",
+                ATTR_END_DATE_TIME: "2024-06-01 18:00:00",
+                ATTR_OPERATING_MODE: "vacation",
+            },
+            False,
+            {"1/257/65532": _FEATURE_HDSCH},
+            id="set_holiday_schedule",
+        ),
+        pytest.param(
+            "get_holiday_schedule",
+            {ATTR_HOLIDAY_INDEX: 1},
+            True,
+            {"1/257/65532": _FEATURE_HDSCH},
+            id="get_holiday_schedule",
+        ),
+        pytest.param(
+            "clear_holiday_schedule",
+            {ATTR_HOLIDAY_INDEX: 1},
+            False,
+            {"1/257/65532": _FEATURE_HDSCH},
+            id="clear_holiday_schedule",
         ),
     ],
 )
