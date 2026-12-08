@@ -10,6 +10,7 @@ import probatio
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
     CONF_ENTITY_ID,
+    CONF_IP_ADDRESS,
     CONF_NAME,
     CONF_PORT,
     EntityStateAttribute,
@@ -19,6 +20,7 @@ from homeassistant.helpers import selector
 
 from .const import (
     BRIDGE_NAME,
+    CONF_ADVERTISE_IP,
     CONF_FILTER,
     CONF_HOMEKIT_MODE,
     CONF_RULES,
@@ -110,12 +112,20 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_bridge(self, bridge_input: dict[str, Any]) -> ConfigFlowResult:
         """Add a bridge from the Apple Home page."""
         name = self._async_available_name(bridge_input[CONF_NAME])
+        # A bridge added for the main one listens and announces as it does
+        network = {
+            key: bridge_input[key]
+            for key in (CONF_IP_ADDRESS, CONF_ADVERTISE_IP)
+            if key in bridge_input
+        }
         return self._async_create_bridge(
-            name, Rules.from_dict(bridge_input[CONF_RULES])
+            name, Rules.from_dict(bridge_input[CONF_RULES]), network
         )
 
     @callback
-    def _async_create_bridge(self, name: str, rules: Rules) -> ConfigFlowResult:
+    def _async_create_bridge(
+        self, name: str, rules: Rules, network: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         return self.async_create_entry(
             title=name,
             data={
@@ -125,6 +135,7 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
                 ),
                 CONF_HOMEKIT_MODE: HOMEKIT_MODE_BRIDGE,
                 CONF_UNIQUE_LINKED_SENSORS: True,
+                **(network or {}),
             },
             options={CONF_RULES: rules.as_dict()},
         )

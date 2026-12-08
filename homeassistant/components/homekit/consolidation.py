@@ -28,6 +28,7 @@ def plan_consolidation(
     order: list[str],
     capacity: Callable[[str], int],
     devices: Mapping[str, list[str]],
+    extra: int = 0,
 ) -> Consolidation:
     """Pack the shared entities onto as few bridges as they need.
 
@@ -35,27 +36,21 @@ def plan_consolidation(
     already hold the most, so as few entities as possible move. Every move
     makes the Apple Home app see a new device, which is why the user is
     warned. `capacity` excludes the buttons and doorbells of a bridge, which
-    `devices` lists by device.
+    `devices` lists by device. `extra` entities are about to be shared too,
+    so the kept bridges leave room for them.
     """
-    seen: set[str] = set()
-    dropped: set[str] = set()
-    current: dict[str, list[str]] = {}
-    for entry_id in order:
-        current[entry_id] = []
-        for entity_id in bridges[entry_id]:
-            if entity_id in seen:
-                dropped.add(entity_id)
-                continue
-            seen.add(entity_id)
-            current[entry_id].append(entity_id)
 
     def slots(entry_id: str) -> int:
         return capacity(entry_id) + len(devices.get(entry_id, []))
 
     def load(entry_id: str) -> int:
-        return len(current[entry_id]) + len(devices.get(entry_id, []))
+        return len(bridges[entry_id]) + len(devices.get(entry_id, []))
 
-    total = sum(load(entry_id) for entry_id in order)
+    total = (
+        len({entity_id for entry_id in order for entity_id in bridges[entry_id]})
+        + len({device for entry_id in order for device in devices.get(entry_id, [])})
+        + extra
+    )
     keep = order[:1]
     room = slots(order[0]) if order else 0
     for entry_id in sorted(order[1:], key=load, reverse=True):
@@ -63,6 +58,21 @@ def plan_consolidation(
             break
         keep.append(entry_id)
         room += slots(entry_id)
+    removed = [entry_id for entry_id in order if entry_id not in keep]
+
+    # What two bridges share stays on a kept one, so it does not move
+    seen: set[str] = set()
+    dropped: set[str] = set()
+    current: dict[str, list[str]] = {}
+    for entry_id in (*keep, *removed):
+        current[entry_id] = []
+        for entity_id in bridges[entry_id]:
+            if entity_id in seen:
+                dropped.add(entity_id)
+                continue
+            seen.add(entity_id)
+            current[entry_id].append(entity_id)
+    kept_devices = {device for entry_id in keep for device in devices.get(entry_id, [])}
 
     # The kept bridges have room for all that the others hold, so each of
     # those takes the next free slot: buttons and doorbells first, as unlike
@@ -72,12 +82,11 @@ def plan_consolidation(
         for entry_id in keep
         for _ in range(capacity(entry_id) - len(current[entry_id]))
     )
-    removed = [entry_id for entry_id in order if entry_id not in keep]
-    device_moves = {
-        device_id: next(free_slots)
-        for entry_id in removed
-        for device_id in devices.get(entry_id, [])
-    }
+    device_moves: dict[str, str] = {}
+    for entry_id in removed:
+        for device_id in devices.get(entry_id, []):
+            if device_id not in kept_devices and device_id not in device_moves:
+                device_moves[device_id] = next(free_slots)
     entities = {entry_id: list(current[entry_id]) for entry_id in keep}
     moves: dict[str, tuple[str, str]] = {}
     for entry_id in removed:
