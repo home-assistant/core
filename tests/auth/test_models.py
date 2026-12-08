@@ -120,6 +120,8 @@ def test_user_repr_excludes_auth_secrets() -> None:
     user.refresh_tokens[refresh_token.id] = refresh_token
 
     representation = repr(user)
+    assert "credentials=" not in representation
+    assert "refresh_tokens=" not in representation
 
     assert "synthetic-refresh-token" not in representation
     assert "synthetic-jwt-key" not in representation
