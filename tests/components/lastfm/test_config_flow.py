@@ -10,6 +10,10 @@ from pylast import MalformedResponseError, NetworkError, PyLastError, WSError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from homeassistant.components.lastfm.config_flow import (
+    get_lastfm_user,
+    get_user_friends,
+)
 from homeassistant.components.lastfm.const import (
     CONF_API_SECRET,
     CONF_MAIN_USER,
@@ -1409,3 +1413,29 @@ async def test_options_flow_without_friends(
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == "init"
         assert len(result["data_schema"].schema[CONF_USERS].config["options"]) == 0
+
+
+async def test_get_lastfm_user_pro_required() -> None:
+    """Test a user requiring a Pro subscription is accepted."""
+    user = MockUser(thrown_error=WSError("network", "33", "Pro subscription required"))
+
+    with patch("pylast.User", return_value=user):
+        result_user, errors = get_lastfm_user(API_KEY, USERNAME_1)
+
+    assert result_user is user
+    assert not errors
+
+
+async def test_get_user_friends_pro_required(default_user: MockUser) -> None:
+    """Test friends lookup returns an empty list for a Pro-restricted user."""
+    error = WSError("network", "33", "Pro subscription required")
+
+    with (
+        patch(
+            "homeassistant.components.lastfm.config_flow.LastFMNetwork"
+        ) as mock_network,
+        patch.object(default_user, "get_friends", side_effect=error),
+    ):
+        mock_network.return_value.get_user.return_value = default_user
+
+        assert get_user_friends(API_KEY, USERNAME_1) == []

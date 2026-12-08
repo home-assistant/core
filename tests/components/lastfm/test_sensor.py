@@ -265,3 +265,25 @@ async def test_error_log_does_not_include_credentials(
     assert API_KEY not in caplog.text
     assert API_SECRET not in caplog.text
     assert SESSION_KEY not in caplog.text
+
+
+async def test_user_lookup_error_and_missing_track(
+    setup_integration: ComponentSetup,
+    config_entry: MockConfigEntry,
+    default_user: MockUser,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test handling a user lookup error and a missing track."""
+    await setup_integration(config_entry, default_user)
+
+    coordinator = config_entry.runtime_data
+    error = PyLastError("User lookup failed")
+
+    with patch.object(coordinator._client, "get_user", side_effect=error):
+        assert coordinator._get_user_data("testaccount1") is None
+
+    assert "Last.fm user lookup for testaccount1 failed: User lookup failed" in (
+        caplog.text
+    )
+
+    assert coordinator._get_cover_image(None) is None
