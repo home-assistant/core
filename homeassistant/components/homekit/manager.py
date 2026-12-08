@@ -199,10 +199,7 @@ class AppleHomeManager:
             CONF_RULES not in entry.options for entry in bridges
         ):
             data.management = MANAGEMENT_MANUAL
-        for entry in bridges:
-            data.bridges.setdefault(entry.entry_id, [])
-        if data.main_bridge not in data.bridges:
-            data.main_bridge = next(iter(data.bridges), None)
+        self._async_take_bridges(bridges)
         # Entity options used to be kept per entry; where entries disagree,
         # the oldest bridge wins, and an accessory for its own entity
         for entry in (*reversed(bridges), *self.accessory_entries().values()):
@@ -555,12 +552,7 @@ class AppleHomeManager:
         """Start managing a bridge when its entry is set up."""
         data = self.data
         if entry.entry_id not in data.bridges:
-            data.bridges[entry.entry_id] = []
-            if data.main_bridge is None:
-                data.main_bridge = entry.entry_id
-                # The first bridge brings the rules chosen when setting up
-                if CONF_RULES in entry.options:
-                    data.rules = self.bridge_rules(entry.entry_id)
+            self._async_take_bridges([entry])
             # Bridges YAML imports keep what they have, like the ones that
             # existed before Apple Home, so the user manages the bridges then
             if CONF_RULES not in entry.options and data.management == MANAGEMENT_AUTO:
@@ -569,6 +561,20 @@ class AppleHomeManager:
             self._async_convert_legacy(entry)
         self._store.async_schedule_save()
         self.async_schedule_reconcile()
+
+    @callback
+    def _async_take_bridges(self, entries: Iterable[HomeKitConfigEntry]) -> None:
+        """Start managing bridges; the first brings the rules chosen setting it up."""
+        data = self.data
+        first = not data.bridges
+        for entry in entries:
+            data.bridges.setdefault(entry.entry_id, [])
+        if data.main_bridge not in data.bridges:
+            data.main_bridge = next(iter(data.bridges), None)
+        if first and data.main_bridge is not None:
+            main = self.hass.config_entries.async_get_entry(data.main_bridge)
+            if main is not None and CONF_RULES in main.options:
+                data.rules = self.bridge_rules(main.entry_id)
 
     @callback
     def _async_manage_manually(self) -> None:
