@@ -1350,7 +1350,10 @@ async def test_turn_on_does_not_wait_for_running_script(
             {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
-    assert hass.states.get(ENTITY_ID).attributes["current"] == runs
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ScriptEntityStateAttribute.CURRENT]
+        == runs
+    )
 
     async with asyncio.timeout(1):
         await hass.services.async_call(
@@ -1360,7 +1363,10 @@ async def test_turn_on_does_not_wait_for_running_script(
             blocking=True,
         )
     assert warning_msg in caplog.text
-    assert hass.states.get(ENTITY_ID).attributes["current"] == runs
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ScriptEntityStateAttribute.CURRENT]
+        == runs
+    )
 
     await hass.services.async_call(
         DOMAIN, ScriptService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
