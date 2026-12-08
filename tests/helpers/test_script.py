@@ -6148,7 +6148,10 @@ async def test_validate_action_config(
         cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER: {
             "wait_for_trigger": [
                 {"platform": "event", "event_type": "wait_for_trigger_event"}
-            ]
+            ],
+            "timeout": 5,
+            "on_complete": [templated_device_action("on_complete_event")],
+            "on_timeout": [templated_device_action("on_timeout_event")],
         },
         cv.SCRIPT_ACTION_VARIABLES: {"variables": {"hello": "world"}},
         cv.SCRIPT_ACTION_STOP: {"stop": "Stop it right there buddy..."},
@@ -6178,7 +6181,7 @@ async def test_validate_action_config(
         cv.SCRIPT_ACTION_DEVICE_AUTOMATION: [[]],
         cv.SCRIPT_ACTION_REPEAT: [["repeat", "sequence", 0]],
         cv.SCRIPT_ACTION_CHOOSE: [["choose", 0, "sequence", 0], ["default", 0]],
-        cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER: None,
+        cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER: [["on_complete", 0], ["on_timeout", 0]],
         cv.SCRIPT_ACTION_IF: None,
         cv.SCRIPT_ACTION_PARALLEL: None,
         cv.SCRIPT_ACTION_SEQUENCE: None,
