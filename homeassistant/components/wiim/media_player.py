@@ -921,7 +921,7 @@ class WiimMediaPlayerEntity(WiimBaseEntity, MediaPlayerEntity):
                     title="Presets",
                     can_play=False,
                     can_expand=True,
-                    thumbnail=None,
+                    thumbnail="/api/brands/integration/wiim/logo.png",
                 ),
             )
             children.append(
@@ -932,7 +932,7 @@ class WiimMediaPlayerEntity(WiimBaseEntity, MediaPlayerEntity):
                     title="Queue",
                     can_play=False,
                     can_expand=True,
-                    thumbnail=None,
+                    thumbnail="/api/brands/integration/wiim/logo.png",
                 ),
             )
             if self._device.supports_http_api:

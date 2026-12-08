@@ -76,7 +76,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry connections=[('bluetooth', 'AA:BB:CC:DD:EE:01')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.lhb_747a9bc5_signal_strength',

@@ -169,6 +169,15 @@
       "human_count": {
         "default": "mdi:account-group"
       },
+      "meter_protocol_version": {
+        "default": "mdi:numeric"
+      },
+      "meter_serial_number": {
+        "default": "mdi:information-outline"
+      },
+      "meter_type": {
+        "default": "mdi:meter-electric"
+      },
       "mounting_angle": {
         "default": "mdi:angle-acute"
       },
@@ -180,6 +189,9 @@
       },
       "operational_state": {
         "default": "mdi:play-pause"
+      },
+      "point_of_delivery": {
+        "default": "mdi:transmission-tower"
       },
       "pump_control_mode": {
         "default": "mdi:pipe-wrench"

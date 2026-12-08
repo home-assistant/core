@@ -8,6 +8,20 @@ from homeassistant.components.collection_image.const import CONF_MEDIA, DOMAIN
 from homeassistant.components.media_player import BrowseMedia, MediaClass
 from homeassistant.components.media_source import BrowseMediaSource
 
+from .const import (
+    MOCK_MEDIA_IMAGE_URI_1,
+    MOCK_MEDIA_IMAGE_URI_2,
+    MOCK_MEDIA_IMAGE_URI_3,
+    MOCK_MEDIA_IMAGE_URI_4,
+)
+
+IMAGE_URIS = {
+    MOCK_MEDIA_IMAGE_URI_1,
+    MOCK_MEDIA_IMAGE_URI_2,
+    MOCK_MEDIA_IMAGE_URI_3,
+    MOCK_MEDIA_IMAGE_URI_4,
+}
+
 
 def data_from_uri(uri: str | list[str]) -> dict[str, Any]:
     """Construct a data entry from one URI or a list of URIs."""
@@ -15,7 +29,7 @@ def data_from_uri(uri: str | list[str]) -> dict[str, Any]:
     def media_item(content_id: str) -> dict[str, Any]:
         return {
             "media_content_id": content_id,
-            "media_content_type": "",
+            "media_content_type": "image/png" if content_id in IMAGE_URIS else "",
             "metadata": {"a": "b"},
         }
 
@@ -31,7 +45,8 @@ def data_from_uri(uri: str | list[str]) -> dict[str, Any]:
 def config_entry_from_uri(uri: str | list[str]) -> MockConfigEntry:
     """Construct a mock config entry from one URI or a list of URIs."""
     return MockConfigEntry(
-        data=data_from_uri(uri),
+        options=data_from_uri([uri] if isinstance(uri, str) else uri),
+        version=2,
         domain=DOMAIN,
         title="Random Image",
     )

@@ -34,6 +34,7 @@ from .const import (
     REG_KEY,
     SERVICE_REMOVE,
     SERVICE_SET,
+    GroupEntityStateAttribute,
     GroupService,
     GroupServiceArgument,
 )
@@ -49,6 +50,7 @@ __all__ = [
     "SERVICE_REMOVE",
     "SERVICE_SET",
     "Group",
+    "GroupEntityStateAttribute",
     "GroupService",
     "GroupServiceArgument",
     "expand_entity_ids",
