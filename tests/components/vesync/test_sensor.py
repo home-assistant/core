@@ -9,7 +9,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pyvesync.const import AirQualityLevel
-from pyvesync.devices.vesyncpurifier import VeSyncAirEleva, VeSyncAirEleva500
+from pyvesync.devices.vesyncpurifier import (
+    VeSyncAirEleva,
+    VeSyncAirEleva500,
+    VeSyncAirSprout,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sensor import (
@@ -263,7 +267,7 @@ async def test_humidity(
             "filter-remaining-days",
             "filter_remain_day",
             720,
-            None,
+            SensorDeviceClass.DURATION,
             UnitOfTime.DAYS,
             EntityCategory.DIAGNOSTIC,
         ),
@@ -315,6 +319,51 @@ def test_eleva_500x_aqi_sensor_description() -> None:
 
     assert description.exists_fn(eleva)
     assert description.value_fn(eleva) == 35
+
+
+async def test_sprout_aqi_entity_registration(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    manager,
+    fan,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test Sprout AQI registration through Home Assistant setup."""
+    fan.__class__ = VeSyncAirSprout
+    fan.cid = "sprout"
+    fan.sub_device_no = 0
+    fan.device_name = "Levoit Sprout"
+    fan.device_type = "LAP-B851S-WUS"
+    fan.fan_levels = [1, 2, 3]
+    fan.state = SimpleNamespace(
+        connection_status="online",
+        device_status="on",
+        fan_level=1,
+        mode="manual",
+        aq_percent=75,
+        carbon_filter_life=None,
+        pre_filter_life=None,
+        filter_remain_day=None,
+        filter_life=None,
+        air_quality_string=None,
+        pm1=None,
+        pm10=None,
+        pm25=None,
+    )
+
+    manager._dev_list["fans"].append(fan)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, "vesync", "sprout0-aqi"
+    )
+    assert entity_id is not None
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "75"
 
 
 async def test_eleva_300x_entity_registration(

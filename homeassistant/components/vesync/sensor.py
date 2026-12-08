@@ -16,7 +16,7 @@ from pyvesync.const import (
     TimeUnits,
 )
 from pyvesync.device_container import DeviceContainer
-from pyvesync.devices.vesyncpurifier import VeSyncAirEleva
+from pyvesync.devices.vesyncpurifier import VeSyncAirEleva, VeSyncAirSprout
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -129,7 +129,7 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda device: device.state.aq_percent,
         exists_fn=lambda device: (
-            isinstance(device, VeSyncAirEleva)
+            isinstance(device, (VeSyncAirEleva, VeSyncAirSprout))
             and rgetattr(device, "state.aq_percent") is not None
         ),
     ),
@@ -156,6 +156,7 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
     VeSyncSensorEntityDescription(
         key="filter-remaining-days",
         translation_key="filter_remaining_days",
+        device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.DAYS,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
