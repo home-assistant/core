@@ -83,7 +83,10 @@ class MieleDataUpdateCoordinator(DataUpdateCoordinator[MieleCoordinatorData]):
             device_id: MieleDevice(device) for device_id, device in devices_json.items()
         }
         self.devices = devices
-        actions = {}
+        previous_actions = (
+            self.data_or_none.actions if self.data_or_none is not None else {}
+        )
+        actions: dict[str, MieleAction] = {}
 
         for device_id in devices:
             try:
@@ -95,14 +98,15 @@ class MieleDataUpdateCoordinator(DataUpdateCoordinator[MieleCoordinatorData]):
                     str(err.status),
                     err.message,
                 )
-                actions_json = {}
             except TimeoutError:
                 _LOGGER.debug(
                     "Timeout fetching actions for device %s",
                     device_id,
                 )
-                actions_json = {}
-            actions[device_id] = MieleAction(actions_json)
+            else:
+                actions[device_id] = MieleAction(actions_json)
+                continue
+            actions[device_id] = previous_actions.get(device_id, MieleAction({}))
         return MieleCoordinatorData(devices=devices, actions=actions)
 
     def async_add_devices(self, added_devices: set[str]) -> tuple[set[str], set[str]]:
