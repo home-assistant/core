@@ -1910,3 +1910,54 @@ async def test_current_temperature_missing_unit_metadata(
     state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
     assert state
     assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 70
+
+
+async def test_heat_cool_mixed_unit_cooling_setpoint_clamps_to_own_minimum(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a cooling request at its own minimum is not clamped by heating limits."""
+    hass.config.units = METRIC_SYSTEM
+    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
+    for value_data in node_state["values"]:
+        if (
+            value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
+            and value_data["propertyKey"] == 1
+        ):
+            value_data["value"] = 20
+            value_data["metadata"]["unit"] = UnitOfTemperature.CELSIUS
+            value_data["metadata"]["min"] = 5
+            value_data["metadata"]["max"] = 35
+        elif (
+            value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
+            and value_data["propertyKey"] == 2
+        ):
+            value_data["value"] = 77
+            value_data["metadata"]["unit"] = UnitOfTemperature.FAHRENHEIT
+            value_data["metadata"]["min"] = 60.2
+            value_data["metadata"]["max"] = 85.3
+        elif value_data["commandClass"] == CommandClass.THERMOSTAT_MODE:
+            value_data["value"] = 3  # AUTO / heat_cool
+
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    client.async_send_command.reset_mock()
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: CLIMATE_RADIO_THERMOSTAT_ENTITY,
+            ClimateServiceArgument.TARGET_TEMP_LOW: 10,
+            ClimateServiceArgument.TARGET_TEMP_HIGH: TemperatureConverter.convert(
+                60.2, UnitOfTemperature.FAHRENHEIT, UnitOfTemperature.CELSIUS
+            ),
+        },
+        blocking=True,
+    )
+    assert len(client.async_send_command.call_args_list) == 2
+    assert client.async_send_command.call_args_list[0][0][0]["value"] == 10
+    assert client.async_send_command.call_args_list[1][0][0]["value"] == 60.2

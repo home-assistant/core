@@ -526,14 +526,17 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         if setpoint_unit != UnitOfTemperature.FAHRENHEIT:
             return temp
         rounded = round(temp * 2) / 2
-        min_temp = self.min_temp
-        max_temp = self.max_temp
-        if setpoint_unit != self.native_temperature_unit:
+        # Clamp to the setpoint's own limits (already in its unit). Fall back to
+        # the entity limits when the device reports none.
+        min_temp = setpoint.metadata.min
+        if min_temp is None:
             min_temp = TemperatureConverter.convert(
-                min_temp, self.native_temperature_unit, setpoint_unit
+                self.min_temp, self.native_temperature_unit, setpoint_unit
             )
+        max_temp = setpoint.metadata.max
+        if max_temp is None:
             max_temp = TemperatureConverter.convert(
-                max_temp, self.native_temperature_unit, setpoint_unit
+                self.max_temp, self.native_temperature_unit, setpoint_unit
             )
         return min(max(rounded, min_temp), max_temp)
 
