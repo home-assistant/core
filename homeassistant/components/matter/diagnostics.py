@@ -12,7 +12,11 @@ from homeassistant.helpers import device_registry as dr
 
 from .helpers import MatterConfigEntry, get_matter, get_node_from_device_entry
 
-ATTRIBUTES_TO_REDACT = {Objects.BasicInformation.Attributes.Location}
+ATTRIBUTES_TO_REDACT = {
+    Objects.BasicInformation.Attributes.Location,
+    Objects.MeterIdentification.Attributes.PointOfDelivery,
+    Objects.MeterIdentification.Attributes.MeterSerialNumber,
+}
 SERVER_INFO_TO_REDACT = {"wifi_ssid"}
 
 
@@ -53,7 +57,7 @@ async def async_get_config_entry_diagnostics(
 
 
 async def async_get_device_diagnostics(
-    hass: HomeAssistant, config_entry: MatterConfigEntry, device: dr.DeviceEntry
+    hass: HomeAssistant, config_entry: MatterConfigEntry, device: dr.AnyDeviceEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a device."""
     matter = get_matter(hass)

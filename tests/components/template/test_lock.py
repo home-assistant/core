@@ -3,6 +3,8 @@
 from typing import Any
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant import setup
@@ -10,17 +12,18 @@ from homeassistant.components import lock, template
 from homeassistant.components.lock import (
     LockEntityFeature,
     LockEntityStateAttribute,
+    LockService,
+    LockServiceArgument,
     LockState,
 )
 from homeassistant.components.template.lock import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_CODE,
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_OPEN,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import entity_registry as er
@@ -29,7 +32,10 @@ from homeassistant.helpers.typing import ConfigType
 from .conftest import (
     ConfigurationStyle,
     TemplatePlatformSetup,
+    assert_attributes_template,
     assert_extra_template_attributes,
+    assert_invalid_config_entry_actions_do_not_create_entities,
+    assert_invalid_yaml_actions_do_not_create_entities,
     assert_state_and_attributes,
     async_get_flow_preview_state,
     async_trigger,
@@ -41,9 +47,6 @@ from .conftest import (
     setup_mock_template_entity_restore_state,
     setup_restore_template_entity,
 )
-
-from tests.common import MockConfigEntry
-from tests.typing import WebSocketGenerator
 
 TEST_STATE_ENTITY_ID = "sensor.test_state"
 TEST_AVAILABILITY_ENTITY_ID = "availability_state.state"
@@ -192,8 +195,8 @@ async def test_open_lock_optimistic(
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_OPEN,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.OPEN,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
     )
     await hass.async_block_till_done()
 
@@ -383,8 +386,8 @@ async def test_lock_action(hass: HomeAssistant, calls: list[ServiceCall]) -> Non
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_LOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
     )
     await hass.async_block_till_done()
 
@@ -410,8 +413,8 @@ async def test_unlock_action(hass: HomeAssistant, calls: list[ServiceCall]) -> N
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_UNLOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
     )
     await hass.async_block_till_done()
 
@@ -438,8 +441,8 @@ async def test_open_action(hass: HomeAssistant, calls: list[ServiceCall]) -> Non
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_OPEN,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.OPEN,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
     )
     await hass.async_block_till_done()
 
@@ -477,8 +480,11 @@ async def test_lock_action_with_code(
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_LOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id, ATTR_CODE: "LOCK_CODE"},
+        LockService.LOCK,
+        {
+            TargetKey.ENTITY_ID: TEST_LOCK.entity_id,
+            LockServiceArgument.CODE: "LOCK_CODE",
+        },
     )
     await hass.async_block_till_done()
 
@@ -518,8 +524,11 @@ async def test_unlock_action_with_code(
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_UNLOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id, ATTR_CODE: "UNLOCK_CODE"},
+        LockService.UNLOCK,
+        {
+            TargetKey.ENTITY_ID: TEST_LOCK.entity_id,
+            LockServiceArgument.CODE: "UNLOCK_CODE",
+        },
     )
     await hass.async_block_till_done()
 
@@ -549,8 +558,8 @@ async def test_unlock_action_with_code(
 @pytest.mark.parametrize(
     "test_action",
     [
-        lock.SERVICE_LOCK,
-        lock.SERVICE_UNLOCK,
+        LockService.LOCK,
+        LockService.UNLOCK,
     ],
 )
 @pytest.mark.usefixtures("setup_state_lock_with_attribute")
@@ -564,12 +573,15 @@ async def test_lock_actions_fail_with_invalid_code(
     await hass.services.async_call(
         lock.DOMAIN,
         test_action,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id, ATTR_CODE: "non-number-value"},
+        {
+            TargetKey.ENTITY_ID: TEST_LOCK.entity_id,
+            LockServiceArgument.CODE: "non-number-value",
+        },
     )
     await hass.services.async_call(
         lock.DOMAIN,
         test_action,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
     )
     await hass.async_block_till_done()
 
@@ -604,13 +616,16 @@ async def test_lock_actions_dont_execute_with_code_template_rendering_error(
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_LOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
     )
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_UNLOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id, ATTR_CODE: "any-value"},
+        LockService.UNLOCK,
+        {
+            TargetKey.ENTITY_ID: TEST_LOCK.entity_id,
+            LockServiceArgument.CODE: "any-value",
+        },
     )
     await hass.async_block_till_done()
 
@@ -634,7 +649,7 @@ async def test_lock_actions_dont_execute_with_code_template_rendering_error(
         (ConfigurationStyle.TRIGGER, "code_format"),
     ],
 )
-@pytest.mark.parametrize("action", [lock.SERVICE_LOCK, lock.SERVICE_UNLOCK])
+@pytest.mark.parametrize("action", [LockService.LOCK, LockService.UNLOCK])
 @pytest.mark.usefixtures("setup_state_lock_with_attribute")
 async def test_actions_with_none_as_codeformat_ignores_code(
     hass: HomeAssistant, action, calls: list[ServiceCall]
@@ -648,7 +663,10 @@ async def test_actions_with_none_as_codeformat_ignores_code(
     await hass.services.async_call(
         lock.DOMAIN,
         action,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id, ATTR_CODE: "any code"},
+        {
+            TargetKey.ENTITY_ID: TEST_LOCK.entity_id,
+            LockServiceArgument.CODE: "any code",
+        },
     )
     await hass.async_block_till_done()
 
@@ -675,7 +693,7 @@ async def test_actions_with_none_as_codeformat_ignores_code(
         (ConfigurationStyle.TRIGGER, "code_format"),
     ],
 )
-@pytest.mark.parametrize("action", [lock.SERVICE_LOCK, lock.SERVICE_UNLOCK])
+@pytest.mark.parametrize("action", [LockService.LOCK, LockService.UNLOCK])
 @pytest.mark.usefixtures("setup_state_lock_with_attribute")
 async def test_actions_with_invalid_regexp_as_codeformat_never_execute(
     hass: HomeAssistant, action, calls: list[ServiceCall]
@@ -689,17 +707,17 @@ async def test_actions_with_invalid_regexp_as_codeformat_never_execute(
     await hass.services.async_call(
         lock.DOMAIN,
         action,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id, ATTR_CODE: "1"},
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id, LockServiceArgument.CODE: "1"},
     )
     await hass.services.async_call(
         lock.DOMAIN,
         action,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id, ATTR_CODE: "x"},
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id, LockServiceArgument.CODE: "x"},
     )
     await hass.services.async_call(
         lock.DOMAIN,
         action,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
     )
     await hass.async_block_till_done()
 
@@ -852,8 +870,8 @@ async def test_empty_action_config(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_UNLOCK,
-        {ATTR_ENTITY_ID: "lock.test_template_lock"},
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: "lock.test_template_lock"},
     )
     await hass.async_block_till_done()
 
@@ -862,8 +880,8 @@ async def test_empty_action_config(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_LOCK,
-        {ATTR_ENTITY_ID: "lock.test_template_lock"},
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: "lock.test_template_lock"},
     )
     await hass.async_block_till_done()
 
@@ -899,8 +917,8 @@ async def test_optimistic(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_LOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
         blocking=True,
     )
 
@@ -909,8 +927,8 @@ async def test_optimistic(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_UNLOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
         blocking=True,
     )
 
@@ -941,8 +959,8 @@ async def test_not_optimistic(hass: HomeAssistant) -> None:
     """Test optimistic yaml option set to false."""
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_LOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
         blocking=True,
     )
 
@@ -1166,6 +1184,50 @@ async def test_restore_state(
 @pytest.mark.parametrize(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
+@pytest.mark.parametrize(
+    ("action", "config"),
+    [
+        ("lock", UNLOCK_ACTION),
+        ("unlock", LOCK_ACTION),
+        ("open", {**LOCK_ACTION, **UNLOCK_ACTION}),
+    ],
+)
+async def test_invalid_yaml_actions_do_not_create_entities(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    action: str,
+    config: ConfigType,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test invalid yaml actions do not create entities."""
+    await assert_invalid_yaml_actions_do_not_create_entities(
+        hass, TEST_LOCK, style, config, action, caplog
+    )
+
+
+@pytest.mark.parametrize(
+    ("action", "config"),
+    [
+        ("lock", UNLOCK_ACTION),
+        ("unlock", LOCK_ACTION),
+        ("open", {**LOCK_ACTION, **UNLOCK_ACTION}),
+    ],
+)
+async def test_invalid_config_entry_actions_do_not_create_entities(
+    hass: HomeAssistant,
+    action: str,
+    config: ConfigType,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test invalid config entry actions do not create entities."""
+    await assert_invalid_config_entry_actions_do_not_create_entities(
+        hass, TEST_LOCK, config, action, caplog
+    )
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
 async def test_extra_template_attributes(
     hass: HomeAssistant, style: ConfigurationStyle
 ) -> None:
@@ -1207,3 +1269,58 @@ async def test_blocked_template_attributes(
     assert (
         f"Unsupported attribute(s) found for {DEFAULT_NAME}: {attribute}" in caplog.text
     )
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test attributes as a single template."""
+    await assert_attributes_template(
+        hass,
+        TEST_LOCK,
+        style,
+        {
+            "state": "{{ 'locked' }}",
+            **LOCK_ACTION,
+            **UNLOCK_ACTION,
+        },
+        caplog,
+    )
+
+
+@pytest.mark.parametrize(
+    "attribute",
+    list(LockEntityStateAttribute),
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template_with_blocked_attributes(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    attribute: LockEntityStateAttribute,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test blocked attributes for a single attributes template."""
+    await setup_entity(
+        hass,
+        TEST_LOCK,
+        style,
+        1,
+        {
+            "state": "{{ 'locked' }}",
+            **LOCK_ACTION,
+            **UNLOCK_ACTION,
+            "attributes": f"{{{{ dict({attribute}='does not matter') }}}}",
+        },
+    )
+
+    await async_trigger(hass, "sensor.test_extra_attributes", "anything")
+
+    error = f"Unsupported attribute(s) found for {TEST_LOCK.entity_id}: {attribute}"
+    assert error in caplog.text

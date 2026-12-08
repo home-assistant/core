@@ -3,11 +3,13 @@
 from base64 import b64encode
 from http import HTTPStatus
 from types import SimpleNamespace
-from unittest.mock import PropertyMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 import urllib.parse
 
 from aiohttp import hdrs
 import pytest
+from pytest_homeassistant.common import AsyncMock, MockConfigEntry
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.icloud.const import DOMAIN
 from homeassistant.components.icloud.media_source import PhotoCache
@@ -22,9 +24,6 @@ from homeassistant.components.media_source import (
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-
-from tests.common import AsyncMock, MockConfigEntry
-from tests.typing import ClientSessionGenerator
 
 
 @pytest.fixture(autouse=True)
@@ -105,6 +104,30 @@ async def test_browse_media(
     assert browse.media_class == media_class
     assert browse.children is not None
     assert len(browse.children) == children
+
+
+@pytest.mark.parametrize(
+    ("album", "mime_types"),
+    [
+        ("album/album_id1", ["image/jpeg", "image/heic", "image/png"]),
+        ("shared/stream_id1", ["image/jpeg", "video/mp4"]),
+    ],
+)
+@pytest.mark.usefixtures("icloud_client")
+async def test_browse_media_content_types(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    album: str,
+    mime_types: list[str],
+) -> None:
+    """Test that photos and videos advertise their MIME types."""
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    browse = await async_browse_media(
+        hass, f"{URI_SCHEME}{DOMAIN}/test_account_id/{album}"
+    )
+    assert browse.children is not None
+    assert [item.media_content_type for item in browse.children] == mime_types
 
 
 @pytest.mark.usefixtures("icloud_client")
@@ -793,7 +816,7 @@ async def test_media_source_view_streams_content_and_headers(
         hdrs.CONTENT_LENGTH: "6",
     }
     upstream_resp.content = _Content()
-    upstream_resp.release.return_value = None
+    upstream_resp.release = MagicMock(return_value=None)
 
     mock_session = AsyncMock()
     mock_session.get.return_value = upstream_resp
@@ -855,7 +878,7 @@ async def test_media_source_view_streams_timeout(
         hdrs.CONTENT_LENGTH: "6",
     }
     upstream_resp.content = _Content()
-    upstream_resp.release.return_value = None
+    upstream_resp.release = MagicMock(return_value=None)
 
     mock_session = AsyncMock()
     mock_session.get.return_value = upstream_resp
@@ -931,7 +954,7 @@ async def test_media_source_view_streams_content_and_headers_cache_tests(
         upstream_resp.content = _Content(
             int(upstream_resp.headers[hdrs.CONTENT_LENGTH])
         )
-        upstream_resp.release.return_value = None
+        upstream_resp.release = MagicMock(return_value=None)
         return upstream_resp
 
     mock_session = AsyncMock()

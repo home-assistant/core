@@ -3,16 +3,13 @@
 from typing import Any
 
 import pytest
-
-from homeassistant.components.cover import ATTR_IS_CLOSED, CoverState
-from homeassistant.const import ATTR_DEVICE_CLASS, CONF_ENTITY_ID
-from homeassistant.core import HomeAssistant
-
-from tests.components.common import (
+from pytest_homeassistant.components.common import (
     ConditionStateDescription,
+    TargetSupport,
     assert_condition_behavior_all,
     assert_condition_behavior_any,
     assert_condition_options_supported,
+    assert_conditions_target_support,
     create_target_condition,
     parametrize_condition_states_all,
     parametrize_condition_states_any,
@@ -20,11 +17,22 @@ from tests.components.common import (
     target_entities,
 )
 
+from homeassistant.components.cover import CoverEntityStateAttribute, CoverState
+from homeassistant.components.gate.condition import CONDITIONS
+from homeassistant.const import EntityStateAttribute, TargetKey
+from homeassistant.core import HomeAssistant
+
 
 @pytest.fixture
 async def target_covers(hass: HomeAssistant) -> dict[str, list[str]]:
     """Create multiple cover entities associated with different targets."""
     return await target_entities(hass, "cover")
+
+
+_CONDITION_TARGET_SUPPORT: dict[str, TargetSupport] = {
+    "is_closed": TargetSupport.STANDARD,
+    "is_open": TargetSupport.STANDARD,
+}
 
 
 @pytest.mark.parametrize(
@@ -51,6 +59,11 @@ async def test_gate_condition_options_validation(
     )
 
 
+def test_condition_target_support() -> None:
+    """Certify the condition registry matches its declared target support."""
+    assert_conditions_target_support(CONDITIONS, _CONDITION_TARGET_SUPPORT)
+
+
 @pytest.mark.parametrize(
     ("condition_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("cover"),
@@ -61,28 +74,28 @@ async def test_gate_condition_options_validation(
         *parametrize_condition_states_any(
             condition="gate.is_open",
             target_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             other_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "gate"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "gate"},
         ),
         *parametrize_condition_states_any(
             condition="gate.is_closed",
             target_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             other_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "gate"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "gate"},
         ),
     ],
 )
@@ -119,28 +132,28 @@ async def test_gate_cover_condition_behavior_any(
         *parametrize_condition_states_all(
             condition="gate.is_open",
             target_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             other_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "gate"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "gate"},
         ),
         *parametrize_condition_states_all(
             condition="gate.is_closed",
             target_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             other_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "gate"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "gate"},
         ),
     ],
 )
@@ -211,19 +224,25 @@ async def test_gate_condition_excludes_non_gate_device_class(
     hass.states.async_set(
         entity_id_gate,
         cover_matching,
-        {ATTR_DEVICE_CLASS: "gate", ATTR_IS_CLOSED: cover_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "gate",
+            CoverEntityStateAttribute.IS_CLOSED: cover_matching_is_closed,
+        },
     )
     hass.states.async_set(
         entity_id_door,
         cover_matching,
-        {ATTR_DEVICE_CLASS: "door", ATTR_IS_CLOSED: cover_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "door",
+            CoverEntityStateAttribute.IS_CLOSED: cover_matching_is_closed,
+        },
     )
     await hass.async_block_till_done()
 
     condition_any = await create_target_condition(
         hass,
         condition=condition_key,
-        target={CONF_ENTITY_ID: [entity_id_gate, entity_id_door]},
+        target={TargetKey.ENTITY_ID: [entity_id_gate, entity_id_door]},
         behavior="any",
     )
 
@@ -234,7 +253,10 @@ async def test_gate_condition_excludes_non_gate_device_class(
     hass.states.async_set(
         entity_id_gate,
         cover_non_matching,
-        {ATTR_DEVICE_CLASS: "gate", ATTR_IS_CLOSED: cover_non_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "gate",
+            CoverEntityStateAttribute.IS_CLOSED: cover_non_matching_is_closed,
+        },
     )
     await hass.async_block_till_done()
 

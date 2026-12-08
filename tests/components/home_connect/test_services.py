@@ -5,17 +5,21 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 from aiohomeconnect.model import (
+    ApplianceType,
     HomeAppliance,
     Option,
     OptionKey,
     Program,
+    ProgramDefinition,
     ProgramKey,
     SettingKey,
 )
 from aiohomeconnect.model.error import HomeConnectError, NoProgramActiveError
+from aiohomeconnect.model.program import ProgramDefinitionOption
+from probatio.error import MultipleInvalid
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
-from voluptuous.error import MultipleInvalid
 
 from homeassistant.components import home_connect
 from homeassistant.components.home_connect.const import (
@@ -30,8 +34,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.util.yaml import load_yaml_dict
-
-from tests.common import MockConfigEntry
 
 SERVICE_KV_CALL_PARAMS = [
     {
@@ -147,7 +149,7 @@ def test_services_yaml_set_program_and_options_option_keys() -> None:
                 )
 
 
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 @pytest.mark.parametrize("service_call", SERVICE_KV_CALL_PARAMS)
 async def test_key_value_services(
     hass: HomeAssistant,
@@ -176,7 +178,7 @@ async def test_key_value_services(
     )
 
 
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 @pytest.mark.parametrize(
     ("service_call", "called_method"),
     zip(
@@ -218,7 +220,7 @@ async def test_set_program_and_options(
     assert method_mock.call_args == snapshot
 
 
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 @pytest.mark.parametrize(
     ("service_call", "error_regex"),
     zip(
@@ -256,7 +258,7 @@ async def test_set_program_and_options_exceptions(
         await hass.services.async_call(**service_call)
 
 
-@pytest.mark.parametrize("appliance", ["Dishwasher"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
 @pytest.mark.parametrize(
     "additional_service_data",
     [
@@ -286,6 +288,18 @@ async def test_set_program_and_options_exceptions(
     ],
 )
 @pytest.mark.parametrize(
+    "non_writable_options",
+    [
+        None,
+        [
+            Option(
+                key=OptionKey.BSH_COMMON_WATER_FORECAST,
+                value=True,
+            )
+        ],
+    ],
+)
+@pytest.mark.parametrize(
     ("get_active_program_side_effect", "get_selected_program_call_count"),
     [(None, 0), (NoProgramActiveError("error.key"), 1)],
 )
@@ -298,6 +312,7 @@ async def test_start_selected_program(
     appliance: HomeAppliance,
     additional_service_data: dict[str, Any],
     options_already_set: list[Option] | None,
+    non_writable_options: list[Option] | None,
     get_active_program_side_effect: NoProgramActiveError | None,
     get_selected_program_call_count: int,
     snapshot: SnapshotAssertion,
@@ -306,14 +321,40 @@ async def test_start_selected_program(
     client.get_active_program = AsyncMock(
         return_value=Program(
             key=ProgramKey.DISHCARE_DISHWASHER_ECO_50,
-            options=options_already_set,
+            options=[*(options_already_set or []), *(non_writable_options or [])]
+            if options_already_set or non_writable_options
+            else None,
         ),
         side_effect=get_active_program_side_effect,
     )
     client.get_selected_program = AsyncMock(
         return_value=Program(
             key=ProgramKey.DISHCARE_DISHWASHER_ECO_50,
-            options=options_already_set,
+            options=[*(options_already_set or []), *(non_writable_options or [])]
+            if options_already_set or non_writable_options
+            else None,
+        )
+    )
+    client.get_available_program = AsyncMock(
+        return_value=ProgramDefinition(
+            key=ProgramKey.DISHCARE_DISHWASHER_ECO_50,
+            options=[
+                ProgramDefinitionOption(
+                    key=OptionKey.BSH_COMMON_FINISH_IN_RELATIVE,
+                    type="integer",
+                ),
+                ProgramDefinitionOption(
+                    key=OptionKey.BSH_COMMON_START_IN_RELATIVE,
+                    type="integer",
+                ),
+                *[
+                    ProgramDefinitionOption(
+                        key=option.key,
+                        type="boolean",  # Not relevant
+                    )
+                    for option in options_already_set or []
+                ],
+            ],
         )
     )
 
@@ -344,7 +385,158 @@ async def test_start_selected_program(
     assert client.start_program.call_args == snapshot
 
 
-@pytest.mark.parametrize("appliance", ["Dishwasher"], indirect=True)
+@pytest.mark.parametrize(
+    "get_active_program_side_effect", [None, NoProgramActiveError("error.key")]
+)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+async def test_start_select_program_non_writtable_options_discarded(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+    get_active_program_side_effect: NoProgramActiveError | None,
+) -> None:
+    """Test that non-writable options are discarded when starting the selected program."""
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    client.get_active_program = AsyncMock(
+        return_value=Program(
+            key=ProgramKey.DISHCARE_DISHWASHER_ECO_50,
+            options=[
+                Option(
+                    key=OptionKey.DISHCARE_DISHWASHER_HALF_LOAD,
+                    value=True,
+                ),
+                Option(
+                    key=OptionKey.BSH_COMMON_ENERGY_FORECAST,
+                    value=True,
+                ),
+            ],
+        ),
+        side_effect=get_active_program_side_effect,
+    )
+    client.get_selected_program = AsyncMock(
+        return_value=Program(
+            key=ProgramKey.DISHCARE_DISHWASHER_ECO_50,
+            options=[
+                Option(
+                    key=OptionKey.DISHCARE_DISHWASHER_HALF_LOAD,
+                    value=True,
+                ),
+                Option(
+                    key=OptionKey.BSH_COMMON_ENERGY_FORECAST,
+                    value=True,
+                ),
+            ],
+        )
+    )
+    client.get_available_program = AsyncMock(
+        return_value=ProgramDefinition(
+            key=ProgramKey.DISHCARE_DISHWASHER_ECO_50,
+            options=[
+                ProgramDefinitionOption(
+                    key=OptionKey.DISHCARE_DISHWASHER_HALF_LOAD,
+                    type="boolean",
+                )
+            ],
+        )
+    )
+
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={(DOMAIN, appliance.ha_id)},
+    )
+
+    await hass.services.async_call(
+        domain=DOMAIN,
+        service="start_selected_program",
+        service_data={
+            "device_id": device_entry.id,
+        },
+        blocking=True,
+    )
+
+    client.start_program.assert_awaited_once_with(
+        appliance.ha_id,
+        program_key=ProgramKey.DISHCARE_DISHWASHER_ECO_50,
+        options=[
+            Option(
+                key=OptionKey.DISHCARE_DISHWASHER_HALF_LOAD,
+                value=True,
+            )
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "get_active_program_side_effect", [None, NoProgramActiveError("error.key")]
+)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+async def test_start_selected_favorite_program(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+    get_active_program_side_effect: NoProgramActiveError | None,
+) -> None:
+    """Test starting the selected favorite program."""
+    base_program = ProgramKey.DISHCARE_DISHWASHER_ECO_50
+    non_writable_options = [
+        Option(key=OptionKey.BSH_COMMON_BASE_PROGRAM, value=base_program)
+    ]
+    client.get_active_program = AsyncMock(
+        return_value=Program(
+            key=ProgramKey.BSH_COMMON_FAVORITE_001,
+            options=non_writable_options,
+        ),
+        side_effect=get_active_program_side_effect,
+    )
+    client.get_selected_program = AsyncMock(
+        return_value=Program(
+            key=ProgramKey.BSH_COMMON_FAVORITE_001,
+            options=non_writable_options,
+        )
+    )
+    client.start_program = AsyncMock()
+
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={(DOMAIN, appliance.ha_id)},
+    )
+    client.get_available_program = AsyncMock(
+        return_value=ProgramDefinition(
+            key=ProgramKey.DISHCARE_DISHWASHER_ECO_50,
+        )
+    )
+
+    await hass.services.async_call(
+        domain=DOMAIN,
+        service="start_selected_program",
+        service_data={
+            "device_id": device_entry.id,
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    client.get_available_program.assert_awaited_once_with(
+        appliance.ha_id, program_key=base_program
+    )
+    assert client.start_program.call_args.kwargs == {
+        "program_key": base_program,
+        "options": None,  # The base program option should not be added in this call
+    }
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
 @pytest.mark.parametrize(
     ("mock_attr", "error_regex", "get_active_program_side_effect"),
     [
@@ -405,6 +597,51 @@ async def test_start_selected_program_and_options_exceptions(
         )
 
 
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+async def test_start_selected_program_user_option_not_writable_raises(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+) -> None:
+    """A user-passed option that the program does not list as writable must raise."""
+    client.get_active_program = AsyncMock(
+        return_value=Program(
+            key=ProgramKey.DISHCARE_DISHWASHER_ECO_50,
+        ),
+    )
+    client.get_available_program = AsyncMock(
+        return_value=ProgramDefinition(
+            key=ProgramKey.DISHCARE_DISHWASHER_ECO_50,
+            options=[],
+        )
+    )
+
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={(DOMAIN, appliance.ha_id)},
+    )
+
+    with pytest.raises(
+        HomeAssistantError,
+        match=r".*BSH.Common.Option.StartInRelative.*is not writable",
+    ):
+        await hass.services.async_call(
+            domain=DOMAIN,
+            service="start_selected_program",
+            service_data={
+                "device_id": device_entry.id,
+                "b_s_h_common_option_start_in_relative": 1800,
+            },
+            blocking=True,
+        )
+
+
 @pytest.mark.parametrize(
     "get_active_program_side_effect",
     [None, NoProgramActiveError("error.key")],
@@ -450,6 +687,54 @@ async def test_no_program_error(
 
 
 @pytest.mark.parametrize(
+    "get_active_program_side_effect", [None, NoProgramActiveError("error.key")]
+)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+async def test_start_selected_favorite_program_no_base_program(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+    get_active_program_side_effect: NoProgramActiveError | None,
+) -> None:
+    """Test starting the selected favorite program without base program option."""
+    client.get_active_program = AsyncMock(
+        return_value=Program(key=ProgramKey.BSH_COMMON_FAVORITE_001),
+        side_effect=get_active_program_side_effect,
+    )
+    client.get_selected_program = AsyncMock(
+        return_value=Program(key=ProgramKey.BSH_COMMON_FAVORITE_001)
+    )
+
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    client.get_available_program = AsyncMock()
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={(DOMAIN, appliance.ha_id)},
+    )
+
+    with pytest.raises(
+        HomeAssistantError,
+        match="The API cannot start a favorite program and the base program is missing for the selected favorite program",
+    ):
+        await hass.services.async_call(
+            domain=DOMAIN,
+            service="start_selected_program",
+            service_data={
+                "device_id": device_entry.id,
+            },
+            blocking=True,
+        )
+
+    client.get_available_program.assert_not_awaited()
+    client.start_program.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
     "service_call",
     [
         SERVICE_KV_CALL_PARAMS[0],
@@ -478,7 +763,7 @@ async def test_services_appliance_not_found(
 
     service_call["service_data"]["device_id"] = "DOES_NOT_EXISTS"
 
-    with pytest.raises(ServiceValidationError, match=r"Device entry.*not found"):
+    with pytest.raises(ServiceValidationError, match=r"Device with ID.*not found"):
         await hass.services.async_call(**service_call)
 
     unrelated_config_entry = MockConfigEntry(
@@ -491,7 +776,9 @@ async def test_services_appliance_not_found(
     )
     service_call["service_data"]["device_id"] = device_entry.id
 
-    with pytest.raises(ServiceValidationError, match=r"Config entry.*not found"):
+    with pytest.raises(
+        ServiceValidationError, match=rf"does not belong to integration {DOMAIN}"
+    ):
         await hass.services.async_call(**service_call)
 
     device_entry = device_registry.async_get_or_create(
@@ -504,7 +791,7 @@ async def test_services_appliance_not_found(
         await hass.services.async_call(**service_call)
 
 
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 @pytest.mark.parametrize(
     "service_call",
     SERVICE_KV_CALL_PARAMS,
@@ -568,7 +855,7 @@ async def test_not_possible_to_use_favorite_program(
         )
 
 
-@pytest.mark.parametrize("appliance", ["Dishwasher"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
 @pytest.mark.parametrize(
     ("temperature_option", "service_option"),
     [
@@ -698,7 +985,7 @@ async def test_temperature_options_convert(
     )
 
 
-@pytest.mark.parametrize("appliance", ["Dishwasher"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
 @pytest.mark.parametrize(
     "service_option",
     [
@@ -803,7 +1090,7 @@ async def test_temperature_options_convert_missing_option(
     assert call_options[0].value == 35
 
 
-@pytest.mark.parametrize("appliance", ["Dishwasher"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
 @pytest.mark.parametrize(
     "service_option",
     [

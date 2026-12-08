@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2
 from iaqualink.client import AqualinkClient
 from iaqualink.exception import (
     AqualinkServiceException,
@@ -13,16 +13,11 @@ from iaqualink.exception import (
 from iaqualink.systems.iaqua.device import IaquaAuxSwitch
 from iaqualink.systems.iaqua.system import IaquaSystem
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -33,8 +28,6 @@ from .conftest import (
     get_aqualink_system,
     setup_entry,
 )
-
-from tests.common import MockConfigEntry
 
 
 async def test_setup(
@@ -116,8 +109,8 @@ async def test_switch_icons(
 @pytest.mark.parametrize(
     ("service", "initial_state", "expected_state"),
     [
-        pytest.param(SERVICE_TURN_ON, "0", STATE_ON, id="turn-on"),
-        pytest.param(SERVICE_TURN_OFF, "1", STATE_OFF, id="turn-off"),
+        pytest.param(SwitchService.TURN_ON, "0", STATE_ON, id="turn-on"),
+        pytest.param(SwitchService.TURN_OFF, "1", STATE_OFF, id="turn-off"),
     ],
 )
 async def test_switch_actions(
@@ -138,14 +131,14 @@ async def test_switch_actions(
     )
 
     async def set_aux(_: str) -> None:
-        switch.data["state"] = "1" if service == SERVICE_TURN_ON else "0"
+        switch.data["state"] = "1" if service == SwitchService.TURN_ON else "0"
 
     system.set_aux = AsyncMock(side_effect=set_aux)
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -170,7 +163,7 @@ async def test_switch_actions(
             id="timeout",
         ),
         pytest.param(
-            httpx.HTTPError("boom"),
+            httpx2.HTTPError("boom"),
             HomeAssistantError,
             "Aqualink error: boom",
             id="http",
@@ -204,8 +197,8 @@ async def test_switch_turn_off_errors_leave_state_unchanged(
     with pytest.raises(expected_exception, match=match):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: entity_id},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 

@@ -4,17 +4,15 @@ from datetime import timedelta
 import logging
 from typing import Any, cast, override
 
+import probatio
 import pyeverlights
-import voluptuous as vol
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
     PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_HOSTS
 from homeassistant.core import HomeAssistant
@@ -30,7 +28,7 @@ _LOGGER = logging.getLogger(__name__)
 SCAN_INTERVAL = timedelta(minutes=1)
 
 PLATFORM_SCHEMA = LIGHT_PLATFORM_SCHEMA.extend(
-    {vol.Required(CONF_HOSTS): vol.All(cv.ensure_list, [cv.string])}
+    {probatio.Required(CONF_HOSTS): probatio.All(probatio.EnsureList(), [cv.string])}
 )
 
 
@@ -107,10 +105,13 @@ class EverLightsLight(LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
         hs_color = cast(
-            tuple[float, float], kwargs.get(ATTR_HS_COLOR, self._attr_hs_color)
+            tuple[float, float],
+            kwargs.get(LightServiceArgument.HS_COLOR, self._attr_hs_color),
         )
-        brightness = cast(int, kwargs.get(ATTR_BRIGHTNESS, self._attr_brightness))
-        effect = kwargs.get(ATTR_EFFECT)
+        brightness = cast(
+            int, kwargs.get(LightServiceArgument.BRIGHTNESS, self._attr_brightness)
+        )
+        effect = kwargs.get(LightServiceArgument.EFFECT)
 
         if effect is not None:
             colors = await self._api.set_pattern_by_id(self._channel, effect)

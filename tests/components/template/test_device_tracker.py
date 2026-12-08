@@ -1,20 +1,22 @@
 """The tests for the Template device_tracker platform."""
 
+from enum import StrEnum
 from itertools import chain
 from typing import Any
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_setup_component
+from pytest_homeassistant.plugins import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import device_tracker, template, zone
 from homeassistant.components.template.device_tracker import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_ICON,
     STATE_HOME,
     STATE_NOT_HOME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -23,6 +25,7 @@ from homeassistant.helpers.typing import ConfigType
 from .conftest import (
     ConfigurationStyle,
     TemplatePlatformSetup,
+    assert_attributes_template,
     assert_extra_template_attributes,
     assert_state_and_attributes,
     async_get_flow_preview_state,
@@ -34,9 +37,6 @@ from .conftest import (
     setup_mock_template_entity_restore_state,
     setup_restore_template_entity,
 )
-
-from tests.common import MockConfigEntry, async_setup_component
-from tests.conftest import WebSocketGenerator
 
 TEST_STATE_ENTITY_ID = "sensor.test_state"
 TEST_LATITUDE_ENTITY_ID = "sensor.test_latitude"
@@ -207,7 +207,7 @@ async def test_device_id(
     assert await hass.config_entries.async_setup(template_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    template_entity = entity_registry.async_get("device_tracker.my_template")
+    template_entity = entity_registry.async_get("device_tracker.mock_title_my_template")
     assert template_entity is not None
     assert template_entity.device_id == device_entry.id
 
@@ -295,28 +295,32 @@ async def test_in_zones(
             "{{ ['sensor.something'] }}",
             STATE_NOT_HOME,
             "Received invalid device_tracker in_zones: "
-            "['sensor.something'] for entity device_tracker.template_device_tracker, "
+            "['sensor.something'] for entity device_tracker.template_device_tracker"
+            " from template '{{ ['sensor.something'] }}', "
             "expected a list of zone entity_ids",
         ),
         (
             "{{ ['not_an_entity_id'] }}",
             STATE_NOT_HOME,
             "Received invalid device_tracker in_zones: "
-            "['not_an_entity_id'] for entity device_tracker.template_device_tracker, "
+            "['not_an_entity_id'] for entity device_tracker.template_device_tracker"
+            " from template '{{ ['not_an_entity_id'] }}', "
             "expected a list of zone entity_ids",
         ),
         (
             "{{ -110 }}",
             STATE_UNKNOWN,
             "Received invalid device_tracker in_zones: "
-            "-110 for entity device_tracker.template_device_tracker, "
+            "-110 for entity device_tracker.template_device_tracker"
+            " from template '{{ -110 }}', "
             "expected a list of zone entity_ids",
         ),
         (
             "{{ 'on' }}",
             STATE_UNKNOWN,
             "Received invalid device_tracker in_zones: "
-            "on for entity device_tracker.template_device_tracker, "
+            "on for entity device_tracker.template_device_tracker"
+            " from template '{{ 'on' }}', "
             "expected a list of zone entity_ids",
         ),
     ],
@@ -462,13 +466,13 @@ async def test_location_accuracy(
         (
             "picture",
             "{% if is_state('sensor.test_state', 'on') %}something{% endif %}",
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "something",
         ),
         (
             "icon",
             "{% if is_state('sensor.test_state', 'on') %}mdi:something{% endif %}",
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:something",
         ),
     ],
@@ -631,6 +635,36 @@ async def test_flow_preview(
     assert state["state"] == STATE_NOT_HOME
     assert state["attributes"]["latitude"] == 10.0
     assert state["attributes"]["longitude"] == 40.0
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param(
+            {
+                "latitude": "{{ state_attr('zone.home', 'latitude') }}",
+                "longitude": "{{ state_attr('zone.home', 'longitude') }}",
+            },
+            id="coordinates",
+        ),
+        pytest.param({"in_zones": "{{ ['zone.home'] }}"}, id="in_zones"),
+    ],
+)
+async def test_flow_preview_home_zone(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    config: ConfigType,
+) -> None:
+    """Preview calculates the home zone from coordinates or explicit zones."""
+    assert await async_setup_component(hass, "zone", {})
+    state = await async_get_flow_preview_state(
+        hass,
+        hass_ws_client,
+        device_tracker.DOMAIN,
+        {"name": "My template", **config},
+    )
+    assert state["state"] == STATE_HOME
+    assert state["attributes"]["in_zones"] == ["zone.home"]
 
 
 @pytest.mark.parametrize(
@@ -836,3 +870,58 @@ async def test_blocked_template_attributes(
     assert (
         f"Unsupported attribute(s) found for {DEFAULT_NAME}: {attribute}" in caplog.text
     )
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test attributes as a single template."""
+    await assert_attributes_template(
+        hass,
+        TEST_TRACKER,
+        style,
+        TEST_MINIMUM_REQUIREMENTS,
+        caplog,
+    )
+
+
+@pytest.mark.parametrize(
+    "attribute",
+    list(
+        chain(
+            device_tracker.DeviceTrackerEntityCapabilityAttribute,
+            device_tracker.DeviceTrackerEntityStateAttribute,
+            device_tracker.TrackerEntityStateAttribute,
+        )
+    ),
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template_with_blocked_attributes(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    attribute: StrEnum | str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test blocked attributes for a single attributes template."""
+    await setup_entity(
+        hass,
+        TEST_TRACKER,
+        style,
+        1,
+        {
+            **TEST_MINIMUM_REQUIREMENTS,
+            "attributes": f"{{{{ dict({attribute}='does not matter') }}}}",
+        },
+    )
+
+    await async_trigger(hass, "sensor.test_extra_attributes", "anything")
+
+    error = f"Unsupported attribute(s) found for {TEST_TRACKER.entity_id}: {attribute}"
+    assert error in caplog.text

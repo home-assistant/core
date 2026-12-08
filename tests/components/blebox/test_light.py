@@ -5,29 +5,22 @@ from unittest.mock import AsyncMock, MagicMock, PropertyMock
 
 import blebox_uniapi
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_RGBW_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_ON,
-    STATE_UNKNOWN,
-)
+from homeassistant.const import STATE_ON, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from .conftest import async_setup_config_entry, async_setup_entity, mock_feature
-
-from tests.common import MockConfigEntry
 
 ALL_LIGHT_FIXTURES = ["dimmer", "wlightbox_s", "wlightbox"]
 
@@ -69,10 +62,10 @@ async def test_dimmer_init(
     state = hass.states.get(entity_id)
     assert state.name == "My dimmer"
 
-    color_modes = state.attributes[ATTR_SUPPORTED_COLOR_MODES]
+    color_modes = state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
     assert color_modes == [ColorMode.BRIGHTNESS]
 
-    assert state.attributes[ATTR_BRIGHTNESS] == 65
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 65
     assert state.state == STATE_ON
 
     device = device_registry.async_get(entry.device_id)
@@ -93,7 +86,7 @@ async def test_dimmer_update(dimmer, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_BRIGHTNESS] == 53
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 53
     assert state.state == STATE_ON
 
 
@@ -107,7 +100,7 @@ async def test_dimmer_on(dimmer, hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         "light",
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {"entity_id": entity_id},
         blocking=True,
     )
@@ -130,8 +123,8 @@ async def test_dimmer_on_with_brightness(dimmer, hass: HomeAssistant) -> None:
     feature_mock.apply_brightness = apply
     await hass.services.async_call(
         "light",
-        SERVICE_TURN_ON,
-        {"entity_id": entity_id, ATTR_BRIGHTNESS: 202},
+        LightService.TURN_ON,
+        {"entity_id": entity_id, LightServiceArgument.BRIGHTNESS: 202},
         blocking=True,
     )
 
@@ -147,7 +140,7 @@ async def test_dimmer_off(dimmer, hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         "light",
-        SERVICE_TURN_OFF,
+        LightService.TURN_OFF,
         {"entity_id": entity_id},
         blocking=True,
     )
@@ -192,10 +185,10 @@ async def test_wlightbox_s_init(
     state = hass.states.get(entity_id)
     assert state.name == "My wLightBoxS"
 
-    color_modes = state.attributes[ATTR_SUPPORTED_COLOR_MODES]
+    color_modes = state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
     assert color_modes == [ColorMode.BRIGHTNESS]
 
-    assert state.attributes[ATTR_BRIGHTNESS] is None
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] is None
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -218,7 +211,7 @@ async def test_wlightbox_s_update(wlightbox_s, hass: HomeAssistant) -> None:
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 0xAB
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 0xAB
 
 
 async def test_wlightbox_s_on(wlightbox_s, hass: HomeAssistant) -> None:
@@ -231,7 +224,7 @@ async def test_wlightbox_s_on(wlightbox_s, hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         "light",
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {"entity_id": entity_id},
         blocking=True,
     )
@@ -317,8 +310,11 @@ async def test_wlightbox_on_color_temp(
     await async_setup_entity(hass, entity_id)
     await hass.services.async_call(
         "light",
-        SERVICE_TURN_ON,
-        {"entity_id": entity_id, ATTR_COLOR_TEMP_KELVIN: kelvin_requested},
+        LightService.TURN_ON,
+        {
+            "entity_id": entity_id,
+            LightServiceArgument.COLOR_TEMP_KELVIN: kelvin_requested,
+        },
         blocking=True,
     )
 
@@ -338,11 +334,11 @@ async def test_wlightbox_init(
     state = hass.states.get(entity_id)
     assert state.name == "My wLightBox"
 
-    color_modes = state.attributes[ATTR_SUPPORTED_COLOR_MODES]
+    color_modes = state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
     assert color_modes == [ColorMode.RGBW]
 
-    assert state.attributes[ATTR_BRIGHTNESS] is None
-    assert state.attributes[ATTR_RGBW_COLOR] is None
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] is None
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] is None
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -365,7 +361,12 @@ async def test_wlightbox_update(wlightbox, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_RGBW_COLOR] == (0xFA, 0x00, 0x20, 0x3A)
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (
+        0xFA,
+        0x00,
+        0x20,
+        0x3A,
+    )
     assert state.state == STATE_ON
 
 
@@ -378,8 +379,11 @@ async def test_wlightbox_on_rgbw(wlightbox, hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         "light",
-        SERVICE_TURN_ON,
-        {"entity_id": entity_id, ATTR_RGBW_COLOR: (0xC1, 0xD2, 0xF3, 0xC7)},
+        LightService.TURN_ON,
+        {
+            "entity_id": entity_id,
+            LightServiceArgument.RGBW_COLOR: (0xC1, 0xD2, 0xF3, 0xC7),
+        },
         blocking=True,
     )
 
@@ -396,7 +400,7 @@ async def test_wlightbox_on_to_last_color(wlightbox, hass: HomeAssistant) -> Non
 
     await hass.services.async_call(
         "light",
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {"entity_id": entity_id},
         blocking=True,
     )
@@ -415,8 +419,8 @@ async def test_wlightbox_turn_on_with_zero_brightness_turns_off(
 
     await hass.services.async_call(
         "light",
-        SERVICE_TURN_ON,
-        {"entity_id": entity_id, ATTR_BRIGHTNESS: 0},
+        LightService.TURN_ON,
+        {"entity_id": entity_id, LightServiceArgument.BRIGHTNESS: 0},
         blocking=True,
     )
 
@@ -433,7 +437,7 @@ async def test_wlightbox_off(wlightbox, hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         "light",
-        SERVICE_TURN_OFF,
+        LightService.TURN_OFF,
         {"entity_id": entity_id},
         blocking=True,
     )
@@ -479,7 +483,7 @@ async def test_turn_on_failure(
     with pytest.raises(HomeAssistantError) as info:
         await hass.services.async_call(
             "light",
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {"entity_id": entity_id},
             blocking=True,
         )
@@ -497,8 +501,8 @@ async def test_wlightbox_on_effect(wlightbox, hass: HomeAssistant) -> None:
     with pytest.raises(HomeAssistantError) as info:
         await hass.services.async_call(
             "light",
-            SERVICE_TURN_ON,
-            {"entity_id": entity_id, ATTR_EFFECT: "NOT IN LIST"},
+            LightService.TURN_ON,
+            {"entity_id": entity_id, LightServiceArgument.EFFECT: "NOT IN LIST"},
             blocking=True,
         )
 
@@ -507,8 +511,8 @@ async def test_wlightbox_on_effect(wlightbox, hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         "light",
-        SERVICE_TURN_ON,
-        {"entity_id": entity_id, ATTR_EFFECT: "POLICE"},
+        LightService.TURN_ON,
+        {"entity_id": entity_id, LightServiceArgument.EFFECT: "POLICE"},
         blocking=True,
     )
 

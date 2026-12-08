@@ -5,12 +5,16 @@ from typing import Any, override
 import eternalegypt
 from eternalegypt.eternalegypt import Modem
 
-from homeassistant.components.notify import ATTR_TARGET, BaseNotificationService
+from homeassistant.components.notify import (
+    BaseNotificationService,
+    NotifyServiceArgument,
+)
 from homeassistant.const import CONF_RECIPIENT
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from .const import CONF_NOTIFY, LOGGER
+from .const import CONF_NOTIFY, DOMAIN, LOGGER
 
 
 async def async_get_service(
@@ -45,7 +49,7 @@ class NetgearNotifyService(BaseNotificationService):
         if not self.modem.token:
             LOGGER.error("Modem not ready")
             return
-        if not (targets := kwargs.get(ATTR_TARGET)):
+        if not (targets := kwargs.get(NotifyServiceArgument.TARGET)):
             targets = self.config[CONF_NOTIFY][CONF_RECIPIENT]
         if not targets:
             LOGGER.warning("No recipients")
@@ -57,6 +61,9 @@ class NetgearNotifyService(BaseNotificationService):
         for target in targets:
             try:
                 await self.modem.sms(target, message)
-            # pylint: disable-next=home-assistant-action-swallowed-exception
-            except eternalegypt.Error:
-                LOGGER.error("Unable to send to %s", target)
+            except eternalegypt.Error as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="send_message_failed",
+                    translation_placeholders={"target": target},
+                ) from err

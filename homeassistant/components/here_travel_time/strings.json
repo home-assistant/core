@@ -1,8 +1,7 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
     },
     "error": {
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
@@ -47,6 +46,12 @@
         },
         "title": "Choose origin"
       },
+      "reauth_confirm": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]"
+        },
+        "description": "HERE rejected the current API key. Enter a valid API key to resume updates."
+      },
       "user": {
         "data": {
           "api_key": "[%key:common::config_flow::data::api_key%]",
@@ -60,18 +65,17 @@
       "destination": {
         "name": "Destination"
       },
-      "distance": {
-        "name": "Distance"
-      },
-      "duration": {
-        "name": "Duration"
-      },
       "duration_in_traffic": {
         "name": "Duration in traffic"
       },
       "origin": {
         "name": "Origin"
       }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "[%key:common::config_flow::error::invalid_auth%]"
     }
   },
   "issues": {

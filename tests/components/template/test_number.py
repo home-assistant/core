@@ -1,32 +1,30 @@
 """The tests for the Template number platform."""
 
+from enum import StrEnum
 from typing import Any
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import number
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
-    ATTR_VALUE as NUMBER_ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE as NUMBER_SERVICE_SET_VALUE,
     NumberEntityCapabilityAttribute,
+    NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.components.template import DOMAIN
 from homeassistant.components.template.const import CONF_PICTURE
 from homeassistant.components.template.number import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_ENTITY_PICTURE,
-    ATTR_ICON,
-    CONF_ENTITY_ID,
     CONF_ICON,
     CONF_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -36,7 +34,10 @@ from .conftest import (
     ConfigurationStyle,
     TemplatePlatformSetup,
     assert_action,
+    assert_attributes_template,
     assert_extra_template_attributes,
+    assert_invalid_config_entry_actions_do_not_create_entities,
+    assert_invalid_yaml_actions_do_not_create_entities,
     assert_state_and_attributes,
     async_get_flow_preview_state,
     async_trigger,
@@ -48,9 +49,6 @@ from .conftest import (
     setup_mock_template_entity_restore_state,
     setup_restore_template_entity,
 )
-
-from tests.common import MockConfigEntry
-from tests.typing import WebSocketGenerator
 
 TEST_AVAILABILITY_ENTITY_ID = "binary_sensor.test_availability"
 TEST_MAXIMUM_ENTITY_ID = "sensor.maximum"
@@ -233,8 +231,8 @@ async def test_template_number(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        NUMBER_SERVICE_SET_VALUE,
-        {CONF_ENTITY_ID: TEST_NUMBER.entity_id, NUMBER_ATTR_VALUE: 2},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: TEST_NUMBER.entity_id, NumberServiceArgument.VALUE: 2},
         blocking=True,
     )
 
@@ -256,9 +254,13 @@ def _verify(
     state = hass.states.get(TEST_NUMBER.entity_id)
     attributes = state.attributes
     assert state.state == str(float(expected_value))
-    assert attributes.get(ATTR_STEP) == float(expected_step)
-    assert attributes.get(ATTR_MAX) == float(expected_maximum)
-    assert attributes.get(ATTR_MIN) == float(expected_minimum)
+    assert attributes.get(NumberEntityCapabilityAttribute.STEP) == float(expected_step)
+    assert attributes.get(NumberEntityCapabilityAttribute.MAX) == float(
+        expected_maximum
+    )
+    assert attributes.get(NumberEntityCapabilityAttribute.MIN) == float(
+        expected_minimum
+    )
     assert attributes.get(CONF_UNIT_OF_MEASUREMENT) == expected_unit_of_measurement
 
 
@@ -277,7 +279,7 @@ def _verify(
                 ),
                 **TEST_REQUIRED,
             },
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:check",
         ),
         (
@@ -287,7 +289,7 @@ def _verify(
                 ),
                 **TEST_REQUIRED,
             },
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "check.jpg",
         ),
     ],
@@ -352,7 +354,7 @@ async def test_device_id(
     assert await hass.config_entries.async_setup(template_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    template_entity = entity_registry.async_get("number.my_template")
+    template_entity = entity_registry.async_get("number.mock_title_my_template")
     assert template_entity is not None
     assert template_entity.device_id == device_entry.id
 
@@ -377,8 +379,8 @@ async def test_optimistic(hass: HomeAssistant) -> None:
     """Test configuration with optimistic state."""
     await hass.services.async_call(
         number.DOMAIN,
-        number.SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: TEST_NUMBER.entity_id, "value": 4},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: TEST_NUMBER.entity_id, "value": 4},
         blocking=True,
     )
 
@@ -387,8 +389,8 @@ async def test_optimistic(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         number.DOMAIN,
-        number.SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: TEST_NUMBER.entity_id, "value": 2},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: TEST_NUMBER.entity_id, "value": 2},
         blocking=True,
     )
 
@@ -418,8 +420,8 @@ async def test_not_optimistic(hass: HomeAssistant) -> None:
     """Test optimistic yaml option set to false."""
     await hass.services.async_call(
         number.DOMAIN,
-        number.SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: TEST_NUMBER.entity_id, "value": 4},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: TEST_NUMBER.entity_id, "value": 4},
         blocking=True,
     )
 
@@ -522,8 +524,8 @@ async def test_empty_action_config(hass: HomeAssistant) -> None:
     """Test configuration with empty script."""
     await hass.services.async_call(
         number.DOMAIN,
-        number.SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: TEST_NUMBER.entity_id, "value": 4},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: TEST_NUMBER.entity_id, "value": 4},
         blocking=True,
     )
 
@@ -755,6 +757,45 @@ async def test_restore_state(
 @pytest.mark.parametrize(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
+async def test_invalid_yaml_actions_do_not_create_entities(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test invalid yaml actions do not create entities."""
+    await assert_invalid_yaml_actions_do_not_create_entities(
+        hass,
+        TEST_NUMBER,
+        style,
+        {
+            "state": "0",
+            "step": "1",
+        },
+        "set_value",
+        caplog,
+    )
+
+
+async def test_invalid_config_entry_actions_do_not_create_entities(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test invalid config entry actions do not create entities."""
+    await assert_invalid_config_entry_actions_do_not_create_entities(
+        hass,
+        TEST_NUMBER,
+        {
+            "state": "0",
+            "step": 1,
+        },
+        "set_value",
+        caplog,
+    )
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
 async def test_extra_template_attributes(
     hass: HomeAssistant, style: ConfigurationStyle
 ) -> None:
@@ -794,3 +835,52 @@ async def test_blocked_template_attributes(
     assert (
         f"Unsupported attribute(s) found for {DEFAULT_NAME}: {attribute}" in caplog.text
     )
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test attributes as a single template."""
+    await assert_attributes_template(
+        hass,
+        TEST_NUMBER,
+        style,
+        TEST_REQUIRED,
+        caplog,
+    )
+
+
+@pytest.mark.parametrize(
+    "attribute",
+    [*list(NumberEntityCapabilityAttribute), "device_class"],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template_with_blocked_attributes(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    attribute: StrEnum | str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test blocked attributes for a single attributes template."""
+    await setup_entity(
+        hass,
+        TEST_NUMBER,
+        style,
+        1,
+        {
+            **TEST_REQUIRED,
+            "attributes": f"{{{{ dict({attribute}='does not matter') }}}}",
+        },
+    )
+
+    await async_trigger(hass, "sensor.test_extra_attributes", "anything")
+
+    error = f"Unsupported attribute(s) found for {TEST_NUMBER.entity_id}: {attribute}"
+    assert error in caplog.text

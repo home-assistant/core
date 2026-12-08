@@ -67,5 +67,10 @@
         "name": "{schedule_name} schedule"
       }
     }
+  },
+  "exceptions": {
+    "not_primary_hub": {
+      "message": "{name} ({address}) is performing role of {role} Hub. Only the Primary Hub can manage shades"
+    }
   }
 }

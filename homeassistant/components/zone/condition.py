@@ -2,7 +2,7 @@
 
 from typing import Any, Unpack, cast, override
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.device_tracker import (
     DOMAIN as DEVICE_TRACKER_DOMAIN,
@@ -28,7 +28,7 @@ from homeassistant.exceptions import ConditionErrorContainer, ConditionErrorMess
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.automation import (
     DomainSpec,
-    move_top_level_schema_fields_to_options,
+    validate_top_level_schema_fields_in_options,
 )
 from homeassistant.helpers.condition import (
     ATTR_BEHAVIOR,
@@ -41,23 +41,28 @@ from homeassistant.helpers.condition import (
 )
 from homeassistant.helpers.typing import ConfigType
 
-from . import in_zone
-from .const import DOMAIN
+from . import async_is_improved_presence_detection_enabled, in_zone, zone_relation
+from .const import DOMAIN, ZoneRelation
 from .helpers import get_in_zones_attribute
 
-_OPTIONS_SCHEMA_DICT: dict[vol.Marker, Any] = {
-    vol.Required(CONF_ENTITY_ID): cv.entity_ids,
-    vol.Required("zone"): cv.entity_ids,
+_OPTIONS_SCHEMA_DICT: dict[probatio.Marker, Any] = {
+    probatio.Required(CONF_ENTITY_ID): cv.entity_ids,
+    probatio.Required("zone"): cv.entity_ids,
 }
-_CONDITION_SCHEMA = vol.Schema({CONF_OPTIONS: _OPTIONS_SCHEMA_DICT})
+_CONDITION_SCHEMA = probatio.Schema({CONF_OPTIONS: _OPTIONS_SCHEMA_DICT})
 
 
 def zone(
     hass: HomeAssistant,
     zone_ent: str | State | None,
     entity: str | State | None,
+    previous_match: bool = False,
 ) -> bool:
     """Test if zone-condition matches.
+
+    If improved presence detection is enabled and the entity's accuracy circle
+    only overlaps the zone, previous_match is returned. Legacy device
+    trackers always use the default overlap test.
 
     Async friendly.
     """
@@ -107,9 +112,19 @@ def zone(
             "zone", f"entity {entity_id} has no 'longitude' attribute"
         )
 
-    return in_zone(
-        zone_ent, latitude, longitude, entity.attributes.get(ATTR_GPS_ACCURACY, 0)
-    )
+    radius = entity.attributes.get(ATTR_GPS_ACCURACY)
+    # Legacy device trackers, which don't report in_zones, don't support
+    # improved presence detection
+    if (
+        entity.domain == DEVICE_TRACKER_DOMAIN
+        or not async_is_improved_presence_detection_enabled(hass)
+    ):
+        return in_zone(zone_ent, latitude, longitude, radius)
+
+    relation = zone_relation(zone_ent, latitude, longitude, radius)
+    if relation is ZoneRelation.OVERLAPPING:
+        return previous_match
+    return relation is ZoneRelation.CONTAINED
 
 
 class ZoneCondition(Condition):
@@ -123,10 +138,10 @@ class ZoneCondition(Condition):
         cls, hass: HomeAssistant, complete_config: ConfigType
     ) -> ConfigType:
         """Validate complete config."""
-        complete_config = move_top_level_schema_fields_to_options(
+        with validate_top_level_schema_fields_in_options(
             complete_config, _OPTIONS_SCHEMA_DICT
-        )
-        return await super().async_validate_complete_config(hass, complete_config)
+        ) as config:
+            return await super().async_validate_complete_config(hass, config)
 
     @classmethod
     @override
@@ -186,8 +201,8 @@ _DOMAIN_SPECS: dict[str, DomainSpec] = {
 
 _ZONE_CONDITION_SCHEMA = ENTITY_STATE_CONDITION_SCHEMA_ANY_ALL.extend(
     {
-        vol.Required(CONF_OPTIONS): {
-            vol.Required(CONF_ZONE): cv.entity_domain(DOMAIN),
+        probatio.Required(CONF_OPTIONS): {
+            probatio.Required(CONF_ZONE): cv.entity_domain(DOMAIN),
         },
     }
 )
@@ -232,11 +247,11 @@ class NotInZoneCondition(_ZoneTargetConditionBase):
         return not self._in_target_zone(entity_state)
 
 
-_OCCUPANCY_CONDITION_SCHEMA = vol.Schema(
+_OCCUPANCY_CONDITION_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_OPTIONS, default={}): {
-            vol.Required(CONF_ZONE): cv.entity_domain(DOMAIN),
-            vol.Optional(CONF_FOR): cv.positive_time_period,
+        probatio.Required(CONF_OPTIONS, default={}): {
+            probatio.Required(CONF_ZONE): cv.entity_domain(DOMAIN),
+            probatio.Optional(CONF_FOR): cv.positive_time_period,
         },
     }
 )

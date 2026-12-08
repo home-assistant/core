@@ -1,10 +1,23 @@
 """Tests for the WiiM media player via services and the state machine."""
 
+from collections.abc import Callable
+from functools import partial
+from http import HTTPStatus
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
+from async_upnp_client.exceptions import UpnpError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_capture_events
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import ClientSessionGenerator
 from wiim.consts import PlayingStatus
-from wiim.exceptions import WiimRequestException
+from wiim.exceptions import (
+    WiimDeviceException,
+    WiimInvalidDataException,
+    WiimRequestException,
+)
 from wiim.models import (
     WiimGroupRole,
     WiimGroupSnapshot,
@@ -19,51 +32,35 @@ from wiim.models import (
 from wiim.wiim_device import WiimDevice
 
 from homeassistant.components.media_player import (
-    ATTR_GROUP_MEMBERS,
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_BROWSE_MEDIA,
-    SERVICE_JOIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_REPEAT_SET,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_SHUFFLE_SET,
-    SERVICE_UNJOIN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
     BrowseError,
     BrowseMedia,
     MediaClass,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
 )
 import homeassistant.components.wiim as wiim_component
 from homeassistant.components.wiim.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, CONF_HOST, STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant
+from homeassistant.const import (
+    CONF_HOST,
+    EVENT_STATE_CHANGED,
+    EVENT_STATE_REPORTED,
+    STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    TargetKey,
+)
+from homeassistant.core import Event, EventStateReportedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from . import fire_general_update, fire_transport_update, setup_integration
-
-from tests.common import MockConfigEntry
 
 MEDIA_PLAYER_ENTITY_ID = "media_player.test_wiim_device"
 
@@ -91,6 +88,7 @@ def _build_mock_wiim_device(
     device.supports_http_api = False
     device.playing_status = PlayingStatus.STOPPED
     device.play_mode = "Network"
+    device.local_input_mode = "Network"
     device.loop_state = WiimLoopState(
         repeat=WiimRepeatMode.OFF,
         shuffle=False,
@@ -124,8 +122,8 @@ async def test_state_machine_updates_from_device_callbacks(
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state.state == MediaPlayerState.IDLE
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.5
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Network"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.5
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Network"
     assert state.attributes["supported_features"] == int(
         MediaPlayerEntityFeature.PLAY
         | MediaPlayerEntityFeature.PAUSE
@@ -141,7 +139,7 @@ async def test_state_machine_updates_from_device_callbacks(
 
     mock_wiim_device.volume = 60
     mock_wiim_device.playing_status = PlayingStatus.PLAYING
-    mock_wiim_device.play_mode = "Bluetooth"
+    mock_wiim_device.local_input_mode = "Bluetooth"
     mock_wiim_device.output_mode = "optical"
     mock_wiim_device.loop_state = WiimLoopState(
         repeat=WiimRepeatMode.ALL,
@@ -168,14 +166,19 @@ async def test_state_machine_updates_from_device_callbacks(
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state.state == MediaPlayerState.PLAYING
-    assert state.attributes[ATTR_MEDIA_TITLE] == "New Song"
-    assert state.attributes[ATTR_MEDIA_ALBUM_NAME] == "Test Album"
-    assert state.attributes[ATTR_MEDIA_DURATION] == 180
-    assert state.attributes[ATTR_MEDIA_POSITION] == 42
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.6
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Bluetooth"
-    assert state.attributes[ATTR_MEDIA_REPEAT] == RepeatMode.ALL
-    assert state.attributes[ATTR_MEDIA_SHUFFLE] is True
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "New Song"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME]
+        == "Test Album"
+    )
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_DURATION] == 180
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 42
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.6
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Bluetooth"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == RepeatMode.ALL
+    )
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE] is True
     assert state.attributes["supported_features"] == int(
         MediaPlayerEntityFeature.PLAY
         | MediaPlayerEntityFeature.PAUSE
@@ -243,7 +246,9 @@ async def test_state_machine_updates_from_transport_events(
     await fire_transport_update(hass, mock_wiim_device, PlayingStatus.PLAYING)
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state.state == MediaPlayerState.PLAYING
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Queued Song"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Queued Song"
+    )
 
     await fire_transport_update(hass, mock_wiim_device, PlayingStatus.PAUSED)
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
@@ -253,7 +258,7 @@ async def test_state_machine_updates_from_transport_events(
     await fire_transport_update(hass, mock_wiim_device, PlayingStatus.STOPPED)
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state.state == MediaPlayerState.IDLE
-    assert state.attributes.get(ATTR_MEDIA_TITLE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_TITLE) is None
 
     mock_wiim_device.event_data = {"TransportState": "unknown"}
     mock_wiim_device.av_transport_event_callback(MagicMock(), [])
@@ -267,9 +272,11 @@ async def test_state_machine_updates_from_transport_events(
 @pytest.mark.parametrize(
     ("service", "device_method"),
     [
-        pytest.param(SERVICE_MEDIA_STOP, "async_stop", id="stop"),
-        pytest.param(SERVICE_MEDIA_NEXT_TRACK, "async_next", id="next"),
-        pytest.param(SERVICE_MEDIA_PREVIOUS_TRACK, "async_previous", id="previous"),
+        pytest.param(MediaPlayerService.MEDIA_STOP, "async_stop", id="stop"),
+        pytest.param(MediaPlayerService.MEDIA_NEXT_TRACK, "async_next", id="next"),
+        pytest.param(
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK, "async_previous", id="previous"
+        ),
     ],
 )
 @pytest.mark.usefixtures("mock_wiim_controller")
@@ -295,7 +302,7 @@ async def test_transport_services_call_device(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
 
@@ -314,30 +321,30 @@ async def test_transport_services_call_device(
     ),
     [
         (
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.75},
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.75},
             "async_set_volume",
             (75,),
             {"volume": 75},
-            ATTR_MEDIA_VOLUME_LEVEL,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
             0.75,
         ),
         (
-            SERVICE_VOLUME_MUTE,
-            {ATTR_MEDIA_VOLUME_MUTED: True},
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
             "async_set_mute",
             (True,),
             {"is_muted": True},
-            ATTR_MEDIA_VOLUME_MUTED,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED,
             True,
         ),
         (
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "Bluetooth"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "Bluetooth"},
             "async_set_play_mode",
             ("Bluetooth",),
-            {"play_mode": "Bluetooth"},
-            ATTR_INPUT_SOURCE,
+            {"local_input_mode": "Bluetooth"},
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE,
             "Bluetooth",
         ),
     ],
@@ -361,7 +368,7 @@ async def test_control_services_update_state_machine(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -393,8 +400,8 @@ async def test_command_error_uses_translation(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_MEDIA_PLAY,
-            {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+            MediaPlayerService.MEDIA_PLAY,
+            {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
             blocking=True,
         )
 
@@ -429,8 +436,11 @@ async def test_repeat_and_shuffle_services_update_state_machine(
     mock_wiim_device.build_loop_mode.return_value = repeat_loop_mode
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_REPEAT_SET,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, ATTR_MEDIA_REPEAT: RepeatMode.ALL},
+        MediaPlayerService.REPEAT_SET,
+        {
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL,
+        },
         blocking=True,
     )
     mock_wiim_device.build_loop_mode.assert_called_once_with(WiimRepeatMode.ALL, False)
@@ -442,7 +452,9 @@ async def test_repeat_and_shuffle_services_update_state_machine(
     )
     await fire_general_update(hass, mock_wiim_device)
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_REPEAT] == RepeatMode.ALL
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == RepeatMode.ALL
+    )
 
     mock_wiim_device.build_loop_mode.reset_mock()
     mock_wiim_device.async_set_loop_mode.reset_mock()
@@ -450,8 +462,11 @@ async def test_repeat_and_shuffle_services_update_state_machine(
     mock_wiim_device.build_loop_mode.return_value = shuffle_loop_mode
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SHUFFLE_SET,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, ATTR_MEDIA_SHUFFLE: True},
+        MediaPlayerService.SHUFFLE_SET,
+        {
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.SHUFFLE: True,
+        },
         blocking=True,
     )
     mock_wiim_device.build_loop_mode.assert_called_once_with(WiimRepeatMode.ALL, True)
@@ -463,7 +478,7 @@ async def test_repeat_and_shuffle_services_update_state_machine(
     )
     await fire_general_update(hass, mock_wiim_device)
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_SHUFFLE] is True
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE] is True
 
 
 async def test_play_pause_and_seek_services_update_state_machine(
@@ -476,8 +491,8 @@ async def test_play_pause_and_seek_services_update_state_machine(
     await setup_integration(hass, mock_config_entry)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PLAY,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        MediaPlayerService.MEDIA_PLAY,
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
     mock_wiim_device.async_play.assert_awaited_once()
@@ -492,12 +507,14 @@ async def test_play_pause_and_seek_services_update_state_machine(
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state.state == MediaPlayerState.PLAYING
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Playing Song"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Playing Song"
+    )
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PAUSE,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        MediaPlayerService.MEDIA_PAUSE,
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
     mock_wiim_device.async_pause.assert_awaited_once()
@@ -509,8 +526,8 @@ async def test_play_pause_and_seek_services_update_state_machine(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_SEEK,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, "seek_position": 60},
+        MediaPlayerService.MEDIA_SEEK,
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, "seek_position": 60},
         blocking=True,
     )
     mock_wiim_device.async_seek.assert_awaited_once_with(60)
@@ -523,7 +540,7 @@ async def test_play_pause_and_seek_services_update_state_machine(
     await fire_general_update(hass, mock_wiim_device)
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_POSITION] == 60
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 60
 
 
 async def test_follower_routes_commands_and_reads_leader_metadata(
@@ -565,8 +582,8 @@ async def test_follower_routes_commands_and_reads_leader_metadata(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PLAY,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        MediaPlayerService.MEDIA_PLAY,
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
     leader_device.async_play.assert_awaited_once()
@@ -574,8 +591,8 @@ async def test_follower_routes_commands_and_reads_leader_metadata(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_SEEK,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, "seek_position": 90},
+        MediaPlayerService.MEDIA_SEEK,
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, "seek_position": 90},
         blocking=True,
     )
     leader_device.async_seek.assert_awaited_once_with(90)
@@ -593,10 +610,15 @@ async def test_follower_routes_commands_and_reads_leader_metadata(
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state.state == MediaPlayerState.PLAYING
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Leader Song"
-    assert state.attributes[ATTR_MEDIA_ALBUM_NAME] == "Leader Album"
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Spotify"
-    assert state.attributes[ATTR_MEDIA_POSITION] == 90
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Leader Song"
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME]
+        == "Leader Album"
+    )
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Network"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 90
 
 
 async def test_group_refresh_dispatcher_sends_to_followers_and_refreshes_member(
@@ -612,6 +634,7 @@ async def test_group_refresh_dispatcher_sends_to_followers_and_refreshes_member(
         ip_address="192.168.1.101",
         base_device=mock_wiim_device,
     )
+    follower_device.supported_input_modes = ("Network", "Line In")
 
     wiim_component.async_create_wiim_device.side_effect = [
         mock_wiim_device,
@@ -647,10 +670,12 @@ async def test_group_refresh_dispatcher_sends_to_followers_and_refreshes_member(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_JOIN,
+        MediaPlayerService.JOIN,
         {
-            ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-            ATTR_GROUP_MEMBERS: ["media_player.follower_wiim_device"],
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.GROUP_MEMBERS: [
+                "media_player.follower_wiim_device"
+            ],
         },
         blocking=True,
     )
@@ -662,6 +687,8 @@ async def test_group_refresh_dispatcher_sends_to_followers_and_refreshes_member(
 
     mock_wiim_device.playing_status = PlayingStatus.PLAYING
     mock_wiim_device.play_mode = "Spotify"
+    mock_wiim_device.local_input_mode = "Spotify"
+    follower_device.play_mode = "Spotify"
     mock_wiim_device.current_media = WiimMediaMetadata(
         title="Leader Signal Song",
         album="Leader Signal Album",
@@ -674,19 +701,33 @@ async def test_group_refresh_dispatcher_sends_to_followers_and_refreshes_member(
     follower_state = hass.states.get("media_player.follower_wiim_device")
     assert follower_state is not None
     assert follower_state.state == MediaPlayerState.PLAYING
-    assert follower_state.attributes[ATTR_MEDIA_TITLE] == "Leader Signal Song"
-    assert follower_state.attributes[ATTR_MEDIA_ALBUM_NAME] == "Leader Signal Album"
-    assert follower_state.attributes[ATTR_INPUT_SOURCE] == "Spotify"
-    assert follower_state.attributes[ATTR_MEDIA_POSITION] == 33
+    assert (
+        follower_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "Leader Signal Song"
+    )
+    assert (
+        follower_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME]
+        == "Leader Signal Album"
+    )
+    assert (
+        follower_state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE]
+        == "Network"
+    )
+    assert follower_state.attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ] == ["Network", "Line In"]
+    assert (
+        follower_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 33
+    )
 
 
-async def test_follower_routes_repeat_shuffle_and_source_commands_to_leader(
+async def test_follower_routes_repeat_shuffle_but_keeps_source_local(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_wiim_device: MagicMock,
     mock_wiim_controller: MagicMock,
 ) -> None:
-    """Test follower repeat, shuffle, and source changes are sent to the leader."""
+    """Route follower repeat and shuffle to the leader, but select input locally."""
     await setup_integration(hass, mock_config_entry)
     leader_device = AsyncMock(spec=WiimDevice)
     leader_device.udn = "uuid:leader-1234"
@@ -721,8 +762,11 @@ async def test_follower_routes_repeat_shuffle_and_source_commands_to_leader(
     leader_device.build_loop_mode.return_value = repeat_loop_mode
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_REPEAT_SET,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, ATTR_MEDIA_REPEAT: RepeatMode.ALL},
+        MediaPlayerService.REPEAT_SET,
+        {
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL,
+        },
         blocking=True,
     )
     leader_device.build_loop_mode.assert_called_once_with(WiimRepeatMode.ALL, False)
@@ -735,8 +779,11 @@ async def test_follower_routes_repeat_shuffle_and_source_commands_to_leader(
     leader_device.build_loop_mode.return_value = shuffle_loop_mode
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SHUFFLE_SET,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, ATTR_MEDIA_SHUFFLE: True},
+        MediaPlayerService.SHUFFLE_SET,
+        {
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.SHUFFLE: True,
+        },
         blocking=True,
     )
     leader_device.build_loop_mode.assert_called_once_with(WiimRepeatMode.OFF, True)
@@ -745,12 +792,30 @@ async def test_follower_routes_repeat_shuffle_and_source_commands_to_leader(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, ATTR_INPUT_SOURCE: "Bluetooth"},
+        MediaPlayerService.SELECT_SOURCE,
+        {
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.SOURCE: "Bluetooth",
+        },
         blocking=True,
     )
-    leader_device.async_set_play_mode.assert_awaited_once_with("Bluetooth")
-    mock_wiim_device.async_set_play_mode.assert_not_awaited()
+    mock_wiim_device.async_set_play_mode.assert_awaited_once_with("Bluetooth")
+    leader_device.async_set_play_mode.assert_not_awaited()
+    state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
+    assert state is not None
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Network"
+    assert leader_device.play_mode == "Network"
+
+    mock_wiim_controller.get_group_snapshot.return_value = WiimGroupSnapshot(
+        role=WiimGroupRole.STANDALONE,
+        leader_udn=mock_wiim_device.udn,
+        member_udns=(mock_wiim_device.udn,),
+    )
+    mock_wiim_device.local_input_mode = "Bluetooth"
+    await fire_general_update(hass, mock_wiim_device)
+    state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
+    assert state is not None
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Bluetooth"
 
 
 async def test_play_media_services_call_device_commands(
@@ -763,11 +828,11 @@ async def test_play_media_services_call_device_commands(
     await setup_integration(hass, mock_config_entry)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            ATTR_MEDIA_CONTENT_ID: "1",
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "1",
         },
         blocking=True,
     )
@@ -778,16 +843,16 @@ async def test_play_media_services_call_device_commands(
     await fire_general_update(hass, mock_wiim_device)
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state.state == MediaPlayerState.PLAYING
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Preset 1"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Preset 1"
 
     mock_wiim_device.play_preset.reset_mock()
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: "wiim_library",
-            ATTR_MEDIA_CONTENT_ID: "2",
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "wiim_library",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "2",
         },
         blocking=True,
     )
@@ -795,11 +860,11 @@ async def test_play_media_services_call_device_commands(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.TRACK,
-            ATTR_MEDIA_CONTENT_ID: "2",
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.TRACK,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "2",
         },
         blocking=True,
     )
@@ -852,11 +917,11 @@ async def test_play_media_validation_error_uses_translation(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: media_type,
-                ATTR_MEDIA_CONTENT_ID: media_id,
+                TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: media_type,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_id,
             },
             blocking=True,
         )
@@ -884,11 +949,11 @@ async def test_play_media_url_service_uses_processed_url(
     ):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: media_type,
-                ATTR_MEDIA_CONTENT_ID: "http://example.com/song.mp3",
+                TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: media_type,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/song.mp3",
             },
             blocking=True,
         )
@@ -923,11 +988,11 @@ async def test_play_media_source_service_uses_resolved_url(
     ):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-                ATTR_MEDIA_CONTENT_ID: "media-source://media_source/local/song.mp3",
+                TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "media-source://media_source/local/song.mp3",
             },
             blocking=True,
         )
@@ -945,14 +1010,17 @@ async def test_browse_media_service_returns_wiim_library(
     await setup_integration(hass, mock_config_entry)
     root_result = await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_BROWSE_MEDIA,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        MediaPlayerService.BROWSE_MEDIA,
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
         return_response=True,
     )
     root_browse = root_result[MEDIA_PLAYER_ENTITY_ID]
     assert root_browse.title == mock_wiim_device.name
     assert [child.title for child in root_browse.children] == ["Presets", "Queue"]
+    assert {child.thumbnail for child in root_browse.children} == {
+        "/api/brands/integration/wiim/logo.png"
+    }
 
     mock_wiim_device.async_get_presets.return_value = (
         WiimPreset(1, "Preset 1", "http://image1"),
@@ -960,11 +1028,11 @@ async def test_browse_media_service_returns_wiim_library(
     )
     preset_result = await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_BROWSE_MEDIA,
+        MediaPlayerService.BROWSE_MEDIA,
         {
-            ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.PLAYLIST,
-            ATTR_MEDIA_CONTENT_ID: "wiim_library/library_root/favorites",
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.PLAYLIST,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "wiim_library/library_root/favorites",
         },
         blocking=True,
         return_response=True,
@@ -981,11 +1049,11 @@ async def test_browse_media_service_returns_wiim_library(
     )
     queue_result = await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_BROWSE_MEDIA,
+        MediaPlayerService.BROWSE_MEDIA,
         {
-            ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.PLAYLIST,
-            ATTR_MEDIA_CONTENT_ID: "wiim_library/library_root/playlists",
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.PLAYLIST,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "wiim_library/library_root/playlists",
         },
         blocking=True,
         return_response=True,
@@ -1005,20 +1073,25 @@ async def test_browse_media_does_not_refresh_entity_state(
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    original_volume = state.attributes[ATTR_MEDIA_VOLUME_LEVEL]
+    original_volume = state.attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+    ]
     mock_wiim_device.volume = 75
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_BROWSE_MEDIA,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        MediaPlayerService.BROWSE_MEDIA,
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
         return_response=True,
     )
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == original_volume
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL]
+        == original_volume
+    )
 
 
 async def test_browse_media_service_includes_media_sources_when_supported(
@@ -1056,8 +1129,8 @@ async def test_browse_media_service_includes_media_sources_when_supported(
     ):
         result = await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_BROWSE_MEDIA,
-            {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+            MediaPlayerService.BROWSE_MEDIA,
+            {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
             blocking=True,
             return_response=True,
         )
@@ -1111,11 +1184,11 @@ async def test_browse_media_error_uses_translation(
     with pytest.raises(BrowseError) as exc_info:
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_BROWSE_MEDIA,
+            MediaPlayerService.BROWSE_MEDIA,
             {
-                ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: media_content_type,
-                ATTR_MEDIA_CONTENT_ID: media_content_id,
+                TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: media_content_type,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_content_id,
             },
             blocking=True,
             return_response=True,
@@ -1142,39 +1215,63 @@ async def test_browse_media_error_uses_translation(
     ],
 )
 @pytest.mark.usefixtures("mock_wiim_controller")
-async def test_browse_media_sdk_error_uses_translation(
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(WiimDeviceException("UPnP failed"), id="sdk-upnp"),
+        pytest.param(WiimRequestException("HTTP 500"), id="sdk-http"),
+        pytest.param(
+            WiimInvalidDataException("Invalid response"), id="sdk-invalid-data"
+        ),
+        pytest.param(UpnpError("UPnP failed"), id="upnp"),
+        pytest.param(aiohttp.ClientError("Connection failed"), id="http"),
+        pytest.param(TimeoutError("Timed out"), id="timeout"),
+    ],
+)
+async def test_browse_media_failure_returns_empty_without_changing_state(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_wiim_device: MagicMock,
+    caplog: pytest.LogCaptureFixture,
     *,
     sdk_method: str,
     media_content_id: str,
+    error: Exception,
 ) -> None:
-    """Test browse media SDK errors raise a translated Home Assistant error."""
+    """Test browse failures return an empty folder without marking the device offline."""
     await setup_integration(hass, mock_config_entry)
-    getattr(mock_wiim_device, sdk_method).side_effect = WiimRequestException(
-        "request failed"
+    initial_state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
+    assert initial_state is not None
+    assert initial_state.state != STATE_UNAVAILABLE
+    getattr(mock_wiim_device, sdk_method).side_effect = error
+
+    caplog.clear()
+    result = await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.BROWSE_MEDIA,
+        {
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.PLAYLIST,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_content_id,
+        },
+        blocking=True,
+        return_response=True,
     )
 
-    with pytest.raises(HomeAssistantError) as exc_info:
-        await hass.services.async_call(
-            MEDIA_PLAYER_DOMAIN,
-            SERVICE_BROWSE_MEDIA,
-            {
-                ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: MediaType.PLAYLIST,
-                ATTR_MEDIA_CONTENT_ID: media_content_id,
-            },
-            blocking=True,
-            return_response=True,
-        )
-
-    assert exc_info.value.translation_domain == DOMAIN
-    assert exc_info.value.translation_key == "command_failed"
-    assert exc_info.value.translation_placeholders == {
-        "command": "async_browse_media",
-        "entity_id": MEDIA_PLAYER_ENTITY_ID,
-    }
+    browse = result[MEDIA_PLAYER_ENTITY_ID]
+    assert browse.media_content_id == media_content_id
+    assert browse.children == []
+    assert not browse.can_play
+    assert browse.can_expand
+    assert hass.states.get(MEDIA_PLAYER_ENTITY_ID) == initial_state
+    mock_wiim_device.set_available.assert_not_called()
+    getattr(mock_wiim_device, sdk_method).assert_awaited_once_with()
+    folder = "presets" if sdk_method == "async_get_presets" else "queue"
+    assert (
+        "homeassistant.components.wiim",
+        logging.INFO,
+        f"Unable to browse {folder} for {MEDIA_PLAYER_ENTITY_ID}: {error}",
+    ) in caplog.record_tuples
 
 
 async def test_join_and_unjoin_services_use_resolved_member_udns(
@@ -1222,10 +1319,10 @@ async def test_join_and_unjoin_services_use_resolved_member_udns(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_JOIN,
+        MediaPlayerService.JOIN,
         {
-            ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-            ATTR_GROUP_MEMBERS: [
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.GROUP_MEMBERS: [
                 MEDIA_PLAYER_ENTITY_ID,
                 follower_entity_id,
             ],
@@ -1260,10 +1357,10 @@ async def test_join_and_unjoin_services_use_resolved_member_udns(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_JOIN,
+        MediaPlayerService.JOIN,
         {
-            ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-            ATTR_GROUP_MEMBERS: [
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.GROUP_MEMBERS: [
                 MEDIA_PLAYER_ENTITY_ID,
                 second_follower_entity_id,
             ],
@@ -1278,14 +1375,193 @@ async def test_join_and_unjoin_services_use_resolved_member_udns(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_UNJOIN,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+        MediaPlayerService.UNJOIN,
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
         blocking=True,
     )
 
     mock_wiim_controller.async_ungroup_device.assert_awaited_once_with(
         mock_wiim_device.udn
     )
+
+
+async def test_join_service_resolves_renamed_member(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_wiim_device: MagicMock,
+    mock_wiim_controller: MagicMock,
+) -> None:
+    """Test a renamed player is resolved by its new entity_id."""
+    follower_device = _build_mock_wiim_device(
+        udn="uuid:follower-1234",
+        name="Follower WiiM Device",
+        ip_address="192.168.1.101",
+        base_device=mock_wiim_device,
+    )
+    wiim_component.async_create_wiim_device.side_effect = [
+        mock_wiim_device,
+        follower_device,
+    ]
+    follower_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_HOST: "192.168.1.101"},
+        title=follower_device.name,
+        unique_id=follower_device.udn,
+    )
+    mock_wiim_controller.get_group_snapshot.side_effect = lambda udn: WiimGroupSnapshot(
+        role=WiimGroupRole.STANDALONE, leader_udn=udn, member_udns=(udn,)
+    )
+    await setup_integration(hass, mock_config_entry)
+    await setup_integration(hass, follower_config_entry)
+
+    old_entity_id = "media_player.follower_wiim_device"
+    new_entity_id = "media_player.renamed_follower"
+    state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
+    entity_registry.async_update_entity(old_entity_id, new_entity_id=new_entity_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(old_entity_id) is None
+    state = hass.states.get(new_entity_id)
+    assert state is not None
+    assert state.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS] == [
+        new_entity_id
+    ]
+    # The state is written once under the new entity_id, already re-keyed
+    assert [
+        (
+            event.data["old_state"],
+            event.data["new_state"].attributes[
+                MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+            ],
+        )
+        for event in state_changes
+        if event.data["entity_id"] == new_entity_id
+    ] == [(None, [new_entity_id])]
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.JOIN,
+        {
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.GROUP_MEMBERS: [new_entity_id],
+        },
+        blocking=True,
+    )
+
+    mock_wiim_controller.async_join_group.assert_awaited_once_with(
+        mock_wiim_device.udn, [follower_device.udn]
+    )
+    mock_wiim_controller.async_join_group.reset_mock()
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.JOIN,
+            {
+                TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+                MediaPlayerServiceArgument.GROUP_MEMBERS: [old_entity_id],
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "invalid_grouping_entity"
+    mock_wiim_controller.async_join_group.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("renamed_entity_id", "leader_entity_id", "follower_entity_id"),
+    [
+        pytest.param(
+            MEDIA_PLAYER_ENTITY_ID,
+            "media_player.renamed",
+            "media_player.follower_wiim_device",
+            id="leader",
+        ),
+        pytest.param(
+            "media_player.follower_wiim_device",
+            MEDIA_PLAYER_ENTITY_ID,
+            "media_player.renamed",
+            id="follower",
+        ),
+    ],
+)
+async def test_group_members_follow_renamed_member(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_wiim_device: MagicMock,
+    mock_wiim_controller: MagicMock,
+    renamed_entity_id: str,
+    leader_entity_id: str,
+    follower_entity_id: str,
+) -> None:
+    """Test every group member reports the new entity_id of a renamed member."""
+    follower_device = _build_mock_wiim_device(
+        udn="uuid:follower-1234",
+        name="Follower WiiM Device",
+        ip_address="192.168.1.101",
+        base_device=mock_wiim_device,
+    )
+    wiim_component.async_create_wiim_device.side_effect = [
+        mock_wiim_device,
+        follower_device,
+    ]
+    follower_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_HOST: "192.168.1.101"},
+        title=follower_device.name,
+        unique_id=follower_device.udn,
+    )
+    mock_wiim_controller.get_group_snapshot.side_effect = lambda udn: WiimGroupSnapshot(
+        role=(
+            WiimGroupRole.LEADER
+            if udn == mock_wiim_device.udn
+            else WiimGroupRole.FOLLOWER
+        ),
+        leader_udn=mock_wiim_device.udn,
+        member_udns=(mock_wiim_device.udn, follower_device.udn),
+    )
+    mock_wiim_controller.get_device.side_effect = lambda udn: (
+        mock_wiim_device if udn == mock_wiim_device.udn else follower_device
+    )
+    await setup_integration(hass, mock_config_entry)
+    await setup_integration(hass, follower_config_entry)
+    state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
+    state_reports: list[Event[EventStateReportedData]] = []
+
+    @callback
+    def _is_renamed(data: EventStateReportedData) -> bool:
+        return data["entity_id"] == "media_player.renamed"
+
+    @callback
+    def _capture_report(event: Event[EventStateReportedData]) -> None:
+        state_reports.append(event)
+
+    hass.bus.async_listen(
+        EVENT_STATE_REPORTED, _capture_report, event_filter=_is_renamed
+    )
+
+    entity_registry.async_update_entity(
+        renamed_entity_id, new_entity_id="media_player.renamed"
+    )
+    await hass.async_block_till_done()
+
+    for entity_id in (leader_entity_id, follower_entity_id):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS] == [
+            leader_entity_id,
+            follower_entity_id,
+        ]
+    # The renamed player's state is written once under the new entity_id; a
+    # repeated identical write would be a state report
+    assert [
+        event.data["old_state"]
+        for event in state_changes
+        if event.data["entity_id"] == "media_player.renamed"
+    ] == [None]
+    assert not state_reports
 
 
 async def test_join_service_invalid_member_uses_translation(
@@ -1301,10 +1577,10 @@ async def test_join_service_invalid_member_uses_translation(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_JOIN,
+            MediaPlayerService.JOIN,
             {
-                ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-                ATTR_GROUP_MEMBERS: [invalid_entity_id],
+                TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+                MediaPlayerServiceArgument.GROUP_MEMBERS: [invalid_entity_id],
             },
             blocking=True,
         )
@@ -1313,3 +1589,198 @@ async def test_join_service_invalid_member_uses_translation(
     assert exc_info.value.translation_key == "invalid_grouping_entity"
     assert exc_info.value.translation_placeholders == {"entity_id": invalid_entity_id}
     mock_wiim_controller.async_join_group.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("device_ip", "image_url", "expected_disabled_request_options", "content_type"),
+    [
+        (
+            "192.168.1.100",
+            "https://192.168.1.100/local-artwork.jpg",
+            {"allow_redirects", "ssl"},
+            "image/jpeg ; charset=binary",
+        ),
+        (
+            "192.168.1.100",
+            "http://192.168.1.100/local-artwork.jpg",
+            set(),
+            "image/jpeg",
+        ),
+        (
+            "192.168.1.100",
+            "https://wiim-artwork.example/remote-artwork.jpg",
+            set(),
+            "image/jpeg",
+        ),
+        ("8.8.8.8", "https://8.8.8.8/public-artwork.jpg", set(), "image/jpeg"),
+        (
+            "169.254.10.20",
+            "https://169.254.10.20/link-local-artwork.jpg",
+            {"allow_redirects", "ssl"},
+            "image/jpeg",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_wiim_controller")
+async def test_media_image_ssl_verification(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_wiim_device: MagicMock,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client: ClientSessionGenerator,
+    *,
+    device_ip: str,
+    image_url: str,
+    expected_disabled_request_options: set[str],
+    content_type: str,
+) -> None:
+    """Test SSL verification is disabled only for local WiiM HTTPS artwork."""
+    mock_wiim_device.ip_address = device_ip
+    await setup_integration(hass, mock_config_entry)
+    mock_wiim_device.current_media = WiimMediaMetadata(
+        title="Test artwork",
+        uri="http://example.com/test-artwork.flac",
+        image_url=image_url,
+    )
+    await fire_general_update(hass, mock_wiim_device)
+    state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
+    assert state is not None
+
+    aioclient_mock.get(
+        image_url,
+        content=b"image-bytes",
+        headers={"Content-Type": content_type},
+    )
+    websession = async_get_clientsession(hass)
+    with patch.object(websession, "get", wraps=websession.get) as mock_get:
+        response = await (await hass_client()).get(
+            state.attributes[MediaPlayerEntityStateAttribute.ENTITY_PICTURE_LOCAL]
+        )
+
+    assert response.status == 200
+    assert await response.read() == b"image-bytes"
+    assert response.headers["Content-Type"] == "image/jpeg"
+    image_get_calls = [
+        call
+        for call in mock_get.call_args_list
+        if call.args and str(call.args[0]).partition("#")[0] == image_url
+    ]
+    assert len(image_get_calls) == 1
+    image_get_call = image_get_calls[0]
+    request_options = image_get_call.kwargs
+    disabled_request_options = {
+        option
+        for option in ("allow_redirects", "ssl")
+        if request_options.get(option) is False
+    }
+    assert disabled_request_options == expected_disabled_request_options
+
+
+@pytest.mark.parametrize(
+    ("status", "exception_factory"),
+    [
+        (HTTPStatus.NOT_FOUND, lambda: None),
+        (HTTPStatus.OK, partial(aiohttp.ClientError)),
+    ],
+)
+@pytest.mark.usefixtures("mock_wiim_controller")
+async def test_local_https_media_image_fetch_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_wiim_device: MagicMock,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client: ClientSessionGenerator,
+    *,
+    status: HTTPStatus,
+    exception_factory: Callable[[], aiohttp.ClientError | None],
+) -> None:
+    """Test a local HTTPS artwork request error returns no proxy image."""
+    await setup_integration(hass, mock_config_entry)
+    image_url = "https://192.168.1.100/unavailable-artwork.jpg"
+    mock_wiim_device.current_media = WiimMediaMetadata(
+        title="Unavailable artwork",
+        uri="http://example.com/unavailable-artwork.flac",
+        image_url=image_url,
+    )
+    await fire_general_update(hass, mock_wiim_device)
+    state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
+    assert state is not None
+
+    aioclient_mock.get(
+        image_url,
+        status=status,
+        exc=exception_factory(),
+    )
+    response = await (await hass_client()).get(
+        state.attributes[MediaPlayerEntityStateAttribute.ENTITY_PICTURE_LOCAL]
+    )
+    assert response.status == 404
+
+
+@pytest.mark.usefixtures("mock_wiim_controller")
+async def test_media_image_hash_changes_for_same_local_artwork_url(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_wiim_device: MagicMock,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test the media proxy returns new artwork when its URL is reused."""
+    await setup_integration(hass, mock_config_entry)
+    image_url = "https://192.168.1.100/changing-album-art.jpg"
+
+    client = await hass_client()
+
+    mock_wiim_device.current_media = WiimMediaMetadata(
+        title="First Song",
+        artist="Artist",
+        album="Album",
+        uri="http://example.com/first.flac",
+        image_url=image_url,
+    )
+    await fire_general_update(hass, mock_wiim_device)
+    state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
+    assert state is not None
+    assert state.attributes[EntityStateAttribute.ENTITY_PICTURE] == image_url
+    first_local_image = state.attributes[
+        MediaPlayerEntityStateAttribute.ENTITY_PICTURE_LOCAL
+    ]
+
+    aioclient_mock.get(
+        image_url,
+        content=b"first-image",
+        headers={"Content-Type": "image/jpeg"},
+    )
+    media_response = await client.get(first_local_image)
+    assert media_response.status == 200
+    first_image = await media_response.read()
+    assert first_image == b"first-image"
+
+    mock_wiim_device.current_media = WiimMediaMetadata(
+        title="Second Song",
+        artist="Artist",
+        album="Album",
+        uri="http://example.com/second.flac",
+        image_url=image_url,
+    )
+    await fire_general_update(hass, mock_wiim_device)
+    state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
+    assert state is not None
+
+    assert state.attributes[EntityStateAttribute.ENTITY_PICTURE] == image_url
+    second_local_image = state.attributes[
+        MediaPlayerEntityStateAttribute.ENTITY_PICTURE_LOCAL
+    ]
+    assert second_local_image != first_local_image
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        image_url,
+        content=b"second-image",
+        headers={"Content-Type": "image/jpeg"},
+    )
+    media_response = await client.get(second_local_image)
+    assert media_response.status == 200
+    second_image = await media_response.read()
+    assert second_image == b"second-image"
+    assert second_image != first_image

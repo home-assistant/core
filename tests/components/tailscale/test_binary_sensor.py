@@ -1,16 +1,17 @@
 """Tests for the sensors provided by the Tailscale integration."""
 
-from homeassistant.components.binary_sensor import (
+from pytest_homeassistant.common import MockConfigEntry
+
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.tailscale.const import DOMAIN
+from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
-    BinarySensorDeviceClass,
+    EntityCategory,
+    EntityStateAttribute,
 )
-from homeassistant.components.tailscale.const import DOMAIN
-from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_FRIENDLY_NAME, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-
-from tests.common import MockConfigEntry
 
 
 async def test_tailscale_binary_sensors(
@@ -27,8 +28,50 @@ async def test_tailscale_binary_sensors(
     assert entry.unique_id == "123456_update_available"
     assert entry.entity_category == EntityCategory.DIAGNOSTIC
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "frencks-iphone Client"
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.UPDATE
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "frencks-iphone Client"
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.UPDATE
+    )
+
+    state = hass.states.get("binary_sensor.frencks_iphone_connected_to_control")
+    entry = entity_registry.async_get(
+        "binary_sensor.frencks_iphone_connected_to_control"
+    )
+    assert entry
+    assert state
+    assert entry.unique_id == "123456_connected_to_control"
+    assert entry.entity_category == EntityCategory.DIAGNOSTIC
+    assert state.state == STATE_ON
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "frencks-iphone Connected to control"
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.CONNECTIVITY
+    )
+
+    state = hass.states.get("binary_sensor.host_no_connectivity_connected_to_control")
+    entry = entity_registry.async_get(
+        "binary_sensor.host_no_connectivity_connected_to_control"
+    )
+    assert entry
+    assert state
+    assert entry.unique_id == "123458_connected_to_control"
+    assert entry.entity_category == EntityCategory.DIAGNOSTIC
+    assert state.state == STATE_OFF
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "host-no-connectivity Connected to control"
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.CONNECTIVITY
+    )
 
     state = hass.states.get("binary_sensor.frencks_iphone_key_expiry_disabled")
     entry = entity_registry.async_get(
@@ -40,9 +83,10 @@ async def test_tailscale_binary_sensors(
     assert entry.entity_category == EntityCategory.DIAGNOSTIC
     assert state.state == STATE_OFF
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME) == "frencks-iphone Key expiry disabled"
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "frencks-iphone Key expiry disabled"
     )
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
 
     state = hass.states.get("binary_sensor.frencks_iphone_supports_ipv6")
     entry = entity_registry.async_get("binary_sensor.frencks_iphone_supports_ipv6")
@@ -51,8 +95,11 @@ async def test_tailscale_binary_sensors(
     assert entry.unique_id == "123456_client_supports_ipv6"
     assert entry.entity_category == EntityCategory.DIAGNOSTIC
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "frencks-iphone Supports IPv6"
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "frencks-iphone Supports IPv6"
+    )
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
 
     state = hass.states.get("binary_sensor.frencks_iphone_supports_pcp")
     entry = entity_registry.async_get("binary_sensor.frencks_iphone_supports_pcp")
@@ -61,8 +108,11 @@ async def test_tailscale_binary_sensors(
     assert entry.unique_id == "123456_client_supports_pcp"
     assert entry.entity_category == EntityCategory.DIAGNOSTIC
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "frencks-iphone Supports PCP"
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "frencks-iphone Supports PCP"
+    )
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
 
     state = hass.states.get("binary_sensor.frencks_iphone_supports_nat_pmp")
     entry = entity_registry.async_get("binary_sensor.frencks_iphone_supports_nat_pmp")
@@ -71,8 +121,11 @@ async def test_tailscale_binary_sensors(
     assert entry.unique_id == "123456_client_supports_pmp"
     assert entry.entity_category == EntityCategory.DIAGNOSTIC
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "frencks-iphone Supports NAT-PMP"
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "frencks-iphone Supports NAT-PMP"
+    )
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
 
     state = hass.states.get("binary_sensor.frencks_iphone_supports_udp")
     entry = entity_registry.async_get("binary_sensor.frencks_iphone_supports_udp")
@@ -81,8 +134,11 @@ async def test_tailscale_binary_sensors(
     assert entry.unique_id == "123456_client_supports_udp"
     assert entry.entity_category == EntityCategory.DIAGNOSTIC
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "frencks-iphone Supports UDP"
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "frencks-iphone Supports UDP"
+    )
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
 
     state = hass.states.get("binary_sensor.frencks_iphone_supports_upnp")
     entry = entity_registry.async_get("binary_sensor.frencks_iphone_supports_upnp")
@@ -91,8 +147,11 @@ async def test_tailscale_binary_sensors(
     assert entry.unique_id == "123456_client_supports_upnp"
     assert entry.entity_category == EntityCategory.DIAGNOSTIC
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "frencks-iphone Supports UPnP"
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "frencks-iphone Supports UPnP"
+    )
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
 
     assert entry.device_id
     device_entry = device_registry.async_get(entry.device_id)

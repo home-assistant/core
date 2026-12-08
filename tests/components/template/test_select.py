@@ -3,28 +3,27 @@
 from typing import Any
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, assert_setup_component
+from pytest_homeassistant.plugins import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant import setup
 from homeassistant.components import select
 from homeassistant.components.select import (
-    ATTR_OPTION as SELECT_ATTR_OPTION,
-    ATTR_OPTIONS as SELECT_ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION as SELECT_SERVICE_SELECT_OPTION,
     SelectEntityCapabilityAttribute,
+    SelectService,
+    SelectServiceArgument,
 )
 from homeassistant.components.template import DOMAIN
 from homeassistant.components.template.const import CONF_PICTURE
 from homeassistant.components.template.select import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_ENTITY_PICTURE,
-    ATTR_ICON,
-    CONF_ENTITY_ID,
     CONF_ICON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -34,7 +33,10 @@ from .conftest import (
     ConfigurationStyle,
     TemplatePlatformSetup,
     assert_action,
+    assert_attributes_template,
     assert_extra_template_attributes,
+    assert_invalid_config_entry_actions_do_not_create_entities,
+    assert_invalid_yaml_actions_do_not_create_entities,
     assert_state_and_attributes,
     async_get_flow_preview_state,
     async_trigger,
@@ -46,9 +48,6 @@ from .conftest import (
     setup_mock_template_entity_restore_state,
     setup_restore_template_entity,
 )
-
-from tests.common import MockConfigEntry, assert_setup_component
-from tests.conftest import WebSocketGenerator
 
 TEST_STATE_ENTITY_ID = "sensor.test_state"
 TEST_AVAILABILITY_ENTITY_ID = "binary_sensor.test_availability"
@@ -209,8 +208,8 @@ async def test_template_select(hass: HomeAssistant, calls: list[ServiceCall]) ->
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SELECT_SERVICE_SELECT_OPTION,
-        {CONF_ENTITY_ID: TEST_SELECT.entity_id, SELECT_ATTR_OPTION: "c"},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: TEST_SELECT.entity_id, SelectServiceArgument.OPTION: "c"},
         blocking=True,
     )
 
@@ -234,7 +233,7 @@ def _verify(
     state = hass.states.get(entity_name)
     attributes = state.attributes
     assert state.state == str(expected_current_option)
-    assert attributes.get(SELECT_ATTR_OPTIONS) == expected_options
+    assert attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == expected_options
 
 
 @pytest.mark.parametrize("count", [1])
@@ -253,7 +252,7 @@ def _verify(
                     "mdi:check{% endif %}"
                 ),
             },
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:check",
         ),
         (
@@ -264,7 +263,7 @@ def _verify(
                     "check.jpg{% endif %}"
                 ),
             },
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "check.jpg",
         ),
     ],
@@ -324,7 +323,7 @@ async def test_device_id(
     assert await hass.config_entries.async_setup(template_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    template_entity = entity_registry.async_get("select.my_template")
+    template_entity = entity_registry.async_get("select.mock_title_my_template")
     assert template_entity is not None
     assert template_entity.device_id == device_entry.id
 
@@ -354,8 +353,8 @@ async def test_empty_action_config(hass: HomeAssistant) -> None:
     """Test configuration with empty script."""
     await hass.services.async_call(
         select.DOMAIN,
-        select.SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: TEST_SELECT.entity_id, "option": "a"},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: TEST_SELECT.entity_id, "option": "a"},
         blocking=True,
     )
 
@@ -392,8 +391,8 @@ async def test_optimistic(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         select.DOMAIN,
-        select.SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: TEST_SELECT.entity_id, "option": "test"},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: TEST_SELECT.entity_id, "option": "test"},
         blocking=True,
     )
 
@@ -402,8 +401,8 @@ async def test_optimistic(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         select.DOMAIN,
-        select.SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: TEST_SELECT.entity_id, "option": "yes"},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: TEST_SELECT.entity_id, "option": "yes"},
         blocking=True,
     )
 
@@ -438,8 +437,8 @@ async def test_not_optimistic(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         select.DOMAIN,
-        select.SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: TEST_SELECT.entity_id, "option": "test"},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: TEST_SELECT.entity_id, "option": "test"},
         blocking=True,
     )
 
@@ -693,6 +692,39 @@ async def test_restore_state(
 @pytest.mark.parametrize(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
+async def test_invalid_yaml_actions_do_not_create_entities(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test invalid yaml actions do not create entities."""
+    await assert_invalid_yaml_actions_do_not_create_entities(
+        hass,
+        TEST_SELECT,
+        style,
+        {"options": "{{ ['test', 'yes', 'no'] }}"},
+        "select_option",
+        caplog,
+    )
+
+
+async def test_invalid_config_entry_actions_do_not_create_entities(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test invalid config entry actions do not create entities."""
+    await assert_invalid_config_entry_actions_do_not_create_entities(
+        hass,
+        TEST_SELECT,
+        {"options": "{{ ['test', 'yes', 'no'] }}"},
+        "select_option",
+        caplog,
+    )
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
 async def test_extra_template_attributes(
     hass: HomeAssistant, style: ConfigurationStyle
 ) -> None:
@@ -732,3 +764,52 @@ async def test_blocked_template_attributes(
     assert (
         f"Unsupported attribute(s) found for {DEFAULT_NAME}: {attribute}" in caplog.text
     )
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test attributes as a single template."""
+    await assert_attributes_template(
+        hass,
+        TEST_SELECT,
+        style,
+        TEST_OPTIONS,
+        caplog,
+    )
+
+
+@pytest.mark.parametrize(
+    "attribute",
+    list(SelectEntityCapabilityAttribute),
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template_with_blocked_attributes(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    attribute: SelectEntityCapabilityAttribute,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test blocked attributes for a single attributes template."""
+    await setup_entity(
+        hass,
+        TEST_SELECT,
+        style,
+        1,
+        {
+            **TEST_OPTIONS,
+            "attributes": f"{{{{ dict({attribute}='does not matter') }}}}",
+        },
+    )
+
+    await async_trigger(hass, "sensor.test_extra_attributes", "anything")
+
+    error = f"Unsupported attribute(s) found for {TEST_SELECT.entity_id}: {attribute}"
+    assert error in caplog.text

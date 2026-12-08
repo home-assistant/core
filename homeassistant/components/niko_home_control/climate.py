@@ -9,10 +9,10 @@ from homeassistant.components.climate import (
     PRESET_ECO,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.components.sensor import UnitOfTemperature
-from homeassistant.const import ATTR_TEMPERATURE
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -46,7 +46,7 @@ class NikoHomeControlClimate(NikoHomeControlEntity, ClimateEntity):
         | ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TURN_OFF
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_name = None
     _action: NHCThermostat
 
@@ -70,8 +70,10 @@ class NikoHomeControlClimate(NikoHomeControlEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if ATTR_TEMPERATURE in kwargs:
-            await self._action.set_temperature(kwargs.get(ATTR_TEMPERATURE))
+        if ClimateServiceArgument.TEMPERATURE in kwargs:
+            await self._action.set_temperature(
+                kwargs.get(ClimateServiceArgument.TEMPERATURE)
+            )
 
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
@@ -101,5 +103,5 @@ class NikoHomeControlClimate(NikoHomeControlEntity, ClimateEntity):
             self._attr_hvac_mode = HVACMode.AUTO
             self._attr_preset_mode = THERMOSTAT_MODES[self._action.state]
 
-        self._attr_target_temperature = self._action.setpoint
-        self._attr_current_temperature = self._action.measured
+        self._attr_native_target_temperature = self._action.setpoint
+        self._attr_native_current_temperature = self._action.measured

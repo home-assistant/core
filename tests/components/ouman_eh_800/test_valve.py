@@ -6,23 +6,21 @@ from ouman_eh_800_api import (
     L1BaseEndpoints,
     OumanClientAuthenticationError,
     OumanClientCommunicationError,
+    OumanClientError,
 )
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.valve import (
-    ATTR_POSITION,
     DOMAIN as VALVE_DOMAIN,
-    SERVICE_CLOSE_VALVE,
-    SERVICE_OPEN_VALVE,
-    SERVICE_SET_VALVE_POSITION,
+    ValveService,
+    ValveServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 # Only L1 and L2 base endpoints produce valve entities. A single scenario
@@ -47,13 +45,13 @@ async def test_entities(
     ("service", "service_data", "expected_position"),
     [
         pytest.param(
-            SERVICE_SET_VALVE_POSITION,
-            {ATTR_POSITION: 42},
+            ValveService.SET_POSITION,
+            {ValveServiceArgument.POSITION: 42},
             42,
             id="set_position",
         ),
-        pytest.param(SERVICE_OPEN_VALVE, {}, 100, id="open"),
-        pytest.param(SERVICE_CLOSE_VALVE, {}, 0, id="close"),
+        pytest.param(ValveService.OPEN, {}, 100, id="open"),
+        pytest.param(ValveService.CLOSE, {}, 0, id="close"),
     ],
 )
 async def test_async_set_valve_position(
@@ -64,12 +62,14 @@ async def test_async_set_valve_position(
     expected_position: int,
 ) -> None:
     """Test that valve services write to the device and update state."""
-    entity_id = "valve.heating_circuit_1_patterilammitys_valve_position_setpoint"
+    entity_id = (
+        "valve.ouman_eh_800_heating_circuit_1_patterilammitys_valve_position_setpoint"
+    )
 
     await hass.services.async_call(
         VALVE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id, **service_data},
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
         blocking=True,
     )
 
@@ -96,6 +96,11 @@ async def test_async_set_valve_position(
             "Error communicating with API",
             id="communication_failure",
         ),
+        pytest.param(
+            OumanClientError("Endpoint ID missing from response"),
+            "Unexpected response from device",
+            id="unexpected_response",
+        ),
     ],
 )
 async def test_async_set_valve_position_errors(
@@ -110,10 +115,10 @@ async def test_async_set_valve_position_errors(
     with pytest.raises(HomeAssistantError, match=expected_message):
         await hass.services.async_call(
             VALVE_DOMAIN,
-            SERVICE_SET_VALVE_POSITION,
+            ValveService.SET_POSITION,
             {
-                ATTR_ENTITY_ID: "valve.heating_circuit_1_patterilammitys_valve_position_setpoint",
-                ATTR_POSITION: 50,
+                TargetKey.ENTITY_ID: "valve.ouman_eh_800_heating_circuit_1_patterilammitys_valve_position_setpoint",
+                ValveServiceArgument.POSITION: 50,
             },
             blocking=True,
         )

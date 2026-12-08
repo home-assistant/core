@@ -9,6 +9,7 @@ from unittest.mock import ANY, DEFAULT, Mock, patch
 
 from async_upnp_client.client import UpnpService, UpnpStateVariable
 from async_upnp_client.exceptions import (
+    UpnpActionResponseError,
     UpnpConnectionError,
     UpnpError,
     UpnpResponseError,
@@ -16,6 +17,8 @@ from async_upnp_client.exceptions import (
 from async_upnp_client.profiles.dlna import PlayMode, TransportState
 from didl_lite import didl_lite
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant import const as ha_const
 from homeassistant.components import media_player as mp, ssdp
@@ -29,20 +32,29 @@ from homeassistant.components.dlna_dmr.const import (
 from homeassistant.components.dlna_dmr.data import EventListenAddr
 from homeassistant.components.dlna_dmr.media_player import DlnaDmrEntity
 from homeassistant.components.media_player import (
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
 )
+
+# pylint: disable-next=home-assistant-component-root-import
+from homeassistant.components.media_player.entity import PROP_TO_ATTR
 from homeassistant.components.media_source import DOMAIN as MS_DOMAIN, PlayMedia
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_DEVICE_ID,
     CONF_MAC,
     CONF_TYPE,
     CONF_URL,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
 from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
@@ -58,9 +70,6 @@ from .conftest import (
     MOCK_MAC_ADDRESS,
     NEW_DEVICE_LOCATION,
 )
-
-from tests.common import MockConfigEntry
-from tests.typing import WebSocketGenerator
 
 # Auto-use the domain_data_mock fixture for every test in this module
 pytestmark = pytest.mark.usefixtures("domain_data_mock")
@@ -509,7 +518,7 @@ async def test_feature_flags(
     for feat_prop, _ in FEATURE_FLAGS:
         setattr(dmr_device_mock, feat_prop, False)
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[ha_const.ATTR_SUPPORTED_FEATURES] == 0
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     # Test the properties cumulatively
     expected_features = 0
@@ -517,7 +526,7 @@ async def test_feature_flags(
         setattr(dmr_device_mock, feat_prop, True)
         expected_features |= flag
         attrs = await get_attrs(hass, mock_entity_id)
-        assert attrs[ha_const.ATTR_SUPPORTED_FEATURES] == expected_features
+        assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == expected_features
 
     # shuffle and repeat features depend on the available play modes
     PLAY_MODE_FEATURE_FLAGS: list[tuple[PlayMode, int]] = [
@@ -533,7 +542,9 @@ async def test_feature_flags(
     for play_modes, flag in PLAY_MODE_FEATURE_FLAGS:
         dmr_device_mock.valid_play_modes = {play_modes}
         attrs = await get_attrs(hass, mock_entity_id)
-        assert attrs[ha_const.ATTR_SUPPORTED_FEATURES] == expected_features | flag
+        assert (
+            attrs[EntityStateAttribute.SUPPORTED_FEATURES] == expected_features | flag
+        )
 
 
 async def test_attributes(
@@ -542,56 +553,104 @@ async def test_attributes(
     """Test attributes of a connected DlnaDmrEntity."""
     # Check attributes come directly from the device
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[mp.ATTR_MEDIA_VOLUME_LEVEL] is dmr_device_mock.volume_level
-    assert attrs[mp.ATTR_MEDIA_VOLUME_MUTED] is dmr_device_mock.is_volume_muted
-    assert attrs[mp.ATTR_MEDIA_DURATION] is dmr_device_mock.media_duration
-    assert attrs[mp.ATTR_MEDIA_POSITION] is dmr_device_mock.media_position
     assert (
-        attrs[mp.ATTR_MEDIA_POSITION_UPDATED_AT]
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL]
+        is dmr_device_mock.volume_level
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED]
+        is dmr_device_mock.is_volume_muted
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_DURATION]
+        is dmr_device_mock.media_duration
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_POSITION]
+        is dmr_device_mock.media_position
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
         is dmr_device_mock.media_position_updated_at
     )
-    assert attrs[mp.ATTR_MEDIA_CONTENT_ID] is dmr_device_mock.current_track_uri
-    assert attrs[mp.ATTR_MEDIA_ARTIST] is dmr_device_mock.media_artist
-    assert attrs[mp.ATTR_MEDIA_ALBUM_NAME] is dmr_device_mock.media_album_name
-    assert attrs[mp.ATTR_MEDIA_ALBUM_ARTIST] is dmr_device_mock.media_album_artist
-    assert attrs[mp.ATTR_MEDIA_TRACK] is dmr_device_mock.media_track_number
-    assert attrs[mp.ATTR_MEDIA_SERIES_TITLE] is dmr_device_mock.media_series_title
-    assert attrs[mp.ATTR_MEDIA_SEASON] is dmr_device_mock.media_season_number
-    assert attrs[mp.ATTR_MEDIA_EPISODE] is dmr_device_mock.media_episode_number
-    assert attrs[mp.ATTR_MEDIA_CHANNEL] is dmr_device_mock.media_channel_name
-    assert attrs[mp.ATTR_SOUND_MODE_LIST] is dmr_device_mock.preset_names
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID]
+        is dmr_device_mock.current_track_uri
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_ARTIST]
+        is dmr_device_mock.media_artist
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME]
+        is dmr_device_mock.media_album_name
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_ARTIST]
+        is dmr_device_mock.media_album_artist
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_TRACK]
+        is dmr_device_mock.media_track_number
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE]
+        is dmr_device_mock.media_series_title
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_SEASON]
+        is dmr_device_mock.media_season_number
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_EPISODE]
+        is dmr_device_mock.media_episode_number
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_CHANNEL]
+        is dmr_device_mock.media_channel_name
+    )
+    assert (
+        attrs[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST]
+        is dmr_device_mock.preset_names
+    )
 
     # Entity picture is cached, won't correspond to remote image
-    assert isinstance(attrs[ha_const.ATTR_ENTITY_PICTURE], str)
+    assert isinstance(attrs[EntityStateAttribute.ENTITY_PICTURE], str)
 
     # media_title depends on what is available
-    assert attrs[mp.ATTR_MEDIA_TITLE] is dmr_device_mock.media_program_title
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        is dmr_device_mock.media_program_title
+    )
     dmr_device_mock.media_program_title = None
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[mp.ATTR_MEDIA_TITLE] is dmr_device_mock.media_title
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        is dmr_device_mock.media_title
+    )
 
     # media_content_type is mapped from UPnP class to MediaPlayer type
     dmr_device_mock.media_class = "object.item.audioItem.musicTrack"
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[mp.ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE] == MediaType.MUSIC
     dmr_device_mock.media_class = "object.item.videoItem.movie"
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[mp.ATTR_MEDIA_CONTENT_TYPE] == MediaType.MOVIE
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE] == MediaType.MOVIE
     dmr_device_mock.media_class = "object.item.videoItem.videoBroadcast"
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[mp.ATTR_MEDIA_CONTENT_TYPE] == MediaType.TVSHOW
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE] == MediaType.TVSHOW
 
     # media_season & media_episode have a special case
     dmr_device_mock.media_season_number = "0"
     dmr_device_mock.media_episode_number = "123"
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[mp.ATTR_MEDIA_SEASON] == "1"
-    assert attrs[mp.ATTR_MEDIA_EPISODE] == "23"
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_SEASON] == "1"
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_EPISODE] == "23"
     dmr_device_mock.media_season_number = "0"
     dmr_device_mock.media_episode_number = "S1E23"  # Unexpected and not parsed
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[mp.ATTR_MEDIA_SEASON] == "0"
-    assert attrs[mp.ATTR_MEDIA_EPISODE] == "S1E23"
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_SEASON] == "0"
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_EPISODE] == "S1E23"
 
     # shuffle and repeat is based on device's play mode
     for play_mode, shuffle, repeat in (
@@ -605,13 +664,13 @@ async def test_attributes(
     ):
         dmr_device_mock.play_mode = play_mode
         attrs = await get_attrs(hass, mock_entity_id)
-        assert attrs[mp.ATTR_MEDIA_SHUFFLE] is shuffle
-        assert attrs[mp.ATTR_MEDIA_REPEAT] == repeat
+        assert attrs[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE] is shuffle
+        assert attrs[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == repeat
     for bad_play_mode in (None, PlayMode.VENDOR_DEFINED):
         dmr_device_mock.play_mode = bad_play_mode
         attrs = await get_attrs(hass, mock_entity_id)
-        assert mp.ATTR_MEDIA_SHUFFLE not in attrs
-        assert mp.ATTR_MEDIA_REPEAT not in attrs
+        assert MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE not in attrs
+        assert MediaPlayerEntityStateAttribute.MEDIA_REPEAT not in attrs
 
 
 async def test_services(
@@ -621,64 +680,76 @@ async def test_services(
     # Check interface methods interact directly with the device
     await hass.services.async_call(
         mp.DOMAIN,
-        ha_const.SERVICE_VOLUME_SET,
-        {ATTR_ENTITY_ID: mock_entity_id, mp.ATTR_MEDIA_VOLUME_LEVEL: 0.80},
+        MediaPlayerService.VOLUME_SET,
+        {
+            TargetKey.ENTITY_ID: mock_entity_id,
+            MediaPlayerServiceArgument.VOLUME_LEVEL: 0.80,
+        },
         blocking=True,
     )
     dmr_device_mock.async_set_volume_level.assert_awaited_once_with(0.80)
     await hass.services.async_call(
         mp.DOMAIN,
-        ha_const.SERVICE_VOLUME_MUTE,
-        {ATTR_ENTITY_ID: mock_entity_id, mp.ATTR_MEDIA_VOLUME_MUTED: True},
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: mock_entity_id,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: True,
+        },
         blocking=True,
     )
     dmr_device_mock.async_mute_volume.assert_awaited_once_with(True)
     await hass.services.async_call(
         mp.DOMAIN,
-        ha_const.SERVICE_MEDIA_PAUSE,
-        {ATTR_ENTITY_ID: mock_entity_id},
+        MediaPlayerService.MEDIA_PAUSE,
+        {TargetKey.ENTITY_ID: mock_entity_id},
         blocking=True,
     )
     dmr_device_mock.async_pause.assert_awaited_once_with()
     await hass.services.async_call(
         mp.DOMAIN,
-        ha_const.SERVICE_MEDIA_PLAY,
-        {ATTR_ENTITY_ID: mock_entity_id},
+        MediaPlayerService.MEDIA_PLAY,
+        {TargetKey.ENTITY_ID: mock_entity_id},
         blocking=True,
     )
     dmr_device_mock.async_pause.assert_awaited_once_with()
     await hass.services.async_call(
         mp.DOMAIN,
-        ha_const.SERVICE_MEDIA_STOP,
-        {ATTR_ENTITY_ID: mock_entity_id},
+        MediaPlayerService.MEDIA_STOP,
+        {TargetKey.ENTITY_ID: mock_entity_id},
         blocking=True,
     )
     dmr_device_mock.async_stop.assert_awaited_once_with()
     await hass.services.async_call(
         mp.DOMAIN,
-        ha_const.SERVICE_MEDIA_NEXT_TRACK,
-        {ATTR_ENTITY_ID: mock_entity_id},
+        MediaPlayerService.MEDIA_NEXT_TRACK,
+        {TargetKey.ENTITY_ID: mock_entity_id},
         blocking=True,
     )
     dmr_device_mock.async_next.assert_awaited_once_with()
     await hass.services.async_call(
         mp.DOMAIN,
-        ha_const.SERVICE_MEDIA_PREVIOUS_TRACK,
-        {ATTR_ENTITY_ID: mock_entity_id},
+        MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+        {TargetKey.ENTITY_ID: mock_entity_id},
         blocking=True,
     )
     dmr_device_mock.async_previous.assert_awaited_once_with()
     await hass.services.async_call(
         mp.DOMAIN,
-        ha_const.SERVICE_MEDIA_SEEK,
-        {ATTR_ENTITY_ID: mock_entity_id, mp.ATTR_MEDIA_SEEK_POSITION: 33},
+        MediaPlayerService.MEDIA_SEEK,
+        {
+            TargetKey.ENTITY_ID: mock_entity_id,
+            MediaPlayerServiceArgument.SEEK_POSITION: 33,
+        },
         blocking=True,
     )
     dmr_device_mock.async_seek_rel_time.assert_awaited_once_with(timedelta(seconds=33))
     await hass.services.async_call(
         mp.DOMAIN,
-        mp.SERVICE_SELECT_SOUND_MODE,
-        {ATTR_ENTITY_ID: mock_entity_id, mp.ATTR_SOUND_MODE: "Default"},
+        MediaPlayerService.SELECT_SOUND_MODE,
+        {
+            TargetKey.ENTITY_ID: mock_entity_id,
+            MediaPlayerServiceArgument.SOUND_MODE: "Default",
+        },
         blocking=True,
     )
     dmr_device_mock.async_select_preset.assert_awaited_once_with("Default")
@@ -693,14 +764,14 @@ async def test_play_media_stopped(
     dmr_device_mock.transport_state = TransportState.STOPPED
     await hass.services.async_call(
         mp.DOMAIN,
-        mp.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: mock_entity_id,
-            mp.ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            mp.ATTR_MEDIA_CONTENT_ID: (
+            TargetKey.ENTITY_ID: mock_entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                 "http://198.51.100.20:8200/MediaItems/17621.mp3"
             ),
-            mp.ATTR_MEDIA_ENQUEUE: False,
+            MediaPlayerServiceArgument.ENQUEUE: False,
         },
         blocking=True,
     )
@@ -727,14 +798,14 @@ async def test_play_media_playing(
     dmr_device_mock.transport_state = TransportState.PLAYING
     await hass.services.async_call(
         mp.DOMAIN,
-        mp.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: mock_entity_id,
-            mp.ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            mp.ATTR_MEDIA_CONTENT_ID: (
+            TargetKey.ENTITY_ID: mock_entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                 "http://198.51.100.20:8200/MediaItems/17621.mp3"
             ),
-            mp.ATTR_MEDIA_ENQUEUE: False,
+            MediaPlayerServiceArgument.ENQUEUE: False,
         },
         blocking=True,
     )
@@ -762,15 +833,15 @@ async def test_play_media_no_autoplay(
     dmr_device_mock.transport_state = TransportState.STOPPED
     await hass.services.async_call(
         mp.DOMAIN,
-        mp.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: mock_entity_id,
-            mp.ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            mp.ATTR_MEDIA_CONTENT_ID: (
+            TargetKey.ENTITY_ID: mock_entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                 "http://198.51.100.20:8200/MediaItems/17621.mp3"
             ),
-            mp.ATTR_MEDIA_ENQUEUE: False,
-            mp.ATTR_MEDIA_EXTRA: {"autoplay": False},
+            MediaPlayerServiceArgument.ENQUEUE: False,
+            MediaPlayerServiceArgument.EXTRA: {"autoplay": False},
         },
         blocking=True,
     )
@@ -795,15 +866,15 @@ async def test_play_media_metadata(
     """Test play_media constructs useful metadata from user params."""
     await hass.services.async_call(
         mp.DOMAIN,
-        mp.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: mock_entity_id,
-            mp.ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            mp.ATTR_MEDIA_CONTENT_ID: (
+            TargetKey.ENTITY_ID: mock_entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                 "http://198.51.100.20:8200/MediaItems/17621.mp3"
             ),
-            mp.ATTR_MEDIA_ENQUEUE: False,
-            mp.ATTR_MEDIA_EXTRA: {
+            MediaPlayerServiceArgument.ENQUEUE: False,
+            MediaPlayerServiceArgument.EXTRA: {
                 "title": "Mock song",
                 "thumb": "http://198.51.100.20:8200/MediaItems/17621.jpg",
                 "metadata": {"artist": "Mock artist", "album": "Mock album"},
@@ -827,13 +898,15 @@ async def test_play_media_metadata(
     dmr_device_mock.construct_play_media_metadata.reset_mock()
     await hass.services.async_call(
         mp.DOMAIN,
-        mp.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: mock_entity_id,
-            mp.ATTR_MEDIA_CONTENT_TYPE: MediaType.TVSHOW,
-            mp.ATTR_MEDIA_CONTENT_ID: ("http://198.51.100.20:8200/MediaItems/123.mkv"),
-            mp.ATTR_MEDIA_ENQUEUE: False,
-            mp.ATTR_MEDIA_EXTRA: {
+            TargetKey.ENTITY_ID: mock_entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.TVSHOW,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
+                "http://198.51.100.20:8200/MediaItems/123.mkv"
+            ),
+            MediaPlayerServiceArgument.ENQUEUE: False,
+            MediaPlayerServiceArgument.EXTRA: {
                 "title": "Mock show",
                 "metadata": {"season": 1, "episode": 12},
             },
@@ -860,11 +933,11 @@ async def test_play_media_local_source(
 
     await hass.services.async_call(
         mp.DOMAIN,
-        mp.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: mock_entity_id,
-            mp.ATTR_MEDIA_CONTENT_TYPE: "video/mp4",
-            mp.ATTR_MEDIA_CONTENT_ID: (
+            TargetKey.ENTITY_ID: mock_entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "video/mp4",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                 "media-source://media_source/local/Epic Sax Guy 10 Hours.mp4"
             ),
         },
@@ -917,11 +990,11 @@ async def test_play_media_didl_metadata(
     ):
         await hass.services.async_call(
             mp.DOMAIN,
-            mp.SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: mock_entity_id,
-                mp.ATTR_MEDIA_CONTENT_TYPE: "video/mp4",
-                mp.ATTR_MEDIA_CONTENT_ID: (
+                TargetKey.ENTITY_ID: mock_entity_id,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "video/mp4",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                     "media-source://media_source/local/Epic Sax Guy 10 Hours.mp4"
                 ),
             },
@@ -958,8 +1031,11 @@ async def test_shuffle_repeat_modes(
         dmr_device_mock.play_mode = init_mode
         await hass.services.async_call(
             mp.DOMAIN,
-            ha_const.SERVICE_SHUFFLE_SET,
-            {ATTR_ENTITY_ID: mock_entity_id, mp.ATTR_MEDIA_SHUFFLE: shuffle_set},
+            MediaPlayerService.SHUFFLE_SET,
+            {
+                TargetKey.ENTITY_ID: mock_entity_id,
+                MediaPlayerServiceArgument.SHUFFLE: shuffle_set,
+            },
             blocking=True,
         )
         dmr_device_mock.async_set_play_mode.assert_awaited_with(expect_mode)
@@ -985,8 +1061,11 @@ async def test_shuffle_repeat_modes(
         dmr_device_mock.play_mode = init_mode
         await hass.services.async_call(
             mp.DOMAIN,
-            ha_const.SERVICE_REPEAT_SET,
-            {ATTR_ENTITY_ID: mock_entity_id, mp.ATTR_MEDIA_REPEAT: repeat_set},
+            MediaPlayerService.REPEAT_SET,
+            {
+                TargetKey.ENTITY_ID: mock_entity_id,
+                MediaPlayerServiceArgument.REPEAT: repeat_set,
+            },
             blocking=True,
         )
         dmr_device_mock.async_set_play_mode.assert_awaited_with(expect_mode)
@@ -999,8 +1078,11 @@ async def test_shuffle_repeat_modes(
     await get_attrs(hass, mock_entity_id)
     await hass.services.async_call(
         mp.DOMAIN,
-        ha_const.SERVICE_SHUFFLE_SET,
-        {ATTR_ENTITY_ID: mock_entity_id, mp.ATTR_MEDIA_SHUFFLE: False},
+        MediaPlayerService.SHUFFLE_SET,
+        {
+            TargetKey.ENTITY_ID: mock_entity_id,
+            MediaPlayerServiceArgument.SHUFFLE: False,
+        },
         blocking=True,
     )
     dmr_device_mock.async_set_play_mode.assert_not_awaited()
@@ -1013,10 +1095,10 @@ async def test_shuffle_repeat_modes(
     await get_attrs(hass, mock_entity_id)
     await hass.services.async_call(
         mp.DOMAIN,
-        ha_const.SERVICE_REPEAT_SET,
+        MediaPlayerService.REPEAT_SET,
         {
-            ATTR_ENTITY_ID: mock_entity_id,
-            mp.ATTR_MEDIA_REPEAT: RepeatMode.OFF,
+            TargetKey.ENTITY_ID: mock_entity_id,
+            MediaPlayerServiceArgument.REPEAT: RepeatMode.OFF,
         },
         blocking=True,
     )
@@ -1320,51 +1402,61 @@ async def test_unavailable_device(
 
     # Check attributes are unavailable
     attrs = mock_state.attributes
-    for attr in mp.PROP_TO_ATTR.values():
+    for attr in PROP_TO_ATTR.values():
         assert attr not in attrs
 
-    assert attrs[ha_const.ATTR_FRIENDLY_NAME] == MOCK_DEVICE_NAME
-    assert attrs[ha_const.ATTR_SUPPORTED_FEATURES] == 0
-    assert mp.ATTR_SOUND_MODE_LIST not in attrs
+    assert attrs[EntityStateAttribute.FRIENDLY_NAME] == MOCK_DEVICE_NAME
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST not in attrs
 
     # Check service calls do nothing
     SERVICES: list[tuple[str, dict]] = [
-        (ha_const.SERVICE_VOLUME_SET, {mp.ATTR_MEDIA_VOLUME_LEVEL: 0.80}),
-        (ha_const.SERVICE_VOLUME_MUTE, {mp.ATTR_MEDIA_VOLUME_MUTED: True}),
-        (ha_const.SERVICE_MEDIA_PAUSE, {}),
-        (ha_const.SERVICE_MEDIA_PLAY, {}),
-        (ha_const.SERVICE_MEDIA_STOP, {}),
-        (ha_const.SERVICE_MEDIA_NEXT_TRACK, {}),
-        (ha_const.SERVICE_MEDIA_PREVIOUS_TRACK, {}),
-        (ha_const.SERVICE_MEDIA_SEEK, {mp.ATTR_MEDIA_SEEK_POSITION: 33}),
         (
-            mp.SERVICE_PLAY_MEDIA,
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.80},
+        ),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
+        ),
+        (MediaPlayerService.MEDIA_PAUSE, {}),
+        (MediaPlayerService.MEDIA_PLAY, {}),
+        (MediaPlayerService.MEDIA_STOP, {}),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, {}),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, {}),
+        (MediaPlayerService.MEDIA_SEEK, {MediaPlayerServiceArgument.SEEK_POSITION: 33}),
+        (
+            MediaPlayerService.PLAY_MEDIA,
             {
-                mp.ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-                mp.ATTR_MEDIA_CONTENT_ID: (
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                     "http://198.51.100.20:8200/MediaItems/17621.mp3"
                 ),
-                mp.ATTR_MEDIA_ENQUEUE: False,
+                MediaPlayerServiceArgument.ENQUEUE: False,
             },
         ),
-        (mp.SERVICE_SELECT_SOUND_MODE, {mp.ATTR_SOUND_MODE: "Default"}),
-        (ha_const.SERVICE_SHUFFLE_SET, {mp.ATTR_MEDIA_SHUFFLE: True}),
-        (ha_const.SERVICE_REPEAT_SET, {mp.ATTR_MEDIA_REPEAT: "all"}),
+        (
+            MediaPlayerService.SELECT_SOUND_MODE,
+            {MediaPlayerServiceArgument.SOUND_MODE: "Default"},
+        ),
+        (MediaPlayerService.SHUFFLE_SET, {MediaPlayerServiceArgument.SHUFFLE: True}),
+        (MediaPlayerService.REPEAT_SET, {MediaPlayerServiceArgument.REPEAT: "all"}),
     ]
     for service, data in SERVICES:
         await hass.services.async_call(
             mp.DOMAIN,
             service,
-            {ATTR_ENTITY_ID: mock_entity_id, **data},
+            {TargetKey.ENTITY_ID: mock_entity_id, **data},
             blocking=True,
         )
 
-    # Check hass device information has not been filled in yet
+    # The device is named after the config entry until it can be connected to;
+    # detailed information such as manufacturer is filled in once connected.
     device = device_registry.async_get_device_by_connection(
         (dr.CONNECTION_UPNP, MOCK_DEVICE_UDN), config_entry_mock.entry_id
     )
     assert device is not None
-    assert device.name is None
+    assert device.name == MOCK_DEVICE_NAME
     assert device.manufacturer is None
 
     # Unload config entry to clean up
@@ -1962,7 +2054,7 @@ async def test_become_unavailable(
     mock_entity_id: str,
     dmr_device_mock: Mock,
 ) -> None:
-    """Test a device becoming unavailable."""
+    """Test a device becoming unavailable due to a connection error."""
     # Check async_update currently works
     await async_update_entity(hass, mock_entity_id)
     dmr_device_mock.async_update.assert_called_with(do_ping=False)
@@ -1972,13 +2064,20 @@ async def test_become_unavailable(
     dmr_device_mock.async_update.reset_mock()
 
     # Interface service calls should flag that the device is unavailable, but
-    # not disconnect it immediately
-    await hass.services.async_call(
-        mp.DOMAIN,
-        ha_const.SERVICE_VOLUME_SET,
-        {ATTR_ENTITY_ID: mock_entity_id, mp.ATTR_MEDIA_VOLUME_LEVEL: 0.80},
-        blocking=True,
-    )
+    # not disconnect it immediately.
+    # An exception should also be raised to inform the user or automation.
+    with pytest.raises(
+        HomeAssistantError, match="Could not connect .* async_set_volume_level"
+    ):
+        await hass.services.async_call(
+            mp.DOMAIN,
+            MediaPlayerService.VOLUME_SET,
+            {
+                TargetKey.ENTITY_ID: mock_entity_id,
+                MediaPlayerServiceArgument.VOLUME_LEVEL: 0.80,
+            },
+            blocking=True,
+        )
 
     mock_state = hass.states.get(mock_entity_id)
     assert mock_state is not None
@@ -1996,17 +2095,68 @@ async def test_become_unavailable(
     dmr_device_mock.async_update.reset_mock()
     dmr_device_mock.async_update.side_effect = UpnpConnectionError
 
-    await hass.services.async_call(
-        mp.DOMAIN,
-        ha_const.SERVICE_VOLUME_SET,
-        {ATTR_ENTITY_ID: mock_entity_id, mp.ATTR_MEDIA_VOLUME_LEVEL: 0.80},
-        blocking=True,
-    )
+    with pytest.raises(
+        HomeAssistantError, match="Could not connect .* async_set_volume_level"
+    ):
+        await hass.services.async_call(
+            mp.DOMAIN,
+            MediaPlayerService.VOLUME_SET,
+            {
+                TargetKey.ENTITY_ID: mock_entity_id,
+                MediaPlayerServiceArgument.VOLUME_LEVEL: 0.80,
+            },
+            blocking=True,
+        )
+
     await async_update_entity(hass, mock_entity_id)
     dmr_device_mock.async_update.assert_called_with(do_ping=True)
     mock_state = hass.states.get(mock_entity_id)
     assert mock_state is not None
     assert mock_state.state == ha_const.STATE_UNAVAILABLE
+
+
+async def test_generic_error(
+    hass: HomeAssistant,
+    mock_entity_id: str,
+    dmr_device_mock: Mock,
+) -> None:
+    """Test when a UpnpError occurs during an action, it is bubbled up to the user.
+
+    The behaviour should be the same as for a UpnpConnectionError.
+    """
+    # Generate a service-specific UpnpError on the next service call. This particular
+    # error simulates trying to play a file that the device does not support.
+    dmr_device_mock.async_play.side_effect = UpnpActionResponseError(
+        status=500, error_code=714, error_desc="Illegal MIME-type"
+    )
+
+    # Interface service calls should flag that the device may be unavailable,
+    # but not disconnect it immediately.
+    # An exception should also be raised to inform the user or automation.
+    with pytest.raises(
+        HomeAssistantError,
+        match="Error when calling device service for action async_media_play: .*Illegal MIME-type",
+    ):
+        await hass.services.async_call(
+            mp.DOMAIN,
+            MediaPlayerService.MEDIA_PLAY,
+            {TargetKey.ENTITY_ID: mock_entity_id},
+            blocking=True,
+        )
+
+    mock_state = hass.states.get(mock_entity_id)
+    assert mock_state is not None
+    assert mock_state.state == MediaPlayerState.IDLE
+
+    # With a working connection, device should remain available on the next,
+    # update, and any thereafter.
+    for do_ping in (True, False):
+        dmr_device_mock.async_update.reset_mock()
+        await async_update_entity(hass, mock_entity_id)
+        dmr_device_mock.async_update.assert_called_with(do_ping=do_ping)
+        mock_state = hass.states.get(mock_entity_id)
+        assert mock_state is not None
+        assert mock_state.state == MediaPlayerState.IDLE
 
 
 async def test_poll_availability(
@@ -2080,7 +2230,7 @@ async def test_disappearing_device(
     entity: DlnaDmrEntity = hass.data[mp.DOMAIN].get_entity(mock_disconnected_entity_id)
 
     # Test attribute access
-    for prop in mp.PROP_TO_ATTR:
+    for prop in PROP_TO_ATTR:
         value = getattr(entity, prop)
         assert value is None
 
