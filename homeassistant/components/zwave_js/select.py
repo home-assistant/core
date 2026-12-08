@@ -129,6 +129,7 @@ class ZWaveDoorLockSelectEntity(ZwaveSelectEntity):
     @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
+        # We know we can assert because this value is part of the discovery schema
         assert self._target_value is not None
         key = next(
             key
@@ -277,6 +278,13 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     NewZWaveDiscoverySchema(
         platform=Platform.SELECT,
         primary_value=DOOR_LOCK_CURRENT_MODE_SCHEMA,
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.DOOR_LOCK},
+                property={TARGET_MODE_PROPERTY},
+                type={ValueType.NUMBER},
+            )
+        ],
         entity_description=SelectEntityDescription(key="door_lock_mode"),
         entity_class=ZWaveDoorLockSelectEntity,
     ),

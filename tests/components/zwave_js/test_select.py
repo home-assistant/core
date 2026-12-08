@@ -6,6 +6,10 @@ from unittest.mock import MagicMock
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass
+from zwave_js_server.const.command_class.lock import (
+    CURRENT_MODE_PROPERTY,
+    TARGET_MODE_PROPERTY,
+)
 from zwave_js_server.const.command_class.sound_switch import (
     DEFAULT_TONE_ID_PROPERTY,
     TONE_ID_PROPERTY,
@@ -624,3 +628,36 @@ async def test_door_lock_mode_select_value_updated(
     state = hass.states.get(SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY)
     assert state
     assert state.state == "Secured"
+
+
+@pytest.fixture(name="lock_schlage_be469_no_target_mode")
+def lock_schlage_be469_no_target_mode_fixture(
+    client: MagicMock, lock_schlage_be469_state: dict[str, Any]
+) -> Node:
+    """Mock a Schlage BE469 lock without the Door Lock CC target mode value."""
+    node = Node(client, lock_schlage_be469_state)
+    del node.values[f"{node.node_id}-{CommandClass.DOOR_LOCK}-0-{TARGET_MODE_PROPERTY}"]
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+async def test_door_lock_mode_select_requires_target_mode(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    lock_schlage_be469_no_target_mode: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test no current lock mode select is created without a target mode value."""
+    unique_id = (
+        f"{client.driver.controller.home_id}"
+        f".{lock_schlage_be469_no_target_mode.node_id}"
+        f"-{CommandClass.DOOR_LOCK}-0-{CURRENT_MODE_PROPERTY}"
+    )
+    assert entity_registry.async_get_entity_id(SELECT_DOMAIN, DOMAIN, unique_id) is None
+    assert hass.states.get(SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY) is None
+    assert (
+        entity_registry.async_get_entity_id(LOCK_DOMAIN, DOMAIN, unique_id)
+        == SCHLAGE_BE469_LOCK_ENTITY
+    )
+    assert hass.states.get(SCHLAGE_BE469_LOCK_ENTITY)
