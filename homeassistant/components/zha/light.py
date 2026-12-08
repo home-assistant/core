@@ -218,8 +218,15 @@ class Light(LightEntity, ZHASupportedFeaturesEntity):
             brightness=state.attributes.get(LightEntityStateAttribute.BRIGHTNESS),
             color_temp=color_temp,
             xy_color=state.attributes.get(LightEntityStateAttribute.XY_COLOR),
-            color_mode=HA_TO_ZHA_COLOR_MODE.get(
-                state.attributes.get(LightEntityStateAttribute.COLOR_MODE)
+            color_mode=(
+                HA_TO_ZHA_COLOR_MODE.get(restored_color_mode)
+                if (
+                    restored_color_mode := state.attributes.get(
+                        LightEntityStateAttribute.COLOR_MODE
+                    )
+                )
+                is not None
+                else None
             ),
             effect=state.attributes.get(LightEntityStateAttribute.EFFECT),
         )
