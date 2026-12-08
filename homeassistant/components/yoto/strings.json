@@ -97,6 +97,9 @@
       }
     },
     "switch": {
+      "alarm": {
+        "name": "Alarm {index}"
+      },
       "bluetooth_pairing": {
         "name": "Bluetooth pairing"
       },
@@ -111,6 +114,9 @@
       }
     },
     "time": {
+      "alarm_time": {
+        "name": "Alarm {index} time"
+      },
       "day_mode_start": {
         "name": "Day mode start"
       },
@@ -120,6 +126,12 @@
     }
   },
   "exceptions": {
+    "alarm_invalid_time": {
+      "message": "Cannot update alarms because another alarm on this player has an invalid time."
+    },
+    "alarm_not_found": {
+      "message": "This alarm was modified or removed in the Yoto app; the alarm list has been refreshed."
+    },
     "authentication_failed": {
       "message": "Yoto credentials are no longer valid. Please reauthenticate your account."
     },
