@@ -1209,7 +1209,7 @@ class HomeKit:
             if self.status == STATUS_WAIT:
                 self._async_set_status(STATUS_STOPPED)
             await self._starting.wait()
-            return
+        # One that ran by then stops as usual
         if self.status != STATUS_RUNNING:
             return
         async with self._reset_lock:
