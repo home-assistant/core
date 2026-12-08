@@ -13,6 +13,7 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.camera import (
+    Camera,
     CameraCapabilities,
     CameraEntityFeature,
     StreamType,
@@ -33,6 +34,7 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
 )
+from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -573,6 +575,22 @@ def test_async_get_entities_cached(hass: HomeAssistant) -> None:
     }
 
 
+def _mock_camera(
+    hass: HomeAssistant, stream_types: set[StreamType], *, is_on: bool = True
+) -> Mock:
+    """Add a camera entity with the given stream types, on or off."""
+    camera_entity = Mock(
+        spec=Camera,
+        camera_capabilities=CameraCapabilities(stream_types),
+        is_on=is_on,
+    )
+    hass.data.setdefault(DATA_INSTANCES, {})["camera"] = Mock(
+        get_entity=Mock(return_value=camera_entity)
+    )
+    return camera_entity
+
+
+@pytest.mark.parametrize("is_on", [True, False])
 @pytest.mark.parametrize(
     ("stream_types", "expected"),
     [
@@ -583,24 +601,20 @@ def test_async_get_entities_cached(hass: HomeAssistant) -> None:
     ],
 )
 async def test_camera_stream_trait_needs_hls(
-    hass: HomeAssistant, stream_types: set[StreamType], expected: bool
+    hass: HomeAssistant, stream_types: set[StreamType], expected: bool, is_on: bool
 ) -> None:
-    """Test cameras get the camera stream trait only when they can play HLS."""
+    """Test cameras get the camera stream trait only when they can play HLS.
+
+    Whether the camera is on doesn't matter.
+    """
     hass.states.async_set(
         "camera.office", "idle", {"supported_features": CameraEntityFeature.STREAM}
     )
-    camera_entity = Mock(camera_capabilities=CameraCapabilities(stream_types))
+    _mock_camera(hass, stream_types, is_on=is_on)
 
-    with patch(
-        "homeassistant.components.camera.get_camera_from_entity_id",
-        return_value=camera_entity,
-    ):
-        entity = helpers.GoogleEntity(
-            hass, MockConfig(), hass.states.get("camera.office")
-        )
-        names = [trait_.name for trait_ in entity.traits()]
+    entity = helpers.GoogleEntity(hass, MockConfig(), hass.states.get("camera.office"))
 
-    assert (trait.TRAIT_CAMERA_STREAM in names) is expected
+    assert (trait.TRAIT_CAMERA_STREAM in [t.name for t in entity.traits()]) is expected
 
 
 async def test_camera_stream_trait_without_camera_entity(hass: HomeAssistant) -> None:
@@ -612,3 +626,26 @@ async def test_camera_stream_trait_without_camera_entity(hass: HomeAssistant) ->
     entity = helpers.GoogleEntity(hass, MockConfig(), hass.states.get("camera.office"))
 
     assert trait.TRAIT_CAMERA_STREAM not in [t.name for t in entity.traits()]
+
+
+async def test_camera_without_hls_not_cached_as_unsupported(
+    hass: HomeAssistant,
+) -> None:
+    """Test a camera without HLS is supported once it has HLS, with the same features."""
+    hass.states.async_set(
+        "camera.office", "idle", {"supported_features": CameraEntityFeature.STREAM}
+    )
+    state = hass.states.get("camera.office")
+    config = MockConfig()
+    camera_entity = _mock_camera(hass, {StreamType.WEB_RTC})
+
+    assert (
+        helpers.async_get_google_entity_if_supported_cached(hass, config, state) is None
+    )
+
+    camera_entity.camera_capabilities = CameraCapabilities({StreamType.HLS})
+
+    assert (
+        helpers.async_get_google_entity_if_supported_cached(hass, config, state)
+        is not None
+    )

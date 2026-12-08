@@ -143,8 +143,8 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.helpers.network import get_url
 from homeassistant.util import color as color_util, dt as dt_util
 from homeassistant.util.dt import utcnow
@@ -469,13 +469,15 @@ class CameraStreamTrait(_Trait):
     def supported_by_entity(self) -> bool:
         """Return if the camera can play an HLS stream.
 
-        A camera that only streams over WebRTC has no HLS stream.
+        A camera that only streams over WebRTC has no HLS stream. The camera
+        is looked up whether or not it's on, as discovery doesn't depend on it.
         """
-        try:
-            camera_entity = camera.get_camera_from_entity_id(
-                self.hass, self.state.entity_id
-            )
-        except HomeAssistantError:
+        if (
+            component := self.hass.data.get(DATA_INSTANCES, {}).get(CAMERA_DOMAIN)
+        ) is None or not isinstance(
+            camera_entity := component.get_entity(self.state.entity_id),
+            camera.Camera,
+        ):
             return False
         return (
             camera.StreamType.HLS
