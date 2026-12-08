@@ -15,6 +15,8 @@ from pysmartthings import (
     Lifecycle,
     SmartThingsAuthenticationFailedError,
     SmartThingsConnectionError,
+    SmartThingsForbiddenError,
+    SmartThingsQuotaExceededError,
     SmartThingsSinkError,
     Subscription,
 )
@@ -43,7 +45,7 @@ from homeassistant.components.smartthings.const import (
     SCOPES,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import (
@@ -197,10 +199,16 @@ async def test_create_subscription(
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
 @pytest.mark.parametrize(
-    "error",
+    ("error", "translation_key"),
     [
-        SmartThingsSinkError("Sink error"),
-        SmartThingsConnectionError("Timeout occurred while connecting to SmartThings"),
+        (SmartThingsSinkError("Sink error"), "create_subscription_error"),
+        (
+            SmartThingsConnectionError(
+                "Timeout occurred while connecting to SmartThings"
+            ),
+            "create_subscription_error",
+        ),
+        (SmartThingsQuotaExceededError("Quota exceeded"), "quota_exceeded"),
     ],
 )
 async def test_create_subscription_error(
@@ -209,6 +217,7 @@ async def test_create_subscription_error(
     mock_config_entry: MockConfigEntry,
     snapshot: SnapshotAssertion,
     error: Exception,
+    translation_key: str,
 ) -> None:
     """Test handling an error when creating a subscription."""
     assert CONF_SUBSCRIPTION_ID not in mock_config_entry.data
@@ -220,7 +229,7 @@ async def test_create_subscription_error(
     devices.subscribe.assert_not_called()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert mock_config_entry.error_reason_translation_key == "create_subscription_error"
+    assert mock_config_entry.error_reason_translation_key == translation_key
     assert CONF_SUBSCRIPTION_ID not in mock_config_entry.data
 
 
@@ -235,38 +244,87 @@ async def test_create_subscription_error(
         "get_scenes",
     ],
 )
-async def test_initial_fetch_connection_error(
+@pytest.mark.parametrize(
+    ("error", "translation_key"),
+    [
+        (
+            SmartThingsConnectionError(
+                "Timeout occurred while connecting to SmartThings"
+            ),
+            "cannot_connect",
+        ),
+        (SmartThingsQuotaExceededError("Quota exceeded"), "quota_exceeded"),
+    ],
+)
+async def test_initial_fetch_error(
     hass: HomeAssistant,
     devices: AsyncMock,
     mock_config_entry: MockConfigEntry,
     call: str,
+    error: Exception,
+    translation_key: str,
 ) -> None:
-    """Test retrying setup when the cloud is unreachable while fetching."""
-    getattr(devices, call).side_effect = SmartThingsConnectionError(
-        "Timeout occurred while connecting to SmartThings"
+    """Test retrying setup when fetching fails with a retryable error."""
+    getattr(devices, call).side_effect = error
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_key == translation_key
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
+async def test_delete_stale_subscription_quota_exceeded(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test retrying setup when deleting the old subscription hits the quota."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, CONF_SUBSCRIPTION_ID: "old-id"},
+    )
+    devices.delete_subscription.side_effect = SmartThingsQuotaExceededError(
+        "Quota exceeded"
     )
 
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert mock_config_entry.error_reason_translation_key == "cannot_connect"
+    assert mock_config_entry.error_reason_translation_key == "quota_exceeded"
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
+@pytest.mark.parametrize(
+    ("error", "translation_key"),
+    [
+        pytest.param(
+            SmartThingsAuthenticationFailedError("Authentication failed"),
+            "authentication_failed",
+            id="authentication_failed",
+        ),
+        pytest.param(
+            SmartThingsForbiddenError("Forbidden"),
+            "entitlement_required",
+            id="forbidden",
+        ),
+    ],
+)
 async def test_initial_fetch_authentication_error(
     hass: HomeAssistant,
     devices: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    error: Exception,
+    translation_key: str,
 ) -> None:
-    """Test starting reauth when authentication fails while fetching."""
-    devices.get_devices.side_effect = SmartThingsAuthenticationFailedError(
-        "Authentication failed"
-    )
+    """Test starting reauth when authorization fails while fetching."""
+    devices.get_devices.side_effect = error
 
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
-    assert mock_config_entry.error_reason_translation_key == "authentication_failed"
+    assert mock_config_entry.error_reason_translation_key == translation_key
     assert len(hass.config_entries.flow.async_progress()) == 1
 
 
@@ -313,6 +371,86 @@ async def test_stale_subscription_id(
         == "f5768ce8-c9e5-4507-9020-912c0c60e0ab"
     )
     devices.delete_subscription.assert_called_once_with("test")
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
+@pytest.mark.parametrize(
+    ("call", "error", "translation_key"),
+    [
+        pytest.param(
+            "delete_subscription",
+            SmartThingsAuthenticationFailedError("Authentication failed"),
+            "authentication_failed",
+            id="delete_authentication_failed",
+        ),
+        pytest.param(
+            "delete_subscription",
+            SmartThingsForbiddenError("Forbidden"),
+            "entitlement_required",
+            id="delete_forbidden",
+        ),
+        pytest.param(
+            "create_subscription",
+            SmartThingsAuthenticationFailedError("Authentication failed"),
+            "authentication_failed",
+            id="create_authentication_failed",
+        ),
+        pytest.param(
+            "create_subscription",
+            SmartThingsForbiddenError("Forbidden"),
+            "entitlement_required",
+            id="create_forbidden",
+        ),
+    ],
+)
+async def test_subscription_authorization_error(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    call: str,
+    error: Exception,
+    translation_key: str,
+) -> None:
+    """Test starting reauth when a subscription call is not authorized."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, CONF_SUBSCRIPTION_ID: "old-id"},
+    )
+    getattr(devices, call).side_effect = error
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.error_reason_translation_key == translation_key
+    assert len(hass.config_entries.flow.async_progress()) == 1
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        SmartThingsAuthenticationFailedError("Authentication failed"),
+        SmartThingsForbiddenError("Forbidden"),
+    ],
+)
+async def test_subscribe_authorization_error_starts_reauth(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    error: Exception,
+) -> None:
+    """Test an authorization error while resubscribing starts reauth."""
+    devices.subscribe.side_effect = error
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
@@ -399,6 +537,45 @@ async def test_unloading(
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
     assert mock_config_entry.data[CONF_SUBSCRIPTION_ID] is None
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
+@pytest.mark.parametrize(
+    "exception",
+    [
+        pytest.param(
+            SmartThingsConnectionError("Timeout"),
+            id="connection_error",
+        ),
+        pytest.param(
+            SmartThingsQuotaExceededError("Quota exceeded"),
+            id="quota_exceeded",
+        ),
+        pytest.param(
+            SmartThingsForbiddenError("Forbidden"),
+            id="forbidden",
+        ),
+        pytest.param(
+            SmartThingsAuthenticationFailedError("Authentication failed"),
+            id="authentication_failed",
+        ),
+    ],
+)
+async def test_unloading_subscription_deletion_error(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    exception: Exception,
+) -> None:
+    """Test unloading finishes when deleting the subscription fails."""
+    await setup_integration(hass, mock_config_entry)
+    devices.delete_subscription.side_effect = exception
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    devices.delete_subscription.assert_called_once_with(
+        "f5768ce8-c9e5-4507-9020-912c0c60e0ab"
+    )
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
@@ -725,6 +902,30 @@ async def test_hub_via_device(
     )
     assert child_device is not None
     assert child_device.via_device_id == hub_device.id
+
+
+@pytest.mark.parametrize("device_fixture", ["hub"])
+@pytest.mark.parametrize("hardware_type", ["V3_HUB", "UNKNOWN_HUB"])
+async def test_hub_without_known_manufacturer(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    devices: AsyncMock,
+    hardware_type: str,
+) -> None:
+    """Test a hub whose hardware type does not identify the manufacturer."""
+    hub = devices.get_devices.return_value[0]
+    devices.get_devices.return_value = [
+        replace(hub, hub=replace(hub.hub, hardware_type=hardware_type))
+    ]
+    await setup_integration(hass, mock_config_entry)
+
+    hub_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "074fa784-8be8-4c70-8e22-6f5ed6f81b7e"), mock_config_entry.entry_id
+    )
+    assert hub_device is not None
+    assert hub_device.model == hardware_type
+    assert hub_device.manufacturer is None
 
 
 async def test_via_device_nested_hierarchy(

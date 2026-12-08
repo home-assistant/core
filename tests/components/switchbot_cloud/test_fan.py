@@ -1,6 +1,6 @@
 """Test for the Switchbot (Battery) Circulator Fan."""
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 from pytest_homeassistant.common import (
@@ -12,21 +12,14 @@ from switchbot_api import Device, SwitchBotAPI
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
 from homeassistant.components.switchbot_cloud.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -334,7 +327,7 @@ async def test_air_purifier_unknown_mode(
 
     state = hass.states.get("fan.air_purifier_1")
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PRESET_MODE] is None
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
 
 
 @pytest.mark.parametrize(
@@ -393,8 +386,124 @@ async def test_air_purifier_controller(
         await hass.services.async_call(
             FAN_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: fan_id},
+            {**service_data, TargetKey.ENTITY_ID: fan_id},
             blocking=True,
         )
 
         mocked_send_command.assert_awaited_once_with(*expected_call_args)
+
+
+@pytest.mark.parametrize(
+    ("percentage", "expected_call_args"),
+    [
+        (
+            12,
+            (
+                "device-id-1",
+                switchbot_api.BatteryCirculatorFanCommands.SET_WIND_SPEED,
+                "command",
+                12,
+            ),
+        ),
+        (
+            0,
+            ("device-id-1", switchbot_api.CommonCommands.OFF, "command", "default"),
+        ),
+    ],
+)
+async def test_battery_circulator_fan_2_pro_set_percentage(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    percentage: int,
+    expected_call_args: tuple,
+) -> None:
+    """Test set percentage on the battery circulator fan 2 pro."""
+    mock_list_devices.return_value = [BATTERY_CIRCULATOR_FAN_2_PRO_INFO]
+    mock_get_status.return_value = {"power": "on", "mode": "direct", "fanSpeed": "88"}
+    await configure_integration(hass)
+
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            FAN_DOMAIN,
+            FanService.SET_PERCENTAGE,
+            {
+                TargetKey.ENTITY_ID: "fan.device_1",
+                FanServiceArgument.PERCENTAGE: percentage,
+            },
+            blocking=True,
+        )
+    mock_send_command.assert_awaited_once_with(*expected_call_args)
+
+
+@pytest.mark.parametrize(
+    ("mode", "service_data", "wind_mode", "wind_speed"),
+    [
+        ("direct", {}, "direct", 88),
+        ("direct", {FanServiceArgument.PERCENTAGE: 12}, "direct", 12),
+        ("baby", {FanServiceArgument.PERCENTAGE: 12}, "direct", 12),
+        ("direct", {FanServiceArgument.PRESET_MODE: "baby"}, "baby", None),
+    ],
+)
+async def test_battery_circulator_fan_2_pro_turn_on(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    mode: str,
+    service_data: dict,
+    wind_mode: str,
+    wind_speed: int | None,
+) -> None:
+    """Test turning on the battery circulator fan 2 pro with and without arguments."""
+    mock_list_devices.return_value = [BATTERY_CIRCULATOR_FAN_2_PRO_INFO]
+    mock_get_status.return_value = {"power": "off", "mode": mode, "fanSpeed": "88"}
+    await configure_integration(hass)
+
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            FAN_DOMAIN,
+            FanService.TURN_ON,
+            {**service_data, TargetKey.ENTITY_ID: "fan.device_1"},
+            blocking=True,
+        )
+    expected_calls = [
+        call("device-id-1", switchbot_api.CommonCommands.ON, "command", "default"),
+        call(
+            "device-id-1",
+            switchbot_api.BatteryCirculatorFanCommands.SET_WIND_MODE,
+            "command",
+            wind_mode,
+        ),
+    ]
+    if wind_speed is not None:
+        expected_calls.append(
+            call(
+                "device-id-1",
+                switchbot_api.BatteryCirculatorFanCommands.SET_WIND_SPEED,
+                "command",
+                wind_speed,
+            )
+        )
+    assert mock_send_command.await_args_list == expected_calls
+
+
+async def test_battery_circulator_fan_2_pro_turn_on_zero_percentage(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+) -> None:
+    """Test turning on the battery circulator fan 2 pro with zero percentage."""
+    mock_list_devices.return_value = [BATTERY_CIRCULATOR_FAN_2_PRO_INFO]
+    mock_get_status.return_value = {"power": "on", "mode": "direct", "fanSpeed": "88"}
+    await configure_integration(hass)
+
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            FAN_DOMAIN,
+            FanService.TURN_ON,
+            {TargetKey.ENTITY_ID: "fan.device_1", FanServiceArgument.PERCENTAGE: 0},
+            blocking=True,
+        )
+    mock_send_command.assert_awaited_once_with(
+        "device-id-1", switchbot_api.CommonCommands.OFF, "command", "default"
+    )
