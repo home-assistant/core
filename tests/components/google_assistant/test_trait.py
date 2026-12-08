@@ -2975,7 +2975,7 @@ async def test_modes_input_select(hass: HomeAssistant) -> None:
         State(
             "input_select.bla",
             "abc",
-            attributes={input_select.ATTR_OPTIONS: ["abc", "123", "xyz"]},
+            attributes={SelectEntityCapabilityAttribute.OPTIONS: ["abc", "123", "xyz"]},
         ),
         BASIC_CONFIG,
     )
