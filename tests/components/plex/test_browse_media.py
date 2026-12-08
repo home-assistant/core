@@ -7,10 +7,6 @@ from pytest_homeassistant.typing import WebSocketGenerator
 import requests_mock
 from yarl import URL
 
-from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-)
 from homeassistant.components.plex.const import CONF_SERVER_IDENTIFIER, PLEX_URI_SCHEME
 from homeassistant.components.websocket_api import ERR_UNKNOWN_ERROR, TYPE_RESULT
 from homeassistant.core import HomeAssistant
@@ -143,9 +139,9 @@ async def test_browse_media(
     assert msg["type"] == TYPE_RESULT
     assert msg["success"]
     result = msg["result"]
-    assert result[ATTR_MEDIA_CONTENT_TYPE] == "server"
+    assert result["media_content_type"] == "server"
     assert (
-        result[ATTR_MEDIA_CONTENT_ID]
+        result["media_content_id"]
         == PLEX_URI_SCHEME + DEFAULT_DATA[CONF_SERVER_IDENTIFIER] + "/server"
     )
     # Library Sections + Recommended + Playlists
@@ -172,8 +168,8 @@ async def test_browse_media(
             "id": msg_id,
             "type": "media_player/browse_media",
             "entity_id": media_players[0],
-            ATTR_MEDIA_CONTENT_TYPE: "server",
-            ATTR_MEDIA_CONTENT_ID: PLEX_URI_SCHEME
+            "media_content_type": "server",
+            "media_content_id": PLEX_URI_SCHEME
             + f"{DEFAULT_DATA[CONF_SERVER_IDENTIFIER]}/server/{special_keys[0]}",
         }
     )
@@ -183,9 +179,9 @@ async def test_browse_media(
     assert msg["type"] == TYPE_RESULT
     assert msg["success"]
     result = msg["result"]
-    assert result[ATTR_MEDIA_CONTENT_TYPE] == "server"
+    assert result["media_content_type"] == "server"
     assert (
-        result[ATTR_MEDIA_CONTENT_ID]
+        result["media_content_id"]
         == PLEX_URI_SCHEME
         + f"{DEFAULT_DATA[CONF_SERVER_IDENTIFIER]}/server/{special_keys[0]}"
     )
@@ -202,8 +198,8 @@ async def test_browse_media(
             "id": msg_id,
             "type": "media_player/browse_media",
             "entity_id": media_players[0],
-            ATTR_MEDIA_CONTENT_TYPE: result["children"][0][ATTR_MEDIA_CONTENT_TYPE],
-            ATTR_MEDIA_CONTENT_ID: result["children"][0][ATTR_MEDIA_CONTENT_ID],
+            "media_content_type": result["children"][0]["media_content_type"],
+            "media_content_id": result["children"][0]["media_content_id"],
         }
     )
 
@@ -212,7 +208,7 @@ async def test_browse_media(
     assert msg["type"] == TYPE_RESULT
     assert msg["success"]
     result = msg["result"]
-    assert result[ATTR_MEDIA_CONTENT_TYPE] == "hub"
+    assert result["media_content_type"] == "hub"
     assert result["title"] == "Continue Watching"
     assert result["children"][0]["media_content_id"].endswith("?resume=1")
 
@@ -229,8 +225,8 @@ async def test_browse_media(
             "id": msg_id,
             "type": "media_player/browse_media",
             "entity_id": media_players[0],
-            ATTR_MEDIA_CONTENT_TYPE: "library",
-            ATTR_MEDIA_CONTENT_ID: PLEX_URI_SCHEME
+            "media_content_type": "library",
+            "media_content_id": PLEX_URI_SCHEME
             + f"{DEFAULT_DATA[CONF_SERVER_IDENTIFIER]}"
             + f"/{library_section_id}/{special_keys[0]}",
         }
@@ -241,9 +237,9 @@ async def test_browse_media(
     assert msg["type"] == TYPE_RESULT
     assert msg["success"]
     result = msg["result"]
-    assert result[ATTR_MEDIA_CONTENT_TYPE] == "library"
+    assert result["media_content_type"] == "library"
     assert (
-        result[ATTR_MEDIA_CONTENT_ID]
+        result["media_content_id"]
         == PLEX_URI_SCHEME
         + f"{DEFAULT_DATA[CONF_SERVER_IDENTIFIER]}"
         + f"/{library_section_id}/{special_keys[0]}"
@@ -257,8 +253,8 @@ async def test_browse_media(
             "id": msg_id,
             "type": "media_player/browse_media",
             "entity_id": media_players[0],
-            ATTR_MEDIA_CONTENT_TYPE: result["children"][0][ATTR_MEDIA_CONTENT_TYPE],
-            ATTR_MEDIA_CONTENT_ID: result["children"][0][ATTR_MEDIA_CONTENT_ID],
+            "media_content_type": result["children"][0]["media_content_type"],
+            "media_content_id": result["children"][0]["media_content_id"],
         }
     )
 
@@ -267,7 +263,7 @@ async def test_browse_media(
     assert msg["type"] == TYPE_RESULT
     assert msg["success"]
     result = msg["result"]
-    assert result[ATTR_MEDIA_CONTENT_TYPE] == "hub"
+    assert result["media_content_type"] == "hub"
     assert len(result["children"]) == 3
     assert result["children"][0]["title"] == "Library Radio"
 
@@ -278,8 +274,8 @@ async def test_browse_media(
             "id": msg_id,
             "type": "media_player/browse_media",
             "entity_id": media_players[0],
-            ATTR_MEDIA_CONTENT_TYPE: tvshows[ATTR_MEDIA_CONTENT_TYPE],
-            ATTR_MEDIA_CONTENT_ID: str(tvshows[ATTR_MEDIA_CONTENT_ID]),
+            "media_content_type": tvshows["media_content_type"],
+            "media_content_id": str(tvshows["media_content_id"]),
         }
     )
 
@@ -288,8 +284,8 @@ async def test_browse_media(
     assert msg["type"] == TYPE_RESULT
     assert msg["success"]
     result = msg["result"]
-    assert result[ATTR_MEDIA_CONTENT_TYPE] == "library"
-    result_id = int(URL(result[ATTR_MEDIA_CONTENT_ID]).name)
+    assert result["media_content_type"] == "library"
+    result_id = int(URL(result["media_content_id"]).name)
     # All items in section + Hubs
     assert (
         len(result["children"])
@@ -308,12 +304,8 @@ async def test_browse_media(
                 "id": msg_id,
                 "type": "media_player/browse_media",
                 "entity_id": media_players[0],
-                ATTR_MEDIA_CONTENT_TYPE: result["children"][-1][
-                    ATTR_MEDIA_CONTENT_TYPE
-                ],
-                ATTR_MEDIA_CONTENT_ID: str(
-                    result["children"][-1][ATTR_MEDIA_CONTENT_ID]
-                ),
+                "media_content_type": result["children"][-1]["media_content_type"],
+                "media_content_id": str(result["children"][-1]["media_content_id"]),
             }
         )
         msg = await websocket_client.receive_json()
@@ -322,8 +314,8 @@ async def test_browse_media(
     assert msg["type"] == TYPE_RESULT
     assert msg["success"]
     result = msg["result"]
-    assert result[ATTR_MEDIA_CONTENT_TYPE] == "show"
-    result_id = int(URL(result[ATTR_MEDIA_CONTENT_ID]).name)
+    assert result["media_content_type"] == "show"
+    result_id = int(URL(result["media_content_id"]).name)
     assert result["title"] == mock_plex_server.fetch_item(result_id).title
     assert result["children"][0]["title"] == f"{mock_season.title} ({mock_season.year})"
 
@@ -338,10 +330,8 @@ async def test_browse_media(
                 "id": msg_id,
                 "type": "media_player/browse_media",
                 "entity_id": media_players[0],
-                ATTR_MEDIA_CONTENT_TYPE: result["children"][0][ATTR_MEDIA_CONTENT_TYPE],
-                ATTR_MEDIA_CONTENT_ID: str(
-                    result["children"][0][ATTR_MEDIA_CONTENT_ID]
-                ),
+                "media_content_type": result["children"][0]["media_content_type"],
+                "media_content_id": str(result["children"][0]["media_content_id"]),
             }
         )
 
@@ -352,8 +342,8 @@ async def test_browse_media(
     assert msg["type"] == TYPE_RESULT
     assert msg["success"]
     result = msg["result"]
-    assert result[ATTR_MEDIA_CONTENT_TYPE] == "season"
-    result_id = int(URL(result[ATTR_MEDIA_CONTENT_ID]).name)
+    assert result["media_content_type"] == "season"
+    result_id = int(URL(result["media_content_id"]).name)
     assert (
         result["title"]
         == f"{mock_season.parentTitle} - {mock_season.title} ({mock_season.year})"
@@ -370,16 +360,16 @@ async def test_browse_media(
             "id": msg_id,
             "type": "media_player/browse_media",
             "entity_id": media_players[0],
-            ATTR_MEDIA_CONTENT_TYPE: music[ATTR_MEDIA_CONTENT_TYPE],
-            ATTR_MEDIA_CONTENT_ID: str(music[ATTR_MEDIA_CONTENT_ID]),
+            "media_content_type": music["media_content_type"],
+            "media_content_id": str(music["media_content_id"]),
         }
     )
     msg = await websocket_client.receive_json()
 
     assert msg["success"]
     result = msg["result"]
-    result_id = int(URL(result[ATTR_MEDIA_CONTENT_ID]).name)
-    assert result[ATTR_MEDIA_CONTENT_TYPE] == "library"
+    result_id = int(URL(result["media_content_id"]).name)
+    assert result["media_content_type"] == "library"
     assert result["title"] == "Music"
 
     # Browse into a Plex artist
@@ -395,12 +385,8 @@ async def test_browse_media(
                 "id": msg_id,
                 "type": "media_player/browse_media",
                 "entity_id": media_players[0],
-                ATTR_MEDIA_CONTENT_TYPE: result["children"][-1][
-                    ATTR_MEDIA_CONTENT_TYPE
-                ],
-                ATTR_MEDIA_CONTENT_ID: str(
-                    result["children"][-1][ATTR_MEDIA_CONTENT_ID]
-                ),
+                "media_content_type": result["children"][-1]["media_content_type"],
+                "media_content_id": str(result["children"][-1]["media_content_id"]),
             }
         )
         msg = await websocket_client.receive_json()
@@ -408,8 +394,8 @@ async def test_browse_media(
     assert mock_fetch.called
     assert msg["success"]
     result = msg["result"]
-    result_id = int(URL(result[ATTR_MEDIA_CONTENT_ID]).name)
-    assert result[ATTR_MEDIA_CONTENT_TYPE] == "artist"
+    result_id = int(URL(result["media_content_id"]).name)
+    assert result["media_content_type"] == "artist"
     assert result["title"] == mock_artist.title
     assert result["children"][0]["title"] == "Radio Station"
     assert result["children"][1]["title"] == f"{mock_album.title} ({mock_album.year})"
@@ -421,16 +407,16 @@ async def test_browse_media(
             "id": msg_id,
             "type": "media_player/browse_media",
             "entity_id": media_players[0],
-            ATTR_MEDIA_CONTENT_TYPE: result["children"][-1][ATTR_MEDIA_CONTENT_TYPE],
-            ATTR_MEDIA_CONTENT_ID: str(result["children"][-1][ATTR_MEDIA_CONTENT_ID]),
+            "media_content_type": result["children"][-1]["media_content_type"],
+            "media_content_id": str(result["children"][-1]["media_content_id"]),
         }
     )
     msg = await websocket_client.receive_json()
 
     assert msg["success"]
     result = msg["result"]
-    result_id = int(URL(result[ATTR_MEDIA_CONTENT_ID]).name)
-    assert result[ATTR_MEDIA_CONTENT_TYPE] == "album"
+    result_id = int(URL(result["media_content_id"]).name)
+    assert result["media_content_type"] == "album"
     assert (
         result["title"]
         == f"{mock_artist.title} - {mock_album.title} ({mock_album.year})"
@@ -450,8 +436,8 @@ async def test_browse_media(
             "id": msg_id,
             "type": "media_player/browse_media",
             "entity_id": media_players[0],
-            ATTR_MEDIA_CONTENT_TYPE: result["children"][0][ATTR_MEDIA_CONTENT_TYPE],
-            ATTR_MEDIA_CONTENT_ID: str(unknown_key),
+            "media_content_type": result["children"][0]["media_content_type"],
+            "media_content_id": str(unknown_key),
         }
     )
 
@@ -468,8 +454,8 @@ async def test_browse_media(
             "id": msg_id,
             "type": "media_player/browse_media",
             "entity_id": media_players[0],
-            ATTR_MEDIA_CONTENT_TYPE: playlists[ATTR_MEDIA_CONTENT_TYPE],
-            ATTR_MEDIA_CONTENT_ID: str(playlists[ATTR_MEDIA_CONTENT_ID]),
+            "media_content_type": playlists["media_content_type"],
+            "media_content_id": str(playlists["media_content_id"]),
         }
     )
 
@@ -478,5 +464,5 @@ async def test_browse_media(
     assert msg["type"] == TYPE_RESULT
     assert msg["success"]
     result = msg["result"]
-    assert result[ATTR_MEDIA_CONTENT_TYPE] == "playlists"
-    result_id = result[ATTR_MEDIA_CONTENT_ID]
+    assert result["media_content_type"] == "playlists"
+    result_id = result["media_content_id"]
