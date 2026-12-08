@@ -3,9 +3,10 @@
 from enum import StrEnum
 from typing import Any, Final, cast
 
+from aiokem import AuthenticationError
 import probatio
 
-from homeassistant.const import CommonServiceArgument
+from homeassistant.const import CONF_EMAIL, CommonServiceArgument
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -103,6 +104,15 @@ async def _async_get_messages(call: ServiceCall) -> ServiceResponse:
         messages = await _async_fetch_messages(
             coordinator, call.data[RehlkoServiceArgument.MESSAGE_TYPE]
         )
+    except AuthenticationError as err:
+        coordinator.config_entry.async_start_reauth(call.hass)
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_auth",
+            translation_placeholders={
+                "email": coordinator.config_entry.data[CONF_EMAIL]
+            },
+        ) from err
     except CONNECTION_EXCEPTIONS as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN,

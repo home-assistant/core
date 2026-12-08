@@ -2,12 +2,13 @@
 
 from unittest.mock import AsyncMock
 
-from aiokem import CommunicationError
+from aiokem import AuthenticationError, CommunicationError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.rehlko.const import DOMAIN
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -104,6 +105,31 @@ async def test_get_messages_connection_error(
             return_response=True,
         )
     assert exc_info.value.translation_key == "cannot_connect"
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_get_messages_auth_error(
+    hass: HomeAssistant,
+    mock_rehlko: AsyncMock,
+    rehlko_config_entry: MockConfigEntry,
+    generator_device_id: str,
+) -> None:
+    """Test an authentication error raises a translated error and starts reauth."""
+    mock_rehlko.get_events.side_effect = AuthenticationError("expired")
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            "get_messages",
+            {ATTR_DEVICE_ID: generator_device_id, "message_type": "events"},
+            blocking=True,
+            return_response=True,
+        )
+    assert exc_info.value.translation_key == "invalid_auth"
+    await hass.async_block_till_done()
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == rehlko_config_entry.entry_id
 
 
 @pytest.mark.usefixtures("load_rehlko_config_entry")
