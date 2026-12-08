@@ -48,6 +48,19 @@ BREEZ_SERVICE_INFO = BluetoothServiceInfo(
     source="local",
 )
 
+TEST_PRO_ADDRESS = "00:00:00:00:EF:22"
+
+# A Pro advertises the name Szpro and newer firmware than an original
+PRO_SERVICE_INFO = BluetoothServiceInfo(
+    name="Szpro-EF22",
+    address=TEST_PRO_ADDRESS,
+    rssi=-63,
+    manufacturer_data={65552: bytes([0x14]) + bytes([0] * 8)},
+    service_data={},
+    service_uuids=[],
+    source="local",
+)
+
 SNOOZ_SERVICE_INFO_PAIRING = BluetoothServiceInfo(
     name=TEST_SNOOZ_LOCAL_NAME,
     address=TEST_ADDRESS,
@@ -101,11 +114,12 @@ class SnoozFixture:
 async def create_mock_snooz(
     connected: bool = True,
     initial_state: SnoozDeviceState = SnoozDeviceState(on=False, volume=0),
+    service_info: BluetoothServiceInfo = SNOOZ_SERVICE_INFO_PAIRING,
 ) -> MockSnoozDevice:
-    """Create a mock device."""
+    """Create a mock device from the advertisement of the model to mock."""
 
     ble_device = generate_ble_device(TEST_ADDRESS, TEST_SNOOZ_LOCAL_NAME)
-    advertisement = parse_snooz_advertisement(SNOOZ_SERVICE_INFO_PAIRING)
+    advertisement = parse_snooz_advertisement(service_info)
     assert advertisement is not None
     device = MockSnoozDevice(ble_device, advertisement, initial_state=initial_state)
 
@@ -128,8 +142,8 @@ async def create_mock_snooz_config_entry(
         data={
             CONF_ADDRESS: TEST_ADDRESS,
             CONF_TOKEN: TEST_PAIRING_TOKEN,
-            CONF_MODEL: TEST_MODEL,
-            CONF_FIRMWARE_VERSION: TEST_FIRMWARE_VERSION,
+            CONF_MODEL: device.model.value,
+            CONF_FIRMWARE_VERSION: device.firmware_version.value,
         },
     )
     entry.add_to_hass(hass)
