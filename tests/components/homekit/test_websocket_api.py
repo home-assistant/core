@@ -197,7 +197,7 @@ async def test_subscribe_pushes_catalog_changes(
     await async_reconcile(hass, freezer)
     subscription = await ws_client.subscribe()
     event = await ws_client.event(subscription)
-    lights = next(t for t in event["catalog"]["types"] if t["id"] == "lights")
+    lights = next(d for d in event["catalog"]["domains"] if d["id"] == "light")
     assert "light.hall" not in event["entities"]
 
     hass.states.async_set("light.hall", "on")
@@ -205,7 +205,7 @@ async def test_subscribe_pushes_catalog_changes(
 
     event = await ws_client.event(subscription)
     assert (
-        next(t for t in event["catalog"]["types"] if t["id"] == "lights")["count"]
+        next(d for d in event["catalog"]["domains"] if d["id"] == "light")["count"]
         == lights["count"] + 1
     )
     assert event["entities"]["light.hall"]["kind"] == "bridge"
@@ -216,7 +216,7 @@ async def test_onboarding_recommended(
     ws_client: AppleHomeClient,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test onboarding shares the default types and pairs the TV on its own."""
+    """Test onboarding shares the default domains and pairs the TV on its own."""
     _set_states(hass)
 
     bridge_id = await _set_up_recommended(hass, ws_client)
@@ -261,7 +261,7 @@ async def test_new_entity_joins_and_sticks(
     await async_reconcile(hass, freezer)
     assert "light.garage" in bridged_entities(hass, bridge_id)
 
-    rules = Rules(types=frozenset({"switches"}))
+    rules = Rules(domains=frozenset({"switch"}))
     preview = await ws_client.command(
         type="homekit/rules/preview", rules=rules.as_dict()
     )
@@ -458,7 +458,7 @@ async def test_management_switch(
     await ws_client.command(
         type="homekit/rules/update",
         entry_id=second,
-        rules=Rules(types=frozenset({"lights"})).as_dict(),
+        rules=Rules(domains=frozenset({"light"})).as_dict(),
     )
     hass.states.async_set("light.garage", "off")
     await async_reconcile(hass, freezer)
@@ -533,12 +533,12 @@ async def test_merging_keeps_other_bridges_as_exceptions(
     await ws_client.command(
         type="homekit/rules/update",
         entry_id=main,
-        rules=Rules(types=frozenset({"switches"})).as_dict(),
+        rules=Rules(domains=frozenset({"switch"})).as_dict(),
     )
     await ws_client.command(
         type="homekit/rules/update",
         entry_id=second,
-        rules=Rules(types=frozenset({"lights"})).as_dict(),
+        rules=Rules(domains=frozenset({"light"})).as_dict(),
     )
     await async_reconcile(hass, freezer)
     assert bridged_entities(hass, second) == {"light.kitchen", "light.porch"}
@@ -551,7 +551,7 @@ async def test_merging_keeps_other_bridges_as_exceptions(
     await ws_client.command(type="homekit/management/set", management="auto")
 
     overview = await ws_client.overview()
-    assert overview["rules"]["types"] == ["switches"]
+    assert overview["rules"]["domains"] == ["switch"]
     assert overview["rules"]["always"] == ["light.kitchen", "light.porch"]
     assert bridged_entities(hass, main) == SHARED_BY_DEFAULT
 
@@ -619,7 +619,7 @@ async def test_bridge_create_with_name(
     ws_client: AppleHomeClient,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test adding a named bridge next to an empty one, sharing the default types."""
+    """Test adding a named bridge next to an empty one, sharing the default domains."""
     _set_states(hass)
     await async_set_up_apple_home(hass, "empty")
 
@@ -929,7 +929,6 @@ async def test_entity_share_switch(
         "entry_id": main,
         "entry_ids": [main],
         "kind": "bridge",
-        "type": "lights",
         "show_as": None,
     }
     assert bridged_entities(hass, main) == {"light.porch"}
@@ -969,7 +968,9 @@ async def test_stop_sharing_on_every_bridge_you_manage(
     await ws_client.command(
         type="homekit/rules/update",
         entry_id=second.entry_id,
-        rules=Rules(types=frozenset({"lights"}), always=("switch.fountain",)).as_dict(),
+        rules=Rules(
+            domains=frozenset({"light"}), always=("switch.fountain",)
+        ).as_dict(),
     )
     await async_reconcile(hass, freezer)
     # The lights stay on the bridge they were first put on
@@ -1075,7 +1076,7 @@ async def test_store_survives_restart(
     bridge = MockConfigEntry(
         domain=DOMAIN,
         data={CONF_NAME: "First", CONF_PORT: 21063},
-        options={CONF_RULES: Rules(types=frozenset({"lights"})).as_dict()},
+        options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     bridge.add_to_hass(hass)
     hass_storage[STORAGE_KEY] = {
@@ -1143,12 +1144,12 @@ async def test_main_bridge_keeps_its_name_at_start(
     assert overview["bridges"][0]["title"] == "Golden Gate bridge"
 
 
-async def test_catalog_counts_types(
+async def test_catalog_counts_domains(
     hass: HomeAssistant,
     ws_client: AppleHomeClient,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test the catalog counts entities per type, and which can be shared.
+    """Test the catalog counts entities per domain, and which can be shared.
 
     The TV is paired on its own and a power sensor has no accessory in Apple
     Home, so neither counts in its place.
@@ -1667,7 +1668,7 @@ async def test_options_follow_the_entity_to_its_bridge(
     await ws_client.command(
         type="homekit/rules/update",
         entry_id=second,
-        rules=Rules(types=frozenset({"switches"})).as_dict(),
+        rules=Rules(domains=frozenset({"switch"})).as_dict(),
     )
 
     main_entry = hass.config_entries.async_get_entry(main)
@@ -1700,7 +1701,7 @@ async def test_entity_with_late_state_joins_its_bridge(
     bridge = MockConfigEntry(
         domain=DOMAIN,
         data={CONF_NAME: "First", CONF_PORT: 21063},
-        options={CONF_RULES: Rules(types=frozenset({"lights"})).as_dict()},
+        options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     bridge.add_to_hass(hass)
     hass_storage[STORAGE_KEY] = {
