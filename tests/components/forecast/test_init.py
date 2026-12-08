@@ -12,13 +12,14 @@ from homeassistant.components.forecast import (
     async_get_forecast,
     async_has_forecast,
 )
-from homeassistant.const import STATE_UNKNOWN, UnitOfTemperature
+from homeassistant.const import STATE_UNKNOWN, UnitOfReactivePower, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import CREATED_AT, make_points, make_series
 from .conftest import (
+    ALIAS_UNIT_SENSOR_ENTITY_ID,
     OTHER_ENTRY_SENSOR_ENTITY_ID,
     OTHER_SENSOR_ENTITY_ID,
     PROVIDER_ENTITY_ID,
@@ -126,6 +127,20 @@ async def test_get_forecast_converts_to_state_unit(
 
     assert forecast.unit_of_measurement == UnitOfTemperature.FAHRENHEIT
     assert forecast.points == tuple(make_points(START, [32, 212, None]))
+
+
+async def test_get_forecast_with_alias_of_native_unit(
+    hass: HomeAssistant, provider: MockProvider
+) -> None:
+    """Test a sensor whose native unit is an alias of the unit of its state."""
+    series = provider.forecasts["reactive power"] = make_series(START, [1, 2])
+
+    forecast = await async_get_forecast(
+        hass, ALIAS_UNIT_SENSOR_ENTITY_ID, start_time=START
+    )
+
+    assert forecast.unit_of_measurement == UnitOfReactivePower.VOLT_AMPERE_REACTIVE
+    assert forecast.points == series.points
 
 
 async def test_provider_state(hass: HomeAssistant, provider: MockProvider) -> None:

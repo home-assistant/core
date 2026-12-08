@@ -33,6 +33,7 @@ TEST_DOMAIN = "test"
 SENSOR_ENTITY_ID = "sensor.temperature"
 OTHER_SENSOR_ENTITY_ID = "sensor.humidity"
 TOTAL_SENSOR_ENTITY_ID = "sensor.energy"
+ALIAS_UNIT_SENSOR_ENTITY_ID = "sensor.reactive_power"
 OTHER_ENTRY_SENSOR_ENTITY_ID = "sensor.outdoor_temperature"
 PROVIDER_ENTITY_ID = "forecast.provider"
 
@@ -118,6 +119,7 @@ async def init_components(
                     UnitOfTemperature.CELSIUS,
                 ),
                 MockSensor("Humidity", SensorDeviceClass.HUMIDITY, "%"),
+                MockSensor("Reactive power", SensorDeviceClass.REACTIVE_POWER, "VAr"),
                 MockSensor(
                     "Energy",
                     SensorDeviceClass.ENERGY,

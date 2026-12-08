@@ -6,6 +6,7 @@ from operator import attrgetter
 from typing import final, override
 
 from homeassistant.components.sensor import (
+    AMBIGUOUS_UNITS,
     DATA_COMPONENT as SENSOR_DATA_COMPONENT,
     DOMAIN as SENSOR_DOMAIN,
     UNIT_CONVERTERS,
@@ -92,6 +93,7 @@ class ForecastProviderEntity(Entity):
         points = points[start:end]
 
         native_unit = sensor.native_unit_of_measurement
+        native_unit = AMBIGUOUS_UNITS.get(native_unit, native_unit)
         unit = sensor.unit_of_measurement
         if native_unit != unit and (
             converter := UNIT_CONVERTERS.get(sensor.device_class)
