@@ -3763,18 +3763,20 @@ async def test_second_switch_waits_for_the_first(hass: HomeAssistant) -> None:
     first.add_to_hass(hass)
     await async_setup_homekit(hass)
     manager = hass.data[DATA_MANAGER]
+    taking_over = asyncio.Event()
     release = asyncio.Event()
-    keep = AppleHomeManager._async_keep_climate_types
+    save = AppleHomeStore.async_save
 
-    async def _slow_keep(manager: AppleHomeManager, moves: Any) -> None:
+    async def _slow_save(store: AppleHomeStore) -> None:
+        taking_over.set()
         await release.wait()
-        await keep(manager, moves)
+        await save(store)
 
-    with patch.object(AppleHomeManager, "_async_keep_climate_types", _slow_keep):
+    with patch.object(AppleHomeStore, "async_save", _slow_save):
         take_over = hass.async_create_task(manager.async_set_management("auto"))
-        await asyncio.sleep(0)
+        async with asyncio.timeout(5):
+            await taking_over.wait()
         switch_back = hass.async_create_task(manager.async_set_management("manual"))
-        await asyncio.sleep(0)
         release.set()
         await take_over
         await switch_back
