@@ -1,30 +1,25 @@
 """Component to interface with an alarm control panel."""
 
 from datetime import timedelta
+from functools import partial
 import logging
 from typing import Final
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_CODE,
-    ATTR_CODE_FORMAT,
-    SERVICE_ALARM_ARM_AWAY,
-    SERVICE_ALARM_ARM_CUSTOM_BYPASS,
-    SERVICE_ALARM_ARM_HOME,
-    SERVICE_ALARM_ARM_NIGHT,
-    SERVICE_ALARM_ARM_VACATION,
-    SERVICE_ALARM_DISARM,
-    SERVICE_ALARM_TRIGGER,
-)
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    ATTR_CHANGED_BY,
-    ATTR_CODE_ARM_REQUIRED,
+    _DEPRECATED_ATTR_CHANGED_BY as _DEPRECATED_ATTR_CHANGED_BY,
+    _DEPRECATED_ATTR_CODE_ARM_REQUIRED as _DEPRECATED_ATTR_CODE_ARM_REQUIRED,
     CONF_DEFAULT_CODE,
     DATA_COMPONENT,
     DOMAIN,
@@ -37,6 +32,34 @@ from .const import (
 )
 from .entity import AlarmControlPanelEntity, AlarmControlPanelEntityDescription
 from .services import async_setup_services
+
+_DEPRECATED_ATTR_CODE = DeprecatedConstantEnum(
+    AlarmControlPanelServiceArgument.CODE, "2028.2.0"
+)
+_DEPRECATED_ATTR_CODE_FORMAT = DeprecatedConstantEnum(
+    AlarmControlPanelEntityStateAttribute.CODE_FORMAT, "2028.2.0"
+)
+_DEPRECATED_SERVICE_ALARM_ARM_AWAY = DeprecatedConstantEnum(
+    AlarmControlPanelService.ARM_AWAY, "2028.2.0"
+)
+_DEPRECATED_SERVICE_ALARM_ARM_CUSTOM_BYPASS = DeprecatedConstantEnum(
+    AlarmControlPanelService.ARM_CUSTOM_BYPASS, "2028.2.0"
+)
+_DEPRECATED_SERVICE_ALARM_ARM_HOME = DeprecatedConstantEnum(
+    AlarmControlPanelService.ARM_HOME, "2028.2.0"
+)
+_DEPRECATED_SERVICE_ALARM_ARM_NIGHT = DeprecatedConstantEnum(
+    AlarmControlPanelService.ARM_NIGHT, "2028.2.0"
+)
+_DEPRECATED_SERVICE_ALARM_ARM_VACATION = DeprecatedConstantEnum(
+    AlarmControlPanelService.ARM_VACATION, "2028.2.0"
+)
+_DEPRECATED_SERVICE_ALARM_DISARM = DeprecatedConstantEnum(
+    AlarmControlPanelService.DISARM, "2028.2.0"
+)
+_DEPRECATED_SERVICE_ALARM_TRIGGER = DeprecatedConstantEnum(
+    AlarmControlPanelService.TRIGGER, "2028.2.0"
+)
 
 _LOGGER: Final = logging.getLogger(__name__)
 
@@ -101,3 +124,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
     await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
