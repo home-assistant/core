@@ -5,13 +5,12 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_ENTITY_ID
-from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DATA_MANAGER, DOMAIN, MANAGEMENT_MANUAL, STATUS_RUNNING, Unmatched
-from .models import EntryNotCreated, HomeKitConfigEntry
+from .models import EntryNotCreated, HomeKitConfigEntry, loaded_entry_data
 
 if TYPE_CHECKING:
     from .manager import AppleHomeManager
@@ -141,15 +140,13 @@ def _pairing_placeholders(hass: HomeAssistant, entry_id: str) -> dict[str, str] 
 
     None while it does not run, as it has no code to pair with then.
     """
-    entry: HomeKitConfigEntry | None = hass.config_entries.async_get_entry(entry_id)
     if (
-        entry is None
-        or entry.state is not ConfigEntryState.LOADED
-        or entry.runtime_data.homekit.status != STATUS_RUNNING
-        or (code := entry.runtime_data.setup_code()) is None
+        (entry_data := loaded_entry_data(hass, entry_id)) is None
+        or entry_data.homekit.status != STATUS_RUNNING
+        or (code := entry_data.setup_code()) is None
     ):
         return None
-    url = entry.runtime_data.pairing_qr_url(entry_id)
+    url = entry_data.pairing_qr_url(entry_id)
     return {"code": code, "qr_code": f"![QR code]({url})" if url else ""}
 
 
@@ -176,7 +173,8 @@ class NoLongerMatchesRepairFlow(RepairsFlow):
         return {
             "bridge": _entry_title(self.hass, self._entry_id),
             "entities": "\n".join(
-                f"- {name}" for name in _entity_names(self.hass, entity_ids)
+                f"- {_entity_name(self.hass, entity_id)}"
+                for entity_id in sorted(entity_ids)
             ),
         }
 
@@ -241,8 +239,7 @@ class NewAccessoryRepairFlow(RepairsFlow):
 
     @property
     def _name(self) -> str:
-        state: State | None = self.hass.states.get(self._entity_id)
-        return state.name if state else self._entity_id
+        return _entity_name(self.hass, self._entity_id)
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
