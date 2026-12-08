@@ -1,6 +1,5 @@
 """Config flow for the Concord232 integration."""
 
-import asyncio
 from collections.abc import Collection
 import logging
 from typing import Any, override
@@ -40,6 +39,7 @@ from . import (
     DATA_YAML_IMPORTS,
     PLATFORMS,
     Concord232ConfigEntry,
+    async_run_connect_job,
     build_url,
     entry_platforms,
     normalize_host,
@@ -48,7 +48,6 @@ from .const import (
     CONF_EXCLUDE_ZONES,
     CONF_PLATFORMS,
     CONF_ZONE_TYPES,
-    CONNECT_TIMEOUT,
     DEFAULT_MODE,
     DEFAULT_PORT,
     DOMAIN,
@@ -130,11 +129,9 @@ async def _async_try_connect(
 ) -> str | None:
     """Return an error key, or None when a Concord232 server answers in time."""
     try:
-        # The client library sets no timeout on its requests
-        async with asyncio.timeout(CONNECT_TIMEOUT):
-            return await hass.async_add_executor_job(
-                _try_connect, host, port, platforms
-            )
+        return await async_run_connect_job(
+            hass, (host, port), _try_connect, host, port, platforms
+        )
     except TimeoutError:
         return "cannot_connect"
 
@@ -150,19 +147,13 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(
         config_entry: Concord232ConfigEntry,
     ) -> Concord232OptionsFlow:
-        """Create the options flow."""
-        return Concord232OptionsFlow()
+        """Create the options flow.
 
-    @classmethod
-    @callback
-    @override
-    def async_supports_options_flow(cls, config_entry: Concord232ConfigEntry) -> bool:
-        """Return options flow support for this entry.
-
-        The options configure the alarm control panel, which an entry
-        imported from YAML without one does not have.
+        Every entry advertises options, because the config entry caches the
+        answer and a later YAML import can add the alarm control panel the
+        options configure. The flow aborts for an entry without a panel.
         """
-        return Platform.ALARM_CONTROL_PANEL in entry_platforms(config_entry)
+        return Concord232OptionsFlow()
 
     @override
     async def async_step_user(

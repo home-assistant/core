@@ -20,13 +20,13 @@ from homeassistant.components.alarm_control_panel import (
 )
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.concord232 import (
+    DATA_CONNECT_JOBS,
     DATA_YAML_IMPORTS,
     IMPORT_DEBOUNCE,
     alarm_control_panel,
     async_import_yaml,
     binary_sensor,
 )
-from homeassistant.components.concord232.config_flow import Concord232ConfigFlow
 from homeassistant.components.concord232.const import (
     CONF_EXCLUDE_ZONES,
     CONF_PLATFORMS,
@@ -135,6 +135,46 @@ async def test_user_flow_server_does_not_answer_recovers(
         result["flow_id"], USER_INPUT
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_form_retries_and_import_share_one_executor_job(
+    hass: HomeAssistant,
+    hanging_server: threading.Event,
+    mock_concord232_client_class: MagicMock,
+) -> None:
+    """Test connection checks do not each block a thread on a hanging server."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    for _ in range(3):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], USER_INPUT
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "cannot_connect"}
+
+    # The import of the same server waits for the job of the form as well
+    await import_yaml(hass, ALARM_YAML)
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+    # Every job creates its own client: only the first submission started one
+    assert mock_concord232_client_class.call_count == 1
+    assert len(hass.data[DATA_CONNECT_JOBS]) == 1
+
+    # The job is released once the server answers and the next check connects
+    job = hass.data[DATA_CONNECT_JOBS]["localhost", DEFAULT_PORT]
+    hanging_server.set()
+    await job
+    await hass.async_block_till_done()
+    assert not hass.data[DATA_CONNECT_JOBS]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    # One more job for this check and one for the setup of the new entry
+    assert mock_concord232_client_class.call_count == 3
+    assert not hass.data[DATA_CONNECT_JOBS]
 
 
 async def test_user_flow_checks_the_zones_endpoint(
@@ -334,7 +374,7 @@ async def test_yaml_sensor_platform_creates_no_alarm_panel(
     assert not hass.states.async_entity_ids(ALARM_DOMAIN)
 
     # The options only configure the panel, so there are none to change
-    assert not Concord232ConfigFlow.async_supports_options_flow(entries[0])
+    assert entries[0].supports_options
     result = await hass.config_entries.options.async_init(entries[0].entry_id)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_alarm_panel"
@@ -416,6 +456,34 @@ async def test_later_alarm_import_adds_panel_with_its_yaml_code(
 
 
 @pytest.mark.usefixtures("mock_concord232_client")
+async def test_options_support_follows_a_later_alarm_import(
+    hass: HomeAssistant,
+) -> None:
+    """Test a sensor-only entry offers the options once its panel is imported."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        title="localhost",
+        data={**USER_INPUT, CONF_PLATFORMS: SENSORS_ONLY},
+    )
+    await setup_integration(hass, entry)
+
+    # The config entry caches this answer, so it must not depend on the panel
+    assert entry.supports_options
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_alarm_panel"
+
+    await import_yaml(hass, ALARM_YAML)
+    assert entry.data == {**USER_INPUT, CONF_PLATFORMS: BOTH_PLATFORMS}
+
+    assert entry.supports_options
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
 async def test_later_alarm_import_drops_stale_code_and_mode(
     hass: HomeAssistant, mock_concord232_client: MagicMock
 ) -> None:
@@ -446,7 +514,6 @@ async def test_later_alarm_import_drops_stale_code_and_mode(
         state.attributes[AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED]
         is False
     )
-    assert Concord232ConfigFlow.async_supports_options_flow(entry)
 
     await hass.services.async_call(
         ALARM_DOMAIN,
@@ -511,7 +578,7 @@ async def test_options_flow(
 ) -> None:
     """Test the options flow sets code and mode."""
     await setup_integration(hass, mock_config_entry)
-    assert Concord232ConfigFlow.async_supports_options_flow(mock_config_entry)
+    assert mock_config_entry.supports_options
 
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
     assert result["type"] is FlowResultType.FORM

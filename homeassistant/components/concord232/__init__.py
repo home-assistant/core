@@ -1,9 +1,11 @@
 """The Concord232 integration."""
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 import logging
+from typing import Any
 
 from concord232 import client as concord232_client
 import requests
@@ -53,6 +55,11 @@ DATA_YAML_IMPORTS: HassKey[dict[tuple[str, int], YamlImport]] = HassKey(
     f"{DOMAIN}_yaml_imports"
 )
 
+# The executor job that currently connects to a server, per server
+DATA_CONNECT_JOBS: HassKey[dict[tuple[str, int], asyncio.Future[Any]]] = HassKey(
+    f"{DOMAIN}_connect_jobs"
+)
+
 PLATFORMS = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR]
 
 
@@ -91,6 +98,34 @@ def build_url(host: str, port: int) -> str:
     """Return the server url for the stored connection settings."""
     # URL.build brackets IPv6 hosts correctly
     return str(URL.build(scheme="http", host=host, port=port))
+
+
+async def async_run_connect_job[*_Ts, _T](
+    hass: HomeAssistant,
+    server: tuple[str, int],
+    target: Callable[[*_Ts], _T],
+    *args: *_Ts,
+) -> _T:
+    """Run a job that connects to a server in the executor, one at a time.
+
+    The client library sets no timeout on its requests, so the job of a
+    server that accepts a request and never answers keeps its executor
+    thread after the wait for it timed out. At most one job per server runs
+    at a time: the setup retries, the import and the forms that follow wait
+    for the job that is still running instead of each blocking one more
+    thread. The wait for the earlier job and for the own job together are
+    limited to CONNECT_TIMEOUT seconds, after which TimeoutError is raised.
+    """
+    jobs = hass.data.setdefault(DATA_CONNECT_JOBS, {})
+    async with asyncio.timeout(CONNECT_TIMEOUT):
+        while (running := jobs.get(server)) is not None:
+            # asyncio.wait does not cancel the job when this wait times out
+            await asyncio.wait([running])
+        job = jobs[server] = hass.async_add_executor_job(target, *args)
+        # Runs before the waiters above resume, so they see the server free
+        job.add_done_callback(lambda _job: jobs.pop(server))
+        # The thread cannot be interrupted: the job stays in flight on timeout
+        return await asyncio.shield(job)
 
 
 @callback
@@ -217,11 +252,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: Concord232ConfigEntry) -
     url = build_url(entry.data[CONF_HOST], entry.data[CONF_PORT])
     platforms = entry_platforms(entry)
     try:
-        # The client library sets no timeout on its requests
-        async with asyncio.timeout(CONNECT_TIMEOUT):
-            client = await hass.async_add_executor_job(
-                _connect, url, Platform.BINARY_SENSOR in platforms
-            )
+        client = await async_run_connect_job(
+            hass,
+            (entry.data[CONF_HOST], entry.data[CONF_PORT]),
+            _connect,
+            url,
+            Platform.BINARY_SENSOR in platforms,
+        )
     # KeyError, TypeError: the host answered with JSON that is not concord232's
     except (
         TimeoutError,

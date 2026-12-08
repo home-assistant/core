@@ -65,10 +65,7 @@ def hanging_server(mock_concord232_client: MagicMock) -> Generator[threading.Eve
         mock_concord232_client.list_zones,
     ):
         method.side_effect = _answer_late(method.return_value)
-    with (
-        patch("homeassistant.components.concord232.CONNECT_TIMEOUT", 0.2),
-        patch("homeassistant.components.concord232.config_flow.CONNECT_TIMEOUT", 0.2),
-    ):
+    with patch("homeassistant.components.concord232.CONNECT_TIMEOUT", 0.2):
         yield release
     # Let the executor threads that still wait for an answer finish
     release.set()

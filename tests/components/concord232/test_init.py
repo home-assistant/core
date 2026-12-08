@@ -7,6 +7,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 import requests
 
+from homeassistant.components.concord232 import DATA_CONNECT_JOBS
 from homeassistant.components.concord232.const import DEFAULT_PORT, DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
@@ -80,6 +81,39 @@ async def test_setup_retries_when_server_does_not_answer(
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.LOADED
+
+
+async def test_setup_retries_share_one_executor_job(
+    hass: HomeAssistant,
+    hanging_server: threading.Event,
+    mock_concord232_client_class: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test setup retries do not each block a thread on a hanging server."""
+    await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    for _ in range(3):
+        await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+        assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    # Every job creates its own client: the retries waited for the first job
+    assert mock_concord232_client_class.call_count == 1
+    assert len(hass.data[DATA_CONNECT_JOBS]) == 1
+
+    # The job is released once the server answers and the next retry connects
+    job = hass.data[DATA_CONNECT_JOBS]["localhost", DEFAULT_PORT]
+    hanging_server.set()
+    await job
+    await hass.async_block_till_done()
+    assert not hass.data[DATA_CONNECT_JOBS]
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_concord232_client_class.call_count == 2
+    assert not hass.data[DATA_CONNECT_JOBS]
 
 
 async def test_alarm_only_entry_does_not_load_zones(
