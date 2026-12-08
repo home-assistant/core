@@ -90,7 +90,7 @@ def test_plan_consolidation(
                 entities={"main": ["light.a", "light.b"], "other": ["light.c"]},
                 removed_bridges=[],
             ),
-            id="devices_do_not_fit",
+            id="both_bridges_needed",
         ),
     ],
 )
