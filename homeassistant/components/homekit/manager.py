@@ -411,6 +411,8 @@ class AppleHomeManager:
             self.data.entity_config.pop(entity_id, None)
         self._store.async_schedule_save()
         await self.async_push_entity_config()
+        # Show as comes from the options
+        self.async_notify()
 
     async def async_push_entity_config(self) -> None:
         """Bring the entity options of the running bridges and accessories in line."""

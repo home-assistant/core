@@ -32,6 +32,7 @@ from homeassistant.const import ATTR_CODE, CONF_NAME, CONF_TYPE, EntityStateAttr
 from homeassistant.core import State
 from homeassistant.helpers import selector
 
+from .accessories import get_accessory_type
 from .const import (
     CAMERA_MODES,
     CLIMATE_TYPES,
@@ -71,17 +72,23 @@ from .const import (
     MAX_STREAM_COUNT,
     MEDIA_PLAYER_TYPES,
     SWITCH_TYPES,
+    THRESHOLD_CO,
+    THRESHOLD_CO2,
     TYPE_TELEVISION,
-    VALVE_TYPES,
-)
-from .util import (
     VALID_AUDIO_CODECS,
     VALID_VIDEO_CODECS,
-    get_media_player_features,
-    validate_entity_config,
+    VALVE_TYPES,
+    VIDEO_CODEC_COPY,
 )
+from .util import get_media_player_features, validate_entity_config
 
 GROUP_OPTIONS = "options"
+# The smallest resolution the camera offers Apple Home
+MIN_STREAM_WIDTH = 320
+MIN_STREAM_HEIGHT = 180
+# Options whose choice is kept even when it is the default, as leaving them
+# out lets Home Assistant pick for the entity
+KEPT_CHOICES = (CONF_TYPE, CONF_VIDEO_CODEC, CONF_CAMERA_MODE)
 GROUP_LINKED = "linked"
 GROUP_VIDEO_STREAM = "video_stream"
 
@@ -200,8 +207,12 @@ def entity_option_fields(state: State) -> list[dict[str, Any]]:
                 _select(CONF_AUDIO_CODEC, VALID_AUDIO_CODECS, GROUP_VIDEO_STREAM),
                 _text(CONF_STREAM_SOURCE, GROUP_VIDEO_STREAM),
                 _text(CONF_STREAM_ADDRESS, GROUP_VIDEO_STREAM),
-                _number(CONF_MAX_WIDTH, GROUP_VIDEO_STREAM, 1, unit="px"),
-                _number(CONF_MAX_HEIGHT, GROUP_VIDEO_STREAM, 1, unit="px"),
+                _number(
+                    CONF_MAX_WIDTH, GROUP_VIDEO_STREAM, MIN_STREAM_WIDTH, unit="px"
+                ),
+                _number(
+                    CONF_MAX_HEIGHT, GROUP_VIDEO_STREAM, MIN_STREAM_HEIGHT, unit="px"
+                ),
                 _number(CONF_MAX_FPS, GROUP_VIDEO_STREAM, 1),
                 _number(CONF_STREAM_COUNT, GROUP_VIDEO_STREAM, 1, MAX_STREAM_COUNT),
                 # Encoder names for the baseline, main and high profiles, in order
@@ -260,9 +271,11 @@ def entity_option_fields(state: State) -> list[dict[str, Any]]:
     elif domain == CLIMATE_DOMAIN:
         fields.append(_select(CONF_TYPE, CLIMATE_TYPES))
     elif domain == SENSOR_DOMAIN:
-        if device_class == SensorDeviceClass.CO:
+        # Some are recognized by their entity ID
+        a_type = get_accessory_type(state, {})
+        if a_type == "CarbonMonoxideSensor":
             fields.append(_number(CONF_THRESHOLD_CO, unit="ppm"))
-        elif device_class == SensorDeviceClass.CO2:
+        elif a_type == "CarbonDioxideSensor":
             fields.append(_number(CONF_THRESHOLD_CO2, unit="ppm"))
     return fields
 
@@ -273,10 +286,22 @@ def entity_option_defaults(state: State) -> dict[str, Any]:
     # Without a type, the accessory picks one from the device class and the
     # linked sensors, so the schema's default type is not what it uses
     defaults.pop(CONF_TYPE, None)
-    if state.domain == MEDIA_PLAYER_DOMAIN and state.attributes.get(
-        EntityStateAttribute.DEVICE_CLASS
-    ) in (MediaPlayerDeviceClass.TV, MediaPlayerDeviceClass.PROJECTOR):
-        defaults[CONF_TYPE] = TYPE_TELEVISION
+    if state.domain == MEDIA_PLAYER_DOMAIN:
+        if state.attributes.get(EntityStateAttribute.DEVICE_CLASS) in (
+            MediaPlayerDeviceClass.TV,
+            MediaPlayerDeviceClass.PROJECTOR,
+        ):
+            defaults[CONF_TYPE] = TYPE_TELEVISION
+        else:
+            # The accessory offers every control the player supports
+            defaults[CONF_FEATURE_LIST] = get_media_player_features(state)
+    elif state.domain == SENSOR_DOMAIN:
+        # The accessories fall back to these
+        a_type = get_accessory_type(state, {})
+        if a_type == "CarbonMonoxideSensor":
+            defaults[CONF_THRESHOLD_CO] = THRESHOLD_CO
+        elif a_type == "CarbonDioxideSensor":
+            defaults[CONF_THRESHOLD_CO2] = THRESHOLD_CO2
     return defaults
 
 
@@ -304,17 +329,28 @@ def from_form(entity_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
     }
     if CONF_FEATURE_LIST in config:
         config[CONF_FEATURE_LIST] = [
-            {CONF_FEATURE: feature} for feature in config[CONF_FEATURE_LIST]
+            {CONF_FEATURE: feature}
+            for feature in probatio.Schema([str])(config[CONF_FEATURE_LIST])
         ]
-    if len(config.get(CONF_VIDEO_PROFILE_NAMES, [None] * 3)) != 3:
-        raise probatio.Invalid("Video profiles need a name for each of the three")
     validated = validate_entity_config({entity_id: config})[entity_id]
+    # Copying the stream needs no encoder profiles, so older short lists stay
+    if (
+        CONF_VIDEO_PROFILE_NAMES in config
+        and validated.get(CONF_VIDEO_CODEC) != VIDEO_CODEC_COPY
+        and len(validated[CONF_VIDEO_PROFILE_NAMES]) != 3
+    ):
+        raise probatio.Invalid("Video profiles need a name for each of the three")
+    if validated.get(CONF_MAX_WIDTH, MIN_STREAM_WIDTH) < MIN_STREAM_WIDTH or (
+        validated.get(CONF_MAX_HEIGHT, MIN_STREAM_HEIGHT) < MIN_STREAM_HEIGHT
+    ):
+        raise probatio.Invalid(
+            f"The stream needs at least {MIN_STREAM_WIDTH}x{MIN_STREAM_HEIGHT} pixels"
+        )
     defaults = validate_entity_config({entity_id: {}})[entity_id]
     return {
         key: value
         for key, value in validated.items()
-        # A type that was picked is kept, as no type means it is detected
         if key not in defaults
         or defaults[key] != value
-        or (key == CONF_TYPE and key in config)
+        or (key in KEPT_CHOICES and key in config)
     }

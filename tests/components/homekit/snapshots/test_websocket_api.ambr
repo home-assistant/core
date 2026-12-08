@@ -2,6 +2,7 @@
 # name: test_catalog_counts_domains
   dict({
     'areas': dict({
+      'kitchen': 1,
     }),
     'domains': list([
       dict({
@@ -208,8 +209,10 @@
       }),
     ]),
     'floors': dict({
+      'ground_floor': 1,
     }),
     'labels': dict({
+      'outside': 1,
     }),
   })
 # ---
