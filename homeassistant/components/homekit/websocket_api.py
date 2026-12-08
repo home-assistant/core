@@ -52,9 +52,8 @@ from .manager import (
     accessory_entity_id,
     entry_config,
     entry_is_accessory,
-    loaded_entry_data,
 )
-from .models import EntryNotCreated, HomeKitConfigEntry
+from .models import EntryNotCreated, HomeKitConfigEntry, loaded_entry_data
 from .rules import LocationLookup, Rules, async_state_is_bridgeable, entry_is_hidden
 from .util import (
     async_get_trigger_devices,
