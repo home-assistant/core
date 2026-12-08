@@ -24,6 +24,7 @@ from homeassistant.helpers import (
     entity_registry as er,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import Undefined
 
 from . import NuHeatConfigEntry
 from .const import CONF_SERIAL_NUMBER, DOMAIN, OAUTH_SCOPES
@@ -161,16 +162,39 @@ class NuHeatConfigFlow(
                 connections.update(device.connections)
 
         for legacy, devices in legacy_devices:
+            preserve_disabled = (
+                legacy.disabled_by is not None and target.disabled_by is None
+            )
             # Moving the device first can remove entities still owned by the old entry.
             for entity in er.async_entries_for_config_entry(
                 entity_registry, legacy.entry_id
             ):
+                entity_disabled_by = entity.disabled_by
+                if (
+                    preserve_disabled
+                    and entity_disabled_by is er.RegistryEntryDisabler.CONFIG_ENTRY
+                ):
+                    entity_disabled_by = (
+                        er.RegistryEntryDisabler.DEVICE
+                        if entity.device_id is not None
+                        else er.RegistryEntryDisabler.USER
+                    )
                 entity_registry.async_update_entity(
-                    entity.entity_id, config_entry_id=target.entry_id
+                    entity.entity_id,
+                    config_entry_id=target.entry_id,
+                    disabled_by=entity_disabled_by,
                 )
             for device in devices:
+                device_disabled_by: dr.DeviceEntryDisabler | Undefined = Undefined
+                if (
+                    preserve_disabled
+                    and device.disabled_by is dr.DeviceEntryDisabler.CONFIG_ENTRY
+                ):
+                    device_disabled_by = dr.DeviceEntryDisabler.USER
                 device_registry.async_update_device(
-                    device.id, new_config_entry_id=target.entry_id
+                    device.id,
+                    new_config_entry_id=target.entry_id,
+                    disabled_by=device_disabled_by,
                 )
 
         for legacy, _ in legacy_devices:

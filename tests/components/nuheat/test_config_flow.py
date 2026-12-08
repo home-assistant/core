@@ -1,9 +1,11 @@
 """Test legacy NuHeat reconnection through the config flow."""
 
 import time
+from typing import Any
 from unittest.mock import patch
 
 from chemelex_nuheat import Account
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -24,6 +26,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
+from .control_helpers import advance
 from .helpers import (
     complete_oauth_flow,
     create_customized_registry_records,
@@ -213,6 +216,69 @@ async def test_reconnect_legacy_thermostats(
         assert device is not None
         assert device.config_entry_id == target.entry_id
         assert device.name_by_user == f"Custom device {entity.unique_id}"
+
+
+async def test_reconnect_preserves_disabled_v1_sibling(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Consolidate a disabled v1 sibling without re-enabling its thermostat."""
+    entry = add_legacy_entry(hass, "ABC123")
+    serial = "XYZ789"
+    password = "obsolete-sibling-password"
+    sibling = MockConfigEntry(
+        domain=DOMAIN,
+        version=1,
+        unique_id=serial,
+        disabled_by=ConfigEntryDisabler.USER,
+        data={
+            CONF_SERIAL_NUMBER: serial,
+            CONF_USERNAME: "owner@example.com",
+            CONF_PASSWORD: password,
+        },
+    )
+    await hass.config_entries.async_add(sibling)
+    await advance(hass, freezer, 2)
+    stored_sibling = next(
+        stored
+        for stored in hass_storage["core.config_entries"]["data"]["entries"]
+        if stored["entry_id"] == sibling.entry_id
+    )
+    assert stored_sibling["data"][CONF_PASSWORD] == password
+    device = device_registry.async_get_or_create(
+        config_entry_id=sibling.entry_id, identifiers={(DOMAIN, serial)}
+    )
+    entity = entity_registry.async_get_or_create(
+        "climate", DOMAIN, serial, config_entry=sibling, device_id=device.id
+    )
+    assert device.disabled_by is dr.DeviceEntryDisabler.CONFIG_ENTRY
+    assert entity.disabled_by is er.RegistryEntryDisabler.CONFIG_ENTRY
+
+    result = await authorize_account(
+        hass, hass_client_no_auth, entry, ("ABC123", serial)
+    )
+
+    assert result["reason"] == "reauth_successful"
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    migrated_device = device_registry.async_get(device.id)
+    assert migrated_device is not None
+    assert migrated_device.config_entry_id == entry.entry_id
+    assert migrated_device.disabled_by is dr.DeviceEntryDisabler.USER
+    migrated_entity = entity_registry.async_get(entity.entity_id)
+    assert migrated_entity is not None
+    assert migrated_entity.id == entity.id
+    assert migrated_entity.device_id == device.id
+    assert migrated_entity.config_entry_id == entry.entry_id
+    assert migrated_entity.disabled_by is er.RegistryEntryDisabler.DEVICE
+
+    await advance(hass, freezer, 2)
+    stored_entries = hass_storage["core.config_entries"]["data"]["entries"]
+    assert [stored["entry_id"] for stored in stored_entries] == [entry.entry_id]
+    assert CONF_PASSWORD not in stored_entries[0]["data"]
 
 
 async def test_reconnect_rejects_account_without_thermostat(
