@@ -99,19 +99,20 @@ async def marketplace_repository_info(
     if not repository.updated_info:
         try:
             async with marketplace.filesystem_lock:
-                await repository.update_repository(ignore_issues=True, force=True)
+                # Another visit may have refreshed it while this one waited
+                if not repository.updated_info:
+                    await repository.update_repository(ignore_issues=True, force=True)
         except GitHubAnonymousRateLimitError:
             # Show what is known, the next visit tries again
             repository.logger.debug("%s Rate limited", repository.string)
-            if not repository.additional_info:
-                repository.additional_info = (
-                    await repository.async_get_readme_contents()
-                )
         except MarketplaceError as exception:
             repository.logger.error("%s %s", repository.string, exception)
             repository.updated_info = True
         else:
             repository.updated_info = True
+        # A refresh that stopped without the tree did not read it
+        if not repository.additional_info:
+            repository.additional_info = await repository.async_get_readme_contents()
 
     if repository.data.new:
         repository.data.new = False

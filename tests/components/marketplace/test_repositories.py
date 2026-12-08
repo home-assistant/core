@@ -3793,25 +3793,46 @@ async def test_refresh_without_the_tree_of_the_new_version(
     assert repository.tree_ref == "1.0.0"
 
 
+@pytest.mark.parametrize(
+    "installed",
+    [
+        # A newer catalog entry is taken over with its time
+        pytest.param(True, id="installed"),
+        # The version is taken over without one
+        pytest.param(False, id="not_installed"),
+    ],
+)
 async def test_refresh_without_the_tree_keeps_a_newer_catalog_version(
-    marketplace: MarketplaceManager,
+    marketplace: MarketplaceManager, installed: bool
 ) -> None:
-    """Test a failed refresh does not put back what the catalog took over meanwhile."""
+    """Test a failed refresh puts back only what the catalog did not take over."""
     repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.installed = installed
     repository.data.releases = True
     repository.data.last_version = "1.0.0"
+    repository.data.published_tags = ["1.0.0"]
+    repository.data.default_branch = "main"
     repository.data.last_fetched = dt_util.utc_from_timestamp(1000)
     repository.ref = "1.0.0"
 
+    async def new_repository_object(*, ignore_issues: bool, force: bool) -> bool:
+        repository.data.default_branch = "next"
+        return True
+
     async def catalog_takes_over(_: str) -> None:
         repository.data.last_version = "3.0.0"
-        repository.data.last_fetched = dt_util.utc_from_timestamp(2000)
+        if installed:
+            repository.data.last_fetched = dt_util.utc_from_timestamp(2000)
         raise MarketplaceError(
             translation_domain=DOMAIN, translation_key="github_failed"
         )
 
     with (
-        patch.object(repository, "_async_update_repository_object", return_value=True),
+        patch.object(
+            repository,
+            "_async_update_repository_object",
+            side_effect=new_repository_object,
+        ),
         patch.object(
             repository,
             "get_releases",
@@ -3822,8 +3843,9 @@ async def test_refresh_without_the_tree_keeps_a_newer_catalog_version(
         assert await repository.common_update_data(ignore_issues=True) is False
 
     assert repository.data.last_version == "3.0.0"
-    assert repository.data.last_fetched == dt_util.utc_from_timestamp(2000)
-    # The tree is still the one of the version the refresh started from
+    # The catalog has no say in these, they go back with the tree
+    assert repository.data.default_branch == "main"
+    assert repository.data.published_tags == ["1.0.0"]
     assert repository.ref == "1.0.0"
 
 

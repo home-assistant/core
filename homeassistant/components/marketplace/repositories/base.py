@@ -399,6 +399,8 @@ _REFRESHED_DATA = (
     "releases",
     "selected_tag",
 )
+# Of those, what a catalog entry also sets, it can take one over meanwhile
+_CATALOG_DATA = ("downloads", "etag_repository", "last_version", "prerelease")
 
 _REPOSITORY_DATA_FIELDS = frozenset(
     data_field.name for data_field in fields(RepositoryData)
@@ -1640,7 +1642,7 @@ class Repository:
         # A new version with the tree of the old one would install the wrong files
         known = {key: getattr(self.data, key) for key in _REFRESHED_DATA}
         known_releases, known_ref = self.releases.objects, self.ref
-        known_fetched = self.data.last_fetched
+        written: dict[str, Any] = {}
 
         if not await self._async_update_repository_object(
             ignore_issues=ignore_issues, force=force
@@ -1657,12 +1659,13 @@ class Repository:
                 self.ref = self.version_to_install()
             self._update_download_count()
 
+            written = {key: getattr(self.data, key) for key in _CATALOG_DATA}
             fetched = await self._async_update_tree(ignore_issues=ignore_issues)
         finally:
             if not fetched:
-                # Unless the catalog took over a newer version meanwhile
-                if self.data.last_fetched == known_fetched:
-                    for key, value in known.items():
+                for key, value in known.items():
+                    # Unless the catalog took it over while the tree was asked for
+                    if key not in written or getattr(self.data, key) == written[key]:
                         setattr(self.data, key, value)
                 self.releases.objects, self.ref = known_releases, known_ref
         return fetched
