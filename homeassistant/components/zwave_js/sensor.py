@@ -107,8 +107,6 @@ from .const import (
     ATTR_VALUE,
     DOMAIN,
     ENTITY_DESC_KEY_BATTERY_LIST_STATE,
-    ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY,
-    ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
     ENTITY_DESC_KEY_CO,
     ENTITY_DESC_KEY_ENERGY_MEASUREMENT,
     ENTITY_DESC_KEY_HUMIDITY,
@@ -134,31 +132,6 @@ from .models import (
 
 PARALLEL_UPDATES = 0
 
-
-# These descriptions should have a non None unit of measurement.
-ENTITY_DESCRIPTION_KEY_UNIT_MAP: dict[tuple[str, str], SensorEntityDescription] = {
-    (
-        ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY,
-        UnitOfRatio.PERCENTAGE,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
-        entity_registry_enabled_default=False,
-    ),
-    (
-        ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
-        UnitOfTemperature.CELSIUS,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        entity_registry_enabled_default=False,
-    ),
-}
 
 # These descriptions are without unit of measurement.
 ENTITY_DESCRIPTION_KEY_MAP = {
@@ -425,15 +398,10 @@ def get_entity_description(
     data: NumericSensorDataTemplateData,
 ) -> SensorEntityDescription:
     """Return the entity description for the given data."""
-    data_description_key = data.entity_description_key or ""
-    data_unit = data.unit_of_measurement or ""
-    return ENTITY_DESCRIPTION_KEY_UNIT_MAP.get(
-        (data_description_key, data_unit),
-        ENTITY_DESCRIPTION_KEY_MAP.get(
-            data_description_key,
-            SensorEntityDescription(
-                key="base_sensor", native_unit_of_measurement=data.unit_of_measurement
-            ),
+    return ENTITY_DESCRIPTION_KEY_MAP.get(
+        data.entity_description_key or "",
+        SensorEntityDescription(
+            key="base_sensor", native_unit_of_measurement=data.unit_of_measurement
         ),
     )
 
@@ -993,6 +961,39 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             entity_category=EntityCategory.DIAGNOSTIC,
             state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            type={ValueType.NUMBER},
+            property={"maximumCapacity"},
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="battery_maximum_capacity",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            entity_registry_enabled_default=False,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            type={ValueType.NUMBER},
+            property={"temperature"},
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="battery_temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+            entity_registry_enabled_default=False,
         ),
     ),
     NewZWaveDiscoverySchema(
