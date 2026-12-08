@@ -1,6 +1,7 @@
 """Helpers for automation."""
 
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Final, Self
@@ -134,6 +135,60 @@ def move_options_fields_to_top_level(
     new_config.update(options)
 
     return new_config
+
+
+def _iter_errors(err: probatio.Invalid) -> Generator[probatio.Invalid]:
+    """Iterate over the errors of a validation error."""
+    if not isinstance(err, probatio.MultipleInvalid):
+        yield err
+        return
+    for sub_err in err.errors:
+        yield from _iter_errors(sub_err)
+
+
+@contextmanager
+def validate_top_level_schema_fields_in_options(
+    config: ConfigType, options_schema_dict: dict[probatio.Marker, Any]
+) -> Generator[ConfigType]:
+    """Move top-level fields to options for validation.
+
+    Yields the config returned by move_top_level_schema_fields_to_options. Errors
+    raised in the context about options are reported at the top-level, unless
+    options was set in the config.
+    """
+    moved_config = move_top_level_schema_fields_to_options(config, options_schema_dict)
+    try:
+        yield moved_config
+    except probatio.Invalid as err:
+        if moved_config is not config:
+            for sub_err in _iter_errors(err):
+                path = sub_err.path
+                if path and path[0] == CONF_OPTIONS:
+                    del path[0]
+        raise
+
+
+@contextmanager
+def validate_options_fields_at_top_level(
+    config: ConfigType, base_schema: probatio.Schema
+) -> Generator[ConfigType]:
+    """Move options fields to top-level for validation.
+
+    Yields the config returned by move_options_fields_to_top_level. Errors raised
+    in the context about a field are reported in options, unless the field was
+    set at the top-level.
+    """
+    moved_config = move_options_fields_to_top_level(config, base_schema)
+    try:
+        yield moved_config
+    except probatio.Invalid as err:
+        if moved_config is not config:
+            options = config[CONF_OPTIONS]
+            for sub_err in _iter_errors(err):
+                path = sub_err.path
+                if path and (path[0] in options or path[0] not in config):
+                    sub_err.prepend([CONF_OPTIONS])
+        raise
 
 
 @dataclass(frozen=True, kw_only=True)

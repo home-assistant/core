@@ -1,6 +1,8 @@
 """Common fixtures for the ENGIE Belgium tests."""
 
+import asyncio
 from collections.abc import Callable, Generator, Iterable
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -341,6 +343,21 @@ async def advance_time(
     freezer.tick(delta)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@dataclass
+class BlockedContracts:
+    """Energy contracts side effect that waits until it is released."""
+
+    dynamic: bool = False
+    started: asyncio.Event = field(default_factory=asyncio.Event)
+    release: asyncio.Event = field(default_factory=asyncio.Event)
+
+    async def lookup(self, _ban: str) -> EnergyContractsResponse:
+        """Report the lookup started and answer once released."""
+        self.started.set()
+        await self.release.wait()
+        return build_contracts(dynamic=self.dynamic)
 
 
 def contracts_failing_for(
