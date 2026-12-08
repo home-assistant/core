@@ -120,6 +120,7 @@ class StatesManager:
         """
         self._last_committed_id.clear()
         self._pending.clear()
+        self._last_reported.clear()
         self._linked_state_ids.clear()
         # _oldest_ts is a database aggregate, not session state.
 

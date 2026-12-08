@@ -8,7 +8,11 @@ from typing import Any
 
 from awesomeversion import AwesomeVersion
 from zwave_js_server.client import Client as ZwaveClient
-from zwave_js_server.const import CommandClass, RemoveNodeReason
+from zwave_js_server.const import (
+    MAX_SERVER_SCHEMA_VERSION,
+    CommandClass,
+    RemoveNodeReason,
+)
 from zwave_js_server.exceptions import (
     BaseZwaveJSServerError,
     InvalidServerVersion,
@@ -206,29 +210,59 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> N
     )
 
     invalid_server_version_issue_id = f"invalid_server_version.{entry.entry_id}"
+    server_version_too_new_issue_id = f"server_version_too_new.{entry.entry_id}"
     # connect and throw error if connection failed
     try:
         async with asyncio.timeout(CONNECT_TIMEOUT):
             await client.connect()
     except InvalidServerVersion as err:
-        if use_addon:
-            addon_manager = _get_addon_manager(hass)
-            addon_manager.async_schedule_update_addon(catch_error=True)
-        else:
+        if (
+            client.version is not None
+            and client.version.min_schema_version > MAX_SERVER_SCHEMA_VERSION
+        ):
+            # The server is too new for the client library. Updating the
+            # app can't help, so only Home Assistant can be updated.
+            translation_placeholders = {"server_version": err.server_version}
+            async_delete_issue(hass, DOMAIN, invalid_server_version_issue_id)
             async_create_issue(
                 hass,
                 DOMAIN,
-                invalid_server_version_issue_id,
+                server_version_too_new_issue_id,
                 config_entry_id=entry.entry_id,
                 is_fixable=False,
                 severity=IssueSeverity.ERROR,
-                translation_key="invalid_server_version",
+                translation_key="server_version_too_new",
+                translation_placeholders=translation_placeholders,
             )
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="server_version_too_new",
+                translation_placeholders=translation_placeholders,
+            ) from err
+        async_delete_issue(hass, DOMAIN, server_version_too_new_issue_id)
+        if use_addon:
+            addon_manager = _get_addon_manager(hass)
+            addon_manager.async_schedule_update_addon(catch_error=True)
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="addon_invalid_server_version",
+                translation_placeholders={"server_version": err.server_version},
+            ) from err
+        async_create_issue(
+            hass,
+            DOMAIN,
+            invalid_server_version_issue_id,
+            config_entry_id=entry.entry_id,
+            is_fixable=False,
+            severity=IssueSeverity.ERROR,
+            translation_key="invalid_server_version",
+        )
         raise ConfigEntryNotReady(f"Invalid server version: {err}") from err
     except (TimeoutError, BaseZwaveJSServerError) as err:
         raise ConfigEntryNotReady(f"Failed to connect: {err}") from err
 
     async_delete_issue(hass, DOMAIN, invalid_server_version_issue_id)
+    async_delete_issue(hass, DOMAIN, server_version_too_new_issue_id)
     LOGGER.debug("Connected to Zwave JS Server")
 
     # Set up websocket API
@@ -1318,11 +1352,31 @@ async def async_ensure_addon_running(
     hass: HomeAssistant, entry: ZwaveJSConfigEntry
 ) -> None:
     """Ensure that Z-Wave JS add-on is installed and running."""
-    addon_manager = _get_addon_manager(hass)
+    addon_manager = get_addon_manager(hass)
     try:
         addon_info = await addon_manager.async_get_addon_info()
     except AddonError as err:
         raise ConfigEntryNotReady(err) from err
+
+    if addon_info.state is AddonState.UPDATING:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_update_in_progress",
+        )
+    if addon_info.state is AddonState.INSTALLING or (
+        # The store reports the app as not installed until the download is done.
+        addon_info.state is AddonState.NOT_INSTALLED
+        and addon_manager.task_in_progress()
+    ):
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_install_in_progress",
+        )
+    if addon_manager.task_in_progress():
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_task_in_progress",
+        )
 
     addon_has_lr = (
         addon_info.version and AwesomeVersion(addon_info.version) >= LR_ADDON_VERSION
@@ -1360,14 +1414,20 @@ async def async_ensure_addon_running(
             addon_config,
             catch_error=True,
         )
-        raise ConfigEntryNotReady
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_not_installed",
+        )
 
     if addon_state is AddonState.NOT_RUNNING:
         addon_manager.async_schedule_setup_addon(
             addon_config,
             catch_error=True,
         )
-        raise ConfigEntryNotReady
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_not_running",
+        )
 
     addon_options = addon_info.options
     addon_device = addon_options.get(CONF_ADDON_DEVICE)
@@ -1417,8 +1477,11 @@ async def async_ensure_addon_running(
 
 @callback
 def _get_addon_manager(hass: HomeAssistant) -> AddonManager:
-    """Ensure that Z-Wave JS add-on is updated and running."""
+    """Return the add-on manager if no add-on task is in progress."""
     addon_manager: AddonManager = get_addon_manager(hass)
     if addon_manager.task_in_progress():
-        raise ConfigEntryNotReady
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_task_in_progress",
+        )
     return addon_manager

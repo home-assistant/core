@@ -34,7 +34,6 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import ATTR_DEVICE_ID, CONF_WEBHOOK_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from .const import CALL_SERVICE, REGISTER_CLEARTEXT
@@ -724,7 +723,7 @@ async def test_storage_migration_adds_live_activity_tokens(
         title="Test",
     )
     entry.add_to_hass(hass)
-    await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     assert hass.data[DOMAIN][DATA_LIVE_ACTIVITY_TOKENS] == {}
@@ -762,7 +761,7 @@ async def test_live_activity_expired_tokens_cleaned_at_startup(
         title="Test",
     )
     entry.add_to_hass(hass)
-    await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     expected = {
@@ -788,7 +787,7 @@ async def test_live_activity_cleanup_task_removes_expired_tokens(
         title="Test",
     )
     entry.add_to_hass(hass)
-    await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     expired_ts = dt_util.utcnow().timestamp() - 1

@@ -6,7 +6,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
+from .const import CONF_MEDIA, DOMAIN
 from .services import async_setup_services
 
 PLATFORMS: list[Platform] = [Platform.IMAGE]
@@ -29,3 +29,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Move the media selection into options."""
+    if entry.version == 1:
+        data = dict(entry.data)
+        media = data.pop(CONF_MEDIA)
+        hass.config_entries.async_update_entry(
+            entry,
+            data=data,
+            options={
+                **entry.options,
+                CONF_MEDIA: [media] if isinstance(media, dict) else media,
+            },
+            version=2,
+        )
