@@ -28,6 +28,7 @@ from homeassistant.core import (
     Event,
     EventStateChangedData,
     HomeAssistant,
+    State,
     callback,
     split_entity_id,
 )
@@ -161,6 +162,8 @@ class AppleHomeManager:
         # What a bridge waits for to start: converting it, and renames in the
         # accessory IDs it stores while it does not run
         self._pending: dict[str, set[asyncio.Task[None]]] = {}
+        # Set while Apple Home is being paused
+        self._pausing = False
         # Legacy bridges that failed to convert, which do not start
         self._not_converted: set[str] = set()
         # Entities removed from the registry since the last reconcile
@@ -498,6 +501,8 @@ class AppleHomeManager:
     @property
     def paused(self) -> bool:
         """Return whether Apple Home is switched off, so nothing may announce itself."""
+        if self._pausing:
+            return True
         entries = self.hass.config_entries.async_entries(DOMAIN, include_ignore=False)
         return bool(entries) and all(entry.disabled_by is not None for entry in entries)
 
@@ -1053,17 +1058,18 @@ class AppleHomeManager:
         self, entry_id: str | None, rules: Rules, unmatched: Unmatched
     ) -> None:
         """Save the rules of a bridge, or Apple Home, deciding on paired entities."""
-        preview = self.async_preview(entry_id, rules)
-        if unmatched == Unmatched.KEEP:
-            rules = rules.with_always(preview.no_longer_matching)
-        elif entry_id is None or self.data.management == MANAGEMENT_AUTO:
-            self._async_unassign(preview.no_longer_matching)
-        else:
-            # Only the bridge the preview covered
-            self._async_unassign(preview.no_longer_matching, [entry_id])
-            self._async_keep_off_bridges(preview.no_longer_matching, [entry_id])
-        self._async_store_rules(entry_id, rules)
-        self._store.async_schedule_save()
+        async with self._lock:
+            preview = self.async_preview(entry_id, rules)
+            if unmatched == Unmatched.KEEP:
+                rules = rules.with_always(preview.no_longer_matching)
+            elif entry_id is None or self.data.management == MANAGEMENT_AUTO:
+                self._async_unassign(preview.no_longer_matching)
+            else:
+                # Only the bridge the preview covered
+                self._async_unassign(preview.no_longer_matching, [entry_id])
+                self._async_keep_off_bridges(preview.no_longer_matching, [entry_id])
+            self._async_store_rules(entry_id, rules)
+            self._store.async_schedule_save()
         await self.async_reconcile(self.data.bridges)
 
     async def async_resolve_no_longer_matching(
@@ -1071,15 +1077,16 @@ class AppleHomeManager:
     ) -> None:
         """Keep or remove the paired entities a bridge's rules no longer share."""
         await self.async_reconcile()
-        entities = self.no_longer_matching.get(entry_id, set())
-        if unmatched == Unmatched.KEEP:
-            self._async_store_rules(
-                entry_id, self.rules_for(entry_id).with_always(sorted(entities))
-            )
-        else:
-            self._async_unassign(entities, [entry_id])
-            self._async_keep_off_bridges(entities, [entry_id])
-        self._store.async_schedule_save()
+        async with self._lock:
+            entities = self.no_longer_matching.get(entry_id, set())
+            if unmatched == Unmatched.KEEP:
+                self._async_store_rules(
+                    entry_id, self.rules_for(entry_id).with_always(sorted(entities))
+                )
+            else:
+                self._async_unassign(entities, [entry_id])
+                self._async_keep_off_bridges(entities, [entry_id])
+            self._store.async_schedule_save()
         await self.async_reconcile([entry_id])
 
     @callback
@@ -1279,30 +1286,38 @@ class AppleHomeManager:
             return
         state = self.hass.states.get(entity_id)
         bridged_on = self.bridges_sharing(entity_id)
+        async with self._lock:
+            self._async_share_by_rules(entity_id, state, share, bridged_on)
+            self._store.async_schedule_save()
+        await self.async_reconcile(bridged_on or self.data.bridges)
+
+    @callback
+    def _async_share_by_rules(
+        self, entity_id: str, state: State | None, share: bool, bridged_on: list[str]
+    ) -> None:
+        """Add the exception that shares an entity, or keeps it off the bridges."""
         lookup = LocationLookup(self.hass)
         if share:
             rules = self.rules_for(None).without_exception(entity_id)
             if state is None or not async_match_state(rules, state, lookup):
                 rules = rules.with_always([entity_id])
             self._async_store_rules(None, rules)
-        else:
-            targets: list[str | None] = list(bridged_on)
-            # Another bridge whose rules pick it would take it otherwise
-            if self.data.management == MANAGEMENT_MANUAL and state is not None:
-                targets.extend(
-                    entry_id
-                    for entry_id in self.data.bridges
-                    if entry_id not in bridged_on
-                    and async_match_state(self.bridge_rules(entry_id), state, lookup)
-                )
-            for target in targets or [None]:
-                rules = self.rules_for(target).without_exception(entity_id)
-                if state is None or async_match_state(rules, state, lookup):
-                    rules = rules.with_never([entity_id])
-                self._async_store_rules(target, rules)
-            self._async_unassign([entity_id])
-        self._store.async_schedule_save()
-        await self.async_reconcile(bridged_on or self.data.bridges)
+            return
+        targets: list[str | None] = list(bridged_on)
+        # Another bridge whose rules pick it would take it otherwise
+        if self.data.management == MANAGEMENT_MANUAL and state is not None:
+            targets.extend(
+                entry_id
+                for entry_id in self.data.bridges
+                if entry_id not in bridged_on
+                and async_match_state(self.bridge_rules(entry_id), state, lookup)
+            )
+        for target in targets or [None]:
+            rules = self.rules_for(target).without_exception(entity_id)
+            if state is None or async_match_state(rules, state, lookup):
+                rules = rules.with_never([entity_id])
+            self._async_store_rules(target, rules)
+        self._async_unassign([entity_id])
 
     @callback
     def async_add_imported_yaml(self, keys: Iterable[str]) -> None:
@@ -1333,10 +1348,16 @@ class AppleHomeManager:
             data.paused_entries |= {entry.entry_id for entry in targets}
         self._store.async_schedule_save()
         disabled_by = None if enabled else ConfigEntryDisabler.USER
-        for entry in targets:
-            await self.hass.config_entries.async_set_disabled_by(
-                entry.entry_id, disabled_by
-            )
+        # Paused already while the entries switch off one by one, so no bridge
+        # is added meanwhile
+        self._pausing = not enabled
+        try:
+            for entry in targets:
+                await self.hass.config_entries.async_set_disabled_by(
+                    entry.entry_id, disabled_by
+                )
+        finally:
+            self._pausing = False
         if enabled:
             # Add the bridge that was held back while switched off
             self.async_schedule_reconcile()
