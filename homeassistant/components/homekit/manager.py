@@ -1242,12 +1242,24 @@ class AppleHomeManager:
         await self.async_reconcile(self.data.bridges)
 
     async def async_resolve_no_longer_matching(
-        self, entry_id: str, unmatched: Unmatched
+        self,
+        entry_id: str,
+        unmatched: Unmatched,
+        entity_ids: Collection[str] | None = None,
     ) -> None:
-        """Keep or remove the paired entities a bridge's rules no longer share."""
+        """Keep or remove the paired entities a bridge's rules no longer share.
+
+        Only the given ones, as the user saw them, when given; others that
+        stopped matching since are asked about again.
+        """
         await self.async_reconcile()
         async with self._lock:
+            # Deleted meanwhile, so there is nothing to decide
+            if entry_id not in self.data.bridges:
+                return
             entities = self.no_longer_matching.get(entry_id, set())
+            if entity_ids is not None:
+                entities = entities.intersection(entity_ids)
             if unmatched == Unmatched.KEEP:
                 self._async_store_rules(
                     entry_id, self.rules_for(entry_id).with_always(sorted(entities))
