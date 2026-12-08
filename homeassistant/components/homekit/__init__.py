@@ -267,10 +267,16 @@ async def _async_import_yaml(hass: HomeAssistant, config: ConfigType) -> None:
 async def async_migrate_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
     """Migrate an entry to the current version."""
     if entry.version == 1 and entry.minor_version < 2:
-        # Older entries keep linking the last sensor of each kind they find
+        # Older entries keep linking the last sensor of each kind they find.
+        # Imports used to get their name and port from YAML at each start.
         hass.config_entries.async_update_entry(
             entry,
-            data={**entry.data, CONF_UNIQUE_LINKED_SENSORS: False},
+            data={
+                CONF_NAME: BRIDGE_NAME,
+                CONF_PORT: DEFAULT_PORT,
+                **entry.data,
+                CONF_UNIQUE_LINKED_SENSORS: False,
+            },
             minor_version=2,
         )
 
@@ -332,8 +338,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
     entry.runtime_data = entry_data
 
     async def _async_start_homekit(hass: HomeAssistant) -> None:
-        if entry_is_accessory(entry) and not _accessory_is_pinned(entry):
-            _async_pin_legacy_accessory(hass, entry)
+        if entry_is_accessory(entry):
+            if not _accessory_is_pinned(entry):
+                _async_pin_legacy_accessory(hass, entry)
+        else:
+            # A legacy bridge would otherwise start without its accessories
+            await hass.data[DATA_MANAGER].async_wait_converted()
         await homekit.async_start()
 
     entry.async_on_unload(async_at_started(hass, _async_start_homekit))
@@ -942,6 +952,7 @@ class HomeKit:
         self.driver.async_persist()
         self.driver.async_update_advertisement()
         self._async_show_setup_message()
+        async_dispatcher_send(self.hass, SIGNAL_STATUS_CHANGED, self._entry_id)
 
     @callback
     def _async_register_bridge(self) -> None:
