@@ -7,6 +7,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant import config_entries
 from homeassistant.components.homekit.const import (
     CONF_FILTER,
+    DEFAULT_PORT,
     DOMAIN,
     FIRST_BRIDGE_NAME,
 )
@@ -1114,3 +1115,25 @@ async def test_options_flow_climate_step_with_whole_domain_included(
         "entity_config": {"climate.new": {"type": "heater_cooler"}},
     }
     await hass.config_entries.async_unload(config_entry.entry_id)
+
+
+async def test_import_next_to_an_entry_without_data(hass: HomeAssistant) -> None:
+    """Test importing next to an entry from before, disabled since, with no data.
+
+    Its name and port are the defaults.
+    """
+    MockConfigEntry(
+        domain=DOMAIN,
+        source=config_entries.SOURCE_IMPORT,
+        data={},
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_IMPORT},
+        data={CONF_NAME: "Other", CONF_PORT: DEFAULT_PORT},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "port_name_in_use"

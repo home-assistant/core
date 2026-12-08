@@ -12,7 +12,9 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.homekit import HomeKit
 from homeassistant.components.homekit.accessories import HomeAccessory, get_accessory
+from homeassistant.components.homekit.aidmanager import AccessoryAidStorage
 from homeassistant.components.homekit.config_flow import HomeKitConfigFlow
 from homeassistant.components.homekit.const import (
     CONF_FILTER,
@@ -25,6 +27,7 @@ from homeassistant.components.homekit.const import (
     MANAGEMENT_AUTO,
     MANAGEMENT_MANUAL,
     STATUS_READY,
+    STATUS_WAIT,
     Unmatched,
 )
 from homeassistant.components.homekit.manager import AppleHomeManager
@@ -2766,7 +2769,7 @@ async def test_missing_trigger_device_takes_no_slot(
     device_registry: dr.DeviceRegistry,
     bridge_size: int,
 ) -> None:
-    """Test a deleted device with triggers leaves its slot on the bridge free."""
+    """Test a deleted device with triggers, or a child device, takes no slot."""
     main = await async_set_up_apple_home(hass, "empty")
     config_entry = MockConfigEntry(domain="test")
     config_entry.add_to_hass(hass)
@@ -2776,8 +2779,15 @@ async def test_missing_trigger_device_takes_no_slot(
     entry = hass.config_entries.async_get_entry(main)
     assert entry is not None
 
+    # The bridge cannot add a child device either
+    chime = device_registry.async_get_or_create_child(
+        config_entry_id=config_entry.entry_id,
+        identifiers={("test", "chime")},
+        parent_device_id=doorbell.id,
+    )
     hass.config_entries.async_update_entry(
-        entry, options={**entry.options, "devices": [doorbell.id, "deleted"]}
+        entry,
+        options={**entry.options, "devices": [doorbell.id, chime.id, "deleted"]},
     )
     await hass.async_block_till_done()
 
@@ -3007,3 +3017,92 @@ async def test_bridge_switched_to_accessory_mode_leaves_the_bridges(
     await hass.async_block_till_done()
 
     assert second.entry_id not in hass.data[DATA_MANAGER].data.bridges
+
+
+async def test_options_changed_while_starting_reach_the_accessory(
+    hass: HomeAssistant,
+) -> None:
+    """Test options changed after the accessories were made, while starting, apply."""
+    _set_states(hass)
+    main = await async_set_up_apple_home(hass, "recommended")
+    release = asyncio.Event()
+    initialize = AccessoryAidStorage.async_initialize
+
+    async def _slow_initialize(storage: AccessoryAidStorage) -> None:
+        await release.wait()
+        await initialize(storage)
+
+    with (
+        patch.object(AccessoryAidStorage, "async_initialize", _slow_initialize),
+        patch.object(HomeKit, "async_reload_accessories", autospec=True) as reload,
+    ):
+        hass.async_create_task(hass.config_entries.async_reload(main))
+        entry = hass.config_entries.async_get_entry(main)
+        assert entry is not None
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert entry.runtime_data.homekit.status == STATUS_WAIT
+
+        await hass.data[DATA_MANAGER].async_set_entity_config(
+            "light.porch", {CONF_NAME: "Porch lamp"}
+        )
+        release.set()
+        await hass.async_block_till_done()
+
+    reload.assert_called_once_with(entry.runtime_data.homekit, {"light.porch"})
+
+
+async def test_options_flow_saves_all_entity_options(hass: HomeAssistant) -> None:
+    """Test what the options flow saves replaces the entity options, also removals."""
+    _set_states(hass)
+    bridge = _legacy_bridge(
+        "First",
+        21063,
+        {CONF_INCLUDE_DOMAINS: ["light"]},
+        {
+            "light.kitchen": {CONF_NAME: "Kitchen"},
+            "light.porch": {CONF_NAME: "Porch"},
+        },
+    )
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    hass.config_entries.async_update_entry(
+        bridge,
+        options={
+            **bridge.options,
+            "entity_config": {"light.kitchen": {CONF_NAME: "Kitchen light"}},
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert _entity_config(hass) == {"light.kitchen": {CONF_NAME: "Kitchen light"}}
+
+
+async def test_legacy_bridge_added_while_running_keeps_what_it_paired(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a bridge from before set up later keeps an entity not loaded yet."""
+    entity_registry.async_get_or_create(
+        "lock", "test", "front_door", suggested_object_id="front_door"
+    )
+    hass.states.async_set("light.kitchen", "on")
+    await async_setup_homekit(hass)
+    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light", "lock"]})
+    bridge.add_to_hass(hass)
+    hass_storage[f"{DOMAIN}.{bridge.entry_id}.aids"] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": f"{DOMAIN}.{bridge.entry_id}.aids",
+        "data": {"allocations": {"test.lock.front_door": 2}},
+    }
+
+    await hass.config_entries.async_setup(bridge.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.data[DATA_MANAGER].data.bridges[bridge.entry_id] == [
+        "lock.front_door",
+        "light.kitchen",
+    ]
