@@ -22,6 +22,7 @@ from homeassistant.components.http import (
     KEY_HASS_REFRESH_TOKEN_ID,
     HomeAssistantView,
 )
+from homeassistant.components.http.ban import process_wrong_login
 from homeassistant.components.http.const import MAX_UNAUTHENTICATED_BODY_SIZE
 from homeassistant.components.http.data_validator import RequestDataValidator
 from homeassistant.core import HomeAssistant, callback
@@ -53,12 +54,15 @@ async def async_setup(
 ) -> None:
     """Set up the onboarding view."""
     await async_process_onboarding_platforms(hass)
+    # One lock for all steps: the shared done list is copied into each save
+    # snapshot, so interleaved steps must not capture one that later fails
+    lock = asyncio.Lock()
     hass.http.register_view(OnboardingStatusView(data, store))
     hass.http.register_view(InstallationTypeOnboardingView(data))
-    hass.http.register_view(UserOnboardingView(data, store))
-    hass.http.register_view(CoreConfigOnboardingView(data, store))
-    hass.http.register_view(IntegrationOnboardingView(data, store))
-    hass.http.register_view(AnalyticsOnboardingView(data, store))
+    hass.http.register_view(UserOnboardingView(data, store, lock))
+    hass.http.register_view(CoreConfigOnboardingView(data, store, lock))
+    hass.http.register_view(IntegrationOnboardingView(data, store, lock))
+    hass.http.register_view(AnalyticsOnboardingView(data, store, lock))
     hass.http.register_view(WaitIntegrationOnboardingView(data))
 
 
@@ -156,11 +160,13 @@ class _BaseOnboardingStepView(BaseOnboardingView):
 
     step: str
 
-    def __init__(self, data: OnboardingStoreData, store: OnboardingStorage) -> None:
+    def __init__(
+        self, data: OnboardingStoreData, store: OnboardingStorage, lock: asyncio.Lock
+    ) -> None:
         """Initialize the onboarding view."""
         super().__init__(data)
         self._store = store
-        self._lock = asyncio.Lock()
+        self._lock = lock
 
     @callback
     def _async_is_done(self) -> bool:
@@ -252,9 +258,15 @@ class UserOnboardingView(_BaseOnboardingStepView):
                         data["username"], data["password"]
                     )
                 except InvalidAuth:
+                    await process_wrong_login(request)
                     return self.json_message(
                         "Invalid username or password", HTTPStatus.FORBIDDEN
                     )
+                # The first attempt may have failed inside the provider's own
+                # save, leaving the auth entry in memory only
+                if TYPE_CHECKING:
+                    assert provider.data is not None
+                await provider.data.async_save()
 
             if user is None:
                 user = await hass.auth.async_create_user(
