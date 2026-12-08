@@ -397,6 +397,10 @@ class SkodaAuxiliaryHeating(SkodaEntity, ClimateEntity):
             )
         if hvac_mode == HVACMode.HEAT:
             await self._async_start(HVACMode.HEAT, temperature)
+        elif hvac_mode == HVACMode.FAN_ONLY and self.hvac_mode != HVACMode.FAN_ONLY:
+            # Ventilation takes no target, so it is only started when asked
+            # for, not again for a new target while it already runs.
+            await self._async_start(HVACMode.FAN_ONLY, None)
         elif hvac_mode == HVACMode.OFF and self.hvac_mode != HVACMode.OFF:
             await self._async_stop()
         self._attr_native_target_temperature = temperature

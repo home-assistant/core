@@ -695,6 +695,29 @@ async def test_auxiliary_heating_set_temperature_with_hvac_mode(
     assert state.state == HVACMode.OFF
     assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22
 
+    # Ventilation is started without the target, and not again while it runs.
+    for temperature in (21, 23):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: OCTAVIA_HEATING,
+                ClimateServiceArgument.TEMPERATURE: temperature,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.FAN_ONLY,
+            },
+            blocking=True,
+        )
+    mock_skoda_client.start_auxiliary_heating.assert_awaited_once_with(
+        VIN,
+        SPIN,
+        duration_in_seconds=600,
+        start_mode="VENTILATION",
+        target_temperature=None,
+    )
+    assert (state := hass.states.get(OCTAVIA_HEATING))
+    assert state.state == HVACMode.FAN_ONLY
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 23
+
 
 @WITH_SPIN
 @OCTAVIA
