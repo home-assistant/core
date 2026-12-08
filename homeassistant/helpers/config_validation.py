@@ -479,9 +479,11 @@ _WHITESPACE = re.compile(r"\s")
 
 def icon(value: Any) -> str:
     """Validate icon."""
-    str_value = str(value).strip()
-
-    if ":" in str_value and not _WHITESPACE.search(str_value):
+    if (
+        isinstance(value, str)
+        and ":" in (str_value := value.strip())
+        and not _WHITESPACE.search(str_value)
+    ):
         return str_value
 
     raise probatio.Invalid('Icons should be specified in the form "prefix:name"')
