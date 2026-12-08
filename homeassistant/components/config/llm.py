@@ -22,7 +22,11 @@ from homeassistant.config_entries import (
     ConfigSubentry,
     SubentryFlowResult,
 )
-from homeassistant.const import ATTR_RESTORED, CONF_UNIT_OF_MEASUREMENT
+from homeassistant.const import (
+    ATTR_RESTORED,
+    CONF_UNIT_OF_MEASUREMENT,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import DependencyError, HomeAssistantError
 from homeassistant.generated.integration_categories import INTEGRATION_CATEGORIES
@@ -32,10 +36,11 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
     floor_registry as fr,
+    issue_registry as ir,
     label_registry as lr,
     translation,
 )
-from homeassistant.helpers.entity import get_unit_of_measurement
+from homeassistant.helpers.entity import entity_sources, get_unit_of_measurement
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
     SHORT_ID_MIN_LENGTH,
@@ -45,6 +50,7 @@ from homeassistant.helpers.llm import (
     ToolInput,
     ToolResult,
     format_short_ids,
+    substitute_translation_placeholders,
 )
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.typing import VolDictType
@@ -60,6 +66,9 @@ from .core import UPDATE_CONFIG_SCHEMA, async_update_config
 
 _SEARCH_LIMIT = 15
 _STATUS_VALUES = ["loaded", "error", "not_loaded"]
+_ISSUE_SEVERITY_ORDER = {
+    severity.value: idx for idx, severity in enumerate(ir.IssueSeverity)
+}
 _STATUS_STATES: dict[str, set[ConfigEntryState]] = {
     "loaded": {ConfigEntryState.LOADED},
     "error": {
@@ -1483,6 +1492,231 @@ class RemoveEntityTool(Tool):
         return ToolResult(data={"result": {"entity_id": entity_id}})
 
 
+def _count_other_entities(
+    hass: HomeAssistant, device_id: str, entity_id: str
+) -> JsonObjectType:
+    """Count the other entities of a device that are available and unavailable."""
+    available = unavailable = 0
+    for entry in er.async_entries_for_device(er.async_get(hass), device_id):
+        if entry.entity_id == entity_id or not (
+            state := hass.states.get(entry.entity_id)
+        ):
+            continue
+        if state.state == STATE_UNAVAILABLE:
+            unavailable += 1
+        else:
+            available += 1
+    return {"available": available, "unavailable": unavailable}
+
+
+def _format_device_details(
+    hass: HomeAssistant, device: dr.AnyDeviceEntry, entity_id: str
+) -> JsonObjectType:
+    """Format a device and its other entities for LLM consumption."""
+    result: JsonObjectType = {
+        "device_id": device.id,
+        "name": device.name_by_user or device.name,
+    }
+    if isinstance(device, dr.ChildDeviceEntry):
+        result["parent_device_id"] = device.parent_device_id
+        if parent := dr.async_get(hass).async_get(device.parent_device_id):
+            result["parent_device_name"] = parent.name_by_user or parent.name
+    else:
+        result["manufacturer"] = device.manufacturer
+        result["model"] = device.model
+    result["disabled_by"] = device.disabled_by
+    result["other_entities"] = _count_other_entities(hass, device.id, entity_id)
+    return result
+
+
+def _get_related_issues(
+    hass: HomeAssistant, config_entry_ids: set[str]
+) -> list[ir.IssueEntry]:
+    """Return open repair issues of the config entries."""
+    issue_registry = ir.async_get(hass)
+    issues = [
+        issue
+        for issue in issue_registry.issues.values()
+        if issue.active
+        and not issue_registry.async_is_hidden(issue)
+        and issue.config_entry_id in config_entry_ids
+    ]
+    # Like repairs__get_issues: ignored issues last, then by severity
+    return sorted(
+        issues,
+        key=lambda issue: (
+            issue.dismissed_version is not None,
+            _ISSUE_SEVERITY_ORDER.get(issue.severity or "", len(_ISSUE_SEVERITY_ORDER)),
+            issue.domain,
+            issue.issue_id,
+        ),
+    )
+
+
+async def _async_format_issues(
+    hass: HomeAssistant, issues: list[ir.IssueEntry], language: str | None
+) -> list[JsonValueType]:
+    """Format repair issues in short for LLM consumption."""
+    if not issues:
+        return []
+    translations = await translation.async_get_translations(
+        hass,
+        _resolve_language(hass, language),
+        "issues",
+        {issue.domain for issue in issues},
+    )
+    result: list[JsonValueType] = []
+    for issue in issues:
+        formatted: JsonObjectType = {
+            "domain": issue.domain,
+            "issue_id": issue.issue_id,
+            "severity": str(issue.severity),
+            "is_fixable": issue.is_fixable,
+        }
+        if issue.issue_domain and issue.issue_domain != issue.domain:
+            formatted["issue_domain"] = issue.issue_domain
+        if title := substitute_translation_placeholders(
+            translations.get(
+                f"component.{issue.domain}.issues.{issue.translation_key}.title"
+            ),
+            issue.translation_placeholders or {},
+        ):
+            formatted["title"] = title
+        if issue.dismissed_version is not None:
+            formatted["ignored"] = True
+        result.append(formatted)
+    return result
+
+
+class GetEntityDetailsTool(Tool):
+    """LLM Tool to get an entity with its device, integration and repairs."""
+
+    name = "config__get_entity_details"
+    title = "Get entity details"
+    description = (
+        "Get the entity with the given entity_id together with its device, the "
+        "integration config entries that provide them with their state and error "
+        "reason, and the open repair issues of those config entries. Use this to "
+        "find out why an entity is unavailable or not working. Use search__search "
+        "to find the entity_id, and repairs__get_issues for the full text of an "
+        "issue."
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema({probatio.Required("entity_id"): _NON_EMPTY_STRING})
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the entity with its device, integration and repairs."""
+        entity_id: str = self.parameters(tool_input.tool_args)["entity_id"].lower()
+        # The registry also finds an entity by its registry ID
+        if registry_entry := er.async_get(hass).async_get(entity_id):
+            entity_id = registry_entry.entity_id
+        state = hass.states.get(entity_id)
+        if registry_entry is None and state is None:
+            raise HomeAssistantError(f"Entity '{entity_id}' not found.")
+
+        notes: list[JsonValueType] = []
+        entity: JsonObjectType = {"entity_id": entity_id}
+        # The integration and config entry that provide the entity
+        domain: str | None = None
+        entity_config_entry_id: str | None = None
+        device: dr.AnyDeviceEntry | None = None
+        if registry_entry is not None:
+            entity["name"] = er.async_get_full_entity_name(hass, registry_entry) or None
+            entity["state"] = state.state if state else None
+            # The area of the entity, or else the one of its device
+            area_id = er.async_get_effective_area_id(hass, registry_entry)
+            area = ar.async_get(hass).async_get_area(area_id) if area_id else None
+            entity["area_id"] = area_id
+            entity["area"] = area.name if area else None
+            entity["disabled_by"] = registry_entry.disabled_by
+            entity["hidden_by"] = registry_entry.hidden_by
+            entity["platform"] = registry_entry.platform
+            domain = registry_entry.platform
+            entity_config_entry_id = registry_entry.config_entry_id
+            if registry_entry.device_id is not None:
+                device = dr.async_get(hass).async_get(
+                    registry_entry.device_id, include_composite_devices=False
+                )
+        else:
+            if TYPE_CHECKING:
+                assert state is not None
+            entity["name"] = state.name
+            entity["state"] = state.state
+            notes.append(
+                "The entity has no registry entry (no unique ID), so it has no "
+                "settings and no device."
+            )
+            if source := entity_sources(hass).get(entity_id):
+                entity["platform"] = domain = source["domain"]
+                entity_config_entry_id = source.get("config_entry")
+        if state is not None and state.attributes.get(ATTR_RESTORED):
+            entity["restored"] = True
+            notes.append(
+                "The entity's state is restored: its integration does not provide "
+                "the entity right now."
+            )
+        if state is None:
+            if registry_entry is not None and registry_entry.disabled_by is not None:
+                notes.append("The entity has no state because it is disabled.")
+            else:
+                notes.append(
+                    "The entity has no state: its integration has not added it."
+                )
+
+        result: JsonObjectType = {"entity": entity}
+        if device is not None:
+            result["device"] = _format_device_details(hass, device, entity_id)
+        elif registry_entry is not None:
+            notes.append("The entity has no device.")
+
+        provides: dict[str, list[str]] = {}
+        if entity_config_entry_id is not None:
+            provides.setdefault(entity_config_entry_id, []).append("entity")
+        if device is not None:
+            provides.setdefault(device.config_entry_id, []).append("device")
+        short_ids = _format_short_entry_ids(
+            hass.config_entries.async_entries(
+                include_ignore=True, include_disabled=True
+            )
+        )
+        integrations: list[JsonValueType] = []
+        for config_entry_id, parts in provides.items():
+            if (
+                config_entry := hass.config_entries.async_get_entry(config_entry_id)
+            ) is None:
+                notes.append(
+                    f"The config entry of the {' and '.join(parts)} no longer exists."
+                )
+                continue
+            item = _format_config_entry(config_entry, short_ids[config_entry_id])
+            item["provides"] = list[JsonValueType](parts)
+            integrations.append(item)
+        if entity_config_entry_id is None:
+            notes.append(
+                "The entity has no config entry: it is set up in YAML or by an "
+                "integration without config entries."
+                if domain is not None
+                else "The integration of the entity is unknown."
+            )
+            if domain is not None:
+                integrations.insert(0, {"domain": domain, "provides": ["entity"]})
+        if integrations:
+            result["integrations"] = integrations
+
+        result["issues"] = await _async_format_issues(
+            hass, _get_related_issues(hass, set(provides)), llm_context.language
+        )
+        if notes:
+            result["notes"] = notes
+        return ToolResult(data={"result": result})
+
+
 def _get_floor(hass: HomeAssistant, floor_id: str) -> fr.FloorEntry:
     """Return a floor."""
     if (floor := fr.async_get(hass).async_get_floor(floor_id)) is None:
@@ -2160,6 +2394,7 @@ def async_get_tools(
             GetEntitySettingsTool(),
             UpdateEntitySettingsTool(),
             RemoveEntityTool(),
+            GetEntityDetailsTool(),
             GetFloorSettingsTool(),
             UpdateFloorSettingsTool(),
             CreateFloorTool(),
