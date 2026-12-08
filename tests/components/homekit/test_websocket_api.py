@@ -12,6 +12,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.components.homekit import HomeKit
 from homeassistant.components.homekit.accessories import HomeAccessory, get_accessory
 from homeassistant.components.homekit.aidmanager import AccessoryAidStorage
@@ -560,8 +561,8 @@ async def test_management_switch(
     ("source", "expected_name"),
     [
         pytest.param(SOURCE_USER, "Home Assistant", id="renamed"),
-        # YAML finds its bridges by name, so a new name would import it again
-        pytest.param(SOURCE_IMPORT, "Living room bridge", id="yaml_keeps_name"),
+        # YAML is imported once, so its bridges can take the name too
+        pytest.param(SOURCE_IMPORT, "Home Assistant", id="yaml_renamed"),
     ],
 )
 async def test_ha_names_the_main_bridge(
@@ -3080,3 +3081,209 @@ async def test_legacy_bridge_added_while_running_keeps_what_it_paired(
         "lock.front_door",
         "light.kitchen",
     ]
+
+
+@pytest.mark.usefixtures("bridge_size")
+async def test_extra_bridge_stays_while_it_starts(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an empty extra bridge stays while it starts, before it knows its pairing."""
+    entity_registry.async_get_or_create(
+        "switch", "demo", "fountain", suggested_object_id="fountain"
+    )
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    await async_reconcile(hass, freezer)
+    extra = (await ws_client.overview())["bridges"][1]["entry_id"]
+    entry = hass.config_entries.async_get_entry(extra)
+    assert entry is not None
+    entry.runtime_data.homekit.status = STATUS_WAIT
+
+    entity_registry.async_remove("switch.fountain")
+    hass.states.async_remove("switch.fountain")
+    await async_reconcile(hass, freezer)
+
+    assert hass.config_entries.async_get_entry(extra) is entry
+
+
+@pytest.mark.usefixtures("bridge_size")
+async def test_extra_bridge_with_a_deleted_device_goes_when_empty(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a deleted device with triggers keeps no extra bridge around."""
+    entity_registry.async_get_or_create(
+        "switch", "demo", "fountain", suggested_object_id="fountain"
+    )
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    await async_reconcile(hass, freezer)
+    extra = (await ws_client.overview())["bridges"][1]["entry_id"]
+    entry = hass.config_entries.async_get_entry(extra)
+    assert entry is not None
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "devices": ["deleted"]}
+    )
+    await hass.async_block_till_done()
+
+    entity_registry.async_remove("switch.fountain")
+    hass.states.async_remove("switch.fountain")
+    await async_reconcile(hass, freezer)
+
+    assert hass.config_entries.async_get_entry(extra) is None
+
+
+@pytest.mark.usefixtures("bridge_size")
+async def test_added_bridge_announces_like_the_main_one(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a bridge Home Assistant adds takes the main bridge's network settings."""
+    _set_states(hass)
+    main = await async_set_up_apple_home(hass, "empty")
+    entry = hass.config_entries.async_get_entry(main)
+    assert entry is not None
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "advertise_ip": ["10.0.0.2"]}
+    )
+    await hass.async_block_till_done()
+
+    await ws_client.command(type="homekit/rules/update", rules=Rules().as_dict())
+    await async_reconcile(hass, freezer)
+
+    [extra] = [
+        other
+        for other in hass.config_entries.async_entries(DOMAIN)
+        if other.entry_id != main
+    ]
+    assert extra.data["advertise_ip"] == ["10.0.0.2"]
+
+
+@pytest.mark.usefixtures("bridge_size")
+async def test_bridge_added_after_taking_over_goes_away(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a bridge still being added when the user takes over is removed again."""
+    _set_states(hass)
+    main = await async_set_up_apple_home(hass, "empty")
+    create = AppleHomeManager.async_create_bridge_entry
+
+    async def _create(manager: AppleHomeManager, *args: Any) -> MockConfigEntry:
+        entry = await create(manager, *args)
+        manager.data.management = MANAGEMENT_MANUAL
+        return entry
+
+    with patch.object(AppleHomeManager, "async_create_bridge_entry", _create):
+        await ws_client.command(type="homekit/rules/update", rules=Rules().as_dict())
+        await async_reconcile(hass, freezer)
+
+    assert [entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)] == [
+        main
+    ]
+    assert not [
+        issue_id
+        for (domain, issue_id) in issue_registry.issues
+        if domain == DOMAIN and issue_id.startswith("new_bridge_to_pair")
+    ]
+
+
+async def test_disabled_main_bridge_takes_nothing_when_taking_over(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a disabled main bridge takes no entities when Home Assistant takes over."""
+    _set_states(hass)
+    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first.add_to_hass(hass)
+    second = _legacy_bridge(
+        "Second", 21070, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
+    )
+    second.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    await hass.config_entries.async_set_disabled_by(
+        first.entry_id, ConfigEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    await ws_client.command(type="homekit/management/set", management="auto")
+
+    assert hass.config_entries.async_get_entry(second.entry_id) is second
+    bridges = hass.data[DATA_MANAGER].data.bridges
+    assert bridges[first.entry_id] == ["light.kitchen", "light.porch"]
+    assert bridges[second.entry_id] == ["switch.fountain"]
+
+
+async def test_accessory_keeps_the_name_of_home_assistant(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test an accessory named after Home Assistant keeps the name when taking over."""
+    _set_states(hass)
+    bridge = _legacy_bridge("Living room", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge.add_to_hass(hass)
+    accessory = MockConfigEntry(
+        domain=DOMAIN,
+        title="Home Assistant",
+        data={CONF_NAME: "Home Assistant", CONF_PORT: 21080},
+        options={
+            CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
+            CONF_FILTER: {
+                CONF_INCLUDE_DOMAINS: [],
+                CONF_INCLUDE_ENTITIES: ["media_player.tv"],
+                CONF_EXCLUDE_DOMAINS: [],
+                CONF_EXCLUDE_ENTITIES: [],
+            },
+        },
+    )
+    accessory.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    await ws_client.command(type="homekit/management/set", management="auto")
+
+    assert accessory.data[CONF_NAME] == "Home Assistant"
+    assert bridge.data[CONF_NAME] == "Living room"
+
+
+async def test_moved_climate_keeps_its_thermostat(
+    hass: HomeAssistant, hass_storage: dict[str, Any], ws_client: AppleHomeClient
+) -> None:
+    """Test a climate entity a bridge has as a Thermostat stays one when it moves.
+
+    The bridge it goes to has no history for it, so it would pick a HeaterCooler.
+    """
+    _set_states(hass)
+    hass.states.async_set(
+        "climate.office",
+        "cool",
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
+            "fan_modes": ["low", "high"],
+            "hvac_modes": ["off", "cool", "heat"],
+        },
+    )
+    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first.add_to_hass(hass)
+    second = _legacy_bridge(
+        "Second", 21070, {CONF_INCLUDE_ENTITIES: ["climate.office"]}
+    )
+    second.add_to_hass(hass)
+    key = f"{DOMAIN}.{second.entry_id}.aids"
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": {"allocations": {"climate.office": 2}},
+    }
+    await async_setup_homekit(hass)
+
+    await ws_client.command(type="homekit/management/set", management="auto")
+
+    assert hass.config_entries.async_get_entry(second.entry_id) is None
+    assert _entity_config(hass)["climate.office"] == {"type": "thermostat"}
