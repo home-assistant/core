@@ -10,7 +10,10 @@ from homeassistant.components import conversation
 from homeassistant.components.button import ButtonService
 from homeassistant.components.cover import (
     DOMAIN as COVER_DOMAIN,
+    CoverDeviceClass,
+    CoverEntityFeature,
     CoverService,
+    CoverServiceArgument,
     CoverState,
 )
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
@@ -26,6 +29,16 @@ from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er, intent
 from homeassistant.setup import async_setup_component
+
+
+def _tilt_only_cover_features() -> CoverEntityFeature:
+    """Return the features for a cover that tilts and cannot lift."""
+    return (
+        CoverEntityFeature.OPEN_TILT
+        | CoverEntityFeature.CLOSE_TILT
+        | CoverEntityFeature.STOP_TILT
+        | CoverEntityFeature.SET_TILT_POSITION
+    )
 
 
 async def test_http_handle_intent(
@@ -374,6 +387,162 @@ async def test_turn_on_off_intent_cover(
     assert call.domain == "cover"
     assert call.service == CoverService.CLOSE
     assert call.data == {"entity_id": cover.entity_id}
+
+
+async def test_turn_on_off_intent_tilt_only_cover(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Tilt-only covers open and close with the tilt services."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    cover = entity_registry.async_get_or_create("cover", "test", "tilt_cover_uid")
+    hass.states.async_set(
+        cover.entity_id,
+        CoverState.CLOSED,
+        attributes={
+            EntityStateAttribute.SUPPORTED_FEATURES: _tilt_only_cover_features(),
+        },
+    )
+    open_calls = async_mock_service(hass, COVER_DOMAIN, CoverService.OPEN_TILT)
+    close_calls = async_mock_service(hass, COVER_DOMAIN, CoverService.CLOSE_TILT)
+    lift_open_calls = async_mock_service(hass, COVER_DOMAIN, CoverService.OPEN)
+
+    await intent.async_handle(
+        hass, "test", "HassTurnOn", {"name": {"value": cover.entity_id}}
+    )
+    await intent.async_handle(
+        hass, "test", "HassTurnOff", {"name": {"value": cover.entity_id}}
+    )
+
+    assert len(open_calls) == 1
+    assert open_calls[0].data == {"entity_id": cover.entity_id}
+    assert len(close_calls) == 1
+    assert close_calls[0].data == {"entity_id": cover.entity_id}
+    assert not lift_open_calls
+
+
+async def test_turn_on_intent_cover_with_lift_and_tilt(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """A cover that can lift still opens with the lift service."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    cover = entity_registry.async_get_or_create("cover", "test", "both_cover_uid")
+    hass.states.async_set(
+        cover.entity_id,
+        CoverState.CLOSED,
+        attributes={
+            EntityStateAttribute.SUPPORTED_FEATURES: (
+                CoverEntityFeature.OPEN
+                | CoverEntityFeature.CLOSE
+                | _tilt_only_cover_features()
+            ),
+        },
+    )
+    open_calls = async_mock_service(hass, COVER_DOMAIN, CoverService.OPEN)
+    tilt_open_calls = async_mock_service(hass, COVER_DOMAIN, CoverService.OPEN_TILT)
+
+    await intent.async_handle(
+        hass, "test", "HassTurnOn", {"name": {"value": cover.entity_id}}
+    )
+
+    assert len(open_calls) == 1
+    assert open_calls[0].data == {"entity_id": cover.entity_id}
+    assert not tilt_open_calls
+
+
+async def test_set_position_intent_tilt_only_cover(hass: HomeAssistant) -> None:
+    """Tilt-only covers set tilt_position instead of lift position."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    entity_id = f"{COVER_DOMAIN}.bathroom_blinds"
+    hass.states.async_set(
+        entity_id,
+        CoverState.CLOSED,
+        attributes={
+            EntityStateAttribute.DEVICE_CLASS: CoverDeviceClass.BLIND,
+            EntityStateAttribute.SUPPORTED_FEATURES: _tilt_only_cover_features(),
+        },
+    )
+    calls = async_mock_service(hass, COVER_DOMAIN, CoverService.SET_TILT_POSITION)
+
+    response = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_SET_POSITION,
+        {"name": {"value": "bathroom blinds"}, "position": {"value": 50}},
+    )
+    await hass.async_block_till_done()
+
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert len(calls) == 1
+    assert calls[0].data == {
+        "entity_id": entity_id,
+        CoverServiceArgument.TILT_POSITION: 50,
+    }
+
+
+async def test_set_position_intent_cover_with_lift_and_tilt(
+    hass: HomeAssistant,
+) -> None:
+    """A cover that can lift still sets its lift position."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    entity_id = f"{COVER_DOMAIN}.bathroom_shade"
+    hass.states.async_set(
+        entity_id,
+        CoverState.OPEN,
+        attributes={
+            EntityStateAttribute.DEVICE_CLASS: CoverDeviceClass.SHADE,
+            EntityStateAttribute.SUPPORTED_FEATURES: (
+                CoverEntityFeature.SET_POSITION | _tilt_only_cover_features()
+            ),
+        },
+    )
+    calls = async_mock_service(hass, COVER_DOMAIN, CoverService.SET_POSITION)
+    tilt_calls = async_mock_service(hass, COVER_DOMAIN, CoverService.SET_TILT_POSITION)
+
+    response = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_SET_POSITION,
+        {"name": {"value": "bathroom shade"}, "position": {"value": 40}},
+    )
+    await hass.async_block_till_done()
+
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert len(calls) == 1
+    assert calls[0].data == {
+        "entity_id": entity_id,
+        CoverServiceArgument.POSITION: 40,
+    }
+    assert not tilt_calls
+
+
+async def test_stop_moving_tilt_only_cover(hass: HomeAssistant) -> None:
+    """Tilt-only covers stop with the tilt service."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    entity_id = f"{COVER_DOMAIN}.bathroom_blinds"
+    hass.states.async_set(
+        entity_id,
+        CoverState.OPENING,
+        attributes={
+            EntityStateAttribute.DEVICE_CLASS: CoverDeviceClass.BLIND,
+            EntityStateAttribute.SUPPORTED_FEATURES: _tilt_only_cover_features(),
+        },
+    )
+    calls = async_mock_service(hass, COVER_DOMAIN, CoverService.STOP_TILT)
+
+    response = await intent.async_handle(
+        hass, "test", intent.INTENT_STOP_MOVING, {"name": {"value": "bathroom blinds"}}
+    )
+    await hass.async_block_till_done()
+
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert len(calls) == 1
+    assert calls[0].service == CoverService.STOP_TILT
+    assert calls[0].data == {"entity_id": entity_id}
 
 
 async def test_turn_on_off_intent_lock(

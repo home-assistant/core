@@ -17,7 +17,9 @@ from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.cover import (
     DOMAIN as COVER_DOMAIN,
     CoverDeviceClass,
+    CoverEntityFeature,
     CoverService,
+    CoverServiceArgument,
 )
 from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.http.data_validator import RequestDataValidator
@@ -33,7 +35,7 @@ from homeassistant.components.valve import (
     ValveDeviceClass,
     ValveService,
 )
-from homeassistant.const import TargetKey
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, State
 from homeassistant.helpers import (
     area_registry as ar,
@@ -165,6 +167,14 @@ class IntentPlatformProtocol(Protocol):
         """Set up platform intents."""
 
 
+def _cover_uses_tilt(
+    state: State, lift_feature: CoverEntityFeature, tilt_feature: CoverEntityFeature
+) -> bool:
+    """Return whether the cover supports tilt for this action but not lift."""
+    features: int = state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES, 0)
+    return bool(features & tilt_feature and not (features & lift_feature))
+
+
 class OnOffIntentHandler(intent.ServiceIntentHandler):
     """Intent handler for on/off that also supports covers, valves, locks, etc."""
 
@@ -197,12 +207,22 @@ class OnOffIntentHandler(intent.ServiceIntentHandler):
             return
 
         if state.domain == COVER_DOMAIN:
-            # on = open
-            # off = close
             if service == HomeAssistantService.TURN_ON:
-                service_name: str = CoverService.OPEN
+                service_name: str = (
+                    CoverService.OPEN_TILT
+                    if _cover_uses_tilt(
+                        state, CoverEntityFeature.OPEN, CoverEntityFeature.OPEN_TILT
+                    )
+                    else CoverService.OPEN
+                )
             else:
-                service_name = CoverService.CLOSE
+                service_name = (
+                    CoverService.CLOSE_TILT
+                    if _cover_uses_tilt(
+                        state, CoverEntityFeature.CLOSE, CoverEntityFeature.CLOSE_TILT
+                    )
+                    else CoverService.CLOSE
+                )
 
             await self._run_then_background(
                 hass.async_create_task(
@@ -438,12 +458,48 @@ class SetPositionIntentHandler(intent.DynamicServiceIntentHandler):
     ) -> tuple[str, str]:
         """Get the domain and service name to call."""
         if state.domain == COVER_DOMAIN:
-            return (COVER_DOMAIN, CoverService.SET_POSITION)
+            return (
+                COVER_DOMAIN,
+                CoverService.SET_TILT_POSITION
+                if _cover_uses_tilt(
+                    state,
+                    CoverEntityFeature.SET_POSITION,
+                    CoverEntityFeature.SET_TILT_POSITION,
+                )
+                else CoverService.SET_POSITION,
+            )
 
         if state.domain == VALVE_DOMAIN:
             return (VALVE_DOMAIN, ValveService.SET_POSITION)
 
         raise intent.IntentHandleError(f"Domain not supported: {state.domain}")
+
+    @override
+    async def async_call_service(
+        self, domain: str, service: str, intent_obj: intent.Intent, state: State
+    ) -> None:
+        """Call the set position service."""
+        if service != CoverService.SET_TILT_POSITION:
+            await super().async_call_service(domain, service, intent_obj, state)
+            return
+
+        hass = intent_obj.hass
+        await self._run_then_background(
+            hass.async_create_task(
+                hass.services.async_call(
+                    domain,
+                    service,
+                    {
+                        TargetKey.ENTITY_ID: state.entity_id,
+                        CoverServiceArgument.TILT_POSITION: intent_obj.slots[
+                            "position"
+                        ]["value"],
+                    },
+                    context=intent_obj.context,
+                    blocking=True,
+                )
+            )
+        )
 
 
 class StopMovingIntentHandler(intent.DynamicServiceIntentHandler):
@@ -464,7 +520,14 @@ class StopMovingIntentHandler(intent.DynamicServiceIntentHandler):
     ) -> tuple[str, str]:
         """Get the domain and service name to call."""
         if state.domain == COVER_DOMAIN:
-            return (COVER_DOMAIN, CoverService.STOP)
+            return (
+                COVER_DOMAIN,
+                CoverService.STOP_TILT
+                if _cover_uses_tilt(
+                    state, CoverEntityFeature.STOP, CoverEntityFeature.STOP_TILT
+                )
+                else CoverService.STOP,
+            )
 
         if state.domain == VALVE_DOMAIN:
             return (VALVE_DOMAIN, ValveService.STOP)
