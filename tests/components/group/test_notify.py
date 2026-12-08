@@ -1,6 +1,7 @@
 """The tests for the notify.group platform."""
 
 from collections.abc import Generator, Mapping
+import copy
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, call, patch
@@ -125,10 +126,13 @@ async def test_send_message_with_data(hass: HomeAssistant, tmp_path: Path) -> No
             ],
         }
     ]
+    original_group_setup = copy.deepcopy(group_setup)
     send_message_mock = await help_setup_notify(
         hass, tmp_path, {"service1": 1, "service2": 2}, group_setup
     )
     assert hass.services.has_service("notify", "my_notification_group")
+    # The legacy service key is not renamed in the given config
+    assert group_setup == original_group_setup
 
     # Test sending a message to a notify group.
     await hass.services.async_call(

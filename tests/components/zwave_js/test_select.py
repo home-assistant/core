@@ -847,3 +847,36 @@ async def test_select_next_from_value(
         "property": target_property,
     }
     assert args["value"] == expected_next_value
+
+
+@pytest.fixture(name="lock_schlage_be469_no_target_mode")
+def lock_schlage_be469_no_target_mode_fixture(
+    client: MagicMock, lock_schlage_be469_state: dict[str, Any]
+) -> Node:
+    """Mock a Schlage BE469 lock without the Door Lock CC target mode value."""
+    node = Node(client, lock_schlage_be469_state)
+    del node.values[f"{node.node_id}-{CommandClass.DOOR_LOCK}-0-{TARGET_MODE_PROPERTY}"]
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+async def test_door_lock_mode_select_requires_target_mode(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    lock_schlage_be469_no_target_mode: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test no current lock mode select is created without a target mode value."""
+    unique_id = (
+        f"{client.driver.controller.home_id}"
+        f".{lock_schlage_be469_no_target_mode.node_id}"
+        f"-{CommandClass.DOOR_LOCK}-0-{CURRENT_MODE_PROPERTY}"
+    )
+    assert entity_registry.async_get_entity_id(SELECT_DOMAIN, DOMAIN, unique_id) is None
+    assert hass.states.get(SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY) is None
+    assert (
+        entity_registry.async_get_entity_id(LOCK_DOMAIN, DOMAIN, unique_id)
+        == SCHLAGE_BE469_LOCK_ENTITY
+    )
+    assert hass.states.get(SCHLAGE_BE469_LOCK_ENTITY)
