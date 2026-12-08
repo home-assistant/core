@@ -9,8 +9,8 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 import requests
 
 from homeassistant.components.alarm_control_panel import (
-    ATTR_CODE_ARM_REQUIRED,
     DOMAIN as ALARM_DOMAIN,
+    AlarmControlPanelEntityStateAttribute,
     AlarmControlPanelService,
     AlarmControlPanelServiceArgument,
     AlarmControlPanelState,
@@ -240,7 +240,10 @@ async def test_code_arm_required_follows_options(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_CODE_ARM_REQUIRED] is code_arm_required
+    assert (
+        state.attributes[AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED]
+        is code_arm_required
+    )
 
 
 @pytest.mark.usefixtures("mock_concord232_client")

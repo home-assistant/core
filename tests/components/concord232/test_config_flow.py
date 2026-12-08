@@ -13,8 +13,8 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 import requests
 
 from homeassistant.components.alarm_control_panel import (
-    ATTR_CODE_ARM_REQUIRED,
     DOMAIN as ALARM_DOMAIN,
+    AlarmControlPanelEntityStateAttribute,
     AlarmControlPanelService,
     AlarmControlPanelServiceArgument,
 )
@@ -398,7 +398,10 @@ async def test_later_alarm_import_adds_panel_with_its_yaml_code(
     assert hass.states.get("binary_sensor.front_door") is not None
     state = hass.states.get("alarm_control_panel.test_alarm")
     assert state is not None
-    assert state.attributes[ATTR_CODE_ARM_REQUIRED] is True
+    assert (
+        state.attributes[AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED]
+        is True
+    )
 
     await hass.services.async_call(
         ALARM_DOMAIN,
@@ -439,7 +442,10 @@ async def test_later_alarm_import_drops_stale_code_and_mode(
     }
     state = hass.states.get("alarm_control_panel.test_alarm")
     assert state is not None
-    assert state.attributes[ATTR_CODE_ARM_REQUIRED] is False
+    assert (
+        state.attributes[AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED]
+        is False
+    )
     assert Concord232ConfigFlow.async_supports_options_flow(entry)
 
     await hass.services.async_call(
