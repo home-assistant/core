@@ -25,6 +25,7 @@ from homeassistant.components.matter.const import DOMAIN
 from homeassistant.components.matter.cover import (
     NAMESPACE_CLOSURE,
     NAMESPACE_CLOSURE_PANEL,
+    STALE_OPERATIONAL_STATUS_TIMEOUT,
     STATE_WRITE_DEBOUNCE_COOLDOWN,
     ClosurePanelRole,
     _extract_struct_field,
@@ -717,13 +718,18 @@ async def test_cover_stale_moving_operational_status(
     entity_id: str,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test moving operational status is ignored when the cover is at its target.
+    """Test a moving operational status that never clears self-corrects after a timeout.
 
     Replays the Matter Server debug log of a Rademacher SmartHome Box bridged
     shutter (home-assistant/core#186168): resting at 42% lift with the tilt
     closed, it answers GoToLiftPercentage(10000) within ~100 ms with three
     attribute updates, OperationalStatus 0b001010, then target and current
     lift both 10000, and never reports the operational status clearing.
+
+    The status is trusted at first - it is correct for most devices while
+    travel is still ongoing, e.g. home-assistant/core#194924 - and only
+    forced to the position-derived state once it disagrees with the target
+    for longer than any real travel would take.
     """
 
     set_node_attribute(matter_node, 1, 258, 11, 4200)
@@ -761,6 +767,23 @@ async def test_cover_stale_moving_operational_status(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
+    # the status is trusted even though the positions already match the
+    # target, since that alone does not prove the status is stale
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == CoverState.CLOSING
+    assert state.attributes["current_position"] == 0
+
+    # well past any real shutter's travel time, the status is still
+    # unchanged: it is now treated as stale and the position-derived state
+    # is forced instead
+    freezer.tick(STALE_OPERATIONAL_STATUS_TIMEOUT)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    freezer.tick(STATE_WRITE_DEBOUNCE_COOLDOWN)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.CLOSED
@@ -780,7 +803,7 @@ async def test_cover_stale_moving_operational_status_since_interview(
     entity_id: str,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a stale moving operational status is ignored across position reports.
+    """Test a stale moving operational status is trusted until it times out.
 
     Replays the Matter Server debug log of a Rademacher SmartHome Box bridged
     venetian blind (home-assistant/core#186168): OperationalStatus 0b010101 as
@@ -789,6 +812,11 @@ async def test_cover_stale_moving_operational_status_since_interview(
     target and current lift as the same value on command receipt and during
     travel, except for one correction to the physical position 1.3 s after
     the open command.
+
+    The status is trusted throughout - it is correct for most devices while
+    travel is still ongoing, e.g. home-assistant/core#194924 - and only
+    forced to the position-derived state once it disagrees with the target
+    for longer than any real blind would take to travel.
     """
 
     set_node_attribute(matter_node, 1, 258, 10, 0b010101)
@@ -798,20 +826,25 @@ async def test_cover_stale_moving_operational_status_since_interview(
     set_node_attribute(matter_node, 1, 258, 15, 0)
     await trigger_subscription_callback_debounced(hass, freezer, matter_client)
 
+    # the status (opening) is trusted even though the positions already
+    # match the target, since that alone does not prove the status is stale
     state = hass.states.get(entity_id)
     assert state
-    assert state.state == CoverState.CLOSED
+    assert state.state == CoverState.OPENING
     assert state.attributes["current_position"] == 0
 
-    for updates, expected_state, expected_position in (
+    for updates, expected_position in (
         # open command: target and current both reported as 0
-        (((11, 0), (14, 0)), CoverState.OPEN, 100),
-        # correction to the physical position: the status is trusted again
-        (((14, 10000),), CoverState.OPENING, 0),
-        # mid-travel report with target = current
-        (((11, 7400), (14, 7400), (12, 1500), (15, 1500)), CoverState.OPEN, 26),
-        # end of travel
-        (((11, 0), (14, 0)), CoverState.OPEN, 100),
+        (((11, 0), (14, 0)), 100),
+        # correction to the physical position: the positions disagree with
+        # the target, so the status is trusted outright, as always
+        (((14, 10000),), 0),
+        # mid-travel report with target = current: the status is trusted
+        # again, since the previous disagreement cleared the stale timer
+        (((11, 7400), (14, 7400), (12, 1500), (15, 1500)), 26),
+        # end of travel: the status, unchanged since the interview, is
+        # still trusted
+        (((11, 0), (14, 0)), 100),
     ):
         for attribute_id, value in updates:
             await set_node_attribute_and_notify(
@@ -829,8 +862,23 @@ async def test_cover_stale_moving_operational_status_since_interview(
 
         state = hass.states.get(entity_id)
         assert state
-        assert state.state == expected_state
+        assert state.state == CoverState.OPENING
         assert state.attributes["current_position"] == expected_position
+
+    # well past any real blind's travel time, the status is still
+    # unchanged: it is now treated as stale and the position-derived state
+    # (open, at 100%) is forced instead
+    freezer.tick(STALE_OPERATIONAL_STATUS_TIMEOUT)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    freezer.tick(STATE_WRITE_DEBOUNCE_COOLDOWN)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == CoverState.OPEN
+    assert state.attributes["current_position"] == 100
 
 
 @pytest.mark.parametrize(
@@ -925,8 +973,10 @@ async def test_cover_target_position_subscription(
     assert state
     assert state.state == CoverState.CLOSING
 
-    # StopMotion sets the target to the current position, so a target only
-    # report is enough to clear a stale moving operational status
+    # StopMotion sets the target to the current position, but a target-only
+    # report, by itself, no longer clears a moving operational status: that
+    # would also hide real travel for a device which reports its target
+    # ahead of the physical position (home-assistant/core#194924)
     await set_node_attribute_and_notify(
         hass,
         matter_client,
@@ -936,6 +986,19 @@ async def test_cover_target_position_subscription(
         attribute_id=target_attribute_id,
         value=4900,
     )
+    freezer.tick(STATE_WRITE_DEBOUNCE_COOLDOWN)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == CoverState.CLOSING
+
+    # only once the status disagrees with the target for longer than any
+    # real travel would take is the position-derived state forced
+    freezer.tick(STALE_OPERATIONAL_STATUS_TIMEOUT)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
     freezer.tick(STATE_WRITE_DEBOUNCE_COOLDOWN)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -958,10 +1021,11 @@ async def test_cover_moving_status_masked_until_target_updates(
     entity_id: str,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a moving operational status is ignored while the target is stale."""
+    """Test a moving operational status is trusted even while the target is stale."""
 
     # the cover rests at its target and starts moving, but the report carries
-    # only the operational status, so the stale target masks the movement
+    # only the operational status: it is trusted outright, since the stale
+    # target alone does not prove it wrong
     set_node_attribute(matter_node, 1, 258, 11, 10000)
     set_node_attribute(matter_node, 1, 258, 14, 10000)
     set_node_attribute(matter_node, 1, 258, 10, 0b000101)
@@ -969,7 +1033,7 @@ async def test_cover_moving_status_masked_until_target_updates(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.state == CoverState.CLOSED
+    assert state.state == CoverState.OPENING
 
     # the movement is reported again once the target catches up
     await set_node_attribute_and_notify(
@@ -988,6 +1052,111 @@ async def test_cover_moving_status_masked_until_target_updates(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.OPENING
+
+
+@pytest.mark.parametrize(
+    ("node_fixture", "entity_id"),
+    [
+        ("mock_window_covering_pa_lift", "cover.longan_link_wncv_da01"),
+    ],
+)
+async def test_cover_reports_target_ahead_of_travel(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a device whose position jumps to the target well before travel finishes.
+
+    Replays the Matter Server debug log attached to home-assistant/core#194924
+    (a SmartWings window covering): a DownOrClose command is answered with the
+    new TargetPositionLiftPercent100ths within ~0.3 s, then the same value for
+    CurrentPositionLiftPercent100ths within ~1.3 s - a full ~20 s before the
+    shutter physically finishes closing - and only then, ~0.5 s later, with
+    OperationalStatus 0b1010 (closing). OperationalStatus 0 (not moving)
+    follows once travel genuinely ends, ~20 s after that.
+
+    Before this fix, the cover never showed `closing`: the position already
+    matched the target by the time the moving status arrived, so it was
+    masked outright.
+    """
+
+    set_node_attribute(matter_node, 1, 258, 11, 0)
+    set_node_attribute(matter_node, 1, 258, 14, 0)
+    set_node_attribute(matter_node, 1, 258, 10, 0b0000)
+    await trigger_subscription_callback_debounced(hass, freezer, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == CoverState.OPEN
+
+    # the command's target is reported almost immediately
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=258,
+        attribute_id=11,
+        value=10000,
+    )
+    freezer.tick(STATE_WRITE_DEBOUNCE_COOLDOWN)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # ... followed by the current position, well before physical travel ends
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=258,
+        attribute_id=14,
+        value=10000,
+    )
+    freezer.tick(STATE_WRITE_DEBOUNCE_COOLDOWN)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # the device only now reports that it is actually moving: the status is
+    # trusted, even though the position already reports the wrong target
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=258,
+        attribute_id=10,
+        value=0b1010,
+    )
+    freezer.tick(STATE_WRITE_DEBOUNCE_COOLDOWN)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == CoverState.CLOSING
+
+    # ~20 s of real travel pass, well under the staleness timeout, before
+    # the device reports the operational status clearing on its own
+    freezer.tick(20)
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=258,
+        attribute_id=10,
+        value=0,
+    )
+    freezer.tick(STATE_WRITE_DEBOUNCE_COOLDOWN)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == CoverState.CLOSED
 
 
 @pytest.mark.parametrize(
@@ -3191,12 +3360,13 @@ async def test_closure_cover_movement_direction_without_panels(
             id="tilt_positions_missing",
         ),
         # the Shelly 2PM Gen4 exposes null tilt positions without supporting
-        # tilt, which must not keep the lift from being checked
+        # tilt, which must not keep the lift from being checked; the status
+        # is trusted regardless (it is not masked on a first report anymore)
         pytest.param(
             "mock_window_covering_pa_lift_null_tilt",
             "cover.shelly_2pm_gen4",
             0b00101,
-            CoverState.CLOSED,
+            CoverState.CLOSING,
             id="tilt_unsupported_null_positions",
         ),
     ],
