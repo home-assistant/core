@@ -11,11 +11,11 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import ps4
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_CONTENT_ID,
     ATTR_MEDIA_CONTENT_TYPE,
     ATTR_MEDIA_TITLE,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerServiceArgument,
     MediaType,
 )
 from homeassistant.components.ps4.const import (
@@ -29,7 +29,6 @@ from homeassistant.components.ps4.const import (
 from homeassistant.components.ps4.media_player import PS4Device
 from homeassistant.components.ps4.services import PS4ServiceArgument
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_LOCKED,
     CONF_HOST,
     CONF_NAME,
@@ -40,6 +39,7 @@ from homeassistant.const import (
     STATE_PLAYING,
     STATE_UNKNOWN,
     CommonServiceArgument,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -246,11 +246,24 @@ async def test_media_attributes_are_fetched(hass: HomeAssistant) -> None:
     assert len(mock_fetch.mock_calls) == 1
 
     assert mock_state.state == STATE_PLAYING
-    assert len(mock_attrs.get(ATTR_INPUT_SOURCE_LIST)) == 1
-    assert mock_attrs.get(ATTR_INPUT_SOURCE_LIST)[0] == MOCK_TITLE_NAME
-    assert mock_attrs.get(ATTR_MEDIA_CONTENT_ID) == MOCK_TITLE_ID
-    assert mock_attrs.get(ATTR_MEDIA_TITLE) == MOCK_TITLE_NAME
-    assert mock_attrs.get(ATTR_MEDIA_CONTENT_TYPE) == MOCK_TITLE_TYPE
+    assert (
+        len(mock_attrs.get(MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST)) == 1
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST)[0]
+        == MOCK_TITLE_NAME
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID)
+        == MOCK_TITLE_ID
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_TITLE) == MOCK_TITLE_NAME
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        == MOCK_TITLE_TYPE
+    )
 
     # Change state so that the next fetch is called.
     await mock_ddp_response(hass, MOCK_STATUS_STANDBY)
@@ -266,7 +279,10 @@ async def test_media_attributes_are_fetched(hass: HomeAssistant) -> None:
     mock_attrs = dict(mock_state.attributes)
 
     assert len(mock_fetch_app.mock_calls) == 1
-    assert mock_attrs.get(ATTR_MEDIA_CONTENT_TYPE) == MediaType.APP
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        == MediaType.APP
+    )
 
 
 async def test_media_attributes_are_loaded(
@@ -290,11 +306,24 @@ async def test_media_attributes_are_loaded(
 
     assert mock_state.state == STATE_PLAYING
 
-    assert len(mock_attrs.get(ATTR_INPUT_SOURCE_LIST)) == 1
-    assert mock_attrs.get(ATTR_INPUT_SOURCE_LIST)[0] == MOCK_TITLE_NAME
-    assert mock_attrs.get(ATTR_MEDIA_CONTENT_ID) == MOCK_TITLE_ID
-    assert mock_attrs.get(ATTR_MEDIA_TITLE) == MOCK_TITLE_NAME
-    assert mock_attrs.get(ATTR_MEDIA_CONTENT_TYPE) == MOCK_TITLE_TYPE
+    assert (
+        len(mock_attrs.get(MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST)) == 1
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST)[0]
+        == MOCK_TITLE_NAME
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID)
+        == MOCK_TITLE_ID
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_TITLE) == MOCK_TITLE_NAME
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        == MOCK_TITLE_TYPE
+    )
 
 
 async def test_device_info_is_set_from_status_correctly(
@@ -405,7 +434,7 @@ async def test_turn_on(hass: HomeAssistant) -> None:
 
     with patch(mock_func) as mock_call:
         await hass.services.async_call(
-            "media_player", "turn_on", {ATTR_ENTITY_ID: mock_entity_id}
+            "media_player", "turn_on", {TargetKey.ENTITY_ID: mock_entity_id}
         )
         await hass.async_block_till_done()
 
@@ -419,7 +448,7 @@ async def test_turn_off(hass: HomeAssistant) -> None:
 
     with patch(mock_func) as mock_call:
         await hass.services.async_call(
-            "media_player", "turn_off", {ATTR_ENTITY_ID: mock_entity_id}
+            "media_player", "turn_off", {TargetKey.ENTITY_ID: mock_entity_id}
         )
         await hass.async_block_till_done()
 
@@ -433,7 +462,7 @@ async def test_toggle(hass: HomeAssistant) -> None:
 
     with patch(mock_func) as mock_call:
         await hass.services.async_call(
-            "media_player", "toggle", {ATTR_ENTITY_ID: mock_entity_id}
+            "media_player", "toggle", {TargetKey.ENTITY_ID: mock_entity_id}
         )
         await hass.async_block_till_done()
 
@@ -449,7 +478,7 @@ async def test_media_pause(hass: HomeAssistant) -> None:
 
     with patch(mock_func) as mock_call:
         await hass.services.async_call(
-            "media_player", "media_pause", {ATTR_ENTITY_ID: mock_entity_id}
+            "media_player", "media_pause", {TargetKey.ENTITY_ID: mock_entity_id}
         )
         await hass.async_block_till_done()
 
@@ -465,7 +494,7 @@ async def test_media_stop(hass: HomeAssistant) -> None:
 
     with patch(mock_func) as mock_call:
         await hass.services.async_call(
-            "media_player", "media_stop", {ATTR_ENTITY_ID: mock_entity_id}
+            "media_player", "media_stop", {TargetKey.ENTITY_ID: mock_entity_id}
         )
         await hass.async_block_till_done()
 
@@ -488,7 +517,10 @@ async def test_select_source(
         await hass.services.async_call(
             "media_player",
             "select_source",
-            {ATTR_ENTITY_ID: mock_entity_id, ATTR_INPUT_SOURCE: MOCK_TITLE_NAME},
+            {
+                TargetKey.ENTITY_ID: mock_entity_id,
+                MediaPlayerServiceArgument.SOURCE: MOCK_TITLE_NAME,
+            },
             blocking=True,
         )
 
@@ -512,8 +544,8 @@ async def test_select_source_caps(
             "media_player",
             "select_source",
             {
-                ATTR_ENTITY_ID: mock_entity_id,
-                ATTR_INPUT_SOURCE: MOCK_TITLE_NAME.upper(),
+                TargetKey.ENTITY_ID: mock_entity_id,
+                MediaPlayerServiceArgument.SOURCE: MOCK_TITLE_NAME.upper(),
             },
             blocking=True,
         )
@@ -537,7 +569,10 @@ async def test_select_source_id(
         await hass.services.async_call(
             "media_player",
             "select_source",
-            {ATTR_ENTITY_ID: mock_entity_id, ATTR_INPUT_SOURCE: MOCK_TITLE_ID},
+            {
+                TargetKey.ENTITY_ID: mock_entity_id,
+                MediaPlayerServiceArgument.SOURCE: MOCK_TITLE_ID,
+            },
             blocking=True,
         )
 
@@ -604,8 +639,13 @@ async def test_title_data_fetched_from_poll(
     mock_attrs = dict(mock_state.attributes)
 
     assert mock_state.state == STATE_PLAYING
-    assert mock_attrs.get(ATTR_MEDIA_TITLE) == MOCK_TITLE_NAME
-    assert mock_attrs.get(ATTR_MEDIA_CONTENT_TYPE) == MOCK_TITLE_TYPE
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_TITLE) == MOCK_TITLE_NAME
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        == MOCK_TITLE_TYPE
+    )
 
 
 async def test_title_data_fetched_before_entity_added(

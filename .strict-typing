@@ -89,6 +89,7 @@ homeassistant.components.anel_pwrctrl.*
 homeassistant.components.anova.*
 homeassistant.components.anthemav.*
 homeassistant.components.anthropic.*
+homeassistant.components.any_list.*
 homeassistant.components.apache_kafka.*
 homeassistant.components.apcupsd.*
 homeassistant.components.api.*

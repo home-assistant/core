@@ -15,13 +15,13 @@ from pytouchline_extended import TouchlineConnectionError, TouchlineResponseErro
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.touchline.coordinator import UPDATE_INTERVAL
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -292,8 +292,8 @@ async def test_thermostat_identity_after_reindexing(
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
     state = hass.states.get("climate.zone_2")
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 19.0
-    assert state.attributes[ATTR_TEMPERATURE] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 19.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20.0
 
     await hass.services.async_call(
         "climate",

@@ -66,12 +66,16 @@ This repository contains the core of Home Assistant, a Python 3 based home autom
 - Avoid passing the stringified original exception (e.g. `str(err)`) as a translation placeholder of a translated exception such as `HomeAssistantError`, `ServiceValidationError`, `ConfigEntryNotReady` or `UpdateFailed`. It mixes untranslated text into a translated message, and Home Assistant already logs most of these exceptions (service calls, coordinator updates, config entry setup). Instead use more specific errors that can be translated and a central handler (decorator or helper method).
 - Asserts that exist only to narrow types for the type checker must be placed behind an `if TYPE_CHECKING:` guard, so they are not executed at runtime.
 - Sensitive service actions, i.e. those that can change configuration or have security implications, should require an admin user. Register them with the `async_register_admin_service` service helper, which checks this for you.
-- Constants that more than one module of an integration uses go in `const.py`; a constant only one module uses stays in that module. Tests do not count as a user. This includes entity descriptions and service schemas. Never import a constant from one platform module into another; move it to `const.py` instead. Pre-existing constants that a change does not touch can stay where they are.
+- Constants that more than one module of an integration uses go in `const.py`; a constant only one module uses stays in that module. Tests do not count as a user. Never import a constant from one platform module into another; move it to `const.py` instead. Pre-existing constants that a change does not touch can stay where they are.
 
 ## AI policy
 
 This project follows the [Open Home Foundation AI Policy](AI_POLICY.md).
 Autonomous contributions are not accepted: a human must review, understand,
 and be able to explain every change before it is submitted. Do not open
-issues or pull requests autonomously, and do not post comments on behalf of
-a user without their review.
+issues or pull requests autonomously.
+
+Do not comment on the user's behalf. Do not post issue comments, pull
+request comments, reviews, or replies unless the user explicitly asks you
+to send that text. Write the proposed comment in your reply and leave
+sending it to the user.

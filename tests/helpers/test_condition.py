@@ -311,7 +311,7 @@ _INVALID_CONDITION_ERROR = (
             [_VALID_CONDITION, {"condition": "sun"}],
             probatio.MultipleInvalid,
             "at least one of ['before', 'after'] is required",
-            [1, "options"],
+            [1],
             id="platform_path",
         ),
     ],
@@ -2900,13 +2900,18 @@ async def test_platform_migrate_condition(hass: HomeAssistant) -> None:
         ),
         pytest.param(
             {"condition": "test", "option_2": 2},
+            [(["option_1"], "required key not provided at 'option_1'")],
+            id="missing_field",
+        ),
+        pytest.param(
+            {"condition": "test", "options": {"option_2": 2}},
             [
                 (
                     ["options", "option_1"],
                     "required key not provided at 'options.option_1'",
                 )
             ],
-            id="missing_field",
+            id="missing_field_in_options",
         ),
         pytest.param(
             {"condition": "test", "options": {"option_1": "value_1", "option_2": "x"}},
@@ -7844,3 +7849,31 @@ async def test_track_changes_isolates_context(hass: HomeAssistant) -> None:
     assert trace.trace_get(clear=False) is caller_trace
 
     unsub()
+
+
+async def test_validate_condition_config_returns_validated_copy(
+    hass: HomeAssistant,
+) -> None:
+    """Test the validated conditions are in the result, not in the condition given."""
+    config = {
+        "alias": "test",
+        "condition": "or",
+        "conditions": [{"condition": "not", "conditions": [_STATE_CONDITION]}],
+    }
+
+    validated = await async_validate_condition_config(hass, config)
+
+    assert validated == {
+        "alias": "test",
+        "condition": "or",
+        "conditions": [
+            {
+                "condition": "not",
+                "conditions": [{**_STATE_CONDITION, "entity_id": ["light.kitchen"]}],
+            }
+        ],
+    }
+    assert list(validated) == ["alias", "condition", "conditions"]
+    assert config["conditions"] == [
+        {"condition": "not", "conditions": [_STATE_CONDITION]}
+    ]

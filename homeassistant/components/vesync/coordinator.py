@@ -1,17 +1,20 @@
 """Class to manage VeSync data updates."""
 
+import asyncio
 from datetime import timedelta
 import logging
 import time
 from typing import override
 
 from pyvesync import VeSync
+from pyvesync.base_devices import VeSyncBaseDevice
 from pyvesync.base_devices.fryer_base import VeSyncFryer
 from pyvesync.utils.errors import VeSyncError, VeSyncLoginError
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
@@ -19,12 +22,50 @@ from .const import (
     UPDATE_INTERVAL,
     UPDATE_INTERVAL_ENERGY,
     UPDATE_INTERVAL_FIRMWARE,
+    VS_DISCOVERY,
 )
 from .fryer import FryerCookSettings, default_cook_mode, mode_settings
 
 _LOGGER = logging.getLogger(__name__)
 
 type VesyncConfigEntry = ConfigEntry[VeSyncDataCoordinator]
+
+
+async def async_add_new_devices(
+    hass: HomeAssistant, config_entry: VesyncConfigEntry
+) -> None:
+    """Fetch the device list from the account and add devices that are new."""
+    coordinator = config_entry.runtime_data
+    manager = coordinator.manager
+    # One check at a time, so the action and the timer never add a device twice
+    async with coordinator.device_list_lock:
+        known_devices = list(manager.devices)
+        new_devices: list[VeSyncBaseDevice] = []
+        try:
+            await manager.get_devices()
+            new_devices = [
+                device for device in manager.devices if device not in known_devices
+            ]
+            update_error: VeSyncError | None = None
+            for device in new_devices:
+                try:
+                    await device.update()
+                except VeSyncLoginError as err:
+                    # Rejected credentials matter more than any other error
+                    if not isinstance(update_error, VeSyncLoginError):
+                        update_error = err
+                except VeSyncError as err:
+                    if update_error is None:
+                        update_error = err
+            if update_error is not None:
+                raise update_error
+        finally:
+            # Devices get_devices added count as known on the next call. The
+            # platforms are gone once the entry started to unload.
+            if new_devices and config_entry.state is ConfigEntryState.LOADED:
+                async_dispatcher_send(
+                    hass, VS_DISCOVERY.format(config_entry.entry_id), new_devices
+                )
 
 
 class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
@@ -41,6 +82,7 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
         # Firmware is checked during config entry setup
         self.firmware_update_time = time.time()
         self._fryer_settings: dict[tuple[str, int], FryerCookSettings] = {}
+        self.device_list_lock = asyncio.Lock()
 
         super().__init__(
             hass,

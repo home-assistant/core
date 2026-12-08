@@ -1,6 +1,6 @@
 """Helpers for automation."""
 
-from collections.abc import Collection, Generator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
@@ -153,20 +153,18 @@ def validate_top_level_schema_fields_in_options(
     """Move top-level fields to options for validation.
 
     Yields the config returned by move_top_level_schema_fields_to_options. Errors
-    raised in the context about a moved field are reported at the top-level, where
-    the field was before it was moved.
+    raised in the context about options are reported at the top-level, unless
+    options was set in the config.
     """
     moved_config = move_top_level_schema_fields_to_options(config, options_schema_dict)
-    moved_keys: Collection[str] = (
-        () if CONF_OPTIONS in config else set(moved_config[CONF_OPTIONS])
-    )
     try:
         yield moved_config
     except probatio.Invalid as err:
-        for sub_err in _iter_errors(err):
-            path = sub_err.path
-            if len(path) > 1 and path[0] == CONF_OPTIONS and path[1] in moved_keys:
-                del path[0]
+        if moved_config is not config:
+            for sub_err in _iter_errors(err):
+                path = sub_err.path
+                if path and path[0] == CONF_OPTIONS:
+                    del path[0]
         raise
 
 

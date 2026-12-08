@@ -40,10 +40,10 @@ from homeassistant.components.homematicip_cloud.entity import (
     ATTR_SABOTAGE,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -91,7 +91,8 @@ async def test_hmip_full_flush_lock_controller_binary_sensors(
     )
     assert glass_state.state == STATE_ON
     assert (
-        glass_state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.GLASS_BREAK
+        glass_state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.GLASS_BREAK
     )
 
     assert hmip_device is not None

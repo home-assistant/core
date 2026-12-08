@@ -54,26 +54,24 @@ from tesla_protocol.command import vcsec_pb2
 from teslemetry_stream import TeslemetryStreamAuthenticationError
 
 from homeassistant.components.bluetooth import BluetoothReachabilityIntent
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.components.lock import LockState
 from homeassistant.components.number import (
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
     NumberService,
     NumberServiceArgument,
 )
 from homeassistant.components.select import (
-    ATTR_OPTION,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
+    SelectService,
+    SelectServiceArgument,
 )
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.teslemetry import (
     STREAM_TOPICS,
     _async_get_rsa_key_pem,
@@ -109,16 +107,14 @@ from homeassistant.config_entries import (
     ConfigSubentryData,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_ADDRESS,
     CONF_HOST,
     CONF_PASSWORD,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     Platform,
     TargetKey,
 )
@@ -166,8 +162,8 @@ async def _async_update_live_status(hass: HomeAssistant) -> None:
     await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: LIVE_STATUS_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: LIVE_STATUS_ENTITY_ID},
         blocking=True,
     )
 
@@ -1413,8 +1409,8 @@ async def _async_raise_credits_issue(
     ):
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
-            {ATTR_ENTITY_ID: ["button.test_flash_lights"]},
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: ["button.test_flash_lights"]},
             blocking=True,
         )
     assert issue_registry.async_get_issue(
@@ -4295,8 +4291,11 @@ async def test_local_command_survives_poll_started_before_it(
             "backup",
             (
                 NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                {ATTR_ENTITY_ID: "number.energy_site_backup_reserve", ATTR_VALUE: 80},
+                NumberService.SET_VALUE,
+                {
+                    TargetKey.ENTITY_ID: "number.energy_site_backup_reserve",
+                    NumberServiceArgument.VALUE: 80,
+                },
             ),
             "number.energy_site_backup_reserve",
             "80",
@@ -4308,10 +4307,10 @@ async def test_local_command_survives_poll_started_before_it(
             "operation",
             (
                 SELECT_DOMAIN,
-                SERVICE_SELECT_OPTION,
+                SelectService.SELECT_OPTION,
                 {
-                    ATTR_ENTITY_ID: "select.energy_site_operation_mode",
-                    ATTR_OPTION: "backup",
+                    TargetKey.ENTITY_ID: "select.energy_site_operation_mode",
+                    SelectServiceArgument.OPTION: "backup",
                 },
             ),
             "select.energy_site_operation_mode",
@@ -4378,8 +4377,11 @@ async def test_local_command_survives_failed_poll(
             "backup",
             (
                 NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                {ATTR_ENTITY_ID: "number.energy_site_backup_reserve", ATTR_VALUE: 80},
+                NumberService.SET_VALUE,
+                {
+                    TargetKey.ENTITY_ID: "number.energy_site_backup_reserve",
+                    NumberServiceArgument.VALUE: 80,
+                },
             ),
             "number.energy_site_backup_reserve",
             "0",
@@ -4395,10 +4397,10 @@ async def test_local_command_survives_failed_poll(
             "operation",
             (
                 SELECT_DOMAIN,
-                SERVICE_SELECT_OPTION,
+                SelectService.SELECT_OPTION,
                 {
-                    ATTR_ENTITY_ID: "select.energy_site_operation_mode",
-                    ATTR_OPTION: "backup",
+                    TargetKey.ENTITY_ID: "select.energy_site_operation_mode",
+                    SelectServiceArgument.OPTION: "backup",
                 },
             ),
             "select.energy_site_operation_mode",
@@ -4415,8 +4417,11 @@ async def test_local_command_survives_failed_poll(
             "backup",
             (
                 NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                {ATTR_ENTITY_ID: "number.energy_site_backup_reserve", ATTR_VALUE: 80},
+                NumberService.SET_VALUE,
+                {
+                    TargetKey.ENTITY_ID: "number.energy_site_backup_reserve",
+                    NumberServiceArgument.VALUE: 80,
+                },
             ),
             "number.energy_site_backup_reserve",
             "0",
@@ -4432,10 +4437,10 @@ async def test_local_command_survives_failed_poll(
             "operation",
             (
                 SELECT_DOMAIN,
-                SERVICE_SELECT_OPTION,
+                SelectService.SELECT_OPTION,
                 {
-                    ATTR_ENTITY_ID: "select.energy_site_operation_mode",
-                    ATTR_OPTION: "backup",
+                    TargetKey.ENTITY_ID: "select.energy_site_operation_mode",
+                    SelectServiceArgument.OPTION: "backup",
                 },
             ),
             "select.energy_site_operation_mode",
@@ -4512,8 +4517,8 @@ async def _refresh_site_info(
     """Deliver the cloud site_info by a manual entity refresh."""
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -4540,8 +4545,11 @@ async def _refresh_site_info(
             "off_grid_vehicle_charging_reserve",
             (
                 NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                {ATTR_ENTITY_ID: "number.energy_site_off_grid_reserve", ATTR_VALUE: 88},
+                NumberService.SET_VALUE,
+                {
+                    TargetKey.ENTITY_ID: "number.energy_site_off_grid_reserve",
+                    NumberServiceArgument.VALUE: 88,
+                },
             ),
             "number.energy_site_off_grid_reserve",
             "88",
@@ -4553,8 +4561,8 @@ async def _refresh_site_info(
             "storm_mode",
             (
                 SWITCH_DOMAIN,
-                SERVICE_TURN_OFF,
-                {ATTR_ENTITY_ID: "switch.energy_site_storm_watch"},
+                SwitchService.TURN_OFF,
+                {TargetKey.ENTITY_ID: "switch.energy_site_storm_watch"},
             ),
             "switch.energy_site_storm_watch",
             STATE_OFF,
@@ -4566,8 +4574,8 @@ async def _refresh_site_info(
             "grid_import_export",
             (
                 SWITCH_DOMAIN,
-                SERVICE_TURN_ON,
-                {ATTR_ENTITY_ID: "switch.energy_site_allow_charging_from_grid"},
+                SwitchService.TURN_ON,
+                {TargetKey.ENTITY_ID: "switch.energy_site_allow_charging_from_grid"},
             ),
             "switch.energy_site_allow_charging_from_grid",
             STATE_ON,
@@ -4579,10 +4587,10 @@ async def _refresh_site_info(
             "grid_import_export",
             (
                 SELECT_DOMAIN,
-                SERVICE_SELECT_OPTION,
+                SelectService.SELECT_OPTION,
                 {
-                    ATTR_ENTITY_ID: "select.energy_site_allow_export",
-                    ATTR_OPTION: EnergyExportMode.NEVER,
+                    TargetKey.ENTITY_ID: "select.energy_site_allow_export",
+                    SelectServiceArgument.OPTION: EnergyExportMode.NEVER,
                 },
             ),
             "select.energy_site_allow_export",
@@ -4707,8 +4715,8 @@ async def test_paired_site_manual_refresh_merges_and_keeps_cloud_read(
     mock_live_status.side_effect = lambda: deepcopy(refreshed)
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "sensor.energy_site_grid_services_power"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "sensor.energy_site_grid_services_power"},
         blocking=True,
     )
 
@@ -4737,8 +4745,8 @@ async def test_unpaired_site_manual_refresh_publishes_cloud_read(
     mock_live_status.side_effect = lambda: deepcopy(refreshed)
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "sensor.energy_site_solar_power"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "sensor.energy_site_solar_power"},
         blocking=True,
     )
 
