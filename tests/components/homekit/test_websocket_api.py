@@ -1342,6 +1342,15 @@ async def test_commands_need_admin(
             "media_player.bedroom_tv",
             id="first_named_gone",
         ),
+        # Excluding a domain lets it take what it does not name
+        pytest.param(
+            {
+                CONF_INCLUDE_ENTITIES: ["media_player.bedroom_tv"],
+                CONF_EXCLUDE_DOMAINS: ["light"],
+            },
+            "switch.fountain",
+            id="named_and_excluded_domain",
+        ),
     ],
 )
 async def test_yaml_accessory_pairs_what_it_paired_before(
@@ -1557,10 +1566,13 @@ async def test_changing_a_yaml_bridge_keeps_its_yaml_identity(
     assert hass.config_entries.async_entries(DOMAIN) == [bridge]
 
 
-async def test_yaml_bridge_with_new_name_and_port_is_not_imported_again(
+async def test_yaml_bridge_with_new_name_and_port_is_reported(
     hass: HomeAssistant,
 ) -> None:
-    """Test YAML that changed both the name and port of a bridge adds no second one."""
+    """Test a YAML bridge only the place of an entry matches is reported.
+
+    It can be that bridge renamed, or a new one where one was removed.
+    """
     bridge = MockConfigEntry(
         domain=DOMAIN,
         source=SOURCE_IMPORT,
@@ -1569,13 +1581,11 @@ async def test_yaml_bridge_with_new_name_and_port_is_not_imported_again(
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
 
-    assert (
-        await async_import_new_bridges_from_yaml(
-            hass, {DOMAIN: [{CONF_NAME: "Lounge", CONF_PORT: 21064}]}
-        )
-        == set()
-    )
+    config = {DOMAIN: [{CONF_NAME: "Lounge", CONF_PORT: 21064}]}
+    assert await async_import_new_bridges_from_yaml(hass, config) == {"ambiguous"}
     assert hass.config_entries.async_entries(DOMAIN) == [bridge]
+    # Not taken as imported, so it is reported until the user resolves it
+    assert await async_import_new_bridges_from_yaml(hass, config) == {"ambiguous"}
 
 
 async def test_yaml_bridge_after_a_removed_one_is_imported(
@@ -2713,3 +2723,114 @@ async def test_bridged_copy_stays_until_the_accessory_runs(
         )
 
     assert bridged_entities(hass, bridge.entry_id) == {"media_player.tv"}
+
+
+async def test_shared_again_links_the_current_sensors(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an entity shared again links the battery its device has now."""
+    main = await async_set_up_apple_home(hass, "empty")
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={("test", "fan")}
+    )
+    _add_device_entity(hass, entity_registry, device, "fan", "fan", None)
+    _add_device_entity(
+        hass, entity_registry, device, "sensor", "old", SensorDeviceClass.BATTERY
+    )
+    entry = hass.config_entries.async_get_entry(main)
+    assert entry is not None
+    bridge = entry.runtime_data.homekit.bridge
+    assert bridge is not None
+
+    def _linked_battery() -> str | None:
+        [accessory] = [
+            acc
+            for acc in bridge.accessories.values()
+            if acc.entity_id == "fan.test_fan"
+        ]
+        return accessory.linked_battery_sensor
+
+    await ws_client.command(
+        type="homekit/entity/share", entity_id="fan.test_fan", share=True
+    )
+    await async_reconcile(hass, freezer)
+    assert _linked_battery() == "sensor.test_old"
+    await ws_client.command(
+        type="homekit/entity/share", entity_id="fan.test_fan", share=False
+    )
+    await async_reconcile(hass, freezer)
+    entity_registry.async_remove("sensor.test_old")
+    hass.states.async_remove("sensor.test_old")
+    _add_device_entity(
+        hass, entity_registry, device, "sensor", "new", SensorDeviceClass.BATTERY
+    )
+
+    await ws_client.command(
+        type="homekit/entity/share", entity_id="fan.test_fan", share=True
+    )
+    await async_reconcile(hass, freezer)
+
+    assert _linked_battery() == "sensor.test_new"
+
+
+async def test_missing_trigger_device_takes_no_slot(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    bridge_size: int,
+) -> None:
+    """Test a deleted device with triggers leaves its slot on the bridge free."""
+    main = await async_set_up_apple_home(hass, "empty")
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.add_to_hass(hass)
+    doorbell = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={("test", "doorbell")}
+    )
+    entry = hass.config_entries.async_get_entry(main)
+    assert entry is not None
+
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "devices": [doorbell.id, "deleted"]}
+    )
+    await hass.async_block_till_done()
+
+    # The bridge itself and the doorbell take a slot each
+    assert hass.data[DATA_MANAGER].capacity(main) == bridge_size - 2
+
+
+async def test_new_entity_keeps_the_options_its_bridge_has(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a bridge that takes an entity keeps its options, and the other bridge too."""
+    _set_states(hass)
+    first = _legacy_bridge(
+        "First",
+        21063,
+        {CONF_INCLUDE_DOMAINS: ["light"]},
+        {"light.garage": {CONF_NAME: "First garage"}},
+    )
+    first.add_to_hass(hass)
+    second = _legacy_bridge(
+        "Second",
+        21070,
+        {CONF_INCLUDE_DOMAINS: ["light"]},
+        {"light.garage": {CONF_NAME: "Second garage"}},
+    )
+    second.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    hass.states.async_set("light.garage", "on")
+    await async_reconcile(hass, freezer)
+
+    assert "light.garage" in (
+        bridged_entities(hass, first.entry_id) | bridged_entities(hass, second.entry_id)
+    )
+    assert first.options["entity_config"]["light.garage"] == {CONF_NAME: "First garage"}
+    assert second.options["entity_config"]["light.garage"] == {
+        CONF_NAME: "Second garage"
+    }
