@@ -6,13 +6,13 @@ from pywemo import StandbyState
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.wemo.binary_sensor import (
     InsightBinarySensor,
     MakerBinarySensor,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -62,8 +62,8 @@ class TestMotion(EntityTestHelpers):
         pywemo_device.get_state.return_value = 1
         await hass.services.async_call(
             HA_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
-            {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: [wemo_entity.entity_id]},
             blocking=True,
         )
         assert hass.states.get(wemo_entity.entity_id).state == STATE_ON
@@ -72,8 +72,8 @@ class TestMotion(EntityTestHelpers):
         pywemo_device.get_state.return_value = 0
         await hass.services.async_call(
             HA_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
-            {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: [wemo_entity.entity_id]},
             blocking=True,
         )
         assert hass.states.get(wemo_entity.entity_id).state == STATE_OFF
