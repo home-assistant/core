@@ -1,19 +1,22 @@
 """Test the HomeKit config flow."""
 
+from typing import Any
 from unittest.mock import patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.homekit.const import (
     CONF_FILTER,
+    CONF_UNIQUE_LINKED_SENSORS,
     DEFAULT_PORT,
     DOMAIN,
     FIRST_BRIDGE_NAME,
 )
 from homeassistant.components.homekit.rules import Rules
 from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_IMPORT, ConfigFlowResult
-from homeassistant.const import CONF_NAME, CONF_PORT
+from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_ENTITY_ID, CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.entityfilter import CONF_INCLUDE_DOMAINS
@@ -99,9 +102,38 @@ async def test_bridge_step_stores_rules(hass: HomeAssistant) -> None:
     assert result["options"] == {"rules": Rules(domains=frozenset()).as_dict()}
 
 
-async def test_accessory_step(hass: HomeAssistant) -> None:
+DRIVEWAY = "camera.driveway"
+
+
+@pytest.mark.parametrize(
+    ("friendly_name", "flow_data", "title", "name", "unique_linked_sensors"),
+    [
+        pytest.param("Driveway", {}, "Driveway", "Driveway", True, id="new"),
+        # mDNS names take no characters of other scripts
+        pytest.param(
+            "車庫", {}, "車庫", "camera driveway", True, id="name_in_another_script"
+        ),
+        # It links its sensors as the bridge it came from did
+        pytest.param(
+            "Driveway",
+            {CONF_UNIQUE_LINKED_SENSORS: False},
+            "Driveway",
+            "Driveway",
+            False,
+            id="from_a_bridge",
+        ),
+    ],
+)
+async def test_accessory_step(
+    hass: HomeAssistant,
+    friendly_name: str,
+    flow_data: dict[str, Any],
+    title: str,
+    name: str,
+    unique_linked_sensors: bool,
+) -> None:
     """Test pairing an entity on its own, named after it, on a free port."""
-    hass.states.async_set("camera.driveway", "idle", {"friendly_name": "Driveway"})
+    hass.states.async_set(DRIVEWAY, "idle", {ATTR_FRIENDLY_NAME: friendly_name})
     with (
         patch(
             "homeassistant.components.homekit.config_flow.async_find_next_available_port",
@@ -113,20 +145,20 @@ async def test_accessory_step(hass: HomeAssistant) -> None:
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": "accessory"},
-            data={"entity_id": "camera.driveway"},
+            data={CONF_ENTITY_ID: DRIVEWAY, **flow_data},
         )
         await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "Driveway"
+    assert result["title"] == title
     assert result["data"] == {
-        "name": "Driveway",
-        "port": 21070,
+        CONF_NAME: name,
+        CONF_PORT: 21070,
         "mode": "accessory",
-        "unique_linked_sensors": True,
+        CONF_UNIQUE_LINKED_SENSORS: unique_linked_sensors,
         "filter": {
             "include_domains": [],
-            "include_entities": ["camera.driveway"],
+            "include_entities": [DRIVEWAY],
             "exclude_domains": [],
             "exclude_entities": [],
         },
