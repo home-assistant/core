@@ -964,6 +964,49 @@ async def test_backfill_resumes_where_the_recorder_stopped(
     )
 
 
+async def test_gap_in_backfill_keeps_the_import_progress(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    mock_trends: MockTrends,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test backfilled hours left alone for a hole are retried once it is filled.
+
+    They are older than the window, so would never be rewritten if counted done.
+    """
+    freezer.move_to(NOW)
+    last_imported = window()[0] - timedelta(hours=4)
+    store_last_imported(hass_storage, config_entry, last_imported)
+    async_import_statistics(
+        hass,
+        seed_metadata(USAGE),
+        [
+            StatisticData(
+                start=last_imported + timedelta(hours=offset), state=1.0, sum=1000.0
+            )
+            for offset in range(10)
+        ],
+    )
+    await async_wait_recording_done(hass)
+    mock_trends.missing = {last_imported + timedelta(hours=2)}
+
+    await setup_and_import(hass, config_entry, freezer)
+    assert await get_sums(hass, USAGE) == [1000.0] * 10
+    assert hass_storage[storage_key(config_entry)]["data"]["last_imported"] == (
+        last_imported.isoformat()
+    )
+
+    mock_trends.missing = set()
+    await trigger_trend_refresh(hass, freezer)
+    await async_wait_recording_done(hass)
+
+    assert await get_sums(hass, USAGE) == pytest.approx(
+        [1000.0, *(1000.0 + HOURLY_ENERGY["usage"] * offset for offset in range(1, 10))]
+    )
+
+
 async def test_long_outage_keeps_hours_until_restart(
     hass: HomeAssistant,
     mock_sense: MagicMock,
@@ -998,17 +1041,18 @@ async def test_long_outage_keeps_hours_until_restart(
         pytest.param(
             "UTC",
             [1.0, 1.0, 1.6, 1.5, 2.0, 2.2],
-            # 04:00 has no earlier reading, so takes a fifth of the day so far; the
-            # dip at 07:00 is rounding, so it adds nothing and is not taken back.
-            [0.2, 0.0, 0.6, 0.0, 0.4, 0.2],
+            # 04:00 and 05:00 share the day's first reading, so each takes a sixth
+            # of it; the dip at 07:00 is rounding, so it adds nothing and is not
+            # taken back.
+            [1.0 / 6, 1.0 / 6, 0.6, 0.0, 0.4, 0.2],
             id="within_a_day",
         ),
         pytest.param(
             "America/New_York",
             [8.0, 0.4, 0.4, 0.9, 1.0, 1.5],
             # 04:00 UTC is the last of 24 hours of the monitor's day; 05:00 starts the
-            # next, so its reading is all its own.
-            [8.0 / 24, 0.4, 0.0, 0.5, 0.1, 0.5],
+            # next and shares its first reading with 06:00.
+            [8.0 / 24, 0.2, 0.2, 0.5, 0.1, 0.5],
             id="across_the_monitor_day",
         ),
     ],
@@ -1110,3 +1154,49 @@ async def test_backfilled_hour_takes_no_netted_energy_from_later_hours(
     assert (await get_hourly(hass, TO_GRID))[1:] == pytest.approx(
         [0.25, 0.0, 0.5, 0.5, 0.5, 0.5, 0.5]
     )
+
+
+async def test_hour_filled_late_takes_its_share_from_the_next_hour(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    mock_trends: MockTrends,
+) -> None:
+    """Test an hour Sense answers for late does not count netted energy twice.
+
+    The hour after it was given the growth since the hour before the hole.
+    """
+    freezer.move_to(NOW)
+    hours = window()
+    mock_trends.netted = dict(zip(hours, [1.0, 5.0, 2.0, 2.5, 3.0, 3.5], strict=True))
+    mock_trends.missing = {hours[1]}
+    await setup_and_import(hass, config_entry, freezer)
+
+    mock_trends.missing = set()
+    await trigger_trend_refresh(hass, freezer)
+    await async_wait_recording_done(hass)
+
+    # 05:00 is capped at the 06:00 reading, which leaves 06:00 nothing of its own.
+    assert await get_hourly(hass, TO_GRID) == pytest.approx(
+        [0.2, 1.0, 0.0, 0.5, 0.5, 0.5]
+    )
+
+
+async def test_hours_read_together_share_the_day_snapshot(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    mock_trends: MockTrends,
+) -> None:
+    """Test hours fetched in one go share the day's netted energy they all read.
+
+    The hours of the day before them keep what the recorder gave them, so each hour
+    of the day so far takes an even share and none of it is lost.
+    """
+    freezer.move_to(NOW)
+    mock_trends.netted = dict.fromkeys(window(), 2.5)
+    await setup_and_import(hass, config_entry, freezer)
+
+    assert await get_hourly(hass, TO_GRID) == pytest.approx([0.25] * WINDOW_HOURS)
