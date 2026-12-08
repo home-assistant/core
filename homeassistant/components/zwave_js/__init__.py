@@ -124,7 +124,6 @@ from .const import (
     EVENT_VALUE_ADDED,
     EVENT_VALUE_UPDATED,
     FLOW_BUSY_CONTEXT,
-    FLOW_ENTRY_REMOVED_CONTEXT,
     FLOW_STEP_RESTORE_FAILED,
     LIB_LOGGER,
     LOGGER,
@@ -1352,15 +1351,12 @@ async def _async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) ->
     for flow in hass.config_entries.flow.async_progress_by_handler(
         DOMAIN, match_context={"entry_id": entry.entry_id}, include_uninitialized=True
     ):
-        # The progress result holds the flow's own context, so the flag reaches the flow
-        context = cast(dict[str, Any], flow["context"])
         if (
-            context.get(FLOW_BUSY_CONTEXT)
+            cast(dict[str, Any], flow["context"]).get(FLOW_BUSY_CONTEXT)
             or flow.get("step_id") == FLOW_STEP_RESTORE_FAILED
         ):
             # Aborting would cancel the flow's task, race its add-on config write
             # or drop its backup link, so the flow is kept and rediscovers when removed
-            context[FLOW_ENTRY_REMOVED_CONTEXT] = True
             continue
         hass.config_entries.flow.async_abort(flow["flow_id"])
 

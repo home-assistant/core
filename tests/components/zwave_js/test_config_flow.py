@@ -7916,10 +7916,12 @@ async def test_migration_overlapping_app_config_writes(
         await mock_set_addon_options(addon_slug, options)
 
     set_addon_options.side_effect = blocked_write
-    # A double submit of the unplug form runs the step twice
-    first_submit = hass.async_create_task(
+    # A double submit of the unplug form runs the step twice.
+    # The first one isn't tracked, so the test can wait for the app start.
+    first_submit = asyncio.create_task(
         hass.config_entries.flow.async_configure(flow_id, {})
     )
+    await asyncio.sleep(0)
     second_submit = hass.async_create_task(
         hass.config_entries.flow.async_configure(flow_id, {})
     )
@@ -7930,21 +7932,27 @@ async def test_migration_overlapping_app_config_writes(
     # The second write ends first, then the app start runs while the first write ends
     writes_done[1].set()
     await second_submit
-    writes_done[0].set()
-    await first_submit
+    set_addon_options.side_effect = mock_set_addon_options
     await hass.async_block_till_done()
 
-    # The app start finished the progress step
+    # The app start finished the progress step during the first write
     assert hass.config_entries.flow.async_get(flow_id)["step_id"] == (
         "finish_addon_setup"
     )
 
-    # The removal restores the app config
-    set_addon_options.side_effect = mock_set_addon_options
     await hass.config_entries.async_remove(integration.entry_id)
+
+    # The first write still runs, so the removal keeps the flow
+    assert hass.config_entries.flow.async_get(flow_id)
+
+    writes_done[0].set()
+    result = await first_submit
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_removed"
+
     await _async_wait_for_discovery_flows(hass)
 
-    # No busy section is left open, so the removal aborts the flow
     _assert_rediscovered(hass, flow_id)
 
 
@@ -8669,6 +8677,169 @@ async def test_usb_rediscovery_waits_for_app_config_restore_of_abandoned_flow(
 
     assert addon_options["device"] == "/test"
     _assert_rediscovered(hass, flow_id)
+
+
+@pytest.mark.usefixtures(
+    "supervisor", "addon_running", "force_usb_polling_watcher", "zwa2_connected"
+)
+async def test_remove_entry_waits_for_app_config_restore_of_kept_flow_closed_during_wait(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    addon_options: dict[str, Any],
+    set_addon_options: AsyncMock,
+    restart_addon: AsyncMock,
+    mock_scan_serial_ports: MagicMock,
+) -> None:
+    """Test the removal waits for a restore that a flow closed during the removal started."""
+    addon_options.update({"device": "/test", "s0_legacy_key": "old123"})
+    hass.config_entries.async_update_entry(
+        integration,
+        unique_id="1234",
+        data={**integration.data, "use_addon": True},
+    )
+    mock_scan_serial_ports.return_value = [ZWA2_USB_DEVICE]
+    await _async_usb_discovery(hass)
+    abandoned_flow_id = await _async_start_addon_reconfigure(hass, integration)
+    await hass.config_entries.flow.async_configure(
+        abandoned_flow_id,
+        {"usb_path": ZWA2_USB_DEVICE.device, "s0_legacy_key": "old123"},
+    )
+    await hass.async_block_till_done()
+    mock_set_addon_options = set_addon_options.side_effect
+    restores_done = [asyncio.Event(), asyncio.Event()]
+    restores_started = 0
+
+    async def blocked_restore(addon_slug: str, options: AddonsOptions) -> None:
+        nonlocal restores_started
+        restore_done = restores_done[restores_started]
+        restores_started += 1
+        await restore_done.wait()
+        await mock_set_addon_options(addon_slug, options)
+
+    set_addon_options.side_effect = blocked_restore
+    # The user closes the flow, which starts the first restore
+    hass.config_entries.flow.async_abort(abandoned_flow_id)
+    set_addon_options.side_effect = mock_set_addon_options
+    restart_done = asyncio.Event()
+
+    async def blocked_restart(addon_slug: str) -> None:
+        # The flow stays busy until the user closes it
+        await restart_done.wait()
+
+    restart_addon.side_effect = blocked_restart
+    kept_flow_id = await _async_start_addon_reconfigure(hass, integration)
+    result = await hass.config_entries.flow.async_configure(
+        kept_flow_id, {"usb_path": ZWA2_USB_DEVICE.device, "s0_legacy_key": "new123"}
+    )
+
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "start_addon"
+
+    remove_task = hass.async_create_task(
+        hass.config_entries.async_remove(integration.entry_id)
+    )
+    await asyncio.sleep(0)
+
+    # The removal keeps the flow restarting the app and waits for the first restore
+    assert hass.config_entries.flow.async_get(kept_flow_id)
+
+    set_addon_options.side_effect = blocked_restore
+    restart_addon.side_effect = None
+    # The user closes the kept flow, which starts the second restore
+    hass.config_entries.flow.async_abort(kept_flow_id)
+    restores_done[0].set()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    assert restores_started == 2
+    # The removal waits for the second restore too
+    assert not remove_task.done()
+
+    restores_done[1].set()
+    await remove_task
+    await hass.async_block_till_done()
+    await _async_wait_for_discovery_flows(hass)
+
+    # The second restore reverts the app config to the first flow's
+    assert addon_options["device"] == ZWA2_USB_DEVICE.device
+    assert addon_options["s0_legacy_key"] == "old123"
+    assert hass.config_entries.flow.async_progress_by_handler(DOMAIN) == []
+
+
+@pytest.mark.usefixtures("supervisor", "addon_running", "create_backup")
+async def test_remove_entry_waits_for_app_config_revert(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    addon_options: dict[str, Any],
+    set_addon_options: AsyncMock,
+    restart_addon: AsyncMock,
+    stop_addon: AsyncMock,
+    uninstall_addon: AsyncMock,
+) -> None:
+    """Test the removal stops and uninstalls the app after a flow reverted its config."""
+    addon_options.update({"device": "/test", "s0_legacy_key": "old123"})
+    hass.config_entries.async_update_entry(
+        integration,
+        unique_id="1234",
+        data={
+            **integration.data,
+            "use_addon": True,
+            "integration_created_addon": True,
+        },
+    )
+    flow_id = await _async_start_addon_reconfigure(hass, integration)
+    mock_set_addon_options = set_addon_options.side_effect
+    revert_done = asyncio.Event()
+    restarts_before_stop: list[int] = []
+
+    async def blocked_revert(addon_slug: str, options: AddonsOptions) -> None:
+        await revert_done.wait()
+        await mock_set_addon_options(addon_slug, options)
+
+    async def fail_restart(addon_slug: str) -> None:
+        # The revert writes the app config next
+        restart_addon.side_effect = None
+        set_addon_options.side_effect = blocked_revert
+        raise SupervisorError
+
+    async def stop(addon_slug: str) -> None:
+        restarts_before_stop.append(restart_addon.call_count)
+
+    restart_addon.side_effect = fail_restart
+    stop_addon.side_effect = stop
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"usb_path": "/new", "s0_legacy_key": "old123"}
+    )
+
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "start_addon"
+
+    await hass.async_block_till_done()
+    revert_task = hass.async_create_task(
+        hass.config_entries.flow.async_configure(flow_id)
+    )
+    await asyncio.sleep(0)
+
+    assert set_addon_options.call_count == 2
+
+    remove_task = hass.async_create_task(
+        hass.config_entries.async_remove(integration.entry_id)
+    )
+    await asyncio.sleep(0)
+
+    # The removal waits for the revert before it stops the app
+    assert stop_addon.call_count == 0
+
+    revert_done.set()
+    result = await revert_task
+    await remove_task
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "addon_start_failed"
+    assert addon_options["device"] == "/test"
+    # The revert restarted the app before the removal stopped it
+    assert restarts_before_stop == [2]
+    assert uninstall_addon.call_count == 1
 
 
 @pytest.mark.usefixtures("supervisor", "addon_running", "stop_addon", "create_backup")

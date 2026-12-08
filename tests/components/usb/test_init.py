@@ -2127,6 +2127,7 @@ async def test_rediscover(hass: HomeAssistant) -> None:
         {"domain": "test1", "vid": "3039", "pid": "3039"},
         {"domain": "test2", "vid": "3039", "pid": "3039"},
         {"domain": "test3", "vid": "303A", "pid": "303A"},
+        {"domain": "test4", "vid": "303A"},
     ]
     port1 = USBDevice(
         device=slae_sh_device.device,
@@ -2181,6 +2182,11 @@ async def test_rediscover(hass: HomeAssistant) -> None:
         mock_create_flow.reset_mock()
 
         usb.async_rediscover(hass, "unknown")
+
+        assert mock_create_flow.mock_calls == []
+
+        # The more specific test3 matcher wins port2, like in the original discovery
+        usb.async_rediscover(hass, "test4")
 
         assert mock_create_flow.mock_calls == []
         assert port_event_callback.mock_calls == []

@@ -45,16 +45,15 @@ CONF_USE_ADDON = "use_addon"
 CONF_DATA_COLLECTION_OPTED_IN = "data_collection_opted_in"
 DOMAIN = "zwave_js"
 
-# Config flow context flags. A busy flow runs work that aborting would cancel or
-# race, so removing its entry flags it instead of aborting it.
+# A busy config flow runs work that aborting would cancel or race,
+# so removing its entry keeps the flow instead of aborting it.
 FLOW_BUSY_CONTEXT = "zwave_js_flow_busy"
-FLOW_ENTRY_REMOVED_CONTEXT = "zwave_js_flow_entry_removed"
 # The form links the network backup, so removing the entry keeps the flow
 FLOW_STEP_RESTORE_FAILED = "restore_failed"
 
 # Config entries being removed
 DATA_ENTRY_REMOVALS: HassKey[set[str]] = HassKey(f"{DOMAIN}_entry_removals")
-# Add-on config restores of aborted config flows
+# Add-on config restores of config flows
 DATA_ADDON_CONFIG_RESTORES: HassKey[set[asyncio.Task[None]]] = HassKey(
     f"{DOMAIN}_addon_config_restores"
 )

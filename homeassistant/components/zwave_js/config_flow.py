@@ -57,7 +57,6 @@ from .const import (
     DATA_ENTRY_REMOVALS,
     DOMAIN,
     FLOW_BUSY_CONTEXT,
-    FLOW_ENTRY_REMOVED_CONTEXT,
     FLOW_STEP_RESTORE_FAILED,
 )
 from .helpers import CannotConnect, async_get_version_info, format_home_id_for_display
@@ -1240,9 +1239,9 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_remove(self) -> None:
         """Recover the config entry, and rediscover if the entry was removed."""
         restore_task = self._async_recover_entry()
-        if not cast(dict[str, Any], self.context).get(FLOW_ENTRY_REMOVED_CONTEXT):
+        if not self._async_entry_removed():
             return
-        # The entry removal kept this flow, which blocked the rediscovery
+        # A flow kept by the entry removal blocks the rediscovery until it closes
         if restore_task is None:
             self._async_rediscover_after_removal()
         else:
@@ -1277,16 +1276,23 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             # The flow changed the add-on config without completing.
             # Restore the config before reloading the entry, so the entry
             # doesn't adopt the unconfirmed adapter and keys on setup.
-            restore_task = self.hass.async_create_task(
-                self._async_restore_addon_config_and_reload(original_config)
-            )
-            # The entry removal waits for the restore before it rediscovers
-            restores = self.hass.data.setdefault(DATA_ADDON_CONFIG_RESTORES, set())
-            restores.add(restore_task)
-            restore_task.add_done_callback(restores.discard)
-            return restore_task
+            return self._async_start_addon_config_restore(original_config)
         self._async_schedule_entry_reload()
         return None
+
+    @callback
+    def _async_start_addon_config_restore(
+        self, original_config: dict[str, Any]
+    ) -> asyncio.Task[None]:
+        """Start restoring the add-on config and reloading the config entry."""
+        restore_task = self.hass.async_create_task(
+            self._async_restore_addon_config_and_reload(original_config)
+        )
+        # The entry removal waits for the restore before it changes the add-on
+        restores = self.hass.data.setdefault(DATA_ADDON_CONFIG_RESTORES, set())
+        restores.add(restore_task)
+        restore_task.add_done_callback(restores.discard)
+        return restore_task
 
     async def _async_restore_addon_config_and_reload(
         self, original_config: dict[str, Any]
@@ -1946,7 +1952,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                 # doesn't restore the add-on config a second time.
                 self._addon_setup.original_config = None
                 self._entry_unloaded_by_flow = False
-                await self._async_restore_addon_config_and_reload(original_config)
+                await self._async_start_addon_config_restore(original_config)
         return self.async_abort(reason=reason)
 
     async def _async_backup_network(self) -> None:
