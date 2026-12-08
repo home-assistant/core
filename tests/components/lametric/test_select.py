@@ -21,8 +21,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lametric.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -153,7 +153,10 @@ async def test_screensaver_mode(
     state = hass.states.get(ENTITY_SCREENSAVER_MODE)
     assert state
     assert state.state == "time_based"
-    assert state.attributes.get(ATTR_OPTIONS) == ["time_based", "when_dark"]
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
+        "time_based",
+        "when_dark",
+    ]
 
     entry = entity_registry.async_get(state.entity_id)
     assert entry

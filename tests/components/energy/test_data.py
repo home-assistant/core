@@ -1770,6 +1770,7 @@ FIXED_COST = {
                     "period": "year",
                 },
                 {**FIXED_COST, "id": "water", "type": "water"},
+                {**FIXED_COST, "id": "heat", "type": "heat"},
             ],
             [
                 FIXED_COST,
@@ -1781,6 +1782,7 @@ FIXED_COST = {
                     "period": "year",
                 },
                 {**FIXED_COST, "id": "water", "type": "water"},
+                {**FIXED_COST, "id": "heat", "type": "heat"},
             ],
             id="several_with_negative_amount",
         ),
