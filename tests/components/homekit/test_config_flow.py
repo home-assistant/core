@@ -96,20 +96,30 @@ async def test_bridge_step_stores_rules(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
-    ("entity_config", "expected"),
+    ("bridged", "expected"),
     [
-        pytest.param({}, {"video_codec": "copy"}, id="defaults"),
         pytest.param(
-            {"name": "Front", "video_codec": "libx264"},
-            {"name": "Front", "video_codec": "libx264"},
+            {},
+            {"entity_config": {"camera.driveway": {"video_codec": "copy"}}},
+            id="new",
+        ),
+        # It keeps the stream it had on its bridge
+        pytest.param({"entity_config": {}}, {}, id="bridged_without_options"),
+        pytest.param(
+            {"entity_config": {"name": "Front", "video_codec": "libx264"}},
+            {
+                "entity_config": {
+                    "camera.driveway": {"name": "Front", "video_codec": "libx264"}
+                }
+            },
             id="options_from_bridge",
         ),
     ],
 )
 async def test_accessory_step(
-    hass: HomeAssistant, entity_config: dict[str, Any], expected: dict[str, Any]
+    hass: HomeAssistant, bridged: dict[str, Any], expected: dict[str, Any]
 ) -> None:
-    """Test pairing a camera on its own uses its native stream, unless set before."""
+    """Test pairing a camera on its own uses its native stream, unless it was bridged."""
     hass.states.async_set("camera.driveway", "idle", {"friendly_name": "Driveway"})
     with (
         patch(
@@ -122,7 +132,7 @@ async def test_accessory_step(
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": "accessory"},
-            data={"entity_id": "camera.driveway", "entity_config": entity_config},
+            data={"entity_id": "camera.driveway", **bridged},
         )
         await hass.async_block_till_done()
 
@@ -139,28 +149,35 @@ async def test_accessory_step(
             "exclude_domains": [],
             "exclude_entities": [],
         },
-        "entity_config": {"camera.driveway": expected},
+        **expected,
     }
 
 
 @pytest.mark.parametrize(
-    ("entity_config", "expected"),
+    ("bridged", "expected"),
     [
         pytest.param(
             {},
             {
-                "video_codec": "copy",
-                "linked_motion_sensor": "binary_sensor.driveway_motion",
-                "camera_mode": "secure_video",
+                "camera.driveway": {
+                    "video_codec": "copy",
+                    "linked_motion_sensor": "binary_sensor.driveway_motion",
+                    "camera_mode": "secure_video",
+                }
             },
             id="new_camera",
         ),
         # Standard mode is stored by leaving it out, so it is not detected
-        pytest.param({"name": "Front"}, {"name": "Front"}, id="options_from_bridge"),
+        pytest.param(
+            {"entity_config": {"name": "Front"}},
+            {"camera.driveway": {"name": "Front"}},
+            id="options_from_bridge",
+        ),
+        pytest.param({"entity_config": {}}, {}, id="bridged_without_options"),
     ],
 )
 async def test_accessory_step_camera_mode(
-    hass: HomeAssistant, entity_config: dict[str, Any], expected: dict[str, Any]
+    hass: HomeAssistant, bridged: dict[str, Any], expected: dict[str, Any]
 ) -> None:
     """Test a camera with a motion sensor records only if it did not run before."""
     hass.states.async_set("camera.driveway", "idle", {"friendly_name": "Driveway"})
@@ -179,11 +196,11 @@ async def test_accessory_step_camera_mode(
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": "accessory"},
-            data={"entity_id": "camera.driveway", "entity_config": entity_config},
+            data={"entity_id": "camera.driveway", **bridged},
         )
         await hass.async_block_till_done()
 
-    assert result["data"]["entity_config"] == {"camera.driveway": expected}
+    assert result["data"].get("entity_config", {}) == expected
 
 
 async def test_import(hass: HomeAssistant) -> None:

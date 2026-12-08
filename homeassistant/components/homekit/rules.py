@@ -412,7 +412,8 @@ def async_rules_from_legacy_config(
     entity_filter = FILTER_SCHEMA(config.get(CONF_FILTER, {}))
     exclude_accessory_mode = config.get(CONF_EXCLUDE_ACCESSORY_MODE, False)
     lookup = LocationLookup(hass)
-    shared: list[str] = []
+    # Unloaded entities keep their slots, so loaded ones over the limit wait
+    shared: list[str] = list(unloaded)
     over_limit: set[str] = set()
     for state in hass.states.async_all():
         entity_id = state.entity_id
@@ -429,7 +430,6 @@ def async_rules_from_legacy_config(
             continue
         shared.append(entity_id)
 
-    shared.extend(entity_id for entity_id in unloaded if entity_id not in shared)
     rules = rules_from_filter(config.get(CONF_FILTER, {}))
     shared_set = set(shared)
     matched = {
