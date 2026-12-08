@@ -7,34 +7,8 @@ components. Instead call the service directly.
 from typing import Any
 
 from homeassistant.components.vacuum import DOMAIN, VacuumService, VacuumServiceArgument
-from homeassistant.const import (
-    ENTITY_MATCH_ALL,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    TargetKey,
-)
+from homeassistant.const import ENTITY_MATCH_ALL, TargetKey
 from homeassistant.core import HomeAssistant
-
-
-async def async_turn_on(hass: HomeAssistant, entity_id: str = ENTITY_MATCH_ALL) -> None:
-    """Turn all or specified vacuum on."""
-    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else None
-    await hass.services.async_call(DOMAIN, SERVICE_TURN_ON, data, blocking=True)
-
-
-async def async_turn_off(
-    hass: HomeAssistant, entity_id: str = ENTITY_MATCH_ALL
-) -> None:
-    """Turn all or specified vacuum off."""
-    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else None
-    await hass.services.async_call(DOMAIN, SERVICE_TURN_OFF, data, blocking=True)
-
-
-async def async_toggle(hass: HomeAssistant, entity_id: str = ENTITY_MATCH_ALL) -> None:
-    """Toggle all or specified vacuum."""
-    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else None
-    await hass.services.async_call(DOMAIN, SERVICE_TOGGLE, data, blocking=True)
 
 
 async def async_locate(hass: HomeAssistant, entity_id: str = ENTITY_MATCH_ALL) -> None:

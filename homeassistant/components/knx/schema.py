@@ -550,6 +550,9 @@ class CoverSchema(KNXPlatformSchema):
                 probatio.Optional(CoverConf.INVERT_UPDOWN, default=False): cv.boolean,
                 probatio.Optional(CoverConf.INVERT_POSITION, default=False): cv.boolean,
                 probatio.Optional(CoverConf.INVERT_ANGLE, default=False): cv.boolean,
+                probatio.Optional(
+                    CoverConf.OPEN_TILT_POSITION, default=100
+                ): probatio.All(probatio.Coerce(int), probatio.Range(min=0, max=100)),
                 probatio.Optional(CONF_DEVICE_CLASS): COVER_DEVICE_CLASSES_SCHEMA,
                 probatio.Optional(
                     CONF_SYNC_STATE, default=True

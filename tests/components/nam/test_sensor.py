@@ -21,10 +21,9 @@ from homeassistant.components.homeassistant import (
 from homeassistant.components.nam.const import DEFAULT_UPDATE_INTERVAL, DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN, SensorDeviceClass
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     CommonServiceArgument,
+    EntityStateAttribute,
     Platform,
     UnitOfTemperature,
 )
@@ -90,8 +89,14 @@ async def test_incomplete_data_after_device_restart(
     state = hass.states.get("sensor.nettigo_air_monitor_heca_temperature")
     assert state
     assert state.state == "7.95"
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TEMPERATURE
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
 
     mock_nam_client.async_update.return_value = replace(
         NAM_SENSORS, heca_temperature=None

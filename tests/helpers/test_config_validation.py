@@ -2,6 +2,7 @@
 
 from collections import OrderedDict
 from collections.abc import Callable
+import copy
 from datetime import date, timedelta
 import enum
 from functools import partial
@@ -32,6 +33,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.config_validation import TRIGGER_SCHEMA
 from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml import load_yaml_dict
+from homeassistant.util.yaml.objects import NodeDictClass
 
 
 def test_boolean() -> None:
@@ -770,7 +772,15 @@ def test_icon() -> None:
     """Test icon validation."""
     schema = probatio.Schema(cv.icon)
 
-    for value in (False, "work", "mdi:wo rk", "mdi:\twork", "mdi: work"):
+    for value in (
+        False,
+        "work",
+        "mdi:wo rk",
+        "mdi:\twork",
+        "mdi: work",
+        ["mdi:work"],
+        {"mdi:work"},
+    ):
         with pytest.raises(probatio.MultipleInvalid):
             schema(value)
 
@@ -937,7 +947,7 @@ def test_service_schema(hass: HomeAssistant, config: dict[str, Any]) -> None:
     # Ensure service is migrated to action
     assert "service" not in validated
     assert "action" in validated
-    assert validated["action"] == config.get("service", config["action"])
+    assert validated["action"] == config.get("service", config.get("action"))
 
 
 @pytest.mark.parametrize(
@@ -980,6 +990,71 @@ def test_invalid_service_schema(
     """Test service_schema validation fails."""
     with pytest.raises(probatio.MultipleInvalid):
         cv.SERVICE_SCHEMA(config)
+
+
+@pytest.mark.parametrize(
+    ("schema", "config", "expected_path"),
+    [
+        pytest.param(cv.SERVICE_SCHEMA, {"service": 5}, ["service"], id="service"),
+        pytest.param(cv.SERVICE_SCHEMA, {"action": 5}, ["action"], id="action"),
+        pytest.param(
+            cv.SERVICE_SCHEMA,
+            {"service": "light.turn_on", "response_variable": 5},
+            ["response_variable"],
+            id="other_key",
+        ),
+        pytest.param(
+            cv.script_action, {"service": 5}, ["service"], id="script_action_service"
+        ),
+        pytest.param(
+            cv.SCRIPT_SCHEMA, [{"service": 5}], [0, "service"], id="script_service"
+        ),
+        pytest.param(
+            cv.SCRIPT_SCHEMA, [{"action": 5}], [0, "action"], id="script_action"
+        ),
+        pytest.param(
+            cv.SCRIPT_SCHEMA,
+            [
+                {"action": "light.turn_on"},
+                {
+                    "if": [],
+                    "then": [
+                        {
+                            "choose": [
+                                {
+                                    "conditions": [],
+                                    "sequence": [
+                                        {"service": "light.turn_on"},
+                                        {"parallel": [{"service": 5}]},
+                                    ],
+                                }
+                            ]
+                        }
+                    ],
+                },
+            ],
+            [1, "then", 0, "choose", 0, "sequence", 1, "parallel", 0, "service"],
+            id="script_nested_service",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("hass")
+def test_service_schema_error_path(
+    schema: Callable[[Any], Any], config: Any, expected_path: list[str | int]
+) -> None:
+    """Test an error of the service to call is located at the key which was written."""
+    with pytest.raises(probatio.MultipleInvalid) as excinfo:
+        schema(config)
+
+    assert [error.path for error in excinfo.value.errors] == [expected_path]
+
+
+@pytest.mark.parametrize("key", ["service", "action"])
+def test_service_schema_keeps_dict_type(key: str) -> None:
+    """Test the validated action has the type of a dict loaded from YAML."""
+    config = NodeDictClass({key: "light.turn_on"})
+
+    assert type(cv.SERVICE_SCHEMA(config)) is NodeDictClass
 
 
 def test_entity_service_schema() -> None:
@@ -2154,6 +2229,137 @@ def test_deprecated_or_removed_location_survives_schema_rebuild(
     assert f"The 'mars' option near {config_file}:1 {option_status}" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("validator", "config", "expected"),
+    [
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter"),
+            {"mars": True, "venus": [1]},
+            {"venus": [1], "jupiter": True},
+            id="deprecated_with_replacement_old_key",
+        ),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter"),
+            {"mars": True, "jupiter": False},
+            {"jupiter": False},
+            id="deprecated_with_replacement_both_keys",
+        ),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter", default=False),
+            {"mars": True, "jupiter": False},
+            {"jupiter": True},
+            id="deprecated_with_replacement_and_default_both_keys",
+        ),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter", default=False),
+            {"venus": [1]},
+            {"venus": [1], "jupiter": False},
+            id="deprecated_with_replacement_and_default_no_key",
+        ),
+        pytest.param(
+            cv.removed("mars", raise_if_present=False),
+            {"mars": True, "venus": [1]},
+            {"venus": [1]},
+            id="removed_not_raising_old_key",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("caplog")
+def test_deprecated_or_removed_returns_changed_copy(
+    validator: Callable[[dict], dict],
+    config: dict[str, Any],
+    expected: dict[str, Any],
+) -> None:
+    """Test the config is not changed when a key is moved, added or removed."""
+    original = dict(config)
+
+    validated = validator(config)
+
+    assert validated == expected
+    assert validated is not config
+    assert config == original
+
+
+@pytest.mark.parametrize(
+    ("validator", "config"),
+    [
+        pytest.param(cv.deprecated("mars"), {"mars": True}, id="deprecated_old_key"),
+        pytest.param(
+            cv.deprecated("mars", default=False),
+            {"venus": True},
+            id="deprecated_with_default_no_key",
+        ),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter"),
+            {"jupiter": True},
+            id="deprecated_with_replacement_new_key",
+        ),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter"),
+            {"venus": True},
+            id="deprecated_with_replacement_no_key",
+        ),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter", default=False),
+            {"jupiter": True},
+            id="deprecated_with_replacement_and_default_new_key",
+        ),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter", default=False),
+            {"jupiter": False},
+            id="deprecated_with_replacement_and_default_new_key_is_default",
+        ),
+        pytest.param(
+            cv.removed("mars", raise_if_present=False),
+            {"venus": True},
+            id="removed_not_raising_no_key",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("caplog")
+def test_deprecated_or_removed_returns_unchanged_config(
+    validator: Callable[[dict], dict], config: dict[str, Any]
+) -> None:
+    """Test the config is returned as is when there is nothing to change."""
+    assert validator(config) is config
+
+
+@pytest.mark.parametrize(
+    ("validator", "option_status"),
+    [
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter"),
+            "is deprecated",
+            id="deprecated_with_replacement",
+        ),
+        pytest.param(
+            cv.removed("mars", raise_if_present=False),
+            "has been removed",
+            id="removed_not_raising",
+        ),
+    ],
+)
+def test_deprecated_or_removed_copy_keeps_location(
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    validator: Callable[[dict], dict],
+    option_status: str,
+) -> None:
+    """Test the changed copy has the location, for the next validator in a chain."""
+    config_file = tmp_path / "configuration.yaml"
+    config_file.write_text("mars: blah\nvenus: blah\n", encoding="utf8")
+    config = load_yaml_dict(str(config_file))
+
+    validated = probatio.All(validator, cv.deprecated("venus"))(config)
+
+    assert type(validated) is type(config)
+    assert "mars" not in validated
+    assert "mars" in config
+    assert len(caplog.records) == 2
+    assert f"The 'mars' option near {config_file}:1 {option_status}" in caplog.text
+    assert f"The 'venus' option near {config_file}:1 is deprecated" in caplog.text
+
+
 def test_key_dependency() -> None:
     """Test key_dependency validator."""
     schema = probatio.Schema(cv.key_dependency("beer", "soda"))
@@ -2741,6 +2947,107 @@ def test_script_parallel_branches_invalid(parallel: Any, error: str) -> None:
     with pytest.raises(probatio.Invalid) as excinfo:
         cv.SCRIPT_SCHEMA([{"parallel": parallel}])
     assert str(excinfo.value) == error
+
+
+_DEVICE_ACTION = {
+    "device_id": "abc",
+    "domain": "light",
+    "type": "turn_on",
+    "enabled": "{{ false }}",
+    "metadata": {},
+    "note": "A note",
+}
+_DEVICE_CONDITION = {
+    "condition": "device",
+    "device_id": "abc",
+    "domain": "light",
+    "type": "is_on",
+    "enabled": "{{ false }}",
+    "metadata": {},
+}
+
+
+@pytest.mark.parametrize(
+    ("schema", "config", "path", "expected"),
+    [
+        pytest.param(
+            cv.SCRIPT_SCHEMA, [_DEVICE_ACTION], [0], _DEVICE_ACTION, id="action"
+        ),
+        pytest.param(
+            cv.SCRIPT_SCHEMA,
+            [_DEVICE_CONDITION],
+            [0],
+            _DEVICE_CONDITION,
+            id="condition_action",
+        ),
+        pytest.param(
+            cv.SCRIPT_SCHEMA,
+            [{"if": [_DEVICE_CONDITION], "then": []}],
+            [0, "if", 0],
+            _DEVICE_CONDITION,
+            id="if_condition",
+        ),
+        pytest.param(
+            cv.SCRIPT_SCHEMA,
+            [{"if": [], "then": [_DEVICE_ACTION]}],
+            [0, "then", 0],
+            _DEVICE_ACTION,
+            id="if_action",
+        ),
+        pytest.param(
+            cv.CONDITIONS_SCHEMA,
+            [_DEVICE_CONDITION],
+            [0],
+            _DEVICE_CONDITION,
+            id="condition",
+        ),
+        pytest.param(
+            cv.CONDITION_SCHEMA,
+            {"condition": "not", "conditions": [_DEVICE_CONDITION]},
+            ["conditions", 0],
+            _DEVICE_CONDITION,
+            id="not_condition",
+        ),
+        pytest.param(
+            cv.CONDITION_SCHEMA,
+            {"or": [_DEVICE_CONDITION]},
+            ["conditions", 0],
+            _DEVICE_CONDITION,
+            id="or_shorthand",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("hass")
+def test_device_automation_validated_as_written(
+    schema: Callable[[Any], Any],
+    config: Any,
+    path: list[str | int],
+    expected: dict[str, Any],
+) -> None:
+    """Test device actions and conditions are returned as written.
+
+    device_automation and the platform of the action or condition convert them.
+    """
+    validated = schema(copy.deepcopy(config))
+    for key in path:
+        validated = validated[key]
+    assert validated == expected
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param(_DEVICE_ACTION, id="action"),
+        pytest.param(_DEVICE_CONDITION, id="condition_action"),
+    ],
+)
+@pytest.mark.usefixtures("hass")
+def test_device_automation_invalid(config: dict[str, Any]) -> None:
+    """Test device actions and conditions are validated as written."""
+    with pytest.raises(
+        probatio.Invalid, match="invalid boolean value {{ invalid at 'enabled'"
+    ):
+        cv.script_action({**config, "enabled": "{{ invalid"})
 
 
 _STATE_CONDITION = {"condition": "state", "entity_id": "light.a", "state": "on"}
@@ -4120,6 +4427,22 @@ def test_renamed(caplog: pytest.LogCaptureFixture, schema) -> None:
     # Check error handling if data is not a dict
     with pytest.raises(probatio.Invalid, match="expected a mapping"):
         renamed_schema([])
+
+
+def test_renamed_copy_keeps_location(
+    caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
+    """Test the renamed copy has the location, for the next validator in a chain."""
+    config_file = tmp_path / "configuration.yaml"
+    config_file.write_text("mors: blah\nvenus: blah\n", encoding="utf8")
+    config = load_yaml_dict(str(config_file))
+
+    validated = probatio.All(cv.renamed("mors", "mars"), cv.deprecated("venus"))(config)
+
+    assert type(validated) is type(config)
+    assert list(validated) == ["venus", "mars"]
+    assert list(config) == ["mors", "venus"]
+    assert f"The 'venus' option near {config_file}:1 is deprecated" in caplog.text
 
 
 def test_stop_action_schema_error_false_with_response() -> None:
