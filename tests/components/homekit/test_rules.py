@@ -62,11 +62,11 @@ def states(hass: HomeAssistant) -> None:
                 "light.porch",
                 "switch.fountain",
             },
-            id="default_types",
+            id="default_domains",
         ),
         pytest.param(Rules.empty(), set(), id="empty"),
         pytest.param(
-            Rules(types=frozenset({"lights"}), never=("light.porch",)),
+            Rules(domains=frozenset({"light"}), never=("light.porch",)),
             {"light.kitchen"},
             id="never",
         ),
@@ -89,9 +89,9 @@ def states(hass: HomeAssistant) -> None:
             id="tv_kept_on_bridge_by_exception",
         ),
         pytest.param(
-            Rules(types=frozenset({"media_players"})),
+            Rules(domains=frozenset({"media_player"})),
             set(),
-            id="tv_never_bridged_by_type",
+            id="tv_never_bridged_by_domain",
         ),
     ],
 )
@@ -154,7 +154,7 @@ async def test_where_follows_device_area_and_floor(
 def test_rules_round_trip() -> None:
     """Test rules survive storage and the websocket API."""
     rules = Rules(
-        types=frozenset({"lights"}),
+        domains=frozenset({"light"}),
         labels=frozenset({"outdoor"}),
         areas=frozenset({"kitchen"}),
         floors=frozenset({"ground"}),
@@ -224,18 +224,23 @@ async def test_rules_from_filter_share_the_same(
             {"include_domains": ["switch"], "exclude_domains": ["switch"]},
             id="include_and_exclude_domain",
         ),
+        pytest.param(
+            {"include_domains": ["switch"], "include_entity_globs": ["input_*.guest"]},
+            id="include_glob_next_to_domain",
+        ),
     ],
 )
-async def test_rules_from_filter_leave_out_new_domains(
+async def test_rules_from_filter_share_later_entities_the_same(
     hass: HomeAssistant, entity_filter: dict[str, Any]
 ) -> None:
-    """Test converted filters keep out entities of domains their types also cover.
+    """Test converted filters share entities that appear later as the filter did.
 
-    The states are set after the conversion, as entities that appear later.
+    The states are set after the conversion.
     """
     rules = rules_from_filter(entity_filter)
     hass.states.async_set("switch.fountain", "off")
     hass.states.async_set("input_boolean.guest", "off")
+    hass.states.async_set("input_boolean.alarm_armed", "off")
     hass.states.async_set("remote.hall", "on")
     hass.states.async_set(
         "binary_sensor.door", "off", {"device_class": BinarySensorDeviceClass.DOOR}
@@ -295,14 +300,14 @@ async def test_preview_rules(hass: HomeAssistant) -> None:
     bridges = {"main": ["light.kitchen"], "other": ["switch.fountain"]}
 
     preview = async_preview_rules(
-        hass, Rules(types=frozenset({"lights"})), bridges, ["main", "other"], set()
+        hass, Rules(domains=frozenset({"light"})), bridges, ["main", "other"], set()
     )
 
     assert preview.added == ["light.porch"]
     assert preview.no_longer_matching == ["switch.fountain"]
     # Only the bridges in scope are checked, and accessories are never added
     preview = async_preview_rules(
-        hass, Rules(types=frozenset({"lights"})), bridges, ["main"], {"light.porch"}
+        hass, Rules(domains=frozenset({"light"})), bridges, ["main"], {"light.porch"}
     )
     assert preview.added == []
     assert preview.no_longer_matching == []
@@ -330,8 +335,8 @@ async def test_merge_exceptions(
 
     exceptions = async_merge_exceptions(
         hass,
-        Rules(types=frozenset({"lights"})),
-        [Rules(types=frozenset({"switches"}))],
+        Rules(domains=frozenset({"light"})),
+        [Rules(domains=frozenset({"switch"}))],
         bridges,
         {"switch.pump"},
     )
@@ -431,36 +436,5 @@ async def test_rules_from_legacy_config_over_the_limit(hass: HomeAssistant) -> N
     assert async_matching_states(hass, rules) == {
         "light.kitchen",
         "light.porch",
-        "switch.fountain",
-    }
-
-
-async def test_rules_from_legacy_config_pattern_next_to_domains(
-    hass: HomeAssistant,
-) -> None:
-    """Test a pattern next to included domains keeps what it matched by name.
-
-    The switches type also covers input booleans, which the filter did not
-    include as a whole, so one added later is only shared once added.
-    """
-    hass.states.async_set("switch.fountain", "off")
-    hass.states.async_set("input_boolean.guest_mode", "off")
-    hass.states.async_set("input_boolean.alarm_armed", "off")
-    config = {
-        "filter": {
-            "include_domains": ["switch"],
-            "include_entity_globs": ["input_boolean.guest*"],
-        }
-    }
-
-    rules, shared = async_rules_from_legacy_config(hass, config)
-    hass.states.async_set("input_boolean.guest_room", "off")
-    hass.states.async_set("input_boolean.vacation", "off")
-
-    assert sorted(shared) == ["input_boolean.guest_mode", "switch.fountain"]
-    assert rules.always == ("input_boolean.guest_mode",)
-    assert rules.always_globs == ()
-    assert async_matching_states(hass, rules) == {
-        "input_boolean.guest_mode",
         "switch.fountain",
     }

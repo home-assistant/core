@@ -26,18 +26,16 @@ from homeassistant.helpers.entityfilter import (
 )
 
 from .accessories import get_accessory_type
-from .const import CONF_EXCLUDE_ACCESSORY_MODE, CONF_FILTER, MAX_DEVICES
-from .share_types import (
-    DEFAULT_SHARE_TYPES,
-    SHARE_TYPE_DOMAINS,
-    ShareTypeId,
-    share_type_domains,
-    share_types_for_domains,
-    state_share_type,
+from .const import (
+    CONF_EXCLUDE_ACCESSORY_MODE,
+    CONF_FILTER,
+    DEFAULT_SHARED_DOMAINS,
+    MAX_DEVICES,
+    SHARED_DOMAINS,
 )
 from .util import get_media_player_features, state_needs_accessory_mode
 
-ATTR_TYPES = "types"
+ATTR_DOMAINS = "domains"
 ATTR_WHERE = "where"
 ATTR_AREAS = "areas"
 ATTR_FLOORS = "floors"
@@ -50,8 +48,8 @@ ATTR_NEVER_GLOBS = "never_globs"
 
 RULES_SCHEMA = probatio.Schema(
     {
-        probatio.Optional(ATTR_TYPES, default=None): probatio.Any(
-            None, [probatio.Coerce(ShareTypeId)]
+        probatio.Optional(ATTR_DOMAINS, default=None): probatio.Any(
+            None, [probatio.In(SHARED_DOMAINS)]
         ),
         probatio.Optional(ATTR_WHERE, default=None): probatio.Any(
             None,
@@ -73,11 +71,11 @@ RULES_SCHEMA = probatio.Schema(
 class Rules:
     """What a bridge, or Apple Home as a whole, shares.
 
-    `types` None means the default types, `areas` None the whole home.
-    Exceptions win over types and places.
+    `domains` None means the default domains, `areas` None the whole home.
+    Exceptions win over domains and places.
     """
 
-    types: frozenset[str] | None = None
+    domains: frozenset[str] | None = None
     areas: frozenset[str] | None = None
     floors: frozenset[str] = frozenset()
     labels: frozenset[str] = frozenset()
@@ -107,7 +105,7 @@ class Rules:
     @classmethod
     def empty(cls) -> Self:
         """Return rules that share nothing."""
-        return cls(types=frozenset())
+        return cls(domains=frozenset())
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Self:
@@ -115,7 +113,9 @@ class Rules:
         data = RULES_SCHEMA(dict(data))
         where = data[ATTR_WHERE]
         return cls(
-            types=None if data[ATTR_TYPES] is None else frozenset(data[ATTR_TYPES]),
+            domains=None
+            if data[ATTR_DOMAINS] is None
+            else frozenset(data[ATTR_DOMAINS]),
             areas=None if where is None else frozenset(where[ATTR_AREAS]),
             floors=frozenset() if where is None else frozenset(where[ATTR_FLOORS]),
             labels=frozenset() if where is None else frozenset(where[ATTR_LABELS]),
@@ -128,7 +128,7 @@ class Rules:
     def as_dict(self) -> dict[str, Any]:
         """Return the rules in their stored and websocket form."""
         return {
-            ATTR_TYPES: None if self.types is None else sorted(self.types),
+            ATTR_DOMAINS: None if self.domains is None else sorted(self.domains),
             ATTR_WHERE: None
             if self.areas is None
             else {
@@ -143,9 +143,9 @@ class Rules:
         }
 
     @property
-    def effective_types(self) -> frozenset[str]:
-        """Return the types that are turned on."""
-        return DEFAULT_SHARE_TYPES if self.types is None else self.types
+    def effective_domains(self) -> frozenset[str]:
+        """Return the domains that are turned on."""
+        return DEFAULT_SHARED_DOMAINS if self.domains is None else self.domains
 
     def with_always(self, entity_ids: Iterable[str]) -> Self:
         """Return the rules with entities that are always shared."""
@@ -249,8 +249,8 @@ class LocationLookup:
 
 
 def _rules_pick(rules: Rules, state: State, lookup: LocationLookup) -> bool:
-    """Return if the types and places of the rules take a state."""
-    if state_share_type(state) not in rules.effective_types:
+    """Return if the domains and places of the rules take a state."""
+    if state.domain not in rules.effective_domains:
         return False
     entry = lookup.entry(state.entity_id)
     if entry_is_hidden(entry):
@@ -381,14 +381,11 @@ def rules_from_filter(entity_filter: Mapping[str, list[str]]) -> Rules:
     if include_domains or include_globs:
         domains = set(include_domains)
     elif exclude_domains or exclude_globs or not include_entities:
-        domains = set(SHARE_TYPE_DOMAINS).difference(exclude_domains)
+        domains = set(SHARED_DOMAINS).difference(exclude_domains)
     else:
         domains = set()
-    types = share_types_for_domains(domains)
-    # Types are wider than domains, so the domains the filter left out stay out
-    left_out = sorted(share_type_domains(types).difference(domains))
     return Rules(
-        types=types,
+        domains=frozenset(domains.intersection(SHARED_DOMAINS)),
         always=tuple(include_entities),
         # An entity the filter includes by name wins over excluding it
         never=tuple(
@@ -396,14 +393,8 @@ def rules_from_filter(entity_filter: Mapping[str, list[str]]) -> Rules:
             for entity_id in entity_filter.get(CONF_EXCLUDE_ENTITIES, [])
             if entity_id not in include_entities
         ),
-        # Next to included domains, a pattern keeps only what it matched when
-        # converted, which the conversion adds by name; it cannot open the
-        # rest of its domain to a type
-        always_globs=() if include_domains else tuple(include_globs),
-        never_globs=(
-            *exclude_globs,
-            *(f"{domain}.*" for domain in left_out),
-        ),
+        always_globs=tuple(include_globs),
+        never_globs=tuple(exclude_globs),
     )
 
 
