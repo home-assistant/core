@@ -52,11 +52,10 @@ TRACE_BUCKET_KEYS: tuple[TraceBucketKey, ...] = (
 
 def _final_bucket_key(script_execution: str | None, has_error: bool) -> TraceBucketKey:
     """Return the outcome bucket for a stopped trace."""
-    if script_execution in FINAL_TRACE_BUCKETS:
-        return script_execution
-    # Failures before the script runs leave script_execution unset
     if has_error:
         return "error"
+    if script_execution in FINAL_TRACE_BUCKETS:
+        return script_execution
     return "unknown"
 
 
