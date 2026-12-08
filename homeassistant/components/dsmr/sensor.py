@@ -1166,8 +1166,12 @@ class DSMREntity(SensorEntity):
         with suppress(TypeError, ValueError):
             value = round(float(value), DEFAULT_PRECISION)
 
-        # Make sure we do not return a zero value for an energy sensor
-        if not value and self.state_class == SensorStateClass.TOTAL_INCREASING:
+        # A zero meter reading is invalid, but event counters can be zero
+        if (
+            not value
+            and self.state_class == SensorStateClass.TOTAL_INCREASING
+            and self.device_class is not None
+        ):
             return None
 
         return value
