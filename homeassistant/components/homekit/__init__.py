@@ -267,10 +267,16 @@ async def _async_import_yaml(hass: HomeAssistant, config: ConfigType) -> None:
 async def async_migrate_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
     """Migrate an entry to the current version."""
     if entry.version == 1 and entry.minor_version < 2:
-        # Older entries keep linking the last sensor of each kind they find
+        # Older entries keep linking the last sensor of each kind they find.
+        # Imports used to get their name and port from YAML at each start.
         hass.config_entries.async_update_entry(
             entry,
-            data={**entry.data, CONF_UNIQUE_LINKED_SENSORS: False},
+            data={
+                CONF_NAME: BRIDGE_NAME,
+                CONF_PORT: DEFAULT_PORT,
+                **entry.data,
+                CONF_UNIQUE_LINKED_SENSORS: False,
+            },
             minor_version=2,
         )
 

@@ -1985,6 +1985,10 @@ async def test_yaml_ignored_for_entry_with_default_name(hass: HomeAssistant) -> 
     await hass.async_block_till_done()
     assert "entity_config" not in entry.options
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+    # The YAML no longer gives it a name and port, so it keeps the defaults
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data[CONF_NAME] == BRIDGE_NAME
+    assert entry.data[CONF_PORT] == DEFAULT_PORT
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")
