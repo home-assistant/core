@@ -1,5 +1,6 @@
 """Collection of useful functions for the HomeKit component."""
 
+import asyncio
 import io
 import ipaddress
 import logging
@@ -53,6 +54,7 @@ from homeassistant.core import (
     callback,
     split_entity_id,
 )
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.helpers.typing import ConfigType
@@ -94,7 +96,8 @@ from .const import (
     CONF_VIDEO_MAP,
     CONF_VIDEO_PACKET_SIZE,
     CONF_VIDEO_PROFILE_NAMES,
-    CONFIG_OPTIONS,
+    CONF_YAML_NAME,
+    CONF_YAML_PORT,
     DEFAULT_AUDIO_CODEC,
     DEFAULT_AUDIO_MAP,
     DEFAULT_AUDIO_PACKET_SIZE,
@@ -826,33 +829,94 @@ def get_min_max(value1: float, value2: float) -> tuple[float, float]:
     return min(value1, value2), max(value1, value2)
 
 
-@callback
-def async_update_entries_from_yaml(
-    hass: HomeAssistant, config: ConfigType, start_import_flow: bool
-) -> None:
-    """Update the config entries from YAML, optionally importing new ones."""
-    current_entries = hass.config_entries.async_entries(DOMAIN)
-    entries_by_name, entries_by_port = _async_get_imported_entries_indices(
-        current_entries
-    )
-    hk_config: list[dict[str, Any]] = config[DOMAIN]
+def with_yaml_identity(
+    entry: HomeKitConfigEntry, data: dict[str, Any]
+) -> dict[str, Any]:
+    """Return new data for an entry that keeps the name and port YAML gave it.
 
-    for index, conf in enumerate(hk_config):
-        if _async_update_config_entry_from_yaml(
-            hass, entries_by_name, entries_by_port, conf
+    Imports from before these were stored still have them as their name and
+    port, until those change.
+    """
+    if (
+        entry.source != SOURCE_IMPORT
+        or CONF_YAML_NAME in entry.data
+        or (
+            data.get(CONF_NAME) == entry.data.get(CONF_NAME)
+            and data.get(CONF_PORT) == entry.data.get(CONF_PORT)
+        )
+    ):
+        return data
+    return {
+        **data,
+        CONF_YAML_NAME: entry.data.get(CONF_NAME, BRIDGE_NAME),
+        CONF_YAML_PORT: entry.data.get(CONF_PORT, DEFAULT_PORT),
+    }
+
+
+async def async_import_new_bridges_from_yaml(
+    hass: HomeAssistant, config: ConfigType
+) -> set[str]:
+    """Import the YAML bridges that have no entry yet, returning why any failed."""
+    # A clash with another entry is left to the import, which reports it
+    entries = [
+        entry
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.source == SOURCE_IMPORT
+    ]
+    by_name = {
+        entry.data.get(CONF_YAML_NAME, entry.data.get(CONF_NAME, BRIDGE_NAME)): entry
+        for entry in entries
+    }
+    by_port = {
+        entry.data.get(CONF_YAML_PORT, entry.data.get(CONF_PORT, DEFAULT_PORT)): entry
+        for entry in entries
+    }
+    unmatched: list[tuple[int, dict[str, Any]]] = []
+    claimed: set[str] = set()
+    for index, conf in enumerate(config[DOMAIN]):
+        if entry := by_name.get(conf.get(CONF_NAME, BRIDGE_NAME)) or by_port.get(
+            conf.get(CONF_PORT, DEFAULT_PORT)
         ):
+            claimed.add(entry.entry_id)
+        else:
+            unmatched.append((index, conf))
+    # A bridge whose YAML changed both name and port since is still known by
+    # its place, unless another bridge's name or port claimed that entry
+    by_index = {
+        entry.data[CONF_ENTRY_INDEX]: entry
+        for entry in entries
+        if CONF_ENTRY_INDEX in entry.data and entry.entry_id not in claimed
+    }
+    imports: list[dict[str, Any]] = []
+    for index, conf in unmatched:
+        if index in by_index:
             continue
-
-        if start_import_flow:
-            conf[CONF_ENTRY_INDEX] = index
+        conf[CONF_ENTRY_INDEX] = index
+        imports.append(conf)
+    results = await asyncio.gather(
+        *(
             hass.async_create_task(
                 hass.config_entries.flow.async_init(
-                    DOMAIN,
-                    context={"source": SOURCE_IMPORT},
-                    data=conf,
-                ),
-                eager_start=True,
+                    DOMAIN, context={"source": SOURCE_IMPORT}, data=conf
+                )
             )
+            for conf in imports
+        ),
+        # One failing import must not lose what the others report
+        return_exceptions=True,
+    )
+    reasons: set[str] = set()
+    for conf, result in zip(imports, results, strict=True):
+        if isinstance(result, BaseException):
+            _LOGGER.error(
+                "Could not import the bridge %s from YAML",
+                conf.get(CONF_NAME, BRIDGE_NAME),
+                exc_info=result,
+            )
+            reasons.add("unknown")
+        elif result["type"] is FlowResultType.ABORT:
+            reasons.add(result["reason"])
+    return reasons
 
 
 def async_all_homekit_instances(hass: HomeAssistant) -> list[HomeKit]:
@@ -863,53 +927,3 @@ def async_all_homekit_instances(hass: HomeAssistant) -> list[HomeKit]:
         for entry in hass.config_entries.async_entries(DOMAIN)
         if (hk_data := getattr(entry, "runtime_data", None))
     ]
-
-
-def _async_get_imported_entries_indices(
-    current_entries: list[HomeKitConfigEntry],
-) -> tuple[dict[str, HomeKitConfigEntry], dict[int, HomeKitConfigEntry]]:
-    """Return a dicts of the entries by name and port."""
-
-    # For backwards compat, its possible the first bridge is using the default
-    # name.
-    entries_by_name: dict[str, HomeKitConfigEntry] = {}
-    entries_by_port: dict[int, HomeKitConfigEntry] = {}
-    for entry in current_entries:
-        if entry.source != SOURCE_IMPORT:
-            continue
-        entries_by_name[entry.data.get(CONF_NAME, BRIDGE_NAME)] = entry
-        entries_by_port[entry.data.get(CONF_PORT, DEFAULT_PORT)] = entry
-    return entries_by_name, entries_by_port
-
-
-@callback
-def _async_update_config_entry_from_yaml(
-    hass: HomeAssistant,
-    entries_by_name: dict[str, HomeKitConfigEntry],
-    entries_by_port: dict[int, HomeKitConfigEntry],
-    conf: ConfigType,
-) -> bool:
-    """Update a config entry with the latest yaml.
-
-    Returns True if a matching config entry was found
-
-    Returns False if there is no matching config entry
-    """
-    if not (
-        matching_entry := entries_by_name.get(conf.get(CONF_NAME, BRIDGE_NAME))
-        or entries_by_port.get(conf.get(CONF_PORT, DEFAULT_PORT))
-    ):
-        return False
-
-    # If they alter the yaml config we import the changes
-    # since there currently is no practical way to support
-    # all the options in the UI at this time.
-    data = conf.copy()
-    options = {}
-    for key in CONFIG_OPTIONS:
-        if key in data:
-            options[key] = data[key]
-            del data[key]
-
-    hass.config_entries.async_update_entry(matching_entry, data=data, options=options)
-    return True

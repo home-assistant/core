@@ -13,7 +13,6 @@ import probatio
 from homeassistant.components import device_automation
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
-from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
 from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN
 from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN
@@ -43,54 +42,68 @@ from homeassistant.helpers import (
 from homeassistant.loader import async_get_integrations
 
 from .const import (
+    CAMERA_MODE_SECURE_VIDEO,
     CAMERA_MODE_STANDARD,
     CAMERA_MODES,
     CONF_CAMERA_MODE,
     CONF_ENTITY_CONFIG,
-    CONF_EXCLUDE_ACCESSORY_MODE,
     CONF_FILTER,
     CONF_HOMEKIT_MODE,
+    CONF_LINKED_MOTION_SENSOR,
+    CONF_RULES,
     CONF_SUPPORT_AUDIO,
+    CONF_UNIQUE_LINKED_SENSORS,
     CONF_VIDEO_CODEC,
+    CONF_YAML_NAME,
+    CONF_YAML_PORT,
     DEFAULT_CONFIG_FLOW_PORT,
     DEFAULT_HOMEKIT_MODE,
     DOMAIN,
+    FIRST_BRIDGE_NAME,
     HOMEKIT_MODE_ACCESSORY,
     HOMEKIT_MODE_BRIDGE,
     HOMEKIT_MODES,
-    SHORT_BRIDGE_NAME,
     TYPE_HEATER_COOLER,
     TYPE_THERMOSTAT,
     VIDEO_CODEC_COPY,
 )
+from .linked_sensors import async_detect_linked_sensors
+from .manager import entry_is_accessory
 from .models import HomeKitConfigEntry, HomeKitEntryData
-from .util import async_find_next_available_port, state_needs_accessory_mode
+from .rules import Rules
+from .util import async_find_next_available_port
+
+CONF_SHARE = "share"
+SHARE_RECOMMENDED = "recommended"
+SHARE_EMPTY = "empty"
 
 CONF_CAMERA_AUDIO = "camera_audio"
+
+
 CONF_CAMERA_COPY = "camera_copy"
+
+
 CONF_INCLUDE_EXCLUDE_MODE = "include_exclude_mode"
 
+
 CLIMATE_TYPE_AUTOMATIC = "automatic"
+
+
 # Display names for the accessory classes a climate entity can use
 CLIMATE_ACCESSORY_NAMES = {
     "Thermostat": "Thermostat",
     "HeaterCooler": "Heater Cooler",
 }
 
+
 MODE_INCLUDE = "include"
+
+
 MODE_EXCLUDE = "exclude"
+
 
 INCLUDE_EXCLUDE_MODES = [MODE_EXCLUDE, MODE_INCLUDE]
 
-DOMAINS_NEED_ACCESSORY_MODE = {
-    CAMERA_DOMAIN,
-    LOCK_DOMAIN,
-    MEDIA_PLAYER_DOMAIN,
-    REMOTE_DOMAIN,
-}
-NEVER_BRIDGED_DOMAINS = {CAMERA_DOMAIN}
-
-CAMERA_ENTITY_PREFIX = f"{CAMERA_DOMAIN}."
 
 SUPPORTED_DOMAINS = [
     "alarm_control_panel",
@@ -123,22 +136,6 @@ SUPPORTED_DOMAINS = [
     VALVE_DOMAIN,
 ]
 
-DEFAULT_DOMAINS = [
-    "alarm_control_panel",
-    "climate",
-    CAMERA_DOMAIN,
-    "cover",
-    "humidifier",
-    "fan",
-    "light",
-    "lock",
-    MEDIA_PLAYER_DOMAIN,
-    REMOTE_DOMAIN,
-    "switch",
-    "vacuum",
-    "lawn_mower",
-    "water_heater",
-]
 
 CONF_INCLUDE_DOMAINS: Final = "include_domains"
 CONF_INCLUDE_ENTITIES: Final = "include_entities"
@@ -228,127 +225,126 @@ async def _async_name_to_type_map(hass: HomeAssistant) -> dict[str, str]:
 
 
 class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for HomeKit."""
+    """Create HomeKit bridges and accessories.
+
+    What they share is set on the Apple Home page, which starts the
+    internal bridge and accessory steps.
+    """
 
     VERSION = 1
-
-    def __init__(self) -> None:
-        """Initialize config flow."""
-        self.hk_data: dict[str, Any] = {}
+    MINOR_VERSION = 2
 
     @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Choose specific domains in bridge mode."""
+        """Add a bridge that shares the default types, or nothing yet."""
+        # More bridges are added on the Apple Home page, which manages them
+        if any(
+            not entry_is_accessory(entry)
+            for entry in self._async_current_entries(include_ignore=False)
+        ):
+            return self.async_abort(reason="already_set_up")
+        name = self._async_available_name(FIRST_BRIDGE_NAME)
         if user_input is not None:
-            self.hk_data[CONF_FILTER] = _make_entity_filter(
-                include_domains=user_input[CONF_INCLUDE_DOMAINS]
-            )
-            return await self.async_step_pairing()
-
-        self.hk_data[CONF_HOMEKIT_MODE] = HOMEKIT_MODE_BRIDGE
-        default_domains = (
-            [] if self._async_current_entries(include_ignore=False) else DEFAULT_DOMAINS
-        )
-        name_to_type_map = await _async_name_to_type_map(self.hass)
+            rules = Rules.empty() if user_input[CONF_SHARE] == SHARE_EMPTY else Rules()
+            return self._async_create_bridge(name, rules)
         return self.async_show_form(
             step_id="user",
             data_schema=probatio.Schema(
                 {
                     probatio.Required(
-                        CONF_INCLUDE_DOMAINS, default=default_domains
-                    ): cv.multi_select(name_to_type_map),
+                        CONF_SHARE, default=SHARE_RECOMMENDED
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[SHARE_RECOMMENDED, SHARE_EMPTY],
+                            translation_key=CONF_SHARE,
+                        )
+                    )
                 }
             ),
+            description_placeholders={"name": name},
         )
 
-    async def async_step_pairing(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Pairing instructions."""
-        hk_data = self.hk_data
-
-        if user_input is not None:
-            port = async_find_next_available_port(self.hass, DEFAULT_CONFIG_FLOW_PORT)
-            await self._async_add_entries_for_accessory_mode_entities(port)
-            hk_data[CONF_PORT] = port
-            conf_filter: EntityFilterDict = hk_data[CONF_FILTER]
-            conf_filter[CONF_INCLUDE_DOMAINS] = [
-                domain
-                for domain in conf_filter[CONF_INCLUDE_DOMAINS]
-                if domain not in NEVER_BRIDGED_DOMAINS
-            ]
-            return self.async_create_entry(
-                title=f"{hk_data[CONF_NAME]}:{hk_data[CONF_PORT]}",
-                data=hk_data,
-            )
-
-        hk_data[CONF_NAME] = self._async_available_name(SHORT_BRIDGE_NAME)
-        hk_data[CONF_EXCLUDE_ACCESSORY_MODE] = True
-        return self.async_show_form(
-            step_id="pairing",
-            description_placeholders={"name": hk_data[CONF_NAME]},
+    async def async_step_bridge(self, bridge_input: dict[str, Any]) -> ConfigFlowResult:
+        """Add a bridge from the Apple Home page."""
+        name = self._async_available_name(bridge_input[CONF_NAME])
+        return self._async_create_bridge(
+            name, Rules.from_dict(bridge_input[CONF_RULES])
         )
 
-    async def _async_add_entries_for_accessory_mode_entities(
-        self, last_assigned_port: int
-    ) -> None:
-        """Generate new flows for entities that need their own instances."""
-        accessory_mode_entity_ids = _async_get_entity_ids_for_accessory_mode(
-            self.hass, self.hk_data[CONF_FILTER][CONF_INCLUDE_DOMAINS]
+    @callback
+    def _async_create_bridge(self, name: str, rules: Rules) -> ConfigFlowResult:
+        return self.async_create_entry(
+            title=name,
+            data={
+                CONF_NAME: name,
+                CONF_PORT: async_find_next_available_port(
+                    self.hass, DEFAULT_CONFIG_FLOW_PORT
+                ),
+                CONF_HOMEKIT_MODE: HOMEKIT_MODE_BRIDGE,
+                CONF_UNIQUE_LINKED_SENSORS: True,
+            },
+            options={CONF_RULES: rules.as_dict()},
         )
-        exiting_entity_ids_accessory_mode = _async_entity_ids_with_accessory_mode(
-            self.hass
-        )
-        next_port_to_check = last_assigned_port + 1
-        for entity_id in accessory_mode_entity_ids:
-            if entity_id in exiting_entity_ids_accessory_mode:
-                continue
-            port = async_find_next_available_port(self.hass, next_port_to_check)
-            next_port_to_check = port + 1
-            self.hass.async_create_task(
-                self.hass.config_entries.flow.async_init(
-                    DOMAIN,
-                    context={"source": "accessory"},
-                    data={CONF_ENTITY_ID: entity_id, CONF_PORT: port},
-                )
-            )
 
     async def async_step_accessory(
         self, accessory_input: dict[str, Any]
     ) -> ConfigFlowResult:
-        """Handle creation a single accessory in accessory mode."""
+        """Pair a single entity on its own."""
         entity_id = accessory_input[CONF_ENTITY_ID]
-        port = accessory_input[CONF_PORT]
+        port = accessory_input.get(CONF_PORT) or async_find_next_available_port(
+            self.hass, DEFAULT_CONFIG_FLOW_PORT
+        )
 
         state = self.hass.states.get(entity_id)
         assert state is not None
-        name = (
-            state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) or state.entity_id
+        name = self._async_available_name(
+            state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) or entity_id
         )
 
-        entry_data = {
+        entry_data: dict[str, Any] = {
             CONF_PORT: port,
-            CONF_NAME: self._async_available_name(name),
+            CONF_NAME: name,
             CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
-            CONF_FILTER: _make_entity_filter(include_entities=[entity_id]),
+            CONF_UNIQUE_LINKED_SENSORS: True,
+            CONF_FILTER: {
+                CONF_INCLUDE_DOMAINS: [],
+                CONF_INCLUDE_ENTITIES: [entity_id],
+                CONF_EXCLUDE_DOMAINS: [],
+                CONF_EXCLUDE_ENTITIES: [],
+            },
         }
-        if entity_id.startswith(CAMERA_ENTITY_PREFIX):
-            entry_data[CONF_ENTITY_CONFIG] = {
-                entity_id: {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY}
-            }
+        entity_config: dict[str, Any] = {}
+        if split_entity_id(entity_id)[0] == CAMERA_DOMAIN:
+            entity_config[CONF_VIDEO_CODEC] = VIDEO_CODEC_COPY
+            # Kept, so adding a second motion sensor to the device later does
+            # not leave recording without one
+            if motion := async_detect_linked_sensors(self.hass, entity_id).get(
+                CONF_LINKED_MOTION_SENSOR
+            ):
+                entity_config[CONF_LINKED_MOTION_SENSOR] = motion
+                entity_config[CONF_CAMERA_MODE] = CAMERA_MODE_SECURE_VIDEO
+        # The options the entity had on its bridge
+        entity_config.update(accessory_input.get(CONF_ENTITY_CONFIG, {}))
+        if entity_config:
+            entry_data[CONF_ENTITY_CONFIG] = {entity_id: entity_config}
 
-        return self.async_create_entry(
-            title=f"{name}:{entry_data[CONF_PORT]}", data=entry_data
-        )
+        return self.async_create_entry(title=name, data=entry_data)
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
-        """Handle import from yaml."""
+        """Import a bridge or accessory from YAML once."""
         if not self._async_is_unique_name_port(import_data):
             return self.async_abort(reason="port_name_in_use")
         return self.async_create_entry(
-            title=f"{import_data[CONF_NAME]}:{import_data[CONF_PORT]}", data=import_data
+            title=f"{import_data[CONF_NAME]}:{import_data[CONF_PORT]}",
+            # Bridges from YAML link sensors as they always did
+            data={
+                **import_data,
+                CONF_UNIQUE_LINKED_SENSORS: False,
+                CONF_YAML_NAME: import_data[CONF_NAME],
+                CONF_YAML_PORT: import_data[CONF_PORT],
+            },
         )
 
     @callback
@@ -864,42 +860,3 @@ def _async_get_matching_entities(
 def _domains_set_from_entities(entity_ids: Iterable[str]) -> set[str]:
     """Build a set of domains for the given entity ids."""
     return {split_entity_id(entity_id)[0] for entity_id in entity_ids}
-
-
-@callback
-def _async_get_entity_ids_for_accessory_mode(
-    hass: HomeAssistant, include_domains: Iterable[str]
-) -> list[str]:
-    """Build a list of entities that should be paired in accessory mode."""
-    accessory_mode_domains = {
-        domain for domain in include_domains if domain in DOMAINS_NEED_ACCESSORY_MODE
-    }
-
-    if not accessory_mode_domains:
-        return []
-
-    return [
-        state.entity_id
-        for state in hass.states.async_all(accessory_mode_domains)
-        if state_needs_accessory_mode(state)
-    ]
-
-
-@callback
-def _async_entity_ids_with_accessory_mode(hass: HomeAssistant) -> set[str]:
-    """Return a set of entity ids that have config entries in accessory mode."""
-
-    entity_ids: set[str] = set()
-
-    current_entries = hass.config_entries.async_entries(DOMAIN)
-    for entry in current_entries:
-        # We have to handle the case where the data has not yet
-        # been migrated to options because the data was just
-        # imported and the entry was never started
-        target = entry.options if CONF_HOMEKIT_MODE in entry.options else entry.data
-        if target.get(CONF_HOMEKIT_MODE) != HOMEKIT_MODE_ACCESSORY:
-            continue
-
-        entity_ids.add(target[CONF_FILTER][CONF_INCLUDE_ENTITIES][0])
-
-    return entity_ids

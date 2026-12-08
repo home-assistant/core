@@ -1,6 +1,7 @@
 """Tests for the HomeKit component."""
 
 import asyncio
+from functools import partial
 import logging
 from typing import Any, cast
 from unittest.mock import ANY, AsyncMock, MagicMock, Mock, patch
@@ -8,7 +9,6 @@ from uuid import uuid1
 
 import probatio
 from pyhap.accessory import Accessory
-from pyhap.const import CATEGORY_CAMERA, CATEGORY_TELEVISION
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_fixture_path, mock_platform
 
@@ -30,6 +30,7 @@ from homeassistant.components.homekit import (
     HomeKit,
 )
 from homeassistant.components.homekit.accessories import HomeBridge, HomeDriver
+from homeassistant.components.homekit.config_flow import HomeKitConfigFlow
 from homeassistant.components.homekit.const import (
     BRIDGE_NAME,
     BRIDGE_SERIAL_NUMBER,
@@ -56,8 +57,10 @@ from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
+    SOURCE_USER,
     SOURCE_ZEROCONF,
     ConfigEntryState,
+    ConfigFlowResult,
 )
 from homeassistant.const import (
     CONF_NAME,
@@ -65,30 +68,25 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STARTED,
     STATE_ON,
     CommonServiceArgument,
-    EntityCategory,
     EntityStateAttribute,
     UnitOfDensity,
     UnitOfRatio,
     UnitOfTemperature,
 )
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, State
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistant,
+    State,
+)
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
     instance_id,
+    issue_registry as ir,
 )
 from homeassistant.helpers.dispatcher import DATA_DISPATCHER
-from homeassistant.helpers.entityfilter import (
-    CONF_EXCLUDE_DOMAINS,
-    CONF_EXCLUDE_ENTITIES,
-    CONF_EXCLUDE_ENTITY_GLOBS,
-    CONF_INCLUDE_DOMAINS,
-    CONF_INCLUDE_ENTITIES,
-    CONF_INCLUDE_ENTITY_GLOBS,
-    EntityFilter,
-    convert_filter,
-)
 from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
@@ -98,27 +96,6 @@ from .util import PATH_HOMEKIT, async_init_entry, async_init_integration
 IP_ADDRESS = "127.0.0.1"
 
 DEFAULT_LISTEN = ["0.0.0.0", "::"]
-
-
-def generate_filter(
-    include_domains,
-    include_entities,
-    exclude_domains,
-    exclude_entites,
-    include_globs=None,
-    exclude_globs=None,
-):
-    """Generate an entity filter using the standard method."""
-    return convert_filter(
-        {
-            CONF_INCLUDE_DOMAINS: include_domains,
-            CONF_INCLUDE_ENTITIES: include_entities,
-            CONF_EXCLUDE_DOMAINS: exclude_domains,
-            CONF_EXCLUDE_ENTITIES: exclude_entites,
-            CONF_INCLUDE_ENTITY_GLOBS: include_globs or [],
-            CONF_EXCLUDE_ENTITY_GLOBS: exclude_globs or [],
-        }
-    )
 
 
 @pytest.fixture(autouse=True)
@@ -133,11 +110,15 @@ def patch_source_ip():
         yield
 
 
+def _all_entity_ids(hass: HomeAssistant) -> list[str]:
+    """Return every entity that has a state, as the source of what to bridge."""
+    return [state.entity_id for state in hass.states.async_all()]
+
+
 def _mock_homekit(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     homekit_mode: str,
-    entity_filter: EntityFilter | None = None,
     devices: list[str] | None = None,
 ) -> HomeKit:
     return HomeKit(
@@ -145,8 +126,7 @@ def _mock_homekit(
         name=BRIDGE_NAME,
         port=DEFAULT_PORT,
         ip_address=None,
-        entity_filter=entity_filter or generate_filter([], [], [], []),
-        exclude_accessory_mode=False,
+        entity_ids=partial(_all_entity_ids, hass),
         entity_config={},
         homekit_mode=homekit_mode,
         advertise_ips=None,
@@ -206,13 +186,13 @@ async def test_setup_min(hass: HomeAssistant) -> None:
         DEFAULT_PORT,
         DEFAULT_LISTEN,
         ANY,
-        ANY,
         {},
         HOMEKIT_MODE_BRIDGE,
         ["1.2.3.4", "10.10.10.10"],
         entry.entry_id,
         entry.title,
         devices=[],
+        unique_linked_sensors=False,
     )
 
     # Test auto start enabled
@@ -252,13 +232,13 @@ async def test_removing_entry(port_mock, hass: HomeAssistant) -> None:
         DEFAULT_PORT,
         DEFAULT_LISTEN,
         ANY,
-        ANY,
         {},
         HOMEKIT_MODE_BRIDGE,
         ["1.2.3.4", "10.10.10.10"],
         entry.entry_id,
         entry.title,
         devices=[],
+        unique_linked_sensors=False,
     )
 
     # Test auto start enabled
@@ -283,8 +263,7 @@ async def test_homekit_setup(hass: HomeAssistant, hk_driver) -> None:
         BRIDGE_NAME,
         DEFAULT_PORT,
         IP_ADDRESS,
-        True,
-        {},
+        partial(_all_entity_ids, hass),
         {},
         HOMEKIT_MODE_BRIDGE,
         advertise_ips=None,
@@ -333,8 +312,7 @@ async def test_homekit_setup_ip_address(
         BRIDGE_NAME,
         DEFAULT_PORT,
         "172.0.0.0",
-        True,
-        {},
+        partial(_all_entity_ids, hass),
         {},
         HOMEKIT_MODE_BRIDGE,
         None,
@@ -451,8 +429,7 @@ async def test_homekit_setup_advertise_ips(hass: HomeAssistant, hk_driver) -> No
         BRIDGE_NAME,
         DEFAULT_PORT,
         "0.0.0.0",
-        True,
-        {},
+        partial(_all_entity_ids, hass),
         {},
         HOMEKIT_MODE_BRIDGE,
         "192.168.1.100",
@@ -521,41 +498,6 @@ async def test_homekit_add_accessory(hass: HomeAssistant, mock_hap) -> None:
         await homekit.async_stop()
 
 
-@pytest.mark.parametrize("acc_category", [CATEGORY_TELEVISION, CATEGORY_CAMERA])
-@pytest.mark.usefixtures("mock_async_zeroconf")
-async def test_homekit_warn_add_accessory_bridge(
-    hass: HomeAssistant,
-    acc_category,
-    mock_hap,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test we warn when adding cameras or tvs to a bridge."""
-
-    entry = MockConfigEntry(
-        domain=DOMAIN, data={CONF_NAME: "mock_name", CONF_PORT: 12345}
-    )
-    entry.add_to_hass(hass)
-
-    homekit = _mock_homekit_bridge(hass, entry)
-
-    with patch(f"{PATH_HOMEKIT}.HomeKit", return_value=homekit):
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-
-    mock_camera_acc = Mock(category=acc_category)
-    homekit.bridge = _mock_pyhap_bridge()
-
-    with patch(f"{PATH_HOMEKIT}.get_accessory") as mock_get_acc:
-        mock_get_acc.side_effect = [None, mock_camera_acc, None]
-        state = State("camera.test", "on")
-        homekit.add_bridge_accessory(state)
-        mock_get_acc.assert_called_with(hass, ANY, ANY, 1508819236, {})
-        assert not homekit.bridge.add_accessory.called
-        await homekit.async_stop()
-
-    assert "accessory mode" in caplog.text
-
-
 @pytest.mark.usefixtures("mock_async_zeroconf")
 async def test_homekit_remove_accessory(hass: HomeAssistant) -> None:
     """Remove accessory from bridge."""
@@ -572,155 +514,6 @@ async def test_homekit_remove_accessory(hass: HomeAssistant) -> None:
     acc = homekit.async_remove_bridge_accessory(6)
     assert acc is acc_mock
     assert len(homekit.bridge.accessories) == 0
-
-
-@pytest.mark.usefixtures("mock_async_zeroconf")
-async def test_homekit_entity_filter(hass: HomeAssistant) -> None:
-    """Test the entity filter."""
-    entry = await async_init_integration(hass)
-
-    entity_filter = generate_filter(["cover"], ["demo.test"], [], [])
-    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE, entity_filter)
-
-    homekit.bridge = Mock()
-    homekit.bridge.accessories = {}
-    hass.states.async_set("cover.test", "open")
-    hass.states.async_set("demo.test", "on")
-    hass.states.async_set("light.demo", "on")
-
-    filtered_states = await homekit.async_configure_accessories()
-    assert hass.states.get("cover.test") in filtered_states
-    assert hass.states.get("demo.test") in filtered_states
-    assert hass.states.get("light.demo") not in filtered_states
-
-
-@pytest.mark.usefixtures("mock_async_zeroconf")
-async def test_homekit_entity_glob_filter(hass: HomeAssistant) -> None:
-    """Test the entity filter."""
-    entry = await async_init_integration(hass)
-
-    entity_filter = generate_filter(
-        ["cover"], ["demo.test"], [], [], ["*.included_*"], ["*.excluded_*"]
-    )
-    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE, entity_filter)
-
-    homekit.bridge = Mock()
-    homekit.bridge.accessories = {}
-
-    hass.states.async_set("cover.test", "open")
-    hass.states.async_set("demo.test", "on")
-    hass.states.async_set("cover.excluded_test", "open")
-    hass.states.async_set("light.included_test", "on")
-
-    filtered_states = await homekit.async_configure_accessories()
-    assert hass.states.get("cover.test") in filtered_states
-    assert hass.states.get("demo.test") in filtered_states
-    assert hass.states.get("cover.excluded_test") not in filtered_states
-    assert hass.states.get("light.included_test") in filtered_states
-
-
-@pytest.mark.usefixtures("mock_async_zeroconf")
-async def test_homekit_entity_glob_filter_with_config_entities(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry
-) -> None:
-    """Test the entity filter with configuration entities."""
-    entry = await async_init_integration(hass)
-
-    select_config_entity = entity_registry.async_get_or_create(
-        "select",
-        "any",
-        "any",
-        entity_category=EntityCategory.CONFIG,
-    )
-    hass.states.async_set(select_config_entity.entity_id, "off")
-
-    switch_config_entity = entity_registry.async_get_or_create(
-        "switch",
-        "any",
-        "any",
-        entity_category=EntityCategory.CONFIG,
-    )
-    hass.states.async_set(switch_config_entity.entity_id, "off")
-    hass.states.async_set("select.keep", "open")
-
-    hass.states.async_set("cover.excluded_test", "open")
-    hass.states.async_set("light.included_test", "on")
-
-    entity_filter = generate_filter(
-        ["select"],
-        ["switch.test", switch_config_entity.entity_id],
-        [],
-        [],
-        ["*.included_*"],
-        ["*.excluded_*"],
-    )
-    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE, entity_filter)
-
-    homekit.bridge = Mock()
-    homekit.bridge.accessories = {}
-
-    filtered_states = await homekit.async_configure_accessories()
-    assert (
-        hass.states.get(switch_config_entity.entity_id) in filtered_states
-    )  # explicitly included
-    assert (
-        hass.states.get(select_config_entity.entity_id) not in filtered_states
-    )  # not explicted included and its a config entity
-    assert hass.states.get("cover.excluded_test") not in filtered_states
-    assert hass.states.get("light.included_test") in filtered_states
-    assert hass.states.get("select.keep") in filtered_states
-
-
-@pytest.mark.usefixtures("mock_async_zeroconf")
-async def test_homekit_entity_glob_filter_with_hidden_entities(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry
-) -> None:
-    """Test the entity filter with hidden entities."""
-    entry = await async_init_integration(hass)
-
-    select_config_entity = entity_registry.async_get_or_create(
-        "select",
-        "any",
-        "any",
-        hidden_by=er.RegistryEntryHider.INTEGRATION,
-    )
-    hass.states.async_set(select_config_entity.entity_id, "off")
-
-    switch_config_entity = entity_registry.async_get_or_create(
-        "switch",
-        "any",
-        "any",
-        hidden_by=er.RegistryEntryHider.INTEGRATION,
-    )
-    hass.states.async_set(switch_config_entity.entity_id, "off")
-    hass.states.async_set("select.keep", "open")
-
-    hass.states.async_set("cover.excluded_test", "open")
-    hass.states.async_set("light.included_test", "on")
-
-    entity_filter = generate_filter(
-        ["select"],
-        ["switch.test", switch_config_entity.entity_id],
-        [],
-        [],
-        ["*.included_*"],
-        ["*.excluded_*"],
-    )
-    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE, entity_filter)
-
-    homekit.bridge = Mock()
-    homekit.bridge.accessories = {}
-
-    filtered_states = await homekit.async_configure_accessories()
-    assert (
-        hass.states.get(switch_config_entity.entity_id) in filtered_states
-    )  # explicitly included
-    assert (
-        hass.states.get(select_config_entity.entity_id) not in filtered_states
-    )  # not explicted included and its a hidden entity
-    assert hass.states.get("cover.excluded_test") not in filtered_states
-    assert hass.states.get("light.included_test") in filtered_states
-    assert hass.states.get("select.keep") in filtered_states
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")
@@ -818,10 +611,8 @@ async def test_homekit_start_with_a_broken_accessory(
     entry = MockConfigEntry(
         domain=DOMAIN, data={CONF_NAME: "mock_name", CONF_PORT: 12345}
     )
-    entity_filter = generate_filter(["cover", "light"], ["demo.test"], [], [])
-
     await async_init_entry(hass, entry)
-    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE, entity_filter)
+    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE)
 
     homekit.bridge = Mock()
     homekit.bridge.accessories = []
@@ -873,7 +664,7 @@ async def test_homekit_start_with_a_device(
     assert reg_entry is not None
     device_id = reg_entry.device_id
     await async_init_entry(hass, entry)
-    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE, None, devices=[device_id])
+    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE, devices=[device_id])
     homekit.driver = hk_driver
     homekit.aid_storage = MagicMock()
 
@@ -1018,7 +809,7 @@ async def test_homekit_attaches_validated_device_triggers(
     )
 
     await async_init_entry(hass, entry)
-    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE, None, devices=[device.id])
+    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE, devices=[device.id])
 
     with (
         patch(f"{PATH_HOMEKIT}.get_accessory", side_effect=Exception),
@@ -1091,7 +882,7 @@ async def test_homekit_start_with_a_child_device(
 
     await async_init_entry(hass, entry)
     homekit = _mock_homekit(
-        hass, entry, HOMEKIT_MODE_BRIDGE, None, devices=[parent.id, child.id]
+        hass, entry, HOMEKIT_MODE_BRIDGE, devices=[parent.id, child.id]
     )
     homekit.driver = hk_driver
     homekit.aid_storage = MagicMock()
@@ -1817,9 +1608,7 @@ async def test_homekit_too_many_accessories(
     """Test adding too many accessories to HomeKit."""
     entry = await async_init_integration(hass)
 
-    entity_filter = generate_filter(["cover", "light"], ["demo.test"], [], [])
-
-    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE, entity_filter)
+    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE)
 
     def _mock_bridge(*_):
         mock_bridge = HomeBridge(hass, hk_driver, "mock_bridge")
@@ -2008,9 +1797,111 @@ async def test_homekit_async_get_integration_fails(
     )
 
 
+@pytest.mark.parametrize(
+    ("source", "data", "issue"),
+    [
+        # The import reports the clash, so the YAML is not asked to be removed
+        pytest.param(
+            SOURCE_USER,
+            {CONF_NAME: "Living room", CONF_PORT: 12345},
+            (DOMAIN, "deprecated_yaml_import_issue_port_name_in_use"),
+            id="clashes_with_ui_bridge",
+        ),
+        pytest.param(
+            SOURCE_IMPORT,
+            {
+                CONF_NAME: "Renamed",
+                CONF_PORT: 21099,
+                "yaml_name": "Living room",
+                "yaml_port": 12345,
+            },
+            (HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"),
+            id="renamed_on_the_page",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("mock_async_zeroconf")
-async def test_yaml_updates_update_config_entry_for_name(hass: HomeAssistant) -> None:
-    """Test async_setup with imported config."""
+async def test_yaml_adds_no_second_entry(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    source: str,
+    data: dict[str, Any],
+    issue: tuple[str, str],
+) -> None:
+    """Test YAML adds no bridge next to the entry that has its name or port."""
+    MockConfigEntry(domain=DOMAIN, source=source, data=data).add_to_hass(hass)
+
+    with (
+        patch(f"{PATH_HOMEKIT}.HomeKit") as mock_homekit,
+        patch(
+            "homeassistant.components.network.async_get_source_ip",
+            return_value="1.2.3.4",
+        ),
+    ):
+        mock_homekit.return_value = homekit = Mock()
+        type(homekit).async_start = AsyncMock()
+        type(homekit).async_stop = AsyncMock()
+        assert await async_setup_component(
+            hass, DOMAIN, {"homekit": {CONF_NAME: "Living room", CONF_PORT: 12345}}
+        )
+        await hass.async_block_till_done()
+
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+    assert issue_registry.async_get_issue(*issue)
+
+
+async def test_yaml_import_error_keeps_the_other_imports(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test a YAML bridge whose import raises leaves the others, and asks to keep the YAML."""
+    import_step = HomeKitConfigFlow.async_step_import
+
+    async def _import(
+        flow: HomeKitConfigFlow, import_data: dict[str, Any]
+    ) -> ConfigFlowResult:
+        if import_data[CONF_NAME] == "Broken":
+            raise ValueError("Cannot import")
+        return await import_step(flow, import_data)
+
+    with (
+        patch(f"{PATH_HOMEKIT}.HomeKit") as mock_homekit,
+        patch(
+            "homeassistant.components.network.async_get_source_ip",
+            return_value="1.2.3.4",
+        ),
+        patch.object(HomeKitConfigFlow, "async_step_import", _import),
+    ):
+        mock_homekit.return_value = homekit = Mock()
+        type(homekit).async_start = AsyncMock()
+        type(homekit).async_stop = AsyncMock()
+        assert await async_setup_component(
+            hass,
+            DOMAIN,
+            {
+                "homekit": [
+                    {CONF_NAME: "Living room", CONF_PORT: 12345},
+                    {CONF_NAME: "Broken", CONF_PORT: 12346},
+                ]
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert [entry.title for entry in hass.config_entries.async_entries(DOMAIN)] == [
+        "Living room:12345"
+    ]
+    assert issue_registry.async_get_issue(
+        DOMAIN, "deprecated_yaml_import_issue_unknown"
+    )
+    assert not issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
+
+
+@pytest.mark.usefixtures("mock_async_zeroconf")
+async def test_yaml_does_not_update_existing_entry(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test YAML is deprecated and no longer changes an imported entry."""
 
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -2035,12 +1926,14 @@ async def test_yaml_updates_update_config_entry_for_name(hass: HomeAssistant) ->
         )
         await hass.async_block_till_done()
 
+    assert issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
     mock_homekit.assert_any_call(
         hass,
         BRIDGE_NAME,
-        12345,
+        DEFAULT_PORT,
         DEFAULT_LISTEN,
-        ANY,
         ANY,
         {},
         HOMEKIT_MODE_BRIDGE,
@@ -2048,6 +1941,7 @@ async def test_yaml_updates_update_config_entry_for_name(hass: HomeAssistant) ->
         entry.entry_id,
         entry.title,
         devices=[],
+        unique_linked_sensors=False,
     )
 
     # Test auto start enabled
@@ -2059,8 +1953,8 @@ async def test_yaml_updates_update_config_entry_for_name(hass: HomeAssistant) ->
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")
-async def test_yaml_can_link_with_default_name(hass: HomeAssistant) -> None:
-    """Test async_setup with imported config linked by default name."""
+async def test_yaml_ignored_for_entry_with_default_name(hass: HomeAssistant) -> None:
+    """Test YAML for an entry imported with the default name is not applied again."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         source=SOURCE_IMPORT,
@@ -2089,12 +1983,13 @@ async def test_yaml_can_link_with_default_name(hass: HomeAssistant) -> None:
     mock_homekit.reset_mock()
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
     await hass.async_block_till_done()
-    assert entry.options["entity_config"]["camera.back_camera"]["stream_count"] == 3
+    assert "entity_config" not in entry.options
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")
-async def test_yaml_can_link_with_port(hass: HomeAssistant) -> None:
-    """Test async_setup with imported config linked by port."""
+async def test_yaml_ignored_for_entry_with_port(hass: HomeAssistant) -> None:
+    """Test YAML for an entry imported with the same port is not applied again."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         source=SOURCE_IMPORT,
@@ -2141,9 +2036,8 @@ async def test_yaml_can_link_with_port(hass: HomeAssistant) -> None:
     mock_homekit.reset_mock()
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
     await hass.async_block_till_done()
-    assert entry.options["entity_config"]["camera.back_camera"]["stream_count"] == 3
-    assert entry2.options == {}
-    assert entry3.options == {}
+    assert "entity_config" not in entry.options
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 3
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")
@@ -2596,7 +2490,7 @@ async def test_homekit_finds_linked_air_purifier_sensors(
 @pytest.mark.usefixtures("mock_async_zeroconf")
 @patch(f"{PATH_HOMEKIT}.async_port_is_available", return_value=True)
 async def test_reload(mock_port_available: MagicMock, hass: HomeAssistant) -> None:
-    """Test we can reload from yaml."""
+    """Test reload restarts the entries without applying YAML to them again."""
 
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -2628,13 +2522,13 @@ async def test_reload(mock_port_available: MagicMock, hass: HomeAssistant) -> No
         12345,
         DEFAULT_LISTEN,
         ANY,
-        False,
         {},
         HOMEKIT_MODE_BRIDGE,
         ["1.2.3.4", "10.10.10.10"],
         entry.entry_id,
         entry.title,
         devices=[],
+        unique_linked_sensors=False,
     )
     yaml_path = get_fixture_path("configuration.yaml", "homekit")
     with (
@@ -2667,16 +2561,16 @@ async def test_reload(mock_port_available: MagicMock, hass: HomeAssistant) -> No
     mock_homekit2.assert_any_call(
         hass,
         "reloadable",
-        45678,
+        12345,
         DEFAULT_LISTEN,
         ANY,
-        False,
         {},
         HOMEKIT_MODE_BRIDGE,
         ["1.2.3.4", "10.10.10.10"],
         entry.entry_id,
         entry.title,
         devices=[],
+        unique_linked_sensors=False,
     )
 
     # Unload while async_port_is_available is still patched so the hass fixture

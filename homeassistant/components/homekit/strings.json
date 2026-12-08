@@ -1,19 +1,19 @@
 {
   "config": {
     "abort": {
+      "already_set_up": "Apple Home is already set up. Add more bridges on the Apple Home page under **Settings** > **Smart home platforms**.",
       "port_name_in_use": "An accessory or bridge with the same name or port is already configured."
     },
     "step": {
-      "pairing": {
-        "description": "To complete pairing follow the instructions in “Notifications” under “HomeKit Pairing”.",
-        "title": "Pair HomeKit"
-      },
       "user": {
         "data": {
-          "include_domains": "Domains to include"
+          "share": "What to share"
         },
-        "description": "Choose the domains to be included. All supported entities in the domain will be included except for categorized entities. A separate HomeKit instance in accessory mode will be created for each tv/receiver media player, activity based remote, lock, and camera.",
-        "title": "Select domains to be included"
+        "data_description": {
+          "share": "You can change this at any time on the Apple Home page under **Settings** > **Smart home platforms**."
+        },
+        "description": "Adds the bridge “{name}”. You pair it with the Apple Home app.",
+        "title": "Set up Apple Home"
       }
     }
   },
@@ -23,6 +23,76 @@
     },
     "device_not_found": {
       "message": "No device found for device ID: {device_id}"
+    }
+  },
+  "issues": {
+    "bridge_full": {
+      "description": "The bridge “{bridge}” is full: it can share {limit} entities, and {count} more match what it shares. Add a bridge, or share less, on the Apple Home page under **Settings** > **Smart home platforms**.",
+      "title": "Bridge {bridge} is full"
+    },
+    "deprecated_yaml_import_issue_port_name_in_use": {
+      "description": "Configuring {integration_title} using YAML is being removed, but a bridge in your YAML configuration could not be imported because another bridge or accessory already uses its name or port. Give it a unique name and port, then restart Home Assistant to try the import again, or remove the `{domain}` configuration from your `configuration.yaml` file and add the bridge from the Apple Home page.",
+      "title": "The {integration_title} YAML configuration import failed"
+    },
+    "deprecated_yaml_import_issue_unknown": {
+      "description": "Configuring {integration_title} using YAML is being removed, but a bridge in your YAML configuration could not be imported because of an unexpected error. Check the logs, then restart Home Assistant to try the import again, or remove the `{domain}` configuration from your `configuration.yaml` file and add the bridge from the Apple Home page.",
+      "title": "[%key:component::homekit::issues::deprecated_yaml_import_issue_port_name_in_use::title%]"
+    },
+    "new_accessory": {
+      "fix_flow": {
+        "abort": {
+          "cannot_add": "Home Assistant could not add {name} to Apple Home.",
+          "not_running": "{name} was added to Apple Home but has not started, so it has no pairing code yet. Check the logs, then pair it from the Apple Home page under **Settings** > **Smart home platforms** once it runs.",
+          "paused": "Apple Home is switched off. Switch it on to add {name}."
+        },
+        "progress": {
+          "adding": "Adding {name} to Apple Home. Its pairing code shows in a moment."
+        },
+        "step": {
+          "init": {
+            "description": "Home Assistant found {name}. It is not in Apple Home yet, and nothing is added until you choose. It is paired on its own, so you scan its code in the next step.",
+            "menu_options": {
+              "add": "Add to Apple Home",
+              "ignore": "Ignore"
+            },
+            "title": "Add {name} to Apple Home?"
+          },
+          "pair": {
+            "description": "In the Apple Home app, add an accessory and scan the QR code or enter this code:\n\n### {code}\n\n{qr_code}",
+            "title": "Pair {name}"
+          }
+        }
+      },
+      "title": "New accessory found: {name}"
+    },
+    "new_bridge_to_pair": {
+      "fix_flow": {
+        "abort": {
+          "not_running": "The bridge “{bridge}” has not started, so it has no pairing code yet. Check the logs, then try again once it runs."
+        },
+        "step": {
+          "confirm": {
+            "description": "The previous bridge was full, so Home Assistant added the bridge “{bridge}” for new entities. Apple requires you to pair it: in the Apple Home app, add an accessory and scan the QR code or enter this code:\n\n### {code}\n\n{qr_code}",
+            "title": "Pair {bridge}"
+          }
+        }
+      },
+      "title": "Pair the new bridge {bridge}"
+    },
+    "no_longer_matches": {
+      "fix_flow": {
+        "step": {
+          "init": {
+            "description": "These entities are in the Apple Home app through “{bridge}”, but no longer match what it shares, for example because they moved to another area:\n\n{entities}\n\nThey keep working until you choose. Keep them shared as exceptions, or remove them from the Apple Home app.",
+            "menu_options": {
+              "keep": "Keep them shared",
+              "remove": "Remove them from Apple Home"
+            },
+            "title": "Keep sharing these entities?"
+          }
+        }
+      },
+      "title": "Entities on {bridge} no longer match what it shares"
     }
   },
   "options": {
@@ -72,7 +142,7 @@
       },
       "init": {
         "data": {
-          "domains": "[%key:component::homekit::config::step::user::data::include_domains%]",
+          "domains": "Domains to include",
           "include_exclude_mode": "Inclusion mode",
           "mode": "HomeKit mode"
         },
@@ -98,11 +168,17 @@
         "heater_cooler": "Heater Cooler",
         "thermostat": "Thermostat"
       }
+    },
+    "share": {
+      "options": {
+        "empty": "Start empty: nothing is shared yet",
+        "recommended": "Recommended: the default types"
+      }
     }
   },
   "services": {
     "reload": {
-      "description": "Reloads HomeKit and re-processes the YAML-configuration.",
+      "description": "Reloads the HomeKit bridges and accessories.",
       "name": "[%key:common::action::reload%]"
     },
     "reset_accessory": {

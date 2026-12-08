@@ -1,259 +1,151 @@
 """Test the HomeKit config flow."""
 
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import patch
 
-import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
-from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.const import (
     CONF_FILTER,
     DOMAIN,
-    SHORT_BRIDGE_NAME,
+    FIRST_BRIDGE_NAME,
 )
+from homeassistant.components.homekit.rules import Rules
 from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_IMPORT, ConfigFlowResult
-from homeassistant.const import CONF_NAME, CONF_PORT, EntityCategory
+from homeassistant.const import CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entityfilter import CONF_INCLUDE_DOMAINS
-from homeassistant.setup import async_setup_component
-
-from .util import PATH_HOMEKIT, async_init_entry
 
 
-def _mock_config_entry_with_options_populated():
-    """Create a mock config entry with options populated."""
-    return MockConfigEntry(
+async def test_user_adds_bridge(hass: HomeAssistant) -> None:
+    """Test the user step adds a bridge without a filter, next to an accessory."""
+    MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
-        options={
-            "filter": {
-                "include_domains": [
-                    "fan",
-                    "humidifier",
-                    "vacuum",
-                    "media_player",
-                    "climate",
-                    "alarm_control_panel",
-                ],
-                "exclude_entities": ["climate.front_gate"],
-            },
-        },
-    )
-
-
-async def test_setup_in_bridge_mode(hass: HomeAssistant) -> None:
-    """Test we can setup a new instance in bridge mode."""
+        data={CONF_NAME: FIRST_BRIDGE_NAME, CONF_PORT: 21063},
+        options={"mode": "accessory"},
+    ).add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] is None
-
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"include_domains": ["light"]},
-    )
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["step_id"] == "pairing"
+    assert result["step_id"] == "user"
 
     with (
         patch(
             "homeassistant.components.homekit.config_flow.async_find_next_available_port",
-            return_value=12345,
+            return_value=21064,
         ),
-        patch(
-            "homeassistant.components.homekit.async_setup", return_value=True
-        ) as mock_setup,
-        patch(
-            "homeassistant.components.homekit.async_setup_entry",
-            return_value=None,
-        ) as mock_setup_entry,
+        patch("homeassistant.components.homekit.async_setup", return_value=True),
+        patch("homeassistant.components.homekit.async_setup_entry", return_value=None),
+        patch("random.choices", return_value=["A", "B"]),
     ):
-        result3 = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
-            {},
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"share": "empty"}
         )
         await hass.async_block_till_done()
 
-    assert result3["type"] is FlowResultType.CREATE_ENTRY
-    bridge_name = (result3["title"].split(":"))[0]
-    assert bridge_name == SHORT_BRIDGE_NAME
-    assert result3["data"] == {
-        "filter": {
-            "exclude_domains": [],
-            "exclude_entities": [],
-            "include_domains": ["light"],
-            "include_entities": [],
-        },
-        "exclude_accessory_mode": True,
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == f"{FIRST_BRIDGE_NAME} AB"
+    assert result["data"] == {
+        "name": f"{FIRST_BRIDGE_NAME} AB",
+        "port": 21064,
         "mode": "bridge",
-        "name": bridge_name,
-        "port": 12345,
+        "unique_linked_sensors": True,
     }
-    assert len(mock_setup.mock_calls) == 1
-    assert len(mock_setup_entry.mock_calls) == 1
+    assert result["options"] == {"rules": Rules.empty().as_dict()}
 
 
-async def test_setup_in_bridge_mode_name_taken(hass: HomeAssistant) -> None:
-    """Test we can setup a new instance in bridge mode when the name is taken."""
-
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_NAME: SHORT_BRIDGE_NAME, CONF_PORT: 8000},
-    )
-    entry.add_to_hass(hass)
+async def test_user_aborts_when_set_up(hass: HomeAssistant) -> None:
+    """Test the user step adds no second bridge, which the Apple Home page manages."""
+    MockConfigEntry(
+        domain=DOMAIN, data={CONF_NAME: FIRST_BRIDGE_NAME, CONF_PORT: 21063}
+    ).add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] is None
 
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"include_domains": ["light"]},
-    )
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["step_id"] == "pairing"
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_set_up"
 
+
+async def test_bridge_step_stores_rules(hass: HomeAssistant) -> None:
+    """Test a bridge from the Apple Home page keeps its rules in its options."""
     with (
         patch(
             "homeassistant.components.homekit.config_flow.async_find_next_available_port",
-            return_value=12345,
+            return_value=21064,
         ),
-        patch(
-            "homeassistant.components.homekit.async_setup", return_value=True
-        ) as mock_setup,
-        patch(
-            "homeassistant.components.homekit.async_setup_entry",
-            return_value=None,
-        ) as mock_setup_entry,
+        patch("homeassistant.components.homekit.async_setup", return_value=True),
+        patch("homeassistant.components.homekit.async_setup_entry", return_value=None),
     ):
-        result3 = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
-            {},
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": "bridge"},
+            data={CONF_NAME: "Tower", "rules": {"types": []}},
         )
         await hass.async_block_till_done()
 
-    assert result3["type"] is FlowResultType.CREATE_ENTRY
-    assert result3["title"] != SHORT_BRIDGE_NAME
-    assert result3["title"].startswith(SHORT_BRIDGE_NAME)
-    bridge_name = (result3["title"].split(":"))[0]
-    assert result3["data"] == {
-        "filter": {
-            "exclude_domains": [],
-            "exclude_entities": [],
-            "include_domains": ["light"],
-            "include_entities": [],
-        },
-        "exclude_accessory_mode": True,
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        "name": "Tower",
+        "port": 21064,
         "mode": "bridge",
-        "name": bridge_name,
-        "port": 12345,
+        "unique_linked_sensors": True,
     }
-    assert len(mock_setup.mock_calls) == 1
-    assert len(mock_setup_entry.mock_calls) == 2
+    assert result["options"] == {"rules": Rules(types=frozenset()).as_dict()}
 
 
-async def test_setup_creates_entries_for_accessory_mode_devices(
-    hass: HomeAssistant,
+@pytest.mark.parametrize(
+    ("entity_config", "expected"),
+    [
+        pytest.param({}, {"video_codec": "copy"}, id="defaults"),
+        pytest.param(
+            {"name": "Front", "video_codec": "libx264"},
+            {"name": "Front", "video_codec": "libx264"},
+            id="options_from_bridge",
+        ),
+    ],
+)
+async def test_accessory_step(
+    hass: HomeAssistant, entity_config: dict[str, Any], expected: dict[str, Any]
 ) -> None:
-    """Test setup creates entries for accessory mode devices."""
-    hass.states.async_set("camera.one", "on")
-    hass.states.async_set("camera.existing", "on")
-    hass.states.async_set("lock.new", "on")
-    hass.states.async_set("media_player.two", "on", {"device_class": "tv"})
-    hass.states.async_set("remote.standard", "on")
-    hass.states.async_set("remote.activity", "on", {"supported_features": 4})
-
-    bridge_mode_entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_NAME: "bridge", CONF_PORT: 8001},
-        options={
-            "mode": "bridge",
-            "filter": {
-                "include_entities": ["camera.existing"],
-            },
-        },
-    )
-    bridge_mode_entry.add_to_hass(hass)
-    accessory_mode_entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_NAME: "accessory", CONF_PORT: 8000},
-        options={
-            "mode": "accessory",
-            "filter": {
-                "include_entities": ["camera.existing"],
-            },
-        },
-    )
-    accessory_mode_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] is None
-
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"include_domains": ["camera", "media_player", "light", "lock", "remote"]},
-    )
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["step_id"] == "pairing"
-
+    """Test pairing a camera on its own uses its native stream, unless set before."""
+    hass.states.async_set("camera.driveway", "idle", {"friendly_name": "Driveway"})
     with (
         patch(
             "homeassistant.components.homekit.config_flow.async_find_next_available_port",
-            return_value=12345,
+            return_value=21070,
         ),
-        patch(
-            "homeassistant.components.homekit.async_setup", return_value=True
-        ) as mock_setup,
-        patch(
-            "homeassistant.components.homekit.async_setup_entry",
-            return_value=None,
-        ) as mock_setup_entry,
+        patch("homeassistant.components.homekit.async_setup", return_value=True),
+        patch("homeassistant.components.homekit.async_setup_entry", return_value=None),
     ):
-        result3 = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
-            {},
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": "accessory"},
+            data={"entity_id": "camera.driveway", "entity_config": entity_config},
         )
         await hass.async_block_till_done()
 
-    assert result3["type"] is FlowResultType.CREATE_ENTRY
-    assert result3["title"][:11] == "HASS Bridge"
-    bridge_name = (result3["title"].split(":"))[0]
-    assert result3["data"] == {
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Driveway"
+    assert result["data"] == {
+        "name": "Driveway",
+        "port": 21070,
+        "mode": "accessory",
+        "unique_linked_sensors": True,
         "filter": {
+            "include_domains": [],
+            "include_entities": ["camera.driveway"],
             "exclude_domains": [],
             "exclude_entities": [],
-            "include_domains": ["media_player", "light", "lock", "remote"],
-            "include_entities": [],
         },
-        "exclude_accessory_mode": True,
-        "mode": "bridge",
-        "name": bridge_name,
-        "port": 12345,
+        "entity_config": {"camera.driveway": expected},
     }
-    assert len(mock_setup.mock_calls) == 1
-    #
-    # Existing accessory mode entries should get setup but not duplicated
-    #
-    # 1 - existing accessory for camera.existing
-    # 2 - existing bridge for camera.one
-    # 3 - new bridge
-    # 4 - camera.one in accessory mode
-    # 5 - media_player.two in accessory mode
-    # 6 - remote.activity in accessory mode
-    # 7 - lock.new in accessory mode
-    assert len(mock_setup_entry.mock_calls) == 7
 
 
 async def test_import(hass: HomeAssistant) -> None:
@@ -296,9 +188,57 @@ async def test_import(hass: HomeAssistant) -> None:
     assert result2["data"] == {
         "name": "othername",
         "port": 56789,
+        "unique_linked_sensors": False,
+        "yaml_name": "othername",
+        "yaml_port": 56789,
     }
     assert len(mock_setup.mock_calls) == 1
     assert len(mock_setup_entry.mock_calls) == 2
+
+
+def _mock_config_entry_with_options_populated():
+    """Create a mock config entry with options populated."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
+        options={
+            "filter": {
+                "include_domains": [
+                    "fan",
+                    "humidifier",
+                    "vacuum",
+                    "media_player",
+                    "climate",
+                    "alarm_control_panel",
+                ],
+                "exclude_entities": ["climate.front_gate"],
+            },
+        },
+    )
+
+
+async def _async_options_flow_to_cameras(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> ConfigFlowResult:
+    """Walk the options flow up to the camera step."""
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"domains": ["camera"], "mode": "accessory"},
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"entities": "camera.front"}
+    )
+    assert result["step_id"] == "cameras"
+    return result
+
+
+def _get_schema_default(schema, key_name):
+    """Iterate schema to find a key."""
+    for schema_key in schema:
+        if schema_key == key_name:
+            return schema_key.default()
+    raise KeyError(f"{key_name} not found in schema")
 
 
 async def test_options_flow_exclude_mode(hass: HomeAssistant) -> None:
@@ -363,135 +303,6 @@ async def test_options_flow_exclude_mode(hass: HomeAssistant) -> None:
             "include_entities": [],
         },
     }
-
-
-@patch(f"{PATH_HOMEKIT}.async_port_is_available", return_value=True)
-@pytest.mark.usefixtures("mock_async_zeroconf")
-async def test_options_flow_devices(
-    port_mock,
-    hass: HomeAssistant,
-    demo_cleanup,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test devices can be bridged."""
-    config_entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
-        options={
-            "devices": ["notexist"],
-            "filter": {
-                "include_domains": [
-                    "fan",
-                    "humidifier",
-                    "vacuum",
-                    "media_player",
-                    "climate",
-                    "alarm_control_panel",
-                ],
-                "exclude_entities": ["climate.front_gate"],
-            },
-        },
-    )
-    config_entry.add_to_hass(hass)
-
-    demo_config_entry = MockConfigEntry(domain="domain")
-    demo_config_entry.add_to_hass(hass)
-
-    with patch("homeassistant.components.homekit.HomeKit") as mock_homekit:
-        mock_homekit.return_value = homekit = Mock(bridge=None, driver=None)
-        type(homekit).async_start = AsyncMock()
-        type(homekit).async_stop = AsyncMock()
-        assert await async_setup_component(hass, DOMAIN, {"homekit": {}})
-        assert await async_setup_component(hass, "homeassistant", {})
-        assert await async_setup_component(hass, "demo", {"demo": {}})
-        assert await async_setup_component(hass, DOMAIN, {"homekit": {}})
-
-        hass.states.async_set("climate.old", "off")
-        await hass.async_block_till_done()
-
-        result = await hass.config_entries.options.async_init(config_entry.entry_id)
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "init"
-
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"],
-            user_input={
-                "domains": ["fan", "vacuum", "climate"],
-                "include_exclude_mode": "exclude",
-            },
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "exclude"
-
-        entry = entity_registry.async_get("light.ceiling_lights")
-        assert entry is not None
-        device_id = entry.device_id
-
-        result2 = await hass.config_entries.options.async_configure(
-            result["flow_id"],
-            user_input={
-                "entities": ["climate.old"],
-            },
-        )
-
-        assert result2["type"] is FlowResultType.FORM
-        assert result2["step_id"] == "climate"
-        result2 = await hass.config_entries.options.async_configure(
-            result2["flow_id"],
-            user_input={},
-        )
-        assert result2["type"] is FlowResultType.FORM
-        assert result2["step_id"] == "bridged_device_triggers"
-        # The stale "notexist" device must be stripped from the form
-        # default, otherwise the UI errors on an unknown device id
-        assert result2["data_schema"]({})["devices"] == []
-
-        with patch(
-            "homeassistant.components.homekit.async_setup_entry", return_value=None
-        ):
-            result3 = await hass.config_entries.options.async_configure(
-                result2["flow_id"],
-                user_input={"devices": [device_id]},
-            )
-
-        assert result3["type"] is FlowResultType.CREATE_ENTRY
-        assert config_entry.options == {
-            "devices": [device_id],
-            "mode": "bridge",
-            "filter": {
-                "exclude_domains": [],
-                "exclude_entities": ["climate.old"],
-                "include_domains": ["fan", "vacuum", "climate"],
-                "include_entities": [],
-            },
-        }
-
-        # Reopen the flow and confirm the saved device is preselected
-        result = await hass.config_entries.options.async_init(config_entry.entry_id)
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"],
-            user_input={
-                "domains": ["fan", "vacuum", "climate"],
-                "include_exclude_mode": "exclude",
-            },
-        )
-        result2 = await hass.config_entries.options.async_configure(
-            result["flow_id"],
-            user_input={"entities": ["climate.old"]},
-        )
-        assert result2["type"] is FlowResultType.FORM
-        assert result2["step_id"] == "climate"
-        result2 = await hass.config_entries.options.async_configure(
-            result2["flow_id"],
-            user_input={},
-        )
-        assert result2["step_id"] == "bridged_device_triggers"
-        assert result2["data_schema"]({})["devices"] == [device_id]
-
-        await hass.async_block_till_done()
-        await hass.config_entries.async_unload(config_entry.entry_id)
 
 
 async def test_options_flow_include_mode_with_non_existant_entity(
@@ -960,22 +771,6 @@ async def test_options_flow_include_mode_with_cameras(hass: HomeAssistant) -> No
     await hass.config_entries.async_unload(config_entry.entry_id)
 
 
-async def _async_options_flow_to_cameras(
-    hass: HomeAssistant, config_entry: MockConfigEntry
-) -> ConfigFlowResult:
-    """Walk the options flow up to the camera step."""
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={"domains": ["camera"], "mode": "accessory"},
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], user_input={"entities": "camera.front"}
-    )
-    assert result["step_id"] == "cameras"
-    return result
-
-
 async def test_options_flow_with_camera_secure_video(hass: HomeAssistant) -> None:
     """Test cameras in accessory mode can record to HomeKit Secure Video."""
     config_entry = _mock_config_entry_with_options_populated()
@@ -1194,516 +989,6 @@ async def test_options_flow_blocked_when_from_yaml(hass: HomeAssistant) -> None:
     await hass.config_entries.async_unload(config_entry.entry_id)
 
 
-@patch(f"{PATH_HOMEKIT}.async_port_is_available", return_value=True)
-@pytest.mark.usefixtures("mock_async_zeroconf")
-async def test_options_flow_include_mode_basic_accessory(
-    port_mock,
-    hass: HomeAssistant,
-    hk_driver,
-) -> None:
-    """Test config flow options in include mode with a single accessory."""
-    config_entry = _mock_config_entry_with_options_populated()
-    await async_init_entry(hass, config_entry)
-
-    hass.states.async_set("media_player.tv", "off")
-    hass.states.async_set("media_player.sonos", "off")
-
-    await hass.async_block_till_done()
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "init"
-    assert result["data_schema"]({}) == {
-        "domains": [
-            "fan",
-            "humidifier",
-            "vacuum",
-            "media_player",
-            "climate",
-            "alarm_control_panel",
-        ],
-        "mode": "bridge",
-        "include_exclude_mode": "exclude",
-    }
-
-    result2 = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={"domains": ["media_player"], "mode": "accessory"},
-    )
-
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["step_id"] == "accessory"
-    assert _get_schema_default(result2["data_schema"].schema, "entities") is None
-
-    result3 = await hass.config_entries.options.async_configure(
-        result2["flow_id"],
-        user_input={"entities": "media_player.tv"},
-    )
-    assert result3["type"] is FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {
-        "mode": "accessory",
-        "filter": {
-            "exclude_domains": [],
-            "exclude_entities": [],
-            "include_domains": [],
-            "include_entities": ["media_player.tv"],
-        },
-    }
-
-    # Now we check again to make sure the single entity is still
-    # preselected
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "init"
-    assert result["data_schema"]({}) == {
-        "domains": ["media_player"],
-        "mode": "accessory",
-        "include_exclude_mode": "include",
-    }
-
-    result2 = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={"domains": ["media_player"], "mode": "accessory"},
-    )
-
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["step_id"] == "accessory"
-    assert (
-        _get_schema_default(result2["data_schema"].schema, "entities")
-        == "media_player.tv"
-    )
-
-    result3 = await hass.config_entries.options.async_configure(
-        result2["flow_id"],
-        user_input={"entities": "media_player.tv"},
-    )
-    assert result3["type"] is FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {
-        "mode": "accessory",
-        "filter": {
-            "exclude_domains": [],
-            "exclude_entities": [],
-            "include_domains": [],
-            "include_entities": ["media_player.tv"],
-        },
-    }
-    await hass.async_block_till_done()
-    await hass.config_entries.async_unload(config_entry.entry_id)
-
-
-async def test_converting_bridge_to_accessory_mode(
-    hass: HomeAssistant, hk_driver
-) -> None:
-    """Test we can convert a bridge to accessory mode."""
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] is None
-
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"include_domains": ["light"]},
-    )
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["step_id"] == "pairing"
-
-    # We need to actually setup the config entry or the data
-    # will not get migrated to options
-    with (
-        patch(
-            "homeassistant.components.homekit.config_flow.async_find_next_available_port",
-            return_value=12345,
-        ),
-        patch(
-            "homeassistant.components.homekit.HomeKit.async_start",
-            return_value=True,
-        ) as mock_async_start,
-    ):
-        result3 = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
-            {},
-        )
-        await hass.async_block_till_done()
-
-    assert result3["type"] is FlowResultType.CREATE_ENTRY
-    assert result3["title"][:11] == "HASS Bridge"
-    bridge_name = (result3["title"].split(":"))[0]
-    assert result3["data"] == {
-        "filter": {
-            "exclude_domains": [],
-            "exclude_entities": [],
-            "include_domains": ["light"],
-            "include_entities": [],
-        },
-        "exclude_accessory_mode": True,
-        "mode": "bridge",
-        "name": bridge_name,
-        "port": 12345,
-    }
-    assert len(mock_async_start.mock_calls) == 1
-
-    config_entry = result3["result"]
-
-    hass.states.async_set("camera.tv", "off")
-    hass.states.async_set("camera.sonos", "off")
-
-    await hass.async_block_till_done()
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "init"
-    schema = result["data_schema"].schema
-    assert _get_schema_default(schema, "mode") == "bridge"
-    assert _get_schema_default(schema, "domains") == ["light"]
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={"domains": ["camera"], "mode": "accessory"},
-    )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "accessory"
-
-    result2 = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={"entities": "camera.tv"},
-    )
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["step_id"] == "cameras"
-
-    with (
-        patch(
-            "homeassistant.components.homekit.async_setup_entry",
-            return_value=None,
-        ) as mock_setup_entry,
-        patch("homeassistant.components.homekit.async_port_is_available"),
-    ):
-        result3 = await hass.config_entries.options.async_configure(
-            result2["flow_id"],
-            user_input={"camera_copy": ["camera.tv"]},
-        )
-        await hass.async_block_till_done()
-
-    assert result3["type"] is FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {
-        "entity_config": {"camera.tv": {"video_codec": "copy"}},
-        "mode": "accessory",
-        "filter": {
-            "exclude_domains": [],
-            "exclude_entities": [],
-            "include_domains": [],
-            "include_entities": ["camera.tv"],
-        },
-    }
-    assert len(mock_setup_entry.mock_calls) == 1
-    await hass.async_block_till_done()
-    await hass.config_entries.async_unload(config_entry.entry_id)
-
-
-def _get_schema_default(schema, key_name):
-    """Iterate schema to find a key."""
-    for schema_key in schema:
-        if schema_key == key_name:
-            return schema_key.default()
-    raise KeyError(f"{key_name} not found in schema")
-
-
-@patch(f"{PATH_HOMEKIT}.async_port_is_available", return_value=True)
-@pytest.mark.usefixtures("mock_async_zeroconf")
-async def test_options_flow_exclude_mode_skips_category_entities(
-    port_mock,
-    hass: HomeAssistant,
-    hk_driver,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Ensure exclude mode does not offer category entities."""
-    config_entry = _mock_config_entry_with_options_populated()
-    await async_init_entry(hass, config_entry)
-
-    hass.states.async_set("media_player.tv", "off")
-    hass.states.async_set("media_player.sonos", "off")
-    hass.states.async_set("switch.other", "off")
-
-    sonos_config_switch = entity_registry.async_get_or_create(
-        "switch",
-        "sonos",
-        "config",
-        entity_category=EntityCategory.CONFIG,
-    )
-    hass.states.async_set(sonos_config_switch.entity_id, "off")
-
-    sonos_notconfig_switch = entity_registry.async_get_or_create(
-        "switch",
-        "sonos",
-        "notconfig",
-        entity_category=None,
-    )
-    hass.states.async_set(sonos_notconfig_switch.entity_id, "off")
-
-    await hass.async_block_till_done()
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "init"
-    assert result["data_schema"]({}) == {
-        "domains": [
-            "fan",
-            "humidifier",
-            "vacuum",
-            "media_player",
-            "climate",
-            "alarm_control_panel",
-        ],
-        "mode": "bridge",
-        "include_exclude_mode": "exclude",
-    }
-
-    result2 = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            "domains": ["media_player", "switch"],
-            "mode": "bridge",
-            "include_exclude_mode": "exclude",
-        },
-    )
-
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["step_id"] == "exclude"
-    assert _get_schema_default(result2["data_schema"].schema, "entities") == []
-
-    # sonos_config_switch.entity_id is a config category entity
-    # so it should not be selectable since it will always be excluded
-    with pytest.raises(probatio.error.Invalid):
-        await hass.config_entries.options.async_configure(
-            result2["flow_id"],
-            user_input={"entities": [sonos_config_switch.entity_id]},
-        )
-
-    result4 = await hass.config_entries.options.async_configure(
-        result2["flow_id"],
-        user_input={
-            "entities": [
-                "media_player.tv",
-                "switch.other",
-                sonos_notconfig_switch.entity_id,
-            ]
-        },
-    )
-    assert result4["type"] is FlowResultType.FORM
-    assert result4["step_id"] == "bridged_device_triggers"
-
-    result5 = await hass.config_entries.options.async_configure(
-        result4["flow_id"],
-        user_input={},
-    )
-    assert result5["type"] is FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {
-        "devices": [],
-        "mode": "bridge",
-        "filter": {
-            "exclude_domains": [],
-            "exclude_entities": [
-                "media_player.tv",
-                "switch.other",
-                sonos_notconfig_switch.entity_id,
-            ],
-            "include_domains": ["media_player", "switch"],
-            "include_entities": [],
-        },
-    }
-    await hass.async_block_till_done()
-    await hass.config_entries.async_unload(config_entry.entry_id)
-
-
-@patch(f"{PATH_HOMEKIT}.async_port_is_available", return_value=True)
-@pytest.mark.usefixtures("mock_async_zeroconf")
-async def test_options_flow_exclude_mode_skips_hidden_entities(
-    port_mock,
-    hass: HomeAssistant,
-    hk_driver,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Ensure exclude mode does not offer hidden entities."""
-    config_entry = _mock_config_entry_with_options_populated()
-    await async_init_entry(hass, config_entry)
-
-    hass.states.async_set("media_player.tv", "off")
-    hass.states.async_set("media_player.sonos", "off")
-    hass.states.async_set("switch.other", "off")
-
-    sonos_hidden_switch = entity_registry.async_get_or_create(
-        "switch",
-        "sonos",
-        "config",
-        hidden_by=er.RegistryEntryHider.INTEGRATION,
-    )
-    hass.states.async_set(sonos_hidden_switch.entity_id, "off")
-    await hass.async_block_till_done()
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "init"
-    assert result["data_schema"]({}) == {
-        "domains": [
-            "fan",
-            "humidifier",
-            "vacuum",
-            "media_player",
-            "climate",
-            "alarm_control_panel",
-        ],
-        "mode": "bridge",
-        "include_exclude_mode": "exclude",
-    }
-
-    result2 = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            "domains": ["media_player", "switch"],
-            "mode": "bridge",
-            "include_exclude_mode": "exclude",
-        },
-    )
-
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["step_id"] == "exclude"
-    assert _get_schema_default(result2["data_schema"].schema, "entities") == []
-
-    # sonos_hidden_switch.entity_id is a hidden entity
-    # so it should not be selectable since it will always be excluded
-    with pytest.raises(probatio.error.Invalid):
-        await hass.config_entries.options.async_configure(
-            result2["flow_id"],
-            user_input={"entities": [sonos_hidden_switch.entity_id]},
-        )
-
-    result4 = await hass.config_entries.options.async_configure(
-        result2["flow_id"],
-        user_input={"entities": ["media_player.tv", "switch.other"]},
-    )
-    assert result4["type"] is FlowResultType.FORM
-    assert result4["step_id"] == "bridged_device_triggers"
-
-    result5 = await hass.config_entries.options.async_configure(
-        result4["flow_id"],
-        user_input={},
-    )
-    assert result5["type"] is FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {
-        "devices": [],
-        "mode": "bridge",
-        "filter": {
-            "exclude_domains": [],
-            "exclude_entities": ["media_player.tv", "switch.other"],
-            "include_domains": ["media_player", "switch"],
-            "include_entities": [],
-        },
-    }
-    await hass.async_block_till_done()
-    await hass.config_entries.async_unload(config_entry.entry_id)
-
-
-@patch(f"{PATH_HOMEKIT}.async_port_is_available", return_value=True)
-@pytest.mark.usefixtures("mock_async_zeroconf")
-async def test_options_flow_include_mode_allows_hidden_entities(
-    port_mock,
-    hass: HomeAssistant,
-    hk_driver,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Ensure include mode does not offer hidden entities."""
-    config_entry = _mock_config_entry_with_options_populated()
-    await async_init_entry(hass, config_entry)
-
-    hass.states.async_set("media_player.tv", "off")
-    hass.states.async_set("media_player.sonos", "off")
-    hass.states.async_set("switch.other", "off")
-
-    sonos_hidden_switch = entity_registry.async_get_or_create(
-        "switch",
-        "sonos",
-        "config",
-        hidden_by=er.RegistryEntryHider.INTEGRATION,
-    )
-    hass.states.async_set(sonos_hidden_switch.entity_id, "off")
-    await hass.async_block_till_done()
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "init"
-    assert result["data_schema"]({}) == {
-        "domains": [
-            "fan",
-            "humidifier",
-            "vacuum",
-            "media_player",
-            "climate",
-            "alarm_control_panel",
-        ],
-        "mode": "bridge",
-        "include_exclude_mode": "exclude",
-    }
-
-    result2 = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            "domains": ["media_player", "switch"],
-            "mode": "bridge",
-            "include_exclude_mode": "include",
-        },
-    )
-
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["step_id"] == "include"
-    assert _get_schema_default(result2["data_schema"].schema, "entities") == []
-
-    # sonos_hidden_switch.entity_id is a hidden entity
-    # we allow it to be selected in include mode only
-    result3 = await hass.config_entries.options.async_configure(
-        result2["flow_id"],
-        user_input={
-            "entities": [
-                sonos_hidden_switch.entity_id,
-                "media_player.tv",
-                "switch.other",
-            ]
-        },
-    )
-    assert result3["type"] is FlowResultType.FORM
-    assert result3["step_id"] == "bridged_device_triggers"
-
-    result4 = await hass.config_entries.options.async_configure(
-        result3["flow_id"],
-        user_input={},
-    )
-    assert result4["type"] is FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {
-        "devices": [],
-        "mode": "bridge",
-        "filter": {
-            "exclude_domains": [],
-            "exclude_entities": [],
-            "include_domains": [],
-            "include_entities": [
-                sonos_hidden_switch.entity_id,
-                "media_player.tv",
-                "switch.other",
-            ],
-        },
-    }
-    await hass.async_block_till_done()
-    await hass.config_entries.async_unload(config_entry.entry_id)
-
-
 async def test_options_flow_climate_accessory_type_round_trip(
     hass: HomeAssistant,
 ) -> None:
@@ -1784,108 +1069,6 @@ async def test_options_flow_cameras_step_with_whole_domain_included(
     assert result2["type"] is FlowResultType.FORM
     assert result2["step_id"] == "cameras"
     await hass.config_entries.async_unload(config_entry.entry_id)
-
-
-@pytest.mark.parametrize(
-    (
-        "mode_options",
-        "init_input",
-        "entities_step",
-        "entities_input",
-        "extra_submits",
-    ),
-    [
-        pytest.param(
-            {},
-            {"domains": ["climate"], "include_exclude_mode": "include"},
-            "include",
-            {"entities": ["climate.new"]},
-            [{}],
-            id="bridge",
-        ),
-        pytest.param(
-            {"mode": "accessory"},
-            {
-                "domains": ["climate"],
-                "include_exclude_mode": "include",
-                "mode": "accessory",
-            },
-            "accessory",
-            {"entities": "climate.new"},
-            [],
-            id="accessory",
-        ),
-    ],
-)
-@patch(f"{PATH_HOMEKIT}.async_port_is_available", return_value=True)
-@pytest.mark.usefixtures("mock_async_zeroconf")
-async def test_options_flow_climate_step_shows_current_accessory(
-    port_mock: MagicMock,
-    hass: HomeAssistant,
-    hk_driver: HomeDriver,
-    mode_options: dict[str, str],
-    init_input: dict[str, Any],
-    entities_step: str,
-    entities_input: dict[str, Any],
-    extra_submits: list[dict[str, Any]],
-) -> None:
-    """Test the climate labels show the accessory the entity uses now."""
-    config_entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
-        options={
-            **mode_options,
-            "filter": {
-                "include_domains": [],
-                "include_entities": ["climate.new"],
-                "exclude_domains": [],
-                "exclude_entities": [],
-            },
-        },
-    )
-    config_entry.add_to_hass(hass)
-
-    # A basic climate entity bridges as a Thermostat
-    hass.states.async_set("climate.new", "off")
-    await hass.async_block_till_done()
-
-    with (
-        patch(f"{PATH_HOMEKIT}.HomeDriver", return_value=hk_driver),
-        patch("pyhap.util.get_local_address", return_value="10.10.10.10"),
-    ):
-        hk_driver.async_start = AsyncMock()
-        hk_driver.async_stop = AsyncMock()
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
-
-        result = await hass.config_entries.options.async_init(config_entry.entry_id)
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"], user_input=init_input
-        )
-        assert result["step_id"] == entities_step
-        result2 = await hass.config_entries.options.async_configure(
-            result["flow_id"], user_input=entities_input
-        )
-        assert result2["step_id"] == "climate"
-        assert [str(key) for key in result2["data_schema"].schema] == [
-            "new (climate.new) [Thermostat]"
-        ]
-
-        # The annotated label still round trips to the entity id
-        result3 = await hass.config_entries.options.async_configure(
-            result2["flow_id"],
-            user_input={"new (climate.new) [Thermostat]": "heater_cooler"},
-        )
-        for submit_input in extra_submits:
-            result3 = await hass.config_entries.options.async_configure(
-                result3["flow_id"], user_input=submit_input
-            )
-        assert result3["type"] is FlowResultType.CREATE_ENTRY
-        await hass.async_block_till_done()
-        assert config_entry.options["entity_config"]["climate.new"]["type"] == (
-            "heater_cooler"
-        )
-        await hass.config_entries.async_unload(config_entry.entry_id)
 
 
 async def test_options_flow_climate_step_with_whole_domain_included(

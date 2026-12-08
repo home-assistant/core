@@ -2,8 +2,9 @@
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
+from functools import partial
 import ipaddress
 import logging
 import os
@@ -25,7 +26,6 @@ from homeassistant.components.device_automation.trigger import (  # pylint: disa
     async_validate_trigger_config,
 )
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
-from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
     CONF_DEVICES,
     CONF_IP_ADDRESS,
@@ -33,19 +33,30 @@ from homeassistant.const import (
     CONF_PORT,
     EVENT_HOMEASSISTANT_STOP,
 )
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, State, callback
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    Event,
+    HomeAssistant,
+    State,
+    callback,
+)
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
     entity_registry as er,
     instance_id,
+    issue_registry as ir,
 )
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.entityfilter import (
     BASE_FILTER_SCHEMA,
+    CONF_INCLUDE_ENTITIES,
     FILTER_SCHEMA,
-    EntityFilter,
 )
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
@@ -85,11 +96,12 @@ from .const import (
     BRIDGE_SERIAL_NUMBER,
     CONF_ADVERTISE_IP,
     CONF_ENTITY_CONFIG,
-    CONF_EXCLUDE_ACCESSORY_MODE,
     CONF_FILTER,
     CONF_HOMEKIT_MODE,
+    CONF_RULES,
+    CONF_UNIQUE_LINKED_SENSORS,
     CONFIG_OPTIONS,
-    DEFAULT_EXCLUDE_ACCESSORY_MODE,
+    DATA_MANAGER,
     DEFAULT_HOMEKIT_MODE,
     DEFAULT_PORT,
     DOMAIN,
@@ -100,6 +112,7 @@ from .const import (
     PERSIST_LOCK_DATA,
     SHUTDOWN_TIMEOUT,
     SIGNAL_RELOAD_ENTITIES,
+    SIGNAL_STATUS_CHANGED,
     STATUS_READY,
     STATUS_RUNNING,
     STATUS_STOPPED,
@@ -107,23 +120,25 @@ from .const import (
 )
 from .iidmanager import AccessoryIIDStorage
 from .linked_sensors import DeviceLookup, async_device_lookup, linked_sensors
+from .manager import AppleHomeManager, accessory_entity_id, entry_is_accessory
 from .models import HomeKitConfigEntry, HomeKitEntryData
+from .rules import entry_is_hidden
 from .services import async_setup_services
 from .type_triggers import DeviceTriggerAccessory
 from .util import (
     accessory_friendly_name,
     async_dismiss_setup_message,
+    async_import_new_bridges_from_yaml,
     async_port_is_available,
     async_show_setup_message,
-    async_update_entries_from_yaml,
     get_persist_fullpath_for_entry_id,
     remove_state_files_for_entry_id,
-    state_needs_accessory_mode,
     validate_entity_config,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
+YAML_REMOVAL_VERSION = "2027.7.0"
 
 PORT_CLEANUP_CHECK_INTERVAL_SECS = 1
 
@@ -190,11 +205,68 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     hass.http.register_view(HomeKitPairingQRView)
     async_setup_services(hass)
+    manager = AppleHomeManager(hass)
+    hass.data[DATA_MANAGER] = manager
+    await manager.async_setup()
+
+    @callback
+    def _async_shutdown(_event: Event) -> None:
+        manager.async_shutdown()
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_shutdown)
     if DOMAIN not in config:
         return True
 
-    async_update_entries_from_yaml(hass, config, start_import_flow=True)
+    # YAML only adds bridges once; after that the Apple Home page is in charge
+    hass.async_create_task(_async_import_yaml(hass, config))
     return True
+
+
+async def _async_import_yaml(hass: HomeAssistant, config: ConfigType) -> None:
+    """Import the new YAML bridges and ask to remove the YAML."""
+    if failed_reasons := await async_import_new_bridges_from_yaml(hass, config):
+        for reason in failed_reasons:
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                f"deprecated_yaml_import_issue_{reason}",
+                breaks_in_ha_version=YAML_REMOVAL_VERSION,
+                is_fixable=False,
+                issue_domain=DOMAIN,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=f"deprecated_yaml_import_issue_{reason}",
+                translation_placeholders={
+                    "domain": DOMAIN,
+                    "integration_title": "HomeKit Bridge",
+                },
+            )
+        # Removing the YAML as the shared issue asks would lose the failed bridges
+        return
+    ir.async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        f"deprecated_yaml_{DOMAIN}",
+        breaks_in_ha_version=YAML_REMOVAL_VERSION,
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": "HomeKit Bridge",
+        },
+    )
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
+    """Migrate an entry to the current version."""
+    if entry.version == 1 and entry.minor_version < 2:
+        # Older entries keep linking the last sensor of each kind they find
+        hass.config_entries.async_update_entry(
+            entry,
+            data={**entry.data, CONF_UNIQUE_LINKED_SENSORS: False},
+            minor_version=2,
+        )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
@@ -213,35 +285,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
         CONF_ADVERTISE_IP
     ) or await network.async_get_announce_addresses(hass)
 
-    # exclude_accessory_mode is only used for config flow
-    # to indicate that the config entry was setup after
-    # we started creating config entries for entities that
-    # to run in accessory mode and that we should never include
-    # these entities on the bridge. For backwards compatibility
-    # with users who have not migrated yet we do not do exclude
-    # these entities by default as we cannot migrate automatically
-    # since it requires a re-pairing.
-    exclude_accessory_mode: bool = conf.get(
-        CONF_EXCLUDE_ACCESSORY_MODE, DEFAULT_EXCLUDE_ACCESSORY_MODE
-    )
     homekit_mode: str = options.get(CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE)
-    entity_config: dict[str, Any] = options.get(CONF_ENTITY_CONFIG, {}).copy()
-    entity_filter: EntityFilter = FILTER_SCHEMA(options.get(CONF_FILTER, {}))
+    entity_config: dict[str, Any] = deepcopy(options.get(CONF_ENTITY_CONFIG, {}))
     devices: list[str] = options.get(CONF_DEVICES, [])
+    entity_ids: Callable[[], list[str]]
+    if entry_is_accessory(entry):
+        entity_ids = partial(_accessory_entity_ids, entry)
+    else:
+        # Apple Home decides what a bridge shares
+        manager: AppleHomeManager = hass.data[DATA_MANAGER]
+        manager.async_add_bridge(entry)
+        entity_ids = partial(manager.bridge_entities, entry.entry_id)
 
     homekit = HomeKit(
         hass,
         name,
         port,
         ip_address,
-        entity_filter,
-        exclude_accessory_mode,
+        entity_ids,
         entity_config,
         homekit_mode,
         advertise_ips,
         entry.entry_id,
         entry.title,
         devices=devices,
+        unique_linked_sensors=entry.data[CONF_UNIQUE_LINKED_SENSORS],
     )
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
@@ -250,23 +318,87 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
     )
 
     entry_data = HomeKitEntryData(
-        homekit=homekit, pairing_qr=None, pairing_qr_secret=None
+        homekit=homekit,
+        pairing_qr=None,
+        pairing_qr_secret=None,
+        saved_config=_saved_config(entry),
     )
     entry.runtime_data = entry_data
 
     async def _async_start_homekit(hass: HomeAssistant) -> None:
+        if entry_is_accessory(entry) and accessory_entity_id(entry) is None:
+            _async_pin_legacy_accessory(hass, entry)
         await homekit.async_start()
 
     entry.async_on_unload(async_at_started(hass, _async_start_homekit))
 
 
+@callback
+def _async_pin_legacy_accessory(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
+    """Store the entity a YAML accessory picks by domain or pattern, as it did."""
+    config = {**entry.data, **entry.options}
+    entity_filter = FILTER_SCHEMA(config.get(CONF_FILTER, {}))
+    ent_reg = er.async_get(hass)
+    entity_id = next(
+        (
+            state.entity_id
+            for state in hass.states.async_all()
+            if entity_filter(state.entity_id)
+            and (
+                not entry_is_hidden(ent_reg.async_get(state.entity_id))
+                or entity_filter.explicitly_included(state.entity_id)
+            )
+        ),
+        None,
+    )
+    if entity_id is None:
+        return
+    options = {
+        **entry.options,
+        CONF_FILTER: {
+            **config.get(CONF_FILTER, {}),
+            CONF_INCLUDE_ENTITIES: [entity_id],
+        },
+    }
+    # The accessory starts with it right away, so saved first to keep the
+    # update listener from reloading it
+    entry.runtime_data.saved_config = deepcopy({**entry.data, **options})
+    hass.config_entries.async_update_entry(entry, options=options)
+    hass.data[DATA_MANAGER].async_schedule_reconcile()
+
+
+def _accessory_entity_ids(entry: HomeKitConfigEntry) -> list[str]:
+    """Return the entity an accessory entry pairs, as the list it bridges."""
+    entity_id = accessory_entity_id(entry)
+    return [entity_id] if entity_id else []
+
+
+def _saved_config(entry: HomeKitConfigEntry) -> dict[str, Any]:
+    return deepcopy({**entry.data, **entry.options})
+
+
+def _static_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Return the config that needs a restart of the bridge to change."""
+    return {
+        key: value
+        for key, value in config.items()
+        if key not in (CONF_ENTITY_CONFIG, CONF_RULES)
+    }
+
+
 async def _async_update_listener(
     hass: HomeAssistant, entry: HomeKitConfigEntry
 ) -> None:
-    """Handle options update."""
-    if entry.source == SOURCE_IMPORT:
+    """Apply changed settings, restarting the bridge only when it has to."""
+    entry_data = entry.runtime_data
+    old, new = entry_data.saved_config, _saved_config(entry)
+    if _static_config(old) != _static_config(new):
+        await hass.config_entries.async_reload(entry.entry_id)
         return
-    await hass.config_entries.async_reload(entry.entry_id)
+    entry_data.saved_config = new
+    await entry_data.homekit.async_update_entity_config(
+        old.get(CONF_ENTITY_CONFIG, {}), new.get(CONF_ENTITY_CONFIG, {})
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
@@ -290,6 +422,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> 
 
 async def async_remove_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
     """Remove a config entry."""
+    if not entry_is_accessory(entry) and (manager := hass.data.get(DATA_MANAGER)):
+        manager.async_remove_bridge(entry)
     await hass.async_add_executor_job(
         remove_state_files_for_entry_id, hass, entry.entry_id
     )
@@ -321,41 +455,50 @@ class HomeKit:
         name: str,
         port: int,
         ip_address: list[str] | str | None,
-        entity_filter: EntityFilter,
-        exclude_accessory_mode: bool,
+        entity_ids: Callable[[], list[str]],
         entity_config: dict[str, Any],
         homekit_mode: str,
         advertise_ips: list[str],
         entry_id: str,
         entry_title: str,
         devices: list[str] | None = None,
+        unique_linked_sensors: bool = False,
     ) -> None:
         """Initialize a HomeKit object."""
         self.hass = hass
         self._name = name
         self._port = port
         self._ip_address = ip_address
-        self._filter = entity_filter
+        # What to bridge, or the one entity to pair: Apple Home decides
+        self._entity_ids = entity_ids
         self._config: defaultdict[str, dict[str, Any]] = defaultdict(
             dict, entity_config
         )
-        self._exclude_accessory_mode = exclude_accessory_mode
         self._advertise_ips = advertise_ips
         self._entry_id = entry_id
         self._entry_title = entry_title
         self._homekit_mode = homekit_mode
         self._devices = devices or []
+        self._unique_linked_sensors = unique_linked_sensors
         self.aid_storage: AccessoryAidStorage | None = None
         self.iid_storage: AccessoryIIDStorage | None = None
         self.status = STATUS_READY
         self.driver: HomeDriver | None = None
         self.bridge: HomeBridge | None = None
         self._reset_lock = asyncio.Lock()
+        # Entities the bridge should share but could not add, already logged
+        self.not_added: set[str] = set()
         self._cancel_reload_dispatcher: CALLBACK_TYPE | None = None
         # True while running the first ever start of this entry (no
         # persisted pairing state yet); accessory mode uses it to tell a
         # brand new entry from one that predates the HeaterCooler.
         self._first_ever_start = False
+
+    @callback
+    def _async_set_status(self, status: int) -> None:
+        """Set the status of the driver and tell the Apple Home page."""
+        self.status = status
+        async_dispatcher_send(self.hass, SIGNAL_STATUS_CHANGED, self._entry_id)
 
     def setup(self, async_zeroconf_instance: AsyncZeroconf, uuid: str) -> bool:
         """Set up bridge and accessory driver.
@@ -510,21 +653,8 @@ class HomeKit:
         assert self.driver is not None
 
         if self._would_exceed_max_devices(state.entity_id):
+            self._async_set_not_added(state.entity_id, True)
             return None
-
-        if state_needs_accessory_mode(state):
-            if self._exclude_accessory_mode:
-                return None
-            _LOGGER.warning(
-                (
-                    "The bridge %s has entity %s. For best performance, "
-                    "and to prevent unexpected unavailability, create and "
-                    "pair a separate HomeKit instance in accessory mode for "
-                    "this entity"
-                ),
-                self._name,
-                state.entity_id,
-            )
 
         assert self.aid_storage is not None
         assert self.bridge is not None
@@ -547,6 +677,7 @@ class HomeKit:
                     self.aid_storage.async_set_accessory_type(
                         state.entity_id, pending_type
                     )
+                self._async_set_not_added(state.entity_id, False)
                 return acc
         except Exception:
             _LOGGER.exception(
@@ -556,7 +687,20 @@ class HomeKit:
             # A failed first attempt must not classify the entity as
             # existing on the next try.
             self.aid_storage.async_delete_aid_for_entity_id(state.entity_id)
+        self._async_set_not_added(state.entity_id, True)
         return None
+
+    @callback
+    def _async_set_not_added(self, entity_id: str, not_added: bool) -> None:
+        """Track an entity the bridge could not add, so the page shows it."""
+        if (entity_id in self.not_added) == not_added:
+            return
+        if not_added:
+            self.not_added.add(entity_id)
+        else:
+            self.not_added.discard(entity_id)
+        if (manager := self.hass.data.get(DATA_MANAGER)) is not None:
+            manager.async_notify()
 
     def _would_exceed_max_devices(self, name: str | None) -> bool:
         """Check if adding another devices would reach the limit and log."""
@@ -611,45 +755,98 @@ class HomeKit:
         return None
 
     async def async_configure_accessories(self) -> list[State]:
-        """Configure accessories for the included states."""
-        dev_reg = dr.async_get(self.hass)
-        ent_reg = er.async_get(self.hass)
+        """Configure accessories for the shared entities."""
+        states = [
+            state
+            for entity_id in self._entity_ids()
+            if (state := self.hass.states.get(entity_id))
+        ]
         device_lookup: dict[str, DeviceLookup] = {}
-        entity_states: list[State] = []
-        entity_filter = self._filter.get_filter()
-        for state in self.hass.states.async_all():
-            entity_id = state.entity_id
-            if not entity_filter(entity_id):
-                continue
+        for state in states:
+            await self._async_prepare_entity(state, device_lookup)
+        return states
 
-            if ent_reg_ent := ent_reg.async_get(entity_id):
-                if (
-                    ent_reg_ent.entity_category is not None
-                    or ent_reg_ent.hidden_by is not None
-                ) and not self._filter.explicitly_included(entity_id):
-                    continue
-
-                await self._async_set_device_info_attributes(
-                    ent_reg_ent, dev_reg, entity_id
+    async def _async_prepare_entity(
+        self,
+        state: State,
+        device_lookup: dict[str, DeviceLookup],
+    ) -> None:
+        """Fill the device info and linked sensors of an entity."""
+        ent_reg = er.async_get(self.hass)
+        if not (ent_reg_ent := ent_reg.async_get(state.entity_id)):
+            return
+        await self._async_set_device_info_attributes(
+            ent_reg_ent, dr.async_get(self.hass), state.entity_id
+        )
+        if device_id := ent_reg_ent.device_id:
+            if device_id not in device_lookup:
+                device_lookup[device_id] = async_device_lookup(
+                    ent_reg, device_id, self._unique_linked_sensors
                 )
-                if device_id := ent_reg_ent.device_id:
-                    if device_id not in device_lookup:
-                        device_lookup[device_id] = async_device_lookup(
-                            ent_reg, device_id, unique_only=False
-                        )
-                    self._async_configure_linked_sensors(
-                        ent_reg_ent, device_lookup[device_id], state
-                    )
+            self._async_configure_linked_sensors(
+                ent_reg_ent, device_lookup[device_id], state
+            )
 
-            entity_states.append(state)
+    async def async_sync_bridged_entities(self) -> None:
+        """Add and remove bridged accessories to match what Apple Home shares."""
+        async with self._reset_lock:
+            if self.status != STATUS_RUNNING or self.bridge is None:
+                return
+            entity_ids = self._entity_ids()
+            desired = set(entity_ids)
+            for entity_id in self.not_added - desired:
+                self._async_set_not_added(entity_id, False)
+            current: set[str] = set()
+            changed = False
+            # By the aid it runs under: the registry no longer knows a renamed
+            # or removed entity by its old id
+            for aid, acc in list(self.bridge.accessories.items()):
+                if not isinstance(acc, HomeAccessory) or not acc.entity_id:
+                    continue
+                if acc.entity_id in desired:
+                    current.add(acc.entity_id)
+                elif removed := self.async_remove_bridge_accessory(aid):
+                    self._async_shutdown_accessory(removed)
+                    changed = True
+            device_lookup: dict[str, DeviceLookup] = {}
+            for entity_id in entity_ids:
+                if entity_id in current or not (
+                    state := self.hass.states.get(entity_id)
+                ):
+                    continue
+                await self._async_prepare_entity(state, device_lookup)
+                if acc := self.add_bridge_accessory(state):
+                    acc.run()
+                    changed = True
+            if changed:
+                self._async_update_accessories_hash()
 
-        return entity_states
+    async def async_update_entity_config(
+        self,
+        old_config: dict[str, dict[str, Any]],
+        entity_config: dict[str, dict[str, Any]],
+    ) -> None:
+        """Apply changed entity options, reloading only the affected accessories."""
+        changed = {
+            entity_id
+            for entity_id in old_config.keys() | entity_config.keys()
+            if old_config.get(entity_id) != entity_config.get(entity_id)
+        }
+        if not changed:
+            return
+        device_lookup: dict[str, DeviceLookup] = {}
+        for entity_id in changed:
+            self._config[entity_id] = deepcopy(entity_config.get(entity_id, {}))
+            if state := self.hass.states.get(entity_id):
+                await self._async_prepare_entity(state, device_lookup)
+        if self.status == STATUS_RUNNING:
+            await self.async_reload_accessories(changed)
 
     async def async_start(self, *args: Any) -> None:
         """Load storage and start."""
         if self.status != STATUS_READY:
             return
-        self.status = STATUS_WAIT
+        self._async_set_status(STATUS_WAIT)
         self._cancel_reload_dispatcher = async_dispatcher_connect(
             self.hass,
             SIGNAL_RELOAD_ENTITIES.format(self._entry_id),
@@ -682,7 +879,7 @@ class HomeKit:
         # The pairing state is persisted now, so later reloads treat the
         # entry as existing.
         self._first_ever_start = False
-        self.status = STATUS_RUNNING
+        self._async_set_status(STATUS_RUNNING)
 
         if self.driver.state.paired:
             return
@@ -783,7 +980,7 @@ class HomeKit:
             _LOGGER.error(
                 "HomeKit %s cannot startup: entity not available: %s",
                 self._name,
-                self._filter.config,
+                self._entity_ids(),
             )
             return None
         state = entity_states[0]
@@ -800,7 +997,7 @@ class HomeKit:
             _LOGGER.error(
                 "HomeKit %s cannot startup: entity not supported: %s",
                 self._name,
-                self._filter.config,
+                state.entity_id,
             )
             return None
         if pending_type:
@@ -901,7 +1098,7 @@ class HomeKit:
         if self.status != STATUS_RUNNING:
             return
         async with self._reset_lock:
-            self.status = STATUS_STOPPED
+            self._async_set_status(STATUS_STOPPED)
             _LOGGER.debug("Driver stop for %s", self._name)
             if self.driver:
                 await self.driver.async_stop()
