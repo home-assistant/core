@@ -1,7 +1,7 @@
 """Share entities with Apple Home across bridges and accessories."""
 
 import asyncio
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Coroutine, Iterable, Mapping
 from copy import deepcopy
 import logging
 from typing import Any
@@ -136,8 +136,11 @@ class AppleHomeManager:
         self._prune_missing = False
         # Set once legacy bridges are converted, which they wait for to start
         self._converted = asyncio.Event()
-        # Legacy bridges added while running, being converted
-        self._conversions: dict[str, asyncio.Task[None]] = {}
+        # What a bridge waits for to start: converting it, and renames in the
+        # accessory IDs it stores while it does not run
+        self._pending: dict[str, set[asyncio.Task[None]]] = {}
+        # Legacy bridges that failed to convert, which do not start
+        self._not_converted: set[str] = set()
         # Entities removed from the registry since the last reconcile
         self._removed_entities: set[str] = set()
         self._debouncer = Debouncer(
@@ -175,7 +178,7 @@ class AppleHomeManager:
         # Entity options used to be kept per entry; where entries disagree,
         # the oldest bridge wins, and an accessory for its own entity
         for entry in (*reversed(bridges), *self.accessory_entries().values()):
-            self.async_take_entity_config(entry)
+            await self.async_take_entity_config(entry)
 
         @callback
         def _schedule(_event: Event[Any]) -> None:
@@ -257,10 +260,11 @@ class AppleHomeManager:
                 self._async_write_bridge_rules(entry_id, renamed)
             # Bridged before it had a unique ID, its aid is kept by entity ID
             if (entry_data := loaded_entry_data(self.hass, entry_id)) is None:
-                self.hass.async_create_task(
+                self._async_track(
+                    entry_id,
                     self._async_rename_in_stored_aids(
                         entry_id, old_entity_id, new_entity_id
-                    )
+                    ),
                 )
             elif (
                 aid_storage := entry_data.homekit.aid_storage
@@ -295,12 +299,27 @@ class AppleHomeManager:
     ) -> None:
         """Rename an entity in the aids of a bridge that is not running."""
         aid_storage = AccessoryAidStorage(self.hass, entry_id)
-        await aid_storage.async_initialize()
+        try:
+            await aid_storage.async_initialize()
+        except Exception:
+            _LOGGER.exception(
+                "Could not keep the HomeKit accessory of %s, renamed to %s",
+                old_entity_id,
+                new_entity_id,
+            )
+            return
         if aid_storage.async_rename_entity_id(old_entity_id, new_entity_id):
             await aid_storage.async_save()
 
     @callback
-    def async_take_entity_config(
+    def _async_track(self, entry_id: str, target: Coroutine[Any, Any, None]) -> None:
+        """Run work a bridge waits for before it starts."""
+        task = self.hass.async_create_task(target)
+        tasks = self._pending.setdefault(entry_id, set())
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
+    async def async_take_entity_config(
         self, entry: HomeKitConfigEntry, *, replace: bool = False
     ) -> bool:
         """Keep the entity options an entry has, as YAML and the options flow add them.
@@ -315,12 +334,13 @@ class AppleHomeManager:
             self.data.entity_config = dict(config)
         else:
             self.data.entity_config.update(config)
+        # Saved before they leave the entry, so they are never only in memory
+        await self._store.async_save()
         self.hass.config_entries.async_update_entry(
             entry,
             data={k: v for k, v in entry.data.items() if k != CONF_ENTITY_CONFIG},
             options={k: v for k, v in entry.options.items() if k != CONF_ENTITY_CONFIG},
         )
-        self._store.async_schedule_save()
         return True
 
     async def async_push_entity_config(self) -> None:
@@ -337,35 +357,38 @@ class AppleHomeManager:
 
     async def _async_started(self, _hass: HomeAssistant) -> None:
         """Convert legacy bridges once every entity had the chance to load."""
-        try:
-            for entry in self._bridge_entries():
-                await self._async_convert(entry)
-        finally:
-            # One bridge failing does not keep the others from starting
-            self._store.async_schedule_save()
-            self._converted.set()
+        for entry in self._bridge_entries():
+            await self._async_convert(entry)
+        self._converted.set()
         self._prune_missing = True
         await self.async_reconcile()
 
-    async def async_wait_converted(self, entry_id: str) -> None:
-        """Wait until a legacy bridge shares by rules, so it starts complete."""
+    async def async_wait_ready(self, entry_id: str) -> bool:
+        """Wait until a bridge can start complete, returning whether it can."""
         await self._converted.wait()
-        if task := self._conversions.get(entry_id):
-            await task
+        if tasks := self._pending.get(entry_id):
+            await asyncio.gather(*tasks)
+        return entry_id not in self._not_converted
 
     async def _async_convert(self, entry: HomeKitConfigEntry) -> None:
-        """Give a legacy bridge rules, keeping the places of what it paired."""
+        """Give a legacy bridge rules, keeping the places of what it paired.
+
+        One that fails stays as it was and does not start, rather than start
+        without its accessories; the next start of Home Assistant tries again.
+        """
         if CONF_RULES in entry.options:
             return
         try:
-            paired = await self._async_paired(entry)
+            self._async_convert_legacy(entry, await self._async_paired(entry))
         except Exception:
-            # It then keeps what the filter shares now
             _LOGGER.exception(
-                "Could not read what HomeKit bridge %s paired", entry.title
+                "Could not move HomeKit bridge %s to Apple Home, so it does not"
+                " start; Home Assistant tries again when it starts next",
+                entry.title,
             )
-            paired = []
-        self._async_convert_legacy(entry, paired)
+            self._not_converted.add(entry.entry_id)
+            return
+        self._not_converted.discard(entry.entry_id)
         self._store.async_schedule_save()
 
     async def _async_paired(self, entry: HomeKitConfigEntry) -> list[str]:
@@ -556,11 +579,7 @@ class AppleHomeManager:
             if CONF_RULES not in entry.options and data.management == MANAGEMENT_AUTO:
                 self._async_manage_manually()
         if self.hass.state is CoreState.running and CONF_RULES not in entry.options:
-            task = self.hass.async_create_task(self._async_convert(entry))
-            self._conversions[entry.entry_id] = task
-            task.add_done_callback(
-                lambda _: self._conversions.pop(entry.entry_id, None)
-            )
+            self._async_track(entry.entry_id, self._async_convert(entry))
         self._store.async_schedule_save()
         self.async_schedule_reconcile()
 
@@ -671,6 +690,13 @@ class AppleHomeManager:
                 or (not prune_missing and entity_id not in removed)
             ]
             if keep != entities:
+                entry = hass.config_entries.async_get_entry(entry_id)
+                for entity_id in set(entities).difference(keep):
+                    _LOGGER.info(
+                        "HomeKit bridge %s no longer shares %s, which is gone",
+                        entry.title if entry else entry_id,
+                        entity_id,
+                    )
                 data.bridges[entry_id] = keep
                 changed.add(entry_id)
             # A running bridge skips entities without a state, so add them now
