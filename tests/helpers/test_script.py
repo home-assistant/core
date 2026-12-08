@@ -1,7 +1,7 @@
 """The tests for the Script component."""
 
 import asyncio
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import timedelta
 from functools import reduce
 import logging
@@ -8176,6 +8176,48 @@ async def test_async_unload_clears_if_data(hass: HomeAssistant) -> None:
     assert len(script_obj._if_data) == 0
     then_unload.assert_called_once()
     else_unload.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("present", "absent"),
+    [
+        pytest.param(["on_complete", "on_timeout"], [], id="both"),
+        pytest.param(["on_complete"], ["on_timeout"], id="on_complete_only"),
+        pytest.param(["on_timeout"], ["on_complete"], id="on_timeout_only"),
+    ],
+)
+async def test_async_unload_clears_wait_for_trigger_data(
+    hass: HomeAssistant, present: list[str], absent: list[str]
+) -> None:
+    """Test that async_unload unloads wait_for_trigger branch sub-scripts."""
+    sequence = cv.SCRIPT_SCHEMA(
+        [
+            {
+                "wait_for_trigger": {"trigger": "event", "event_type": "never"},
+                "timeout": 0,
+                **{branch: [{"event": f"{branch}_event"}] for branch in present},
+            },
+        ]
+    )
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+
+    await script_obj.async_run(context=Context())
+    await hass.async_block_till_done()
+
+    assert len(script_obj._wait_for_trigger_data) == 1
+    wait_data = next(iter(script_obj._wait_for_trigger_data.values()))
+    assert all(wait_data[branch] is None for branch in absent)
+
+    with ExitStack() as stack:
+        unload_mocks = [
+            stack.enter_context(mock.patch.object(wait_data[branch], "_async_unload"))
+            for branch in present
+        ]
+        await script_obj.async_unload()
+
+    assert len(script_obj._wait_for_trigger_data) == 0
+    for unload_mock in unload_mocks:
+        unload_mock.assert_called_once()
 
 
 async def test_async_unload_clears_parallel_scripts(hass: HomeAssistant) -> None:
