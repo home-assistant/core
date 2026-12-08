@@ -284,10 +284,16 @@ class AppleHomeManager:
             if (renamed := rules.with_renamed(old_entity_id, new_entity_id)) != rules:
                 self._async_write_bridge_rules(entry_id, renamed)
             # Bridged before it had a unique ID, its aid is kept by entity ID
-            if (entry_data := loaded_entry_data(self.hass, entry_id)) and (
+            if (entry_data := loaded_entry_data(self.hass, entry_id)) is None:
+                self.hass.async_create_task(
+                    self._async_rename_in_stored_aids(
+                        entry_id, old_entity_id, new_entity_id
+                    )
+                )
+            elif (
                 aid_storage := entry_data.homekit.aid_storage
-            ):
-                aid_storage.async_rename_entity_id(old_entity_id, new_entity_id)
+            ) and aid_storage.async_rename_entity_id(old_entity_id, new_entity_id):
+                aid_storage.async_schedule_save()
         for suggestions in (data.dismissed_suggestions, data.known_suggestions):
             if suggestions is not None and old_entity_id in suggestions:
                 suggestions.discard(old_entity_id)
@@ -321,6 +327,15 @@ class AppleHomeManager:
             self.data.entity_config = entity_config
             self.hass.async_create_task(self.async_push_entity_config())
         self._store.async_schedule_save()
+
+    async def _async_rename_in_stored_aids(
+        self, entry_id: str, old_entity_id: str, new_entity_id: str
+    ) -> None:
+        """Rename an entity in the aids of a bridge that is not running."""
+        aid_storage = AccessoryAidStorage(self.hass, entry_id)
+        await aid_storage.async_initialize()
+        if aid_storage.async_rename_entity_id(old_entity_id, new_entity_id):
+            await aid_storage.async_save()
 
     @callback
     def async_take_entity_config(self, entry: HomeKitConfigEntry) -> bool:
@@ -364,13 +379,23 @@ class AppleHomeManager:
 
     async def _async_started(self, _hass: HomeAssistant) -> None:
         """Convert legacy bridges once every entity had the chance to load."""
-        for entry in self._bridge_entries():
-            if CONF_RULES not in entry.options:
-                self._async_convert_legacy(
-                    entry, await self._async_unloaded_bridged(entry)
-                )
-        self._store.async_schedule_save()
-        self._converted.set()
+        try:
+            for entry in self._bridge_entries():
+                if CONF_RULES in entry.options:
+                    continue
+                try:
+                    paired = await self._async_paired(entry)
+                except Exception:
+                    # It then keeps what the filter shares now
+                    _LOGGER.exception(
+                        "Could not read what HomeKit bridge %s paired", entry.title
+                    )
+                    paired = []
+                self._async_convert_legacy(entry, paired)
+        finally:
+            # One bridge failing does not keep the others from starting
+            self._store.async_schedule_save()
+            self._converted.set()
         self._prune_missing = True
         await self.async_reconcile()
 
@@ -378,19 +403,28 @@ class AppleHomeManager:
         """Wait until legacy bridges share by rules, so a bridge starts complete."""
         await self._converted.wait()
 
-    async def _async_unloaded_bridged(self, entry: HomeKitConfigEntry) -> list[str]:
-        """Return the entities a legacy bridge had accessories for, not loaded yet."""
+    async def _async_paired(self, entry: HomeKitConfigEntry) -> list[str]:
+        """Return the entities a legacy bridge had accessories for."""
         aid_storage = AccessoryAidStorage(self.hass, entry.entry_id)
         await aid_storage.async_initialize()
         entity_filter = FILTER_SCHEMA(entry_config(entry).get(CONF_FILTER, {}))
-        return [
-            entity.entity_id
-            for entity in er.async_get(self.hass).entities.values()
-            if entity.disabled_by is None
-            and self.hass.states.get(entity.entity_id) is None
-            and legacy_filter_shares(entity_filter, entity.entity_id, entity)
-            and aid_storage.entity_is_allocated(entity.entity_id)
-        ]
+        ent_reg = er.async_get(self.hass)
+        entity_ids = {
+            *(
+                entity.entity_id
+                for entity in ent_reg.entities.values()
+                if entity.disabled_by is None
+            ),
+            *self.hass.states.async_entity_ids(),
+        }
+        return sorted(
+            entity_id
+            for entity_id in entity_ids
+            if legacy_filter_shares(
+                entity_filter, entity_id, ent_reg.async_get(entity_id)
+            )
+            and aid_storage.entity_is_allocated(entity_id)
+        )
 
     @callback
     def async_shutdown(self) -> None:
@@ -600,13 +634,13 @@ class AppleHomeManager:
 
     @callback
     def _async_convert_legacy(
-        self, entry: HomeKitConfigEntry, unloaded: Collection[str] = ()
+        self, entry: HomeKitConfigEntry, paired: Collection[str] = ()
     ) -> None:
         """Give a bridge from before Apple Home rules that share the same."""
         if CONF_RULES in entry.options:
             return
         rules, shared = async_rules_from_legacy_config(
-            self.hass, entry_config(entry), unloaded
+            self.hass, entry_config(entry), paired
         )
         self.data.bridges[entry.entry_id] = shared
         self._async_write_bridge_rules(entry.entry_id, rules)
@@ -1329,15 +1363,30 @@ class AppleHomeManager:
         return suggestions
 
     async def async_set_enabled(self, enabled: bool) -> None:
-        """Pause or resume every bridge and accessory."""
+        """Pause or resume Apple Home.
+
+        Resuming leaves the bridges and accessories switched off on their own
+        switched off, unless pausing switched off none.
+        """
+        data = self.data
+        entries = self.hass.config_entries.async_entries(DOMAIN, include_ignore=False)
+        if enabled:
+            targets = [
+                entry
+                for entry in entries
+                if entry.disabled_by is not None
+                and (not data.paused_entries or entry.entry_id in data.paused_entries)
+            ]
+            data.paused_entries = set()
+        else:
+            targets = [entry for entry in entries if entry.disabled_by is None]
+            data.paused_entries |= {entry.entry_id for entry in targets}
+        self._store.async_schedule_save()
         disabled_by = None if enabled else ConfigEntryDisabler.USER
-        for entry in self.hass.config_entries.async_entries(
-            DOMAIN, include_ignore=False
-        ):
-            if (entry.disabled_by is None) != enabled:
-                await self.hass.config_entries.async_set_disabled_by(
-                    entry.entry_id, disabled_by
-                )
+        for entry in targets:
+            await self.hass.config_entries.async_set_disabled_by(
+                entry.entry_id, disabled_by
+            )
         if enabled:
             # Add the bridge that was held back while switched off
             self.async_schedule_reconcile()
