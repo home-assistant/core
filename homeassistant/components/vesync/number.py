@@ -225,6 +225,10 @@ class VeSyncFryerCookTempNumberEntity(VeSyncFryerNumberEntity):
     @override
     def native_step(self) -> float:
         """Return the temperature step of the selected mode."""
+        if self.unit_of_measurement != self.native_unit_of_measurement:
+            # Home Assistant converts the value and limits but not the step;
+            # setting a value rounds it to the mode's step
+            return 1
         return temp_limits(self.device, self._settings).step
 
     @override

@@ -11,6 +11,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
@@ -285,3 +286,30 @@ async def test_set_fryer_temp_in_fahrenheit(
     coordinator = config_entry.runtime_data
     fryer = coordinator.manager.devices.air_fryers[0]
     assert coordinator.fryer_cook_settings(fryer, 1).temperature == 360
+
+
+@pytest.mark.parametrize(
+    ("device_name", "entity_id", "step"),
+    [
+        # Set to Fahrenheit: shown in Celsius, so one degree
+        (FRYER, FRYER_TEMP, 1),
+        # Set to Celsius: the mode's own step
+        ("Dual Air Fryer", DUAL_FRYER_TEMP, 5),
+    ],
+)
+async def test_fryer_temp_step(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    device_name: str,
+    entity_id: str,
+    step: int,
+) -> None:
+    """Test the temperature step is one degree when shown in another unit."""
+    mock_devices_response(aioclient_mock, device_name)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state.attributes[NumberEntityCapabilityAttribute.STEP] == step
