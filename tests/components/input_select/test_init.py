@@ -682,7 +682,7 @@ async def test_update(
     hass_ws_client: WebSocketGenerator,
     storage_setup,
 ) -> None:
-    """Test updating options updates the state."""
+    """Test updating options and the name used to regenerate the entity ID."""
 
     settings = {
         "name": "from storage",
@@ -704,6 +704,7 @@ async def test_update(
     client = await hass_ws_client(hass)
 
     updated_settings = settings | {
+        "name": "Renamed helper",
         "options": ["new option", "newer option"],
         CONF_INITIAL: "newer option",
     }
@@ -718,6 +719,13 @@ async def test_update(
     resp = await client.receive_json()
     assert resp["success"]
     assert resp["result"] == {"id": "from_storage"} | updated_settings
+
+    entry = entity_registry.async_get(input_entity_id)
+    assert entry is not None
+    assert (
+        entity_registry.async_regenerate_entity_id(entry)
+        == "input_select.renamed_helper"
+    )
 
     state = hass.states.get(input_entity_id)
     assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
