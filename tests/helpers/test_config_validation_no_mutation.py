@@ -303,6 +303,19 @@ def _copy_containers(value: Any) -> Any:
     return value
 
 
+def _typed(value: Any) -> Any:
+    """Return value with the type of each dict, list and leaf next to it.
+
+    A value which is equal to another can have a different type, such as 1
+    and 1.0 or True.
+    """
+    if isinstance(value, dict):
+        return type(value), [(_typed(key), _typed(item)) for key, item in value.items()]
+    if isinstance(value, list):
+        return type(value), [_typed(item) for item in value]
+    return type(value), value
+
+
 @pytest.mark.parametrize(
     ("validator", "config", "expectation"),
     [
@@ -848,7 +861,7 @@ async def test_validator_keeps_input(
     with expectation:
         validator(value)
 
-    assert value == config
+    assert _typed(value) == _typed(config)
     # The dicts and lists in the value are also not replaced
     assert [id(item) for item in _containers(value)] == [
         id(item) for item in containers
@@ -1258,7 +1271,7 @@ async def test_async_validator_keeps_input(
     with expectation:
         await validator(hass, value)
 
-    assert value == config
+    assert _typed(value) == _typed(config)
     # The dicts and lists in the value are also not replaced
     assert [id(item) for item in _containers(value)] == [
         id(item) for item in containers
@@ -1339,7 +1352,7 @@ async def test_async_validator_keeps_schema_output(
 
     await validator(hass, value)
 
-    assert value == before
+    assert _typed(value) == _typed(before)
     # The dicts and lists in the value are also not replaced
     assert [id(item) for item in _containers(value)] == [
         id(item) for item in containers
@@ -1362,7 +1375,7 @@ async def test_template_entry_setup_keeps_options(hass: HomeAssistant) -> None:
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert entry.as_dict()["options"] == options
+    assert _typed(entry.as_dict()["options"]) == _typed(options)
     # The dicts and lists in the options are also not replaced
     assert [id(item) for item in _containers(entry.options["press"])] == [
         id(item) for item in containers
@@ -1416,6 +1429,7 @@ _SAMPLES: dict[str, Any] = {
     "empty list": [],
     "strings": ["a", "b"],
     "entity ids": ["light.kitchen", "light.oven"],
+    "one entity id": ["light.kitchen"],
     "weekdays": ["mon", "tue"],
     "gps": [1.0, 2.0],
     "none": None,
@@ -1519,7 +1533,6 @@ _SCALAR_ONLY = frozenset(
         "domain_key",
         "dynamic_template",
         "dynamic_template_condition",
-        "entity_domain()",
         "entity_id",
         "entity_id_or_uuid",
         "enum()",
@@ -1620,11 +1633,45 @@ def _sweep(validator: Callable[[Any], Any]) -> _SweepResult:
             if callable(validator(value)):
                 result.made_callable.append(name)
             result.accepted.append(name)
-        if value != sample or [id(item) for item in _containers(value)] != [
-            id(item) for item in containers
-        ]:
+        if _typed(value) != _typed(sample) or [
+            id(item) for item in _containers(value)
+        ] != [id(item) for item in containers]:
             result.changed.append(name)
     return result
+
+
+def _rename_platform(value: Any) -> Any:
+    """Rename platform to trigger in place."""
+    if isinstance(value, dict) and "platform" in value:
+        value["trigger"] = value.pop("platform")
+    return value
+
+
+def _replace_variables(value: Any) -> Any:
+    """Replace the variables dict with a copy."""
+    if isinstance(value, dict) and "variables" in value:
+        value["variables"] = dict(value["variables"])
+    return value
+
+
+def _coerce_scan_interval(value: Any) -> Any:
+    """Change the int scan interval to an equal float in place."""
+    if isinstance(value, dict) and "scan_interval" in value:
+        value["scan_interval"] = float(value["scan_interval"])
+    return value
+
+
+@pytest.mark.parametrize(
+    ("validator", "sample"),
+    [
+        pytest.param(_rename_platform, "platform", id="renamed key"),
+        pytest.param(_replace_variables, "trigger base", id="replaced dict"),
+        pytest.param(_coerce_scan_interval, "platform", id="changed type"),
+    ],
+)
+def test_sweep_finds_changes(validator: Callable[[Any], Any], sample: str) -> None:
+    """Test the sweep reports a validator which changes a sample."""
+    assert sample in _sweep(validator).changed
 
 
 @pytest.mark.parametrize(
