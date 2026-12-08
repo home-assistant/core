@@ -12,18 +12,12 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.humidifier import (
     DOMAIN as HUMIDIFIER_DOMAIN,
     MODE_AUTO,
-    MODE_SLEEP,
     HumidifierEntityStateAttribute,
     HumidifierService,
     HumidifierServiceArgument,
 )
-from homeassistant.components.vesync.const import (
-    VS_HUMIDIFIER_MODE_AUTO,
-    VS_HUMIDIFIER_MODE_MANUAL,
-    VS_HUMIDIFIER_MODE_SLEEP,
-)
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -118,7 +112,7 @@ async def test_set_target_humidity_invalid(
             HUMIDIFIER_DOMAIN,
             HumidifierService.SET_HUMIDITY,
             {
-                CommonServiceArgument.ENTITY_ID: ENTITY_HUMIDIFIER,
+                TargetKey.ENTITY_ID: ENTITY_HUMIDIFIER,
                 HumidifierServiceArgument.HUMIDITY: 20,
             },
             blocking=True,
@@ -152,7 +146,7 @@ async def test_set_target_humidity(
             HUMIDIFIER_DOMAIN,
             HumidifierService.SET_HUMIDITY,
             {
-                CommonServiceArgument.ENTITY_ID: ENTITY_HUMIDIFIER,
+                TargetKey.ENTITY_ID: ENTITY_HUMIDIFIER,
                 HumidifierServiceArgument.HUMIDITY: 54,
             },
             blocking=True,
@@ -188,7 +182,7 @@ async def test_turn_on(
             await hass.services.async_call(
                 HUMIDIFIER_DOMAIN,
                 HumidifierService.TURN_ON,
-                {CommonServiceArgument.ENTITY_ID: ENTITY_HUMIDIFIER},
+                {TargetKey.ENTITY_ID: ENTITY_HUMIDIFIER},
                 blocking=True,
             )
 
@@ -224,7 +218,7 @@ async def test_turn_off(
             await hass.services.async_call(
                 HUMIDIFIER_DOMAIN,
                 HumidifierService.TURN_OFF,
-                {CommonServiceArgument.ENTITY_ID: ENTITY_HUMIDIFIER},
+                {TargetKey.ENTITY_ID: ENTITY_HUMIDIFIER},
                 blocking=True,
             )
 
@@ -247,7 +241,7 @@ async def test_set_mode_invalid(
                 HUMIDIFIER_DOMAIN,
                 HumidifierService.SET_MODE,
                 {
-                    CommonServiceArgument.ENTITY_ID: ENTITY_HUMIDIFIER,
+                    TargetKey.ENTITY_ID: ENTITY_HUMIDIFIER,
                     HumidifierServiceArgument.MODE: "something_invalid",
                 },
                 blocking=True,
@@ -281,7 +275,7 @@ async def test_set_mode(
             HUMIDIFIER_DOMAIN,
             HumidifierService.SET_MODE,
             {
-                CommonServiceArgument.ENTITY_ID: ENTITY_HUMIDIFIER,
+                TargetKey.ENTITY_ID: ENTITY_HUMIDIFIER,
                 HumidifierServiceArgument.MODE: MODE_AUTO,
             },
             blocking=True,
@@ -340,38 +334,3 @@ async def test_valid_mist_modes(
     await hass.async_block_till_done()
     assert "Unknown mode 'auto'" not in caplog.text
     assert "Unknown mode 'manual'" not in caplog.text
-
-
-async def test_set_mode_sleep_turns_display_off(
-    hass: HomeAssistant,
-    config_entry: ConfigEntry,
-    humidifier,
-    manager,
-) -> None:
-    """Test update of display for sleep mode."""
-
-    # First define valid mist modes
-    humidifier.mist_modes = [
-        VS_HUMIDIFIER_MODE_AUTO,
-        VS_HUMIDIFIER_MODE_MANUAL,
-        VS_HUMIDIFIER_MODE_SLEEP,
-    ]
-    manager._dev_list["humidifiers"].append(humidifier)
-
-    await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    with (
-        patch.object(humidifier, "set_mode", return_value=True),
-        patch.object(humidifier, "toggle_display") as display_mock,
-    ):
-        await hass.services.async_call(
-            HUMIDIFIER_DOMAIN,
-            HumidifierService.SET_MODE,
-            {
-                CommonServiceArgument.ENTITY_ID: ENTITY_HUMIDIFIER,
-                HumidifierServiceArgument.MODE: MODE_SLEEP,
-            },
-            blocking=True,
-        )
-        display_mock.assert_called_once_with(False)

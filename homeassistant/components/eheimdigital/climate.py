@@ -10,15 +10,11 @@ from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_HALVES,
-    PRECISION_TENTHS,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_HALVES, PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -95,8 +91,10 @@ class EheimDigitalHeaterClimate(EheimDigitalEntity[EheimDigitalHeater], ClimateE
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set a new temperature."""
-        if ATTR_TEMPERATURE in kwargs:
-            await self._device.set_target_temperature(kwargs[ATTR_TEMPERATURE])
+        if ClimateServiceArgument.TEMPERATURE in kwargs:
+            await self._device.set_target_temperature(
+                kwargs[ClimateServiceArgument.TEMPERATURE]
+            )
 
     @exception_handler
     @override

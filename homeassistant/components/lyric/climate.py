@@ -10,22 +10,16 @@ from aiolyric.objects.device import LyricDevice
 from aiolyric.objects.location import LyricLocation
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     FAN_AUTO,
     FAN_DIFFUSE,
     FAN_ON,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_HALVES,
-    PRECISION_WHOLE,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_HALVES, PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -33,6 +27,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import (
     DOMAIN,
     LYRIC_EXCEPTIONS,
+    LYRIC_HVAC_MODE_EMERGENCY_HEAT,
+    LYRIC_HVAC_MODE_HEAT,
     PRESET_HOLD_UNTIL,
     PRESET_NO_HOLD,
     PRESET_PERMANENT_HOLD,
@@ -60,7 +56,6 @@ LYRIC_HVAC_ACTION_HEAT = "Heat"
 LYRIC_HVAC_ACTION_COOL = "Cool"
 
 LYRIC_HVAC_MODE_OFF = "Off"
-LYRIC_HVAC_MODE_HEAT = "Heat"
 LYRIC_HVAC_MODE_COOL = "Cool"
 LYRIC_HVAC_MODE_HEAT_COOL = "Auto"
 
@@ -78,6 +73,7 @@ LYRIC_HVAC_MODES = {
 HVAC_MODES = {
     LYRIC_HVAC_MODE_OFF: HVACMode.OFF,
     LYRIC_HVAC_MODE_HEAT: HVACMode.HEAT,
+    LYRIC_HVAC_MODE_EMERGENCY_HEAT: HVACMode.HEAT,
     LYRIC_HVAC_MODE_COOL: HVACMode.COOL,
     LYRIC_HVAC_MODE_HEAT_COOL: HVACMode.HEAT_COOL,
 }
@@ -305,8 +301,8 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
             return
 
         device = self.device
-        target_temp_low = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        target_temp_high = kwargs.get(ATTR_TARGET_TEMP_HIGH)
+        target_temp_low = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        target_temp_high = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
 
         if device.changeable_values.mode == LYRIC_HVAC_MODE_HEAT_COOL:
             if target_temp_low is None or target_temp_high is None:
@@ -331,7 +327,7 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
                 mode=mode,
             )
         else:
-            temp = kwargs.get(ATTR_TEMPERATURE)
+            temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
             _LOGGER.debug("Set temperature: %s", temp)
             if self.hvac_mode == HVACMode.COOL:
                 update = self._update_thermostat(
@@ -347,6 +343,11 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set hvac mode."""
         _LOGGER.debug("HVAC mode: %s", hvac_mode)
+        if (
+            hvac_mode == HVACMode.HEAT
+            and self.device.changeable_values.mode == LYRIC_HVAC_MODE_EMERGENCY_HEAT
+        ):
+            return
         match self._attr_thermostat_type:
             case LyricThermostatType.TCC:
                 update = self._async_set_hvac_mode_tcc(hvac_mode)

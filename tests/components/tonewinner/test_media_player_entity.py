@@ -7,8 +7,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.media_player import (
-    ATTR_SOUND_MODE,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerState,
 )
 from homeassistant.components.tonewinner.const import DOMAIN
@@ -310,7 +310,7 @@ async def test_media_player_invalid_selections(
         ({"power": True, "source_name": "HDMI 1"}, "source", "HDMI 1"),
         (
             {"power": True, "sound_mode_label": "Direct", "source_name": "HDMI 1"},
-            ATTR_SOUND_MODE,
+            MediaPlayerEntityStateAttribute.SOUND_MODE,
             "Direct",
         ),
     ],

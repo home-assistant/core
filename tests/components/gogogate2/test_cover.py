@@ -31,13 +31,13 @@ from homeassistant.components.gogogate2.const import (
 )
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     CONF_DEVICE,
     CONF_IP_ADDRESS,
     CONF_PASSWORD,
     CONF_USERNAME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -284,11 +284,15 @@ async def test_availability(ismartgateapi_mock, hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     assert hass.states.get("cover.mycontroller_door1")
     assert (
-        hass.states.get("cover.mycontroller_door1").attributes[ATTR_DEVICE_CLASS]
+        hass.states.get("cover.mycontroller_door1").attributes[
+            EntityStateAttribute.DEVICE_CLASS
+        ]
         == CoverDeviceClass.GARAGE
     )
     assert (
-        hass.states.get("cover.mycontroller_door2").attributes[ATTR_DEVICE_CLASS]
+        hass.states.get("cover.mycontroller_door2").attributes[
+            EntityStateAttribute.DEVICE_CLASS
+        ]
         == CoverDeviceClass.GATE
     )
 

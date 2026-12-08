@@ -8,12 +8,12 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import CommonServiceArgument, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -72,7 +72,7 @@ async def test_select_option(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: CONTROL_MODE_ENTITY,
+            TargetKey.ENTITY_ID: CONTROL_MODE_ENTITY,
             SelectServiceArgument.OPTION: "time_of_use",
         },
         blocking=True,
@@ -106,7 +106,7 @@ async def test_export_mode_keeps_the_mode_the_inverter_is_set_to(
     state = hass.states.get(EXPORT_MODE_ENTITY)
     assert state is not None
     assert state.state == "export_control_consumption_meter"
-    assert state.state in state.attributes[ATTR_OPTIONS]
+    assert state.state in state.attributes[SelectEntityCapabilityAttribute.OPTIONS]
 
 
 async def test_export_mode_without_a_meter_hides_the_meter_modes(
@@ -125,7 +125,10 @@ async def test_export_mode_without_a_meter_hides_the_meter_modes(
     state = hass.states.get(EXPORT_MODE_ENTITY)
     assert state is not None
     assert state.state == "disabled"
-    assert state.attributes[ATTR_OPTIONS] == ["disabled", "production_control"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "disabled",
+        "production_control",
+    ]
 
 
 async def test_export_mode_options_with_meter(
@@ -136,7 +139,7 @@ async def test_export_mode_options_with_meter(
 
     state = hass.states.get(EXPORT_MODE_ENTITY)
     assert state is not None
-    assert state.attributes[ATTR_OPTIONS] == [
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
         "disabled",
         "export_control_export_import_meter",
         "export_control_consumption_meter",

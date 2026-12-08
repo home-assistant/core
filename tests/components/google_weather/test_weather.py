@@ -31,7 +31,7 @@ from homeassistant.components.google_weather.weather import (
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.weather import (
     ATTR_CONDITION_CLEAR_NIGHT,
@@ -43,10 +43,11 @@ from homeassistant.components.weather import (
     WeatherService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
+    CommonServiceArgument,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -132,8 +133,8 @@ async def test_manual_update_entity(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ["weather.home"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ["weather.home"]},
         blocking=True,
     )
 
@@ -198,7 +199,7 @@ async def test_forecast_service(
         WEATHER_DOMAIN,
         WeatherService.GET_FORECASTS,
         {
-            ATTR_ENTITY_ID: "weather.home",
+            TargetKey.ENTITY_ID: "weather.home",
             "type": forecast_type,
         },
         blocking=True,
@@ -336,7 +337,7 @@ async def test_forecast_filters_past_periods(
         WEATHER_DOMAIN,
         WeatherService.GET_FORECASTS,
         {
-            ATTR_ENTITY_ID: "weather.home",
+            TargetKey.ENTITY_ID: "weather.home",
             "type": forecast_type,
         },
         blocking=True,
@@ -405,7 +406,7 @@ async def test_minute_forecast_service(
     response = await hass.services.async_call(
         DOMAIN,
         GoogleWeatherService.GET_MINUTE_FORECAST,
-        {ATTR_ENTITY_ID: "weather.home"},
+        {TargetKey.ENTITY_ID: "weather.home"},
         blocking=True,
         return_response=True,
     )
@@ -427,7 +428,7 @@ async def test_minute_forecast_service_unit_conversion(
     response = await hass.services.async_call(
         DOMAIN,
         GoogleWeatherService.GET_MINUTE_FORECAST,
-        {ATTR_ENTITY_ID: "weather.home"},
+        {TargetKey.ENTITY_ID: "weather.home"},
         blocking=True,
         return_response=True,
     )
@@ -453,7 +454,7 @@ async def test_minute_forecast_service_keeps_small_amounts(
     response = await hass.services.async_call(
         DOMAIN,
         GoogleWeatherService.GET_MINUTE_FORECAST,
-        {ATTR_ENTITY_ID: "weather.home"},
+        {TargetKey.ENTITY_ID: "weather.home"},
         blocking=True,
         return_response=True,
     )
@@ -478,7 +479,7 @@ async def test_minute_forecast_service_error(
         await hass.services.async_call(
             DOMAIN,
             GoogleWeatherService.GET_MINUTE_FORECAST,
-            {ATTR_ENTITY_ID: "weather.home"},
+            {TargetKey.ENTITY_ID: "weather.home"},
             blocking=True,
             return_response=True,
         )
@@ -614,7 +615,7 @@ async def test_minute_forecast_service_unspecified_quantity(
     response = await hass.services.async_call(
         DOMAIN,
         GoogleWeatherService.GET_MINUTE_FORECAST,
-        {ATTR_ENTITY_ID: "weather.home"},
+        {TargetKey.ENTITY_ID: "weather.home"},
         blocking=True,
         return_response=True,
     )
@@ -637,7 +638,7 @@ async def test_supported_features_updated_on_response(
     )
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == expected_initial
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == expected_initial
     entry = entity_registry.async_get(entity_id)
     assert entry
     assert entry.supported_features == expected_initial
@@ -670,7 +671,7 @@ async def test_supported_features_updated_on_response(
     expected_updated = expected_initial | WeatherEntityFeature.FORECAST_TWICE_DAILY
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == expected_updated
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == expected_updated
     entry = entity_registry.async_get(entity_id)
     assert entry
     assert entry.supported_features == expected_updated

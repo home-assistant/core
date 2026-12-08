@@ -16,22 +16,14 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bsblan.const import DOMAIN
 from homeassistant.components.water_heater import (
-    ATTR_OPERATION_MODE,
     DOMAIN as WATER_HEATER_DOMAIN,
-    SERVICE_SET_OPERATION_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_ECO,
     STATE_OFF,
     STATE_PERFORMANCE,
+    WaterHeaterService,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    STATE_UNAVAILABLE,
-    Platform,
-)
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -166,10 +158,10 @@ async def test_set_operation_mode(
 
     await hass.services.async_call(
         domain=WATER_HEATER_DOMAIN,
-        service=SERVICE_SET_OPERATION_MODE,
+        service=WaterHeaterService.SET_OPERATION_MODE,
         service_data={
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_OPERATION_MODE: mode,
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            WaterHeaterServiceArgument.OPERATION_MODE: mode,
         },
         blocking=True,
     )
@@ -199,10 +191,10 @@ async def test_set_invalid_operation_mode(
     ):
         await hass.services.async_call(
             domain=WATER_HEATER_DOMAIN,
-            service=SERVICE_SET_OPERATION_MODE,
+            service=WaterHeaterService.SET_OPERATION_MODE,
             service_data={
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_OPERATION_MODE: "invalid_mode",
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                WaterHeaterServiceArgument.OPERATION_MODE: "invalid_mode",
             },
             blocking=True,
         )
@@ -220,10 +212,10 @@ async def test_set_temperature(
 
     await hass.services.async_call(
         domain=WATER_HEATER_DOMAIN,
-        service=SERVICE_SET_TEMPERATURE,
+        service=WaterHeaterService.SET_TEMPERATURE,
         service_data={
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_TEMPERATURE: 50,
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            WaterHeaterServiceArgument.TEMPERATURE: 50,
         },
         blocking=True,
     )
@@ -248,10 +240,10 @@ async def test_set_temperature_failure(
     with pytest.raises(HomeAssistantError) as exc:
         await hass.services.async_call(
             domain=WATER_HEATER_DOMAIN,
-            service=SERVICE_SET_TEMPERATURE,
+            service=WaterHeaterService.SET_TEMPERATURE,
             service_data={
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_TEMPERATURE: 50,
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                WaterHeaterServiceArgument.TEMPERATURE: 50,
             },
             blocking=True,
         )
@@ -274,10 +266,10 @@ async def test_operation_mode_error(
     with pytest.raises(HomeAssistantError) as exc:
         await hass.services.async_call(
             domain=WATER_HEATER_DOMAIN,
-            service=SERVICE_SET_OPERATION_MODE,
+            service=WaterHeaterService.SET_OPERATION_MODE,
             service_data={
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_OPERATION_MODE: STATE_ECO,
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                WaterHeaterServiceArgument.OPERATION_MODE: STATE_ECO,
             },
             blocking=True,
         )
@@ -445,9 +437,9 @@ async def test_turn_on(
 
     await hass.services.async_call(
         domain=WATER_HEATER_DOMAIN,
-        service=SERVICE_TURN_ON,
+        service=WaterHeaterService.TURN_ON,
         service_data={
-            ATTR_ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
         },
         blocking=True,
     )
@@ -471,9 +463,9 @@ async def test_turn_off(
 
     await hass.services.async_call(
         domain=WATER_HEATER_DOMAIN,
-        service=SERVICE_TURN_OFF,
+        service=WaterHeaterService.TURN_OFF,
         service_data={
-            ATTR_ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
         },
         blocking=True,
     )
@@ -498,9 +490,9 @@ async def test_turn_on_error(
     with pytest.raises(HomeAssistantError) as exc:
         await hass.services.async_call(
             domain=WATER_HEATER_DOMAIN,
-            service=SERVICE_TURN_ON,
+            service=WaterHeaterService.TURN_ON,
             service_data={
-                ATTR_ENTITY_ID: ENTITY_ID,
+                TargetKey.ENTITY_ID: ENTITY_ID,
             },
             blocking=True,
         )
@@ -523,9 +515,9 @@ async def test_turn_off_error(
     with pytest.raises(HomeAssistantError) as exc:
         await hass.services.async_call(
             domain=WATER_HEATER_DOMAIN,
-            service=SERVICE_TURN_OFF,
+            service=WaterHeaterService.TURN_OFF,
             service_data={
-                ATTR_ENTITY_ID: ENTITY_ID,
+                TargetKey.ENTITY_ID: ENTITY_ID,
             },
             blocking=True,
         )
@@ -567,8 +559,11 @@ async def test_water_heater_follows_current_setpoint(
 
     await hass.services.async_call(
         domain=WATER_HEATER_DOMAIN,
-        service=SERVICE_SET_TEMPERATURE,
-        service_data={ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 45},
+        service=WaterHeaterService.SET_TEMPERATURE,
+        service_data={
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            WaterHeaterServiceArgument.TEMPERATURE: 45,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -604,8 +599,11 @@ async def test_set_temperature_with_equal_setpoints(
 
     await hass.services.async_call(
         domain=WATER_HEATER_DOMAIN,
-        service=SERVICE_SET_TEMPERATURE,
-        service_data={ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: temperature},
+        service=WaterHeaterService.SET_TEMPERATURE,
+        service_data={
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            WaterHeaterServiceArgument.TEMPERATURE: temperature,
+        },
         blocking=True,
     )
 
@@ -640,8 +638,11 @@ async def test_set_temperature_rejects_setpoint_order(
     with pytest.raises(ServiceValidationError) as exc:
         await hass.services.async_call(
             domain=WATER_HEATER_DOMAIN,
-            service=SERVICE_SET_TEMPERATURE,
-            service_data={ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: temperature},
+            service=WaterHeaterService.SET_TEMPERATURE,
+            service_data={
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                WaterHeaterServiceArgument.TEMPERATURE: temperature,
+            },
             blocking=True,
         )
 
@@ -663,8 +664,11 @@ async def test_set_temperature_ignored_when_off(
 
     await hass.services.async_call(
         domain=WATER_HEATER_DOMAIN,
-        service=SERVICE_SET_TEMPERATURE,
-        service_data={ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 45},
+        service=WaterHeaterService.SET_TEMPERATURE,
+        service_data={
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            WaterHeaterServiceArgument.TEMPERATURE: 45,
+        },
         blocking=True,
     )
 
@@ -688,8 +692,11 @@ async def test_set_temperature_without_dhw_config(
 
     await hass.services.async_call(
         domain=WATER_HEATER_DOMAIN,
-        service=SERVICE_SET_TEMPERATURE,
-        service_data={ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 45},
+        service=WaterHeaterService.SET_TEMPERATURE,
+        service_data={
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            WaterHeaterServiceArgument.TEMPERATURE: 45,
+        },
         blocking=True,
     )
 
@@ -712,8 +719,11 @@ async def test_set_temperature_rereads_only_hot_water(
 
     await hass.services.async_call(
         domain=WATER_HEATER_DOMAIN,
-        service=SERVICE_SET_TEMPERATURE,
-        service_data={ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 50},
+        service=WaterHeaterService.SET_TEMPERATURE,
+        service_data={
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            WaterHeaterServiceArgument.TEMPERATURE: 50,
+        },
         blocking=True,
     )
 
@@ -735,8 +745,11 @@ async def test_set_temperature_ignores_failed_reread(
 
     await hass.services.async_call(
         domain=WATER_HEATER_DOMAIN,
-        service=SERVICE_SET_TEMPERATURE,
-        service_data={ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 50},
+        service=WaterHeaterService.SET_TEMPERATURE,
+        service_data={
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            WaterHeaterServiceArgument.TEMPERATURE: 50,
+        },
         blocking=True,
     )
 
