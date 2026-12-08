@@ -18,6 +18,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    BRIDGE_NAME,
     CONF_FILTER,
     CONF_HOMEKIT_MODE,
     CONF_RULES,
@@ -25,6 +26,7 @@ from .const import (
     CONF_YAML_NAME,
     CONF_YAML_PORT,
     DEFAULT_CONFIG_FLOW_PORT,
+    DEFAULT_PORT,
     DOMAIN,
     FIRST_BRIDGE_NAME,
     HOMEKIT_MODE_ACCESSORY,
@@ -196,6 +198,8 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
         name = user_input[CONF_NAME]
         port = user_input[CONF_PORT]
         return not any(
-            entry.data[CONF_NAME] == name or entry.data[CONF_PORT] == port
+            # Entries from before the migration, disabled since, have no data
+            entry.data.get(CONF_NAME, BRIDGE_NAME) == name
+            or entry.data.get(CONF_PORT, DEFAULT_PORT) == port
             for entry in self._async_current_entries(include_ignore=False)
         )
