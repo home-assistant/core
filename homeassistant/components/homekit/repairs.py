@@ -90,6 +90,8 @@ def async_create_new_bridge_issue(
         hass,
         DOMAIN,
         f"{ISSUE_NEW_BRIDGE}_{entry.entry_id}",
+        # Removing the entry also removes the reminder
+        config_entry_id=entry.entry_id,
         data={"entry_id": entry.entry_id},
         is_fixable=True,
         # Nothing raises it again after a restart

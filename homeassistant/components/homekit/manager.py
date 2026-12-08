@@ -544,7 +544,10 @@ class AppleHomeManager:
             if changed:
                 self._store.async_schedule_save()
             await self._async_push(changed)
+            # Dropped here, so no later reconcile assigns to them while they go
             unused = self._unused_bridges()
+            for entry_id in unused:
+                self._async_drop_bridge(entry_id)
         for entry_id in unused:
             await self.hass.config_entries.async_remove(entry_id)
         self.async_notify()
@@ -1015,14 +1018,7 @@ class AppleHomeManager:
         if management == data.management:
             return
         if management == MANAGEMENT_MANUAL:
-            # The main bridge keeps its rules; the other bridges keep what
-            # they have, without taking more
-            for entry_id, entities in data.bridges.items():
-                if entry_id != data.main_bridge:
-                    self._async_write_bridge_rules(
-                        entry_id, Rules.empty().with_always(entities)
-                    )
-            data.management = MANAGEMENT_MANUAL
+            self._async_manage_manually()
             self._store.async_schedule_save()
             await self.async_reconcile_bridges(data.bridges)
             return
@@ -1128,7 +1124,9 @@ class AppleHomeManager:
         entry = self.hass.config_entries.async_get_entry(entry_id)
         if entry is None:
             return
-        merged = list(dict.fromkeys([*entry.options.get(CONF_DEVICES, []), *devices]))
+        merged = list(
+            dict.fromkeys([*entry_config(entry).get(CONF_DEVICES, []), *devices])
+        )
         self.hass.config_entries.async_update_entry(
             entry, options={**entry.options, CONF_DEVICES: merged}
         )
