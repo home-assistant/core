@@ -114,6 +114,9 @@
       }
     },
     "number": {
+      "auto_delete_days": {
+        "name": "Auto-delete days"
+      },
       "history_days": {
         "name": "History days"
       }

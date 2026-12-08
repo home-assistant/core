@@ -48,6 +48,7 @@ class SeafileData:
     libraries: dict[str, Library]
     file_counts: dict[str, int]
     history_limits: dict[str, int]
+    auto_delete_days: dict[str, int]
 
 
 class SeafileDataUpdateCoordinator(DataUpdateCoordinator[SeafileData]):
@@ -94,7 +95,7 @@ class SeafileDataUpdateCoordinator(DataUpdateCoordinator[SeafileData]):
                 )
             )
             # Only the owner, or a user the library is shared with as admin,
-            # can read the history setting of a library.
+            # can read the history setting or change the auto-delete days.
             owned_library_ids = [
                 library_id
                 for library_id in library_ids
@@ -104,11 +105,19 @@ class SeafileDataUpdateCoordinator(DataUpdateCoordinator[SeafileData]):
                     or libraries[library_id].permission == "admin"
                 )
             ]
-            history_limits = await asyncio.gather(
-                *(
-                    self._async_get_history_limit(library_id)
-                    for library_id in owned_library_ids
-                )
+            history_limits, auto_delete_days = await asyncio.gather(
+                asyncio.gather(
+                    *(
+                        self._async_get_history_limit(library_id)
+                        for library_id in owned_library_ids
+                    )
+                ),
+                asyncio.gather(
+                    *(
+                        self.client.get_library_auto_delete_days(library_id)
+                        for library_id in owned_library_ids
+                    )
+                ),
             )
         except SeafileAuthenticationError as err:
             raise ConfigEntryAuthFailed(
@@ -138,6 +147,9 @@ class SeafileDataUpdateCoordinator(DataUpdateCoordinator[SeafileData]):
                     )
                     if keep_days is not None
                 },
+                auto_delete_days=dict(
+                    zip(owned_library_ids, auto_delete_days, strict=True)
+                ),
             )
 
     @callback
@@ -180,6 +192,13 @@ class SeafileDataUpdateCoordinator(DataUpdateCoordinator[SeafileData]):
                 library_id, keep_days
             )
         self.data.history_limits[library_id] = keep_days
+        self.async_update_listeners()
+
+    async def async_set_auto_delete_days(self, library_id: str, days: int) -> None:
+        """Change after how many days unchanged files are deleted from a library."""
+        async with handle_seafile_errors():
+            days = await self.client.set_library_auto_delete_days(library_id, days)
+        self.data.auto_delete_days[library_id] = days
         self.async_update_listeners()
 
     async def _async_get_history_limit(self, library_id: str) -> int | None:
