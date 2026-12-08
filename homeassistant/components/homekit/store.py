@@ -22,6 +22,7 @@ class StoredData(TypedDict):
     dismissed_suggestions: list[str]
     known_suggestions: list[str] | None
     new_accessories: list[str]
+    imported_yaml: list[str]
 
 
 @dataclass(slots=True)
@@ -42,6 +43,9 @@ class AppleHomeData:
     known_suggestions: set[str] | None = None
     # New ones that wait for the user in a repair
     new_accessories: list[str] = field(default_factory=list)
+    # The YAML bridges imported once, by name and port, also after their
+    # entry is deleted
+    imported_yaml: set[str] = field(default_factory=set)
 
     @classmethod
     def from_stored(cls, data: StoredData) -> AppleHomeData:
@@ -58,6 +62,7 @@ class AppleHomeData:
             if (known := data["known_suggestions"]) is not None
             else None,
             new_accessories=list(data["new_accessories"]),
+            imported_yaml=set(data["imported_yaml"]),
         )
 
     def as_stored(self) -> StoredData:
@@ -73,6 +78,7 @@ class AppleHomeData:
             if self.known_suggestions is not None
             else None,
             "new_accessories": list(self.new_accessories),
+            "imported_yaml": sorted(self.imported_yaml),
         }
 
 
