@@ -64,7 +64,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Concord232 zone binary sensors from a config entry."""
-    client = entry.runtime_data
+    client = entry.runtime_data.client
     # Options imported from YAML; JSON storage turns zone numbers into strings
     exclude = {int(number) for number in entry.options.get(CONF_EXCLUDE_ZONES, [])}
     zone_types = {

@@ -2,21 +2,29 @@
 
 import asyncio
 import threading
+from types import ModuleType
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 import requests
 
 from homeassistant.components.alarm_control_panel import (
+    ATTR_CODE_ARM_REQUIRED,
     DOMAIN as ALARM_DOMAIN,
     AlarmControlPanelService,
+    AlarmControlPanelServiceArgument,
 )
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
-from homeassistant.components.concord232 import async_import_yaml
+from homeassistant.components.concord232 import (
+    alarm_control_panel,
+    async_import_yaml,
+    binary_sensor,
+)
 from homeassistant.components.concord232.const import (
     CONF_EXCLUDE_ZONES,
+    CONF_PLATFORMS,
     CONF_ZONE_TYPES,
     DEFAULT_PORT,
     DOMAIN,
@@ -25,6 +33,7 @@ from homeassistant.components.concord232.const import (
 )
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
 from homeassistant.const import (
+    ATTR_DEVICE_CLASS,
     CONF_CODE,
     CONF_HOST,
     CONF_MODE,
@@ -48,6 +57,9 @@ ALARM_YAML = {
     CONF_CODE: "1234",
     CONF_MODE: MODE_SILENT,
 }
+ALARM_ONLY = ["alarm_control_panel"]
+SENSORS_ONLY = ["binary_sensor"]
+BOTH_PLATFORMS = ["alarm_control_panel", "binary_sensor"]
 
 
 @pytest.mark.usefixtures("mock_concord232_client")
@@ -129,8 +141,12 @@ async def test_import_flow(hass: HomeAssistant) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Test Alarm"
-    assert result["data"] == USER_INPUT
-    assert result["options"] == {CONF_CODE: "1234", CONF_MODE: MODE_SILENT}
+    assert result["data"] == {**USER_INPUT, CONF_PLATFORMS: ALARM_ONLY}
+    assert result["options"] == {
+        CONF_NAME: "Test Alarm",
+        CONF_CODE: "1234",
+        CONF_MODE: MODE_SILENT,
+    }
 
 
 async def test_import_flow_cannot_connect(
@@ -166,11 +182,11 @@ async def test_import_flow_already_configured(
 
 
 @pytest.mark.usefixtures("mock_concord232_client")
-async def test_yaml_platform_creates_entry_and_issue(
+async def test_yaml_alarm_platform_creates_entry_and_issue(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test YAML platform setup imports the config and creates an issue."""
+    """Test alarm-only YAML imports the alarm panel and creates an issue."""
     assert await async_setup_component(
         hass,
         ALARM_DOMAIN,
@@ -186,14 +202,135 @@ async def test_yaml_platform_creates_entry_and_issue(
 
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
-    assert entries[0].data == USER_INPUT
+    assert entries[0].data == {**USER_INPUT, CONF_PLATFORMS: ALARM_ONLY}
     assert issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )
-    # The YAML schema's default name titles the entry, and the imported entry
-    # exposes every platform just like one created in the UI
+    # The YAML schema's default name names the panel and titles the entry.
+    # The YAML configured no zone sensors, so the entry creates none
     assert hass.states.get("alarm_control_panel.concord232") is not None
+    assert not hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN)
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+async def test_yaml_sensor_platform_creates_no_alarm_panel(
+    hass: HomeAssistant,
+) -> None:
+    """Test sensor-only YAML does not gain an alarm panel without a code."""
+    assert await async_setup_component(
+        hass,
+        BINARY_SENSOR_DOMAIN,
+        {BINARY_SENSOR_DOMAIN: {CONF_PLATFORM: DOMAIN, CONF_HOST: "localhost"}},
+    )
+    await hass.async_block_till_done()
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    assert entries[0].data == {**USER_INPUT, CONF_PLATFORMS: SENSORS_ONLY}
     assert hass.states.get("binary_sensor.front_door") is not None
+    assert not hass.states.async_entity_ids(ALARM_DOMAIN)
+
+    # Reloading or changing the options does not add the panel either
+    result = await hass.config_entries.options.async_init(entries[0].entry_id)
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_MODE: MODE_SILENT}
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("binary_sensor.front_door") is not None
+    assert not hass.states.async_entity_ids(ALARM_DOMAIN)
+
+    assert await hass.config_entries.async_unload(entries[0].entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("binary_sensor.front_door") is None
+
+
+async def test_failed_alarm_import_leaves_sensor_entry_without_panel(
+    hass: HomeAssistant, mock_concord232_client: MagicMock
+) -> None:
+    """Test a sensor import after a failed alarm import creates no panel.
+
+    The panel's code was never imported, so a panel would be unprotected.
+    """
+    mock_concord232_client.list_partitions.side_effect = (
+        requests.exceptions.ConnectionError("boom")
+    )
+    await async_import_yaml(hass, ALARM_YAML)
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+    mock_concord232_client.list_partitions.side_effect = None
+    await async_import_yaml(hass, {**USER_INPUT, CONF_EXCLUDE_ZONES: [2]})
+    await hass.async_block_till_done()
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    assert entries[0].data[CONF_PLATFORMS] == SENSORS_ONLY
+    assert hass.states.get("binary_sensor.front_door") is not None
+    assert not hass.states.async_entity_ids(ALARM_DOMAIN)
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+async def test_later_alarm_import_adds_panel_with_its_yaml_code(
+    hass: HomeAssistant, mock_concord232_client: MagicMock
+) -> None:
+    """Test alarm YAML added later adds the panel, protected by its code."""
+    await async_import_yaml(hass, {**USER_INPUT, CONF_EXCLUDE_ZONES: [2]})
+    await hass.async_block_till_done()
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert not hass.states.async_entity_ids(ALARM_DOMAIN)
+
+    # Options saved while the entry had no panel must not strip the code,
+    # mode or name the alarm YAML asks for when it adds the panel
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_MODE: MODE_AUDIBLE}
+    )
+    await hass.async_block_till_done()
+    assert entry.options[CONF_CODE] == ""
+
+    await async_import_yaml(hass, ALARM_YAML)
+    await hass.async_block_till_done()
+
+    assert entry.data == {**USER_INPUT, CONF_PLATFORMS: BOTH_PLATFORMS}
+    assert entry.options == {
+        CONF_NAME: "Test Alarm",
+        CONF_CODE: "1234",
+        CONF_MODE: MODE_SILENT,
+        CONF_EXCLUDE_ZONES: [2],
+    }
+    assert hass.states.get("binary_sensor.front_door") is not None
+    state = hass.states.get("alarm_control_panel.test_alarm")
+    assert state is not None
+    assert state.attributes[ATTR_CODE_ARM_REQUIRED] is True
+
+    await hass.services.async_call(
+        ALARM_DOMAIN,
+        AlarmControlPanelService.ARM_AWAY,
+        {
+            TargetKey.ENTITY_ID: "alarm_control_panel.test_alarm",
+            AlarmControlPanelServiceArgument.CODE: "9999",
+        },
+        blocking=True,
+    )
+    mock_concord232_client.arm.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+async def test_later_sensor_import_adds_zone_sensors(hass: HomeAssistant) -> None:
+    """Test sensor YAML added later adds the zone sensors to the entry."""
+    await async_import_yaml(hass, ALARM_YAML)
+    await hass.async_block_till_done()
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert hass.states.get("alarm_control_panel.test_alarm") is not None
+    assert not hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN)
+
+    await async_import_yaml(hass, {**USER_INPUT, CONF_EXCLUDE_ZONES: [2]})
+    await hass.async_block_till_done()
+
+    assert entry.data == {**USER_INPUT, CONF_PLATFORMS: BOTH_PLATFORMS}
+    assert hass.states.get("alarm_control_panel.test_alarm") is not None
+    assert hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN) == [
+        "binary_sensor.front_door"
+    ]
 
 
 async def test_yaml_platform_import_cannot_connect_issue(
@@ -311,7 +448,12 @@ async def test_second_import_merges_alarm_options(hass: HomeAssistant) -> None:
 
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
-    assert entries[0].options == {CONF_CODE: "1234", CONF_MODE: MODE_SILENT}
+    assert entries[0].data == {**USER_INPUT, CONF_PLATFORMS: BOTH_PLATFORMS}
+    assert entries[0].options == {
+        CONF_NAME: "Test Alarm",
+        CONF_CODE: "1234",
+        CONF_MODE: MODE_SILENT,
+    }
     assert entries[0].title == "Test Alarm"
 
 
@@ -457,8 +599,8 @@ async def test_stale_yaml_does_not_overwrite_later_changes(hass: HomeAssistant) 
         domain=DOMAIN,
         source=SOURCE_IMPORT,
         title="My Alarm",
-        data={CONF_HOST: "localhost", CONF_PORT: DEFAULT_PORT},
-        options={CONF_CODE: "5678", CONF_MODE: MODE_AUDIBLE},
+        data={**USER_INPUT, CONF_PLATFORMS: ALARM_ONLY},
+        options={CONF_NAME: "Old Name", CONF_CODE: "5678", CONF_MODE: MODE_AUDIBLE},
     )
     entry.add_to_hass(hass)
 
@@ -475,7 +617,12 @@ async def test_stale_yaml_does_not_overwrite_later_changes(hass: HomeAssistant) 
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    assert entry.options == {CONF_CODE: "5678", CONF_MODE: MODE_AUDIBLE}
+    assert entry.data == {**USER_INPUT, CONF_PLATFORMS: ALARM_ONLY}
+    assert entry.options == {
+        CONF_NAME: "Old Name",
+        CONF_CODE: "5678",
+        CONF_MODE: MODE_AUDIBLE,
+    }
     assert entry.title == "My Alarm"
 
 
@@ -567,7 +714,12 @@ async def test_concurrent_platform_imports_create_one_entry(
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
     assert entries[0].title == "Test Alarm"
-    assert entries[0].options == {CONF_CODE: "1234", CONF_MODE: MODE_SILENT}
+    assert entries[0].data == {**USER_INPUT, CONF_PLATFORMS: BOTH_PLATFORMS}
+    assert entries[0].options == {
+        CONF_NAME: "Test Alarm",
+        CONF_CODE: "1234",
+        CONF_MODE: MODE_SILENT,
+    }
 
 
 @pytest.mark.usefixtures("mock_concord232_client")
@@ -643,7 +795,7 @@ async def test_yaml_platforms_spelling_host_differently_share_entry(
 
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
-    assert entries[0].data == USER_INPUT
+    assert entries[0].data == {**USER_INPUT, CONF_PLATFORMS: BOTH_PLATFORMS}
     assert entries[0].options[CONF_EXCLUDE_ZONES] == [2]
     assert len(hass.states.async_entity_ids(ALARM_DOMAIN)) == 1
     assert hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN) == [
@@ -689,6 +841,7 @@ async def test_import_invalid_host_creates_issue(
         pytest.param(
             {CONF_NAME: "Test Alarm", CONF_CODE: "1234"},
             {
+                CONF_NAME: "Test Alarm",
                 CONF_CODE: "5678",
                 CONF_EXCLUDE_ZONES: [2],
                 CONF_ZONE_TYPES: {"1": "door"},
@@ -973,3 +1126,204 @@ async def test_sensor_blocks_of_other_server_are_not_aggregated(
         )
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert result["options"] == {CONF_EXCLUDE_ZONES: exclude}
+
+
+TWO_SENSOR_BLOCKS = [
+    {
+        CONF_PLATFORM: DOMAIN,
+        CONF_HOST: "localhost",
+        CONF_EXCLUDE_ZONES: [2, 3],
+        CONF_ZONE_TYPES: {1: "window"},
+    },
+    {CONF_PLATFORM: DOMAIN, CONF_HOST: "localhost", CONF_EXCLUDE_ZONES: [1, 3]},
+]
+TWO_SENSOR_BLOCKS_OPTIONS = {
+    CONF_EXCLUDE_ZONES: [3],
+    CONF_ZONE_TYPES: {"1": "window"},
+}
+
+
+async def _async_set_up_yaml_blocks(
+    hass: HomeAssistant, platform: ModuleType, blocks: list[dict[str, Any]]
+) -> None:
+    """Set up the YAML blocks of a platform the way its entity component does.
+
+    After a restart the entry of the server can be loaded before the YAML
+    platforms are set up. The entity component validates each block and
+    starts all their setups together.
+    """
+    for block in blocks:
+        hass.async_create_task(
+            platform.async_setup_platform(
+                hass, platform.PLATFORM_SCHEMA(block), MagicMock()
+            )
+        )
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+async def test_first_import_of_sensor_blocks_sets_up_entry_once(
+    hass: HomeAssistant, mock_concord232_client_class: MagicMock
+) -> None:
+    """Test the entry is created with the options of all blocks combined."""
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as mock_reload:
+        assert await async_setup_component(
+            hass, BINARY_SENSOR_DOMAIN, {BINARY_SENSOR_DOMAIN: TWO_SENSOR_BLOCKS}
+        )
+        await hass.async_block_till_done()
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    assert entries[0].options == TWO_SENSOR_BLOCKS_OPTIONS
+    mock_reload.assert_not_called()
+    # One client to validate the import and one for the entry
+    assert mock_concord232_client_class.call_count == 2
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+async def test_restart_with_unchanged_sensor_blocks_does_not_reload(
+    hass: HomeAssistant,
+) -> None:
+    """Test several sensor blocks do not reload the entry on every start."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        title="localhost",
+        data={**USER_INPUT, CONF_PLATFORMS: SENSORS_ONLY},
+        options=TWO_SENSOR_BLOCKS_OPTIONS,
+    )
+    await setup_integration(hass, entry)
+
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as mock_reload:
+        await _async_set_up_yaml_blocks(hass, binary_sensor, TWO_SENSOR_BLOCKS)
+
+    mock_reload.assert_not_called()
+    assert entry.data == {**USER_INPUT, CONF_PLATFORMS: SENSORS_ONLY}
+    assert entry.options == TWO_SENSOR_BLOCKS_OPTIONS
+    assert (
+        hass.states.get("binary_sensor.front_door").attributes[ATTR_DEVICE_CLASS]
+        == "window"
+    )
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+async def test_restart_with_changed_sensor_blocks_reloads_once(
+    hass: HomeAssistant,
+) -> None:
+    """Test edited sensor blocks are applied with a single reload."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        title="localhost",
+        data={**USER_INPUT, CONF_PLATFORMS: SENSORS_ONLY},
+        options={CONF_EXCLUDE_ZONES: [1], CONF_ZONE_TYPES: {"2": "occupancy"}},
+    )
+    await setup_integration(hass, entry)
+    assert hass.states.get("binary_sensor.front_door") is None
+
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as mock_reload:
+        await _async_set_up_yaml_blocks(hass, binary_sensor, TWO_SENSOR_BLOCKS)
+
+    mock_reload.assert_called_once_with(entry.entry_id)
+    assert entry.options == TWO_SENSOR_BLOCKS_OPTIONS
+    assert (
+        hass.states.get("binary_sensor.front_door").attributes[ATTR_DEVICE_CLASS]
+        == "window"
+    )
+    assert (
+        hass.states.get("binary_sensor.hall_motion").attributes[ATTR_DEVICE_CLASS]
+        == "motion"
+    )
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+async def test_restart_with_unchanged_yaml_of_both_platforms_does_not_reload(
+    hass: HomeAssistant,
+) -> None:
+    """Test unchanged alarm and sensor YAML leave the entry as it is."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        title="Test Alarm",
+        data={**USER_INPUT, CONF_PLATFORMS: BOTH_PLATFORMS},
+        options={
+            CONF_NAME: "Test Alarm",
+            CONF_CODE: "1234",
+            CONF_MODE: MODE_SILENT,
+            **TWO_SENSOR_BLOCKS_OPTIONS,
+        },
+    )
+    await setup_integration(hass, entry)
+
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as mock_reload:
+        await _async_set_up_yaml_blocks(
+            hass, alarm_control_panel, [{CONF_PLATFORM: DOMAIN, **ALARM_YAML}]
+        )
+        await _async_set_up_yaml_blocks(hass, binary_sensor, TWO_SENSOR_BLOCKS)
+
+    mock_reload.assert_not_called()
+    assert entry.title == "Test Alarm"
+    assert entry.options == {
+        CONF_NAME: "Test Alarm",
+        CONF_CODE: "1234",
+        CONF_MODE: MODE_SILENT,
+        **TWO_SENSOR_BLOCKS_OPTIONS,
+    }
+    assert hass.states.get("alarm_control_panel.test_alarm") is not None
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+async def test_two_yaml_alarms_set_up_together_import_the_first(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test two alarm panels for one server in the same YAML import one."""
+    assert await async_setup_component(
+        hass,
+        ALARM_DOMAIN,
+        {
+            ALARM_DOMAIN: [
+                {CONF_PLATFORM: DOMAIN, **ALARM_YAML},
+                {CONF_PLATFORM: DOMAIN, **ALARM_YAML, CONF_NAME: "Second Alarm"},
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    assert entries[0].options[CONF_NAME] == "Test Alarm"
+    assert hass.states.async_entity_ids(ALARM_DOMAIN) == [
+        "alarm_control_panel.test_alarm"
+    ]
+    assert issue_registry.async_get_issue(
+        DOMAIN, "yaml_alarm_panel_not_imported_localhost_5007_Second Alarm"
+    )
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+async def test_options_flow_preserves_panel_name(hass: HomeAssistant) -> None:
+    """Test saving code and mode keeps the imported panel name and entity."""
+    await async_import_yaml(hass, ALARM_YAML)
+    await hass.async_block_till_done()
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_CODE: "4321", CONF_MODE: MODE_AUDIBLE}
+    )
+    await hass.async_block_till_done()
+
+    assert entry.options == {
+        CONF_NAME: "Test Alarm",
+        CONF_CODE: "4321",
+        CONF_MODE: MODE_AUDIBLE,
+    }
+    assert hass.states.get("alarm_control_panel.test_alarm") is not None

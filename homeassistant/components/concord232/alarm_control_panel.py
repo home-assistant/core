@@ -64,8 +64,13 @@ async def async_setup_entry(
     # "" is the options flow's explicit cleared-code marker
     code: str | None = entry.options.get(CONF_CODE) or None
     mode: str = entry.options.get(CONF_MODE, DEFAULT_MODE)
+    # Without a unique ID the name decides the entity ID, so it must not
+    # follow the entry title, which the user can change. The name imported
+    # from YAML is stored once; an entry created in the UI is named after
+    # its host, which never changes.
+    name: str = entry.options.get(CONF_NAME, entry.data[CONF_HOST])
     async_add_entities(
-        [Concord232Alarm(entry.runtime_data, entry.title, code, mode)], True
+        [Concord232Alarm(entry.runtime_data.client, name, code, mode)], True
     )
 
 

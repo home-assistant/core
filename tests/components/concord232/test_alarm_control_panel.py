@@ -9,6 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 import requests
 
 from homeassistant.components.alarm_control_panel import (
+    ATTR_CODE_ARM_REQUIRED,
     DOMAIN as ALARM_DOMAIN,
     AlarmControlPanelService,
     AlarmControlPanelServiceArgument,
@@ -16,7 +17,13 @@ from homeassistant.components.alarm_control_panel import (
 )
 from homeassistant.components.concord232.alarm_control_panel import SCAN_INTERVAL
 from homeassistant.components.concord232.const import MODE_SILENT
-from homeassistant.const import CONF_CODE, CONF_MODE, STATE_UNKNOWN, TargetKey
+from homeassistant.const import (
+    CONF_CODE,
+    CONF_MODE,
+    CONF_NAME,
+    STATE_UNKNOWN,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 
 from .conftest import setup_integration
@@ -208,3 +215,58 @@ async def test_no_partitions_reports_unknown(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+@pytest.mark.parametrize(
+    ("options", "code_arm_required"),
+    [
+        ({}, False),
+        ({CONF_CODE: ""}, False),
+        ({CONF_CODE: "1234"}, True),
+    ],
+)
+async def test_code_arm_required_follows_options(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    options: dict[str, str],
+    code_arm_required: bool,
+) -> None:
+    """Test the panel asks for a code to arm only when one is configured."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, options=options)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.attributes[ATTR_CODE_ARM_REQUIRED] is code_arm_required
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+@pytest.mark.parametrize(
+    ("options", "entity_id"),
+    [
+        ({}, ENTITY_ID),
+        ({CONF_NAME: "Test Alarm"}, "alarm_control_panel.test_alarm"),
+    ],
+)
+async def test_renaming_entry_keeps_entity_id(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    options: dict[str, str],
+    entity_id: str,
+) -> None:
+    """Test the panel is not named after the entry title, which can change."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, options=options)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id) is not None
+
+    # Renaming the entry in the UI reloads it
+    hass.config_entries.async_update_entry(mock_config_entry, title="Renamed")
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.title == "Renamed"
+    assert hass.states.async_entity_ids(ALARM_DOMAIN) == [entity_id]

@@ -12,3 +12,5 @@ DEFAULT_MODE: Final = MODE_AUDIBLE
 
 CONF_EXCLUDE_ZONES: Final = "exclude_zones"
 CONF_ZONE_TYPES: Final = "zone_types"
+# Entry data of an entry imported from YAML: the platforms the YAML configured
+CONF_PLATFORMS: Final = "platforms"

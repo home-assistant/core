@@ -13,7 +13,14 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.const import CONF_CODE, CONF_HOST, CONF_MODE, CONF_NAME, CONF_PORT
+from homeassistant.const import (
+    CONF_CODE,
+    CONF_HOST,
+    CONF_MODE,
+    CONF_NAME,
+    CONF_PORT,
+    Platform,
+)
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
@@ -24,9 +31,16 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util.hass_dict import HassKey
 
-from . import Concord232ConfigEntry, build_url, normalize_host
+from . import (
+    DATA_PENDING_IMPORTS,
+    Concord232ConfigEntry,
+    build_url,
+    entry_platforms,
+    normalize_host,
+)
 from .const import (
     CONF_EXCLUDE_ZONES,
+    CONF_PLATFORMS,
     CONF_ZONE_TYPES,
     DEFAULT_MODE,
     DEFAULT_PORT,
@@ -124,7 +138,12 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
         """Import a config entry from YAML platform configuration."""
         host = normalize_host(import_data[CONF_HOST])
         port: int = import_data[CONF_PORT]
-        result = await self._async_handle_import(host, port, import_data)
+        # The other YAML blocks of this server that wait to be imported are
+        # imported with this one, so the entry is only written once
+        pending = self.hass.data.get(DATA_PENDING_IMPORTS, {}).get((host, port), [])
+        blocks = [import_data, *pending]
+        pending.clear()
+        result = await self._async_handle_import(host, port, blocks)
 
         # Scoped per server: several YAML endpoints can import independently
         issue_id = f"deprecated_yaml_import_issue_cannot_connect_{host}_{port}"
@@ -145,7 +164,7 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             return result
 
-        if CONF_NAME in import_data:
+        if any(CONF_NAME in block for block in blocks):
             self.hass.data.setdefault(DATA_IMPORTED_ALARMS, set()).add((host, port))
         ir.async_delete_issue(self.hass, DOMAIN, issue_id)
         ir.async_create_issue(
@@ -165,78 +184,122 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
         return result
 
     async def _async_handle_import(
-        self, host: str, port: int, import_data: dict[str, Any]
+        self, host: str, port: int, blocks: list[dict[str, Any]]
     ) -> ConfigFlowResult:
         """Create or update the config entry for imported YAML configuration."""
-        # Only the alarm platform's YAML carries a name
-        if CONF_NAME in import_data and (host, port) in self.hass.data.get(
-            DATA_IMPORTED_ALARMS, ()
-        ):
-            _LOGGER.warning(
-                "Ignoring YAML alarm control panel %s: the Concord232 server "
-                "at %s:%s is already configured by another YAML alarm "
-                "control panel and only one panel per server is supported",
-                import_data[CONF_NAME],
+        platforms: set[Platform] = set()
+        alarm_options: dict[str, Any] = {}
+        zone_options: dict[str, Any] | None = None
+        for block in blocks:
+            # Only the alarm platform's YAML carries a name
+            if CONF_NAME not in block:
+                platforms.add(Platform.BINARY_SENSOR)
+                zone_options = self._async_aggregate_zone_options(host, port, block)
+            elif Platform.ALARM_CONTROL_PANEL in platforms or (
                 host,
                 port,
-            )
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                f"yaml_alarm_panel_not_imported_{host}_{port}_{import_data[CONF_NAME]}",
-                is_fixable=False,
-                issue_domain=DOMAIN,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key="yaml_alarm_panel_not_imported",
-                translation_placeholders={
-                    "name": import_data[CONF_NAME],
-                    "host": host,
-                    "port": str(port),
-                },
-            )
+            ) in self.hass.data.get(DATA_IMPORTED_ALARMS, ()):
+                self._async_report_ignored_alarm(host, port, block[CONF_NAME])
+            else:
+                platforms.add(Platform.ALARM_CONTROL_PANEL)
+                alarm_options = {
+                    key: block[key] for key in (CONF_NAME, CONF_CODE) if key in block
+                }
+                if CONF_MODE in block:
+                    alarm_options[CONF_MODE] = block[CONF_MODE]
+        if not platforms:
             return self.async_abort(reason="already_configured")
-
-        options: dict[str, Any] = {
-            key: import_data[key]
-            for key in (CONF_CODE, CONF_MODE)
-            if key in import_data
-        }
-        zone_keys = [
-            key for key in (CONF_EXCLUDE_ZONES, CONF_ZONE_TYPES) if key in import_data
-        ]
-        if zone_keys:
-            zone_options = self._async_aggregate_zone_options(host, port, import_data)
-            options.update(
-                {key: zone_options[key] for key in zone_keys if zone_options[key]}
-            )
 
         for entry in self._async_current_entries(include_ignore=False):
             if entry.data[CONF_HOST] != host or entry.data[CONF_PORT] != port:
                 continue
             # YAML never changes an entry created in the UI
             if entry.source == SOURCE_IMPORT:
-                # Code, mode and title only fill gaps: the UI can change them
-                merged_options = {**options, **entry.options}
-                # Zone options have no UI, so the sensor YAML stays authoritative
-                for key in zone_keys:
-                    merged_options.pop(key, None)
-                    if key in options:
-                        merged_options[key] = options[key]
-                title = entry.title
-                if CONF_NAME in import_data and title == entry.data[CONF_HOST]:
-                    title = import_data[CONF_NAME]
-                self.hass.config_entries.async_update_entry(
-                    entry, options=merged_options, title=title
+                self._async_update_imported_entry(
+                    entry, platforms, alarm_options, zone_options
                 )
             return self.async_abort(reason="already_configured")
 
         if await self.hass.async_add_executor_job(_try_connect, host, port):
             return self.async_abort(reason="cannot_connect")
 
+        options = dict(alarm_options)
+        if zone_options is not None:
+            options.update({key: value for key, value in zone_options.items() if value})
         return self.async_create_entry(
-            title=import_data.get(CONF_NAME, host),
-            data={CONF_HOST: host, CONF_PORT: port},
+            title=alarm_options.get(CONF_NAME, host),
+            data={
+                CONF_HOST: host,
+                CONF_PORT: port,
+                # The entry only sets up the platforms the YAML configured
+                CONF_PLATFORMS: sorted(platform.value for platform in platforms),
+            },
             options=options,
+        )
+
+    @callback
+    def _async_update_imported_entry(
+        self,
+        entry: Concord232ConfigEntry,
+        platforms: set[Platform],
+        alarm_options: dict[str, Any],
+        zone_options: dict[str, Any] | None,
+    ) -> None:
+        """Merge imported YAML configuration into the entry it created earlier.
+
+        Nothing is written, and the entry does not reload, when the YAML
+        did not change since the last start.
+        """
+        current_platforms = set(entry_platforms(entry))
+        if (
+            Platform.ALARM_CONTROL_PANEL in platforms
+            and Platform.ALARM_CONTROL_PANEL not in current_platforms
+        ):
+            # The YAML adds the alarm panel to an entry that only had zone
+            # sensors: the new panel gets the name, code and mode of its YAML
+            options = {**entry.options, **alarm_options}
+        else:
+            # Name, code, mode and title only fill gaps: the UI can change
+            # code and mode, and the name must stay what the panel started with
+            options = {**alarm_options, **entry.options}
+        if zone_options is not None:
+            # Zone options have no UI, so the sensor YAML stays authoritative
+            for key, value in zone_options.items():
+                options.pop(key, None)
+                if value:
+                    options[key] = value
+        data = dict(entry.data)
+        if not platforms <= current_platforms:
+            data[CONF_PLATFORMS] = sorted(
+                platform.value for platform in platforms | current_platforms
+            )
+        title = entry.title
+        if CONF_NAME in alarm_options and title == entry.data[CONF_HOST]:
+            title = alarm_options[CONF_NAME]
+        self.hass.config_entries.async_update_entry(
+            entry, data=data, options=options, title=title
+        )
+
+    @callback
+    def _async_report_ignored_alarm(self, host: str, port: int, name: str) -> None:
+        """Report a YAML alarm panel for a server that already has one."""
+        _LOGGER.warning(
+            "Ignoring YAML alarm control panel %s: the Concord232 server "
+            "at %s:%s is already configured by another YAML alarm "
+            "control panel and only one panel per server is supported",
+            name,
+            host,
+            port,
+        )
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            f"yaml_alarm_panel_not_imported_{host}_{port}_{name}",
+            is_fixable=False,
+            issue_domain=DOMAIN,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="yaml_alarm_panel_not_imported",
+            translation_placeholders={"name": name, "host": host, "port": str(port)},
         )
 
     @callback
@@ -277,8 +340,9 @@ class Concord232OptionsFlow(OptionsFlow):
             options = {**user_input}
             # An explicit "" keeps a later YAML import from refilling a cleared code
             options.setdefault(CONF_CODE, "")
-            # Zone options come from YAML only; this form does not expose them
-            for key in (CONF_EXCLUDE_ZONES, CONF_ZONE_TYPES):
+            # The panel name and the zone options come from YAML only; this
+            # form does not expose them
+            for key in (CONF_NAME, CONF_EXCLUDE_ZONES, CONF_ZONE_TYPES):
                 if key in self.config_entry.options:
                     options[key] = self.config_entry.options[key]
             return self.async_create_entry(data=options)
