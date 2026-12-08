@@ -264,6 +264,7 @@ async def test_editing_keeps_options_of_a_bridge_not_loaded(
             "dismissed_suggestions": [],
             "known_suggestions": None,
             "new_accessories": [],
+            "imported_yaml": [],
         },
     }
     await async_setup_homekit(hass)

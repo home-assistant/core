@@ -400,12 +400,14 @@ def rules_from_filter(entity_filter: Mapping[str, list[str]]) -> Rules:
 
 @callback
 def async_rules_from_legacy_config(
-    hass: HomeAssistant, config: Mapping[str, Any]
+    hass: HomeAssistant, config: Mapping[str, Any], unloaded: Collection[str] = ()
 ) -> tuple[Rules, list[str]]:
     """Convert a bridge's legacy filter into rules that share exactly the same.
 
     Returns the rules and the entities the filter shares right now, which
-    the rules keep as exceptions where they would otherwise differ.
+    the rules keep as exceptions where they would otherwise differ. The
+    unloaded entities, which the bridge had accessories for but have no
+    state yet, stay shared too.
     """
     entity_filter = FILTER_SCHEMA(config.get(CONF_FILTER, {}))
     exclude_accessory_mode = config.get(CONF_EXCLUDE_ACCESSORY_MODE, False)
@@ -427,6 +429,7 @@ def async_rules_from_legacy_config(
             continue
         shared.append(entity_id)
 
+    shared.extend(entity_id for entity_id in unloaded if entity_id not in shared)
     rules = rules_from_filter(config.get(CONF_FILTER, {}))
     shared_set = set(shared)
     matched = {
