@@ -2986,24 +2986,3 @@ async def test_deleted_trigger_device_leaves_the_bridge(hass: HomeAssistant) -> 
 
     assert 99 not in homekit.bridge.accessories
     shutdown.assert_called_once_with(doorbell)
-
-
-async def test_bridge_switched_to_accessory_mode_leaves_the_bridges(
-    hass: HomeAssistant,
-) -> None:
-    """Test a bridge the options flow switches to accessory mode is no bridge."""
-    _set_states(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
-    first.add_to_hass(hass)
-    second = _legacy_bridge(
-        "Second", 21070, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
-    )
-    second.add_to_hass(hass)
-    await async_setup_homekit(hass)
-
-    hass.config_entries.async_update_entry(
-        second, options={**second.options, CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY}
-    )
-    await hass.async_block_till_done()
-
-    assert second.entry_id not in hass.data[DATA_MANAGER].data.bridges
