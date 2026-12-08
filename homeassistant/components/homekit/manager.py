@@ -847,14 +847,15 @@ class AppleHomeManager:
             for entry_id, entities in self.data.bridges.items()
             if entity_id in entities
         ]
-        if source or bridged_on:
+        config = (
+            entry_config(source).get(CONF_ENTITY_CONFIG, {}).get(entity_id)
+            if source
+            else None
+        )
+        if config is not None or bridged_on:
             # What it had on its bridge, also when that is nothing, so the
             # accessory is not set up as a new one
-            flow_data[CONF_ENTITY_CONFIG] = (
-                entry_config(source).get(CONF_ENTITY_CONFIG, {}).get(entity_id, {})
-                if source
-                else {}
-            )
+            flow_data[CONF_ENTITY_CONFIG] = config or {}
         entry = await self._async_create_entry("accessory", flow_data)
         # Only once it is paired on its own, so a failure changes nothing
         self.data.dismissed_suggestions.discard(entity_id)
@@ -864,7 +865,7 @@ class AppleHomeManager:
                 self._async_write_bridge_rules(
                     entry_id, rules.without_exception(entity_id)
                 )
-        if source:
+        if source and config is not None:
             self._async_drop_entity_config(source.entry_id, {entity_id})
         self._async_unassign([entity_id], bridged_on)
         self._store.async_schedule_save()
