@@ -39,18 +39,15 @@ from homeassistant.components.dsmr.sensor import (
     DSMREntity,
 )
 from homeassistant.components.sensor import (
-    ATTR_OPTIONS,
-    ATTR_STATE_CLASS,
     DATA_COMPONENT as SENSOR_DATA_COMPONENT,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfEnergy,
     UnitOfPower,
     UnitOfVolume,
@@ -164,29 +161,43 @@ async def test_default_setup(
     # tariff should be translated in human readable and have no unit
     active_tariff = hass.states.get("sensor.electricity_meter_active_tariff")
     assert active_tariff.state == "low"
-    assert active_tariff.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENUM
     assert (
-        active_tariff.attributes.get(ATTR_FRIENDLY_NAME)
+        active_tariff.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.ENUM
+    )
+    assert (
+        active_tariff.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == "Electricity Meter Active tariff"
     )
-    assert active_tariff.attributes.get(ATTR_OPTIONS) == ["low", "normal"]
-    assert active_tariff.attributes.get(ATTR_STATE_CLASS) is None
-    assert active_tariff.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert active_tariff.attributes.get(SensorEntityCapabilityAttribute.OPTIONS) == [
+        "low",
+        "normal",
+    ]
+    assert (
+        active_tariff.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is None
+    )
+    assert (
+        active_tariff.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
+    )
 
     # check if gas consumption is parsed correctly
     gas_consumption = hass.states.get("sensor.gas_meter_gas_consumption")
     assert gas_consumption.state == "745.701"
-    assert gas_consumption.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.GAS
     assert (
-        gas_consumption.attributes.get(ATTR_FRIENDLY_NAME)
+        gas_consumption.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.GAS
+    )
+    assert (
+        gas_consumption.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == "Gas Meter Gas consumption"
     )
     assert (
-        gas_consumption.attributes.get(ATTR_STATE_CLASS)
+        gas_consumption.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
         == SensorStateClass.TOTAL_INCREASING
     )
     assert (
-        gas_consumption.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        gas_consumption.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         == UnitOfVolume.CUBIC_METERS
     )
 

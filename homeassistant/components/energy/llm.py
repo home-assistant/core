@@ -38,6 +38,7 @@ _SOURCE_KEYS = {
     "battery": "battery_sources",
     "gas": "gas_sources",
     "water": "water_sources",
+    "heat": "heat_sources",
     "home": "home_sources",
 }
 _DEVICE_KEYS = (
@@ -177,6 +178,13 @@ _PARAMETERS = probatio.Schema(
             ),
         ): [_METER_SOURCE],
         probatio.Optional(
+            "heat_sources",
+            description=(
+                "Heat meters. stat_energy_from is the meter of the used heat, in "
+                f"energy units. {_COSTS_DESCRIPTION} The price is per kWh."
+            ),
+        ): [_METER_SOURCE],
+        probatio.Optional(
             "home_sources",
             description=(
                 "At most one meter of all the energy the home uses, in stat_energy_to."
@@ -275,9 +283,9 @@ class GetPreferencesTool(Tool):
     title = "Get energy preferences"
     description = (
         "Get the energy preferences that the energy dashboard uses: the grid, "
-        "solar, battery, gas, water and home energy sources, the devices that "
-        "track their electricity, water, gas and heat consumption, and the fixed "
-        "costs, like standing charges, of the grid, gas, water and heat."
+        "solar, battery, gas, water, heat and home energy sources, the devices "
+        "that track their electricity, water, gas and heat consumption, and the "
+        "fixed costs, like standing charges, of the grid, gas, water and heat."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False

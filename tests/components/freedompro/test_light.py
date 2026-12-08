@@ -8,9 +8,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_HS_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -137,7 +136,7 @@ async def test_light_set_brightness(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert int(state.attributes[ATTR_BRIGHTNESS]) == 0
+    assert int(state.attributes[LightEntityStateAttribute.BRIGHTNESS]) == 0
 
 
 async def test_light_set_hue(
@@ -174,5 +173,5 @@ async def test_light_set_hue(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert int(state.attributes[ATTR_BRIGHTNESS]) == 0
-    assert state.attributes[ATTR_HS_COLOR] == (0, 0)
+    assert int(state.attributes[LightEntityStateAttribute.BRIGHTNESS]) == 0
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] == (0, 0)
