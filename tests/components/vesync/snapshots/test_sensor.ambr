@@ -904,6 +904,43 @@
       'unique_id': 'sprout-purifier-air-quality',
       'unit_of_measurement': None,
     }),
+    EntityRegistryEntrySnapshot({
+      'aliases': list([
+        None,
+      ]),
+      'area_id': None,
+      'capabilities': dict({
+        <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      }),
+      'config_entry_id': <ANY>,
+      'config_subentry_id': None,
+      'device_class': None,
+      'device_id': <DeviceEntry identifiers=[('vesync', 'sprout-purifier')]>,
+      'disabled_by': None,
+      'domain': 'sensor',
+      'entity_category': None,
+      'entity_id': 'sensor.air_purifier_sprout_air_quality_index',
+      'has_entity_name': True,
+      'hidden_by': None,
+      'icon': None,
+      'id': <ANY>,
+      'labels': set({
+      }),
+      'name': None,
+      'object_id_base': 'Air quality index',
+      'options': dict({
+      }),
+      'original_device_class': <SensorDeviceClass.AQI: 'aqi'>,
+      'original_icon': None,
+      'original_name': 'Air quality index',
+      'platform': 'vesync',
+      'previous_unique_id': None,
+      'suggested_object_id': None,
+      'supported_features': 0,
+      'translation_key': None,
+      'unique_id': 'sprout-purifier-aqi',
+      'unit_of_measurement': None,
+    }),
   ])
 # ---
 # name: test_sensor_state[Air Purifier Sprout][sensor.air_purifier_sprout_air_quality]
@@ -924,6 +961,21 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'excellent',
+  })
+# ---
+# name: test_sensor_state[Air Purifier Sprout][sensor.air_purifier_sprout_air_quality_index]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'aqi',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Air Purifier Sprout Air quality index',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.air_purifier_sprout_air_quality_index',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '75',
   })
 # ---
 # name: test_sensor_state[Air Purifier Sprout][sensor.air_purifier_sprout_carbon_dioxide]
