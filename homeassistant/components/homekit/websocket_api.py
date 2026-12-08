@@ -216,6 +216,16 @@ def _entity_info(
             # Bridges from before Apple Home can share an entity more than once
             if entity_id in info:
                 info[entity_id]["entry_ids"].append(entry_id)
+                # Shared as soon as any of them added it
+                if (
+                    info[entity_id]["kind"] == "not_added"
+                    and entity_id not in not_added
+                ):
+                    info[entity_id].update(
+                        entry_id=entry_id,
+                        kind="bridge",
+                        show_as=entity_config.get(entity_id, {}).get(CONF_TYPE),
+                    )
                 continue
             info[entity_id] = {
                 "entry_id": entry_id,

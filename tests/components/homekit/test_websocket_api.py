@@ -1465,6 +1465,65 @@ async def test_yaml_bridge_with_new_name_and_port_is_not_imported_again(
     assert hass.config_entries.async_entries(DOMAIN) == [bridge]
 
 
+async def test_yaml_bridge_after_a_removed_one_is_imported(
+    hass: HomeAssistant,
+) -> None:
+    """Test a new YAML bridge in the place of one that moved up is imported.
+
+    The bridge that moved is found by its name, so its old place is free.
+    """
+    for index, name in enumerate(("First", "Second")):
+        MockConfigEntry(
+            domain=DOMAIN,
+            source=SOURCE_IMPORT,
+            title=name,
+            data={CONF_NAME: name, CONF_PORT: 21063 + index, "index": index},
+        ).add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    assert (
+        await async_import_new_bridges_from_yaml(
+            hass,
+            {
+                DOMAIN: [
+                    {CONF_NAME: "Second", CONF_PORT: 21064},
+                    {CONF_NAME: "Third", CONF_PORT: 21065},
+                ]
+            },
+        )
+        == set()
+    )
+    assert [entry.title for entry in hass.config_entries.async_entries(DOMAIN)] == [
+        "First",
+        "Second",
+        "Third:21065",
+    ]
+
+
+async def test_entity_added_by_one_of_its_bridges(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test an entity two bridges share counts as shared when one added it."""
+    _set_states(hass)
+    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
+    first.add_to_hass(hass)
+    second = _legacy_bridge("Second", 21070, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
+    second.add_to_hass(hass)
+
+    def _get_accessory(*args: Any) -> HomeAccessory | None:
+        if args[1].state.port == 21063:
+            raise ValueError("No accessory")
+        return get_accessory(*args)
+
+    with patch("homeassistant.components.homekit.get_accessory", _get_accessory):
+        await async_setup_homekit(hass)
+
+    entities = await ws_client.command(type="homekit/entities")
+    assert entities["light.porch"]["kind"] == "bridge"
+    assert entities["light.porch"]["entry_id"] == second.entry_id
+    assert entities["light.porch"]["entry_ids"] == [first.entry_id, second.entry_id]
+
+
 async def test_accessory_not_added_changes_nothing(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:

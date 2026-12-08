@@ -835,27 +835,33 @@ async def async_import_new_bridges_from_yaml(
         for entry in hass.config_entries.async_entries(DOMAIN)
         if entry.source == SOURCE_IMPORT
     ]
-    names = {
-        entry.data.get(CONF_YAML_NAME, entry.data.get(CONF_NAME, BRIDGE_NAME))
+    by_name = {
+        entry.data.get(CONF_YAML_NAME, entry.data.get(CONF_NAME, BRIDGE_NAME)): entry
         for entry in entries
     }
-    ports = {
-        entry.data.get(CONF_YAML_PORT, entry.data.get(CONF_PORT, DEFAULT_PORT))
+    by_port = {
+        entry.data.get(CONF_YAML_PORT, entry.data.get(CONF_PORT, DEFAULT_PORT)): entry
         for entry in entries
     }
-    indices = {
-        entry.data[CONF_ENTRY_INDEX]
+    unmatched: list[tuple[int, dict[str, Any]]] = []
+    claimed: set[str] = set()
+    for index, conf in enumerate(config[DOMAIN]):
+        if entry := by_name.get(conf.get(CONF_NAME, BRIDGE_NAME)) or by_port.get(
+            conf.get(CONF_PORT, DEFAULT_PORT)
+        ):
+            claimed.add(entry.entry_id)
+        else:
+            unmatched.append((index, conf))
+    # A bridge whose YAML changed both name and port since is still known by
+    # its place, unless another bridge's name or port claimed that entry
+    by_index = {
+        entry.data[CONF_ENTRY_INDEX]: entry
         for entry in entries
-        if CONF_ENTRY_INDEX in entry.data
+        if CONF_ENTRY_INDEX in entry.data and entry.entry_id not in claimed
     }
     imports: list[dict[str, Any]] = []
-    for index, conf in enumerate(config[DOMAIN]):
-        # Imported before, also when its YAML changed both name and port since
-        if (
-            index in indices
-            or conf.get(CONF_NAME, BRIDGE_NAME) in names
-            or conf.get(CONF_PORT, DEFAULT_PORT) in ports
-        ):
+    for index, conf in unmatched:
+        if index in by_index:
             continue
         conf[CONF_ENTRY_INDEX] = index
         imports.append(conf)
