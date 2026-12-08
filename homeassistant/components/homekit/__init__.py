@@ -437,16 +437,18 @@ async def _async_update_listener(
     hass: HomeAssistant, entry: HomeKitConfigEntry
 ) -> None:
     """Apply changed settings, restarting the bridge only when it has to."""
+    # The options flow still edits entity options in the entry, all of them;
+    # taking them changes the entry again, which comes back here
+    manager: AppleHomeManager = hass.data[DATA_MANAGER]
+    if await manager.async_take_entity_config(entry, replace=True):
+        await manager.async_push_entity_config()
+        return
     entry_data = entry.runtime_data
     old, new = entry_data.saved_config, _saved_config(entry)
     if _static_config(old) != _static_config(new):
         await hass.config_entries.async_reload(entry.entry_id)
         return
     entry_data.saved_config = new
-    # The options flow still edits entity options in the entry, all of them
-    manager: AppleHomeManager = hass.data[DATA_MANAGER]
-    if await manager.async_take_entity_config(entry, replace=True):
-        await manager.async_push_entity_config()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
@@ -1201,12 +1203,12 @@ class HomeKit:
         if self._cancel_reload_dispatcher:
             self._cancel_reload_dispatcher()
             self._cancel_reload_dispatcher = None
-        # Starting checks for this and gives up, before its storage is used
-        # by the next start
-        if self.status == STATUS_WAIT:
-            self._async_set_status(STATUS_STOPPED)
-            if self._starting is not None:
-                await self._starting.wait()
+        # Starting checks for this and gives up, and whoever stops it waits
+        # for that, before its storage is used by the next start
+        if self._starting is not None and not self._starting.is_set():
+            if self.status == STATUS_WAIT:
+                self._async_set_status(STATUS_STOPPED)
+            await self._starting.wait()
             return
         if self.status != STATUS_RUNNING:
             return

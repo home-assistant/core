@@ -34,7 +34,8 @@ from homeassistant.components.homekit.const import (
     Unmatched,
 )
 from homeassistant.components.homekit.manager import AppleHomeManager
-from homeassistant.components.homekit.rules import Rules
+from homeassistant.components.homekit.repairs import async_create_new_bridge_issue
+from homeassistant.components.homekit.rules import Rules, async_rules_from_legacy_config
 from homeassistant.components.homekit.store import STORAGE_KEY, AppleHomeStore
 from homeassistant.components.homekit.util import async_import_new_bridges_from_yaml
 from homeassistant.components.media_player import MediaPlayerDeviceClass
@@ -2901,14 +2902,10 @@ async def test_full_legacy_bridge_keeps_what_it_paired(
 
 
 @pytest.mark.parametrize(
-    "failing",
-    [
-        pytest.param("_async_paired", id="reading_what_it_paired"),
-        pytest.param("_async_convert_legacy", id="converting"),
-    ],
+    "fail_converting", [pytest.param(False, id="reading_what_it_paired"), True]
 )
 async def test_bridge_failing_to_convert_does_not_start(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, failing: str
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, fail_converting: bool
 ) -> None:
     """Test a bridge that fails to convert stays off, and the others start.
 
@@ -2922,22 +2919,26 @@ async def test_bridge_failing_to_convert_does_not_start(
         "Second", 21070, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
     )
     second.add_to_hass(hass)
-    original = getattr(AppleHomeManager, failing)
+    paired = AppleHomeManager._async_paired
+    convert = async_rules_from_legacy_config
 
-    async def _async_failing(
-        manager: AppleHomeManager, entry: MockConfigEntry, *args: Any
-    ) -> Any:
-        if entry is first:
+    async def _paired(manager: AppleHomeManager, entry: MockConfigEntry) -> Any:
+        if entry is first and not fail_converting:
             raise ValueError("Unsupported storage version")
-        return await original(manager, entry, *args)
+        return await paired(manager, entry)
 
-    def _failing(manager: AppleHomeManager, entry: MockConfigEntry, *args: Any) -> Any:
-        if entry is first:
-            raise ValueError("Unsupported storage version")
-        return original(manager, entry, *args)
+    def _convert(hass: HomeAssistant, config: Any, *args: Any) -> Any:
+        if config[CONF_NAME] == "First" and fail_converting:
+            raise ValueError("Unexpected filter")
+        return convert(hass, config, *args)
 
-    replacement = _async_failing if failing == "_async_paired" else _failing
-    with patch.object(AppleHomeManager, failing, replacement):
+    with (
+        patch.object(AppleHomeManager, "_async_paired", _paired),
+        patch(
+            "homeassistant.components.homekit.manager.async_rules_from_legacy_config",
+            _convert,
+        ),
+    ):
         await async_setup_homekit(hass)
 
     assert "Could not move HomeKit bridge First to Apple Home" in caplog.text
@@ -3660,7 +3661,7 @@ async def test_pausing_skips_an_entry_removed_meanwhile(
 
 
 async def test_bridge_paired_meanwhile_is_not_removed(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:
     """Test an empty bridge paired while another is removed stays."""
     _set_states(hass)
@@ -3678,12 +3679,18 @@ async def test_bridge_paired_meanwhile_is_not_removed(
         driver.state.paired_clients[UUID(int=1)] = b"key"
         return await remove(entry_id)
 
+    async_create_new_bridge_issue(hass, second)
+
     with patch.object(hass.config_entries, "async_remove", _remove):
         await manager.async_reconcile()
 
     assert hass.config_entries.async_get_entry(first.entry_id) is None
     assert hass.config_entries.async_get_entry(second.entry_id) is second
     assert second.entry_id in manager.data.bridges
+    # Its pairing reminder stays too
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"new_bridge_to_pair_{second.entry_id}"
+    )
 
 
 async def test_taking_over_saves_before_removing_bridges(
@@ -3739,9 +3746,10 @@ async def test_rename_while_taking_over_is_kept(
     keep = AppleHomeManager._async_keep_climate_types
 
     async def _renaming_keep(manager: AppleHomeManager, moves: Any) -> None:
-        entity_registry.async_update_entity(
-            "switch.fountain", new_entity_id="switch.garden_fountain"
-        )
+        if entity_registry.async_get("switch.fountain"):
+            entity_registry.async_update_entity(
+                "switch.fountain", new_entity_id="switch.garden_fountain"
+            )
         await keep(manager, moves)
 
     with patch.object(AppleHomeManager, "_async_keep_climate_types", _renaming_keep):
@@ -3754,3 +3762,144 @@ async def test_rename_while_taking_over_is_kept(
     }
     assert "switch.garden_fountain" in shared
     assert "switch.fountain" not in shared
+
+
+async def test_buttons_reach_their_bridge_before_theirs_goes(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a merged bridge's buttons are on the kept bridge before it is removed."""
+    _set_states(hass)
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.add_to_hass(hass)
+    doorbell = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={("test", "doorbell")}
+    )
+    main = _legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    other = _legacy_bridge("Other", 21070, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
+    main.add_to_hass(hass)
+    other.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        other, options={**other.options, "devices": [doorbell.id]}
+    )
+    await async_setup_homekit(hass)
+    remove = hass.config_entries.async_remove
+    devices_when_removed: list[list[str]] = []
+
+    async def _remove(entry_id: str) -> Any:
+        devices_when_removed.append(list(main.options.get("devices", [])))
+        return await remove(entry_id)
+
+    with patch.object(hass.config_entries, "async_remove", _remove):
+        await ws_client.command(type="homekit/management/set", management="auto")
+
+    assert devices_when_removed == [[doorbell.id]]
+
+
+async def test_every_stop_waits_for_the_start(hass: HomeAssistant) -> None:
+    """Test each of two stops of a starting bridge waits for the start to give up."""
+    _set_states(hass)
+    main = await async_set_up_apple_home(hass, "recommended")
+    release = asyncio.Event()
+    initialize = AccessoryAidStorage.async_initialize
+
+    async def _slow_initialize(storage: AccessoryAidStorage) -> None:
+        await release.wait()
+        await initialize(storage)
+
+    with patch.object(AccessoryAidStorage, "async_initialize", _slow_initialize):
+        hass.async_create_task(hass.config_entries.async_reload(main))
+        entry = hass.config_entries.async_get_entry(main)
+        assert entry is not None
+        for _ in range(10):
+            await asyncio.sleep(0)
+        homekit = entry.runtime_data.homekit
+        assert homekit.status == STATUS_WAIT
+
+        stops = [hass.async_create_task(homekit.async_stop()) for _ in range(2)]
+        await asyncio.sleep(0)
+        assert not any(stop.done() for stop in stops)
+        release.set()
+        await asyncio.gather(*stops)
+        await hass.async_block_till_done()
+
+
+async def test_options_flow_with_a_restart_saves_all_entity_options(
+    hass: HomeAssistant,
+) -> None:
+    """Test options flow changes that restart the bridge replace the entity options."""
+    _set_states(hass)
+    bridge = _legacy_bridge(
+        "First",
+        21063,
+        {CONF_INCLUDE_DOMAINS: ["light"]},
+        {
+            "light.kitchen": {CONF_NAME: "Kitchen"},
+            "light.porch": {CONF_NAME: "Porch"},
+        },
+    )
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    hass.config_entries.async_update_entry(
+        bridge,
+        options={
+            **bridge.options,
+            "devices": [],
+            "entity_config": {"light.kitchen": {CONF_NAME: "Kitchen light"}},
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert _entity_config(hass) == {"light.kitchen": {CONF_NAME: "Kitchen light"}}
+    assert "entity_config" not in bridge.options
+
+
+async def test_rename_before_the_bridge_starts_keeps_its_accessory_id(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a rename before a bridge starts reaches the accessory IDs it stores."""
+    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge.add_to_hass(hass)
+    key = f"{DOMAIN}.{bridge.entry_id}.aids"
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": {"allocations": {"light.porch": 2}},
+    }
+    hass.set_state(CoreState.not_running)
+    await async_setup_homekit(hass)
+    entity_registry.async_get_or_create(
+        "light", "demo", "porch", suggested_object_id="porch"
+    )
+
+    entity_registry.async_update_entity(
+        "light.porch", new_entity_id="light.front_porch"
+    )
+    await hass.async_block_till_done()
+
+    assert hass_storage[key]["data"]["allocations"] == {"light.front_porch": 2}
+
+
+async def test_conversion_saves_before_marking_the_bridge_converted(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test a bridge's places are saved before the rules that mark it converted."""
+    _set_states(hass)
+    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge.add_to_hass(hass)
+    saved: list[list[str] | None] = []
+    write = AppleHomeManager._async_write_bridge_rules
+
+    def _write(manager: AppleHomeManager, entry_id: str, rules: Rules) -> None:
+        saved.append(hass_storage[STORAGE_KEY]["data"]["bridges"].get(entry_id))
+        write(manager, entry_id, rules)
+
+    with patch.object(AppleHomeManager, "_async_write_bridge_rules", _write):
+        await async_setup_homekit(hass)
+
+    assert saved == [["light.kitchen", "light.porch"]]

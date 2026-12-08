@@ -103,7 +103,10 @@ class AppleHomeStore:
 
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the store."""
-        self._store: Store[StoredData] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        # Entity options can hold lock codes and camera credentials
+        self._store: Store[StoredData] = Store(
+            hass, STORAGE_VERSION, STORAGE_KEY, private=True
+        )
         self.data = AppleHomeData()
         self.loaded_from_disk = False
 
