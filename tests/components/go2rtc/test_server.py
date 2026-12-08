@@ -548,6 +548,28 @@ async def test_server_start_cleanup_cancelled_while_stopping_server(
     mock_remove_config_file.assert_called_once_with(config_file)
 
 
+@pytest.mark.usefixtures("rest_client", "mock_write_config_file")
+async def test_server_respawned_after_restart(
+    mock_create_subprocess: MagicMock, server_stdout: list[str], server: Server
+) -> None:
+    """Test the watchdog respawns the server again after a stop and a start."""
+    await server.start()
+    await server.stop()
+
+    process = mock_create_subprocess.return_value
+    process.stdout.__aiter__.return_value = iter(
+        [f"{entry}\n".encode() for entry in server_stdout]
+    )
+    exited = asyncio.Event()
+    process.wait.side_effect = exited.wait
+    with patch("homeassistant.components.go2rtc.server._RESPAWN_COOLDOWN", 0):
+        await server.start()
+        spawned = _watch_spawn(mock_create_subprocess)
+        exited.set()
+        await _wait_for_respawn(spawned)
+        await server.stop()
+
+
 @pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_start_error_cleanup_cancelled_raises_cancellation(
     mock_create_subprocess: MagicMock,
@@ -819,6 +841,41 @@ async def test_server_restart_process_exit(
     assert_server_output_logged(server_stdout, caplog, logging.WARNING)
 
     await server.stop()
+
+
+@pytest.mark.parametrize("ticks", range(5))
+@patch("homeassistant.components.go2rtc.server._RESPAWN_COOLDOWN", 0)
+async def test_server_not_restarted_when_stopped_as_process_exits(
+    hass: HomeAssistant,
+    mock_create_subprocess: AsyncMock,
+    rest_client: AsyncMock,
+    server: Server,
+    ticks: int,
+) -> None:
+    """Test a stop as the process exits doesn't let the watchdog restart it.
+
+    If the watchdog is cancelled just as a monitor raises, the cancellation is
+    lost, so the stop is tried at several points. When tested, that was
+    one tick after the process exits.
+    """
+    evt = asyncio.Event()
+
+    async def wait_event() -> None:
+        await evt.wait()
+
+    mock_create_subprocess.return_value.wait.side_effect = wait_event
+
+    await server.start()
+    mock_create_subprocess.reset_mock()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    evt.set()
+    for _ in range(ticks):
+        await asyncio.sleep(0)
+    async with asyncio.timeout(5):
+        await server.stop()
+
+    mock_create_subprocess.assert_not_awaited()
 
 
 @patch("homeassistant.components.go2rtc.server._RESPAWN_COOLDOWN", 0)

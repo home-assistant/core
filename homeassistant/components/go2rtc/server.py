@@ -202,11 +202,13 @@ class Server:
         self._startup_complete = asyncio.Event()
         self._watchdog_task: asyncio.Task | None = None
         self._watchdog_tasks: list[asyncio.Task] = []
+        self._stopping = False
         # Known before it is written, so stopping always removes it
         self._config_file = os.path.join(working_dir, _CONFIG_FILE_NAME)
 
     async def start(self) -> None:
         """Start the server."""
+        self._stopping = False
         await self._start()
         self._watchdog_task = asyncio.create_task(
             self._watchdog(), name="Go2rtc respawn"
@@ -328,6 +330,10 @@ class Server:
                                 task.exception()
                             continue
                         task.cancel()
+                    # If a stop cancels the watchdog just as a monitor raises,
+                    # the cancellation is lost, so check before respawning
+                    if self._stopping:
+                        return
                     await asyncio.sleep(_RESPAWN_COOLDOWN)
                     try:
                         await self._stop()
@@ -379,6 +385,7 @@ class Server:
     async def stop(self) -> None:
         """Stop the server and abort the watchdog task."""
         _LOGGER.debug("Server stop requested")
+        self._stopping = True
         await self._stop_watchdog()
         await self._stop()
 
