@@ -826,28 +826,28 @@ async def test_setpoint_thermostat(
 
 
 @pytest.fixture
-def heatit_trm_node(request: pytest.FixtureRequest) -> Node:
-    """Resolve the parametrized Heatit Z-TRM node fixture before integration setup."""
+def climate_node(request: pytest.FixtureRequest) -> Node:
+    """Resolve the parametrized climate node fixture before integration setup."""
     return request.getfixturevalue(request.param)
 
 
 @pytest.mark.parametrize(
-    ("heatit_trm_node", "target_temperature"),
+    ("climate_node", "target_temperature"),
     [
         pytest.param("climate_heatit_z_trm6", 19.0, id="z-trm6"),
         pytest.param("climate_heatit_z_trm7", 15.0, id="z-trm7"),
     ],
-    indirect=["heatit_trm_node"],
+    indirect=["climate_node"],
 )
 async def test_thermostat_heatit_z_trm6_trm7(
     hass: HomeAssistant,
     client: MagicMock,
-    heatit_trm_node: Node,
+    climate_node: Node,
     integration: MockConfigEntry,
     target_temperature: float,
 ) -> None:
     """Test Heatit Z-TRM6/Z-TRM7 current_temperature follows config sensor mode."""
-    node = heatit_trm_node
+    node = climate_node
     state = hass.states.get(CLIMATE_FLOOR_THERMOSTAT_ENTITY)
 
     assert state
@@ -1053,24 +1053,47 @@ async def test_thermostat_heatit_z_trm2fx(
 
 
 @pytest.mark.parametrize(
-    "heatit_trm_node",
+    "climate_node",
     [
         pytest.param("climate_heatit_z_trm6", id="z-trm6"),
         pytest.param("climate_heatit_z_trm7", id="z-trm7"),
         pytest.param("climate_heatit_z_trm3", id="z-trm3"),
         pytest.param("climate_heatit_z_trm3_no_value", id="z-trm3-no-value"),
         pytest.param("climate_heatit_z_trm2fx", id="z-trm2fx"),
+        pytest.param("climate_radio_thermostat_ct100_plus", id="ct100-plus"),
+        pytest.param(
+            "climate_radio_thermostat_ct100_plus_different_endpoints",
+            id="ct100-plus-different-endpoints",
+        ),
+        pytest.param(
+            "climate_radio_thermostat_ct101_multiple_temp_units",
+            id="ct101-multiple-temp-units",
+        ),
+        pytest.param(
+            "climate_radio_thermostat_ct100_mode_and_setpoint_on_different_endpoints",
+            id="ct100-mode-and-setpoint-on-different-endpoints",
+        ),
+        pytest.param("climate_adc_t3000", id="adc-t3000"),
+        pytest.param(
+            "climate_airzone_aidoo_control_hvac_unit", id="airzone-aidoo-control"
+        ),
+        pytest.param("climate_danfoss_lc_13", id="danfoss-lc-13"),
+        pytest.param("climate_eurotronic_spirit_z", id="eurotronic-spirit-z"),
+        pytest.param("climate_eurotronic_comet_z", id="eurotronic-comet-z"),
+        pytest.param("aeotec_radiator_thermostat", id="aeotec-radiator-thermostat"),
+        pytest.param("srt321_hrt4_zw", id="srt321-hrt4-zw"),
+        pytest.param("nortek_thermostat", id="nortek-thermostat"),
     ],
     indirect=True,
 )
-@pytest.mark.usefixtures("heatit_trm_node")
-async def test_thermostat_heatit_entities(
+@pytest.mark.usefixtures("climate_node")
+async def test_thermostat_entities(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
     integration: MockConfigEntry,
 ) -> None:
-    """Test Heatit thermostats get one climate entity."""
+    """Test the climate entities created for each thermostat."""
     await snapshot_platform(hass, entity_registry, snapshot, integration.entry_id)
 
 
