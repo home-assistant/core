@@ -186,18 +186,23 @@ class NoLongerMatchesRepairFlow(RepairsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
         """Keep them shared, as exceptions."""
-        await self.hass.data[DATA_MANAGER].async_resolve_no_longer_matching(
-            self._entry_id, Unmatched.KEEP, self._entity_ids
-        )
-        return self.async_create_entry(data={})
+        return await self._async_resolve(Unmatched.KEEP)
 
     async def async_step_remove(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
         """Remove them from Apple Home."""
-        await self.hass.data[DATA_MANAGER].async_resolve_no_longer_matching(
-            self._entry_id, Unmatched.REMOVE, self._entity_ids
+        return await self._async_resolve(Unmatched.REMOVE)
+
+    async def _async_resolve(self, unmatched: Unmatched) -> RepairsFlowResult:
+        manager = self.hass.data[DATA_MANAGER]
+        await manager.async_resolve_no_longer_matching(
+            self._entry_id, unmatched, self._entity_ids
         )
+        # Finishing would delete the repair, which also asks about the
+        # entities that stopped matching while it was open
+        if manager.no_longer_matching.get(self._entry_id):
+            return await self.async_step_init()
         return self.async_create_entry(data={})
 
 
