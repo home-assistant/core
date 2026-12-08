@@ -850,3 +850,126 @@ async def test_slow_server_does_not_block_import_of_another_server(
         "localhost",
         "slow.local",
     ]
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+async def test_yaml_sensor_blocks_for_same_server_are_aggregated(
+    hass: HomeAssistant,
+) -> None:
+    """Test two binary sensor YAML blocks for one server keep all their zones.
+
+    Each block used to create its own sensors, so a zone excluded by only
+    one of the blocks still had a sensor.
+    """
+    assert await async_setup_component(
+        hass,
+        BINARY_SENSOR_DOMAIN,
+        {
+            BINARY_SENSOR_DOMAIN: [
+                {
+                    CONF_PLATFORM: DOMAIN,
+                    CONF_HOST: "localhost",
+                    CONF_EXCLUDE_ZONES: [2],
+                    CONF_ZONE_TYPES: {1: "window"},
+                },
+                {
+                    CONF_PLATFORM: DOMAIN,
+                    CONF_HOST: "localhost",
+                    CONF_EXCLUDE_ZONES: [1],
+                },
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    assert entries[0].options == {CONF_ZONE_TYPES: {"1": "window"}}
+    front_door = hass.states.get("binary_sensor.front_door")
+    assert front_door is not None
+    assert front_door.attributes["device_class"] == "window"
+    assert hass.states.get("binary_sensor.hall_motion") is not None
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+@pytest.mark.parametrize(
+    ("blocks", "expected_options"),
+    [
+        pytest.param(
+            [
+                {CONF_EXCLUDE_ZONES: [2, 1, 3], CONF_ZONE_TYPES: {}},
+                {CONF_EXCLUDE_ZONES: [1, 2], CONF_ZONE_TYPES: {}},
+            ],
+            [{CONF_EXCLUDE_ZONES: [1, 2, 3]}, {CONF_EXCLUDE_ZONES: [1, 2]}],
+            id="zone_excluded_by_every_block_stays_excluded",
+        ),
+        pytest.param(
+            [
+                {CONF_EXCLUDE_ZONES: [], CONF_ZONE_TYPES: {1: "door"}},
+                {CONF_EXCLUDE_ZONES: [], CONF_ZONE_TYPES: {1: "window", 2: "motion"}},
+            ],
+            [
+                {CONF_ZONE_TYPES: {"1": "door"}},
+                {CONF_ZONE_TYPES: {"1": "door", "2": "motion"}},
+            ],
+            id="first_device_class_wins",
+        ),
+        pytest.param(
+            [
+                {CONF_EXCLUDE_ZONES: [1], CONF_ZONE_TYPES: {1: "window"}},
+                {CONF_EXCLUDE_ZONES: [], CONF_ZONE_TYPES: {}},
+            ],
+            [{CONF_EXCLUDE_ZONES: [1]}, {}],
+            id="device_class_of_excluded_zone_is_dropped",
+        ),
+    ],
+)
+async def test_reimport_aggregates_current_sensor_yaml_blocks(
+    hass: HomeAssistant,
+    blocks: list[dict[str, Any]],
+    expected_options: list[dict[str, Any]],
+) -> None:
+    """Test the aggregate is rebuilt from the YAML blocks of this start.
+
+    The options stored by an earlier start are not part of it, so editing
+    the YAML and restarting takes effect.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        title="My Alarm",
+        data=USER_INPUT,
+        options={
+            CONF_CODE: "5678",
+            CONF_EXCLUDE_ZONES: [4],
+            CONF_ZONE_TYPES: {"3": "smoke"},
+        },
+    )
+    entry.add_to_hass(hass)
+
+    for block, expected in zip(blocks, expected_options, strict=True):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_IMPORT}, data={**USER_INPUT, **block}
+        )
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "already_configured"
+        assert entry.options == {CONF_CODE: "5678", **expected}
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+async def test_sensor_blocks_of_other_server_are_not_aggregated(
+    hass: HomeAssistant,
+) -> None:
+    """Test each server aggregates only its own binary sensor YAML blocks."""
+    for host, exclude in (("localhost", [1]), ("other.local", [2])):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_IMPORT},
+            data={
+                CONF_HOST: host,
+                CONF_PORT: DEFAULT_PORT,
+                CONF_EXCLUDE_ZONES: exclude,
+            },
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["options"] == {CONF_EXCLUDE_ZONES: exclude}

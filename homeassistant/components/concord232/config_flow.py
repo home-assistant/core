@@ -40,6 +40,11 @@ _LOGGER = logging.getLogger(__name__)
 DATA_IMPORTED_ALARMS: HassKey[set[tuple[str, int]]] = HassKey(
     f"{DOMAIN}_imported_alarms"
 )
+# Zone options of the binary sensor YAML blocks imported since startup, per
+# server: the zones every block excludes and the merged device classes
+DATA_IMPORTED_ZONES: HassKey[dict[tuple[str, int], tuple[set[int], dict[str, str]]]] = (
+    HassKey(f"{DOMAIN}_imported_zones")
+)
 
 USER_SCHEMA = probatio.Schema(
     {
@@ -196,14 +201,14 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
             for key in (CONF_CODE, CONF_MODE)
             if key in import_data
         }
-        if import_data.get(CONF_EXCLUDE_ZONES):
-            options[CONF_EXCLUDE_ZONES] = import_data[CONF_EXCLUDE_ZONES]
-        if import_data.get(CONF_ZONE_TYPES):
-            # JSON storage requires string keys
-            options[CONF_ZONE_TYPES] = {
-                str(number): zone_type
-                for number, zone_type in import_data[CONF_ZONE_TYPES].items()
-            }
+        zone_keys = [
+            key for key in (CONF_EXCLUDE_ZONES, CONF_ZONE_TYPES) if key in import_data
+        ]
+        if zone_keys:
+            zone_options = self._async_aggregate_zone_options(host, port, import_data)
+            options.update(
+                {key: zone_options[key] for key in zone_keys if zone_options[key]}
+            )
 
         for entry in self._async_current_entries(include_ignore=False):
             if entry.data[CONF_HOST] != host or entry.data[CONF_PORT] != port:
@@ -213,9 +218,7 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
                 # Code, mode and title only fill gaps: the UI can change them
                 merged_options = {**options, **entry.options}
                 # Zone options have no UI, so the sensor YAML stays authoritative
-                for key in (CONF_EXCLUDE_ZONES, CONF_ZONE_TYPES):
-                    if key not in import_data:
-                        continue
+                for key in zone_keys:
                     merged_options.pop(key, None)
                     if key in options:
                         merged_options[key] = options[key]
@@ -235,6 +238,32 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
             data={CONF_HOST: host, CONF_PORT: port},
             options=options,
         )
+
+    @callback
+    def _async_aggregate_zone_options(
+        self, host: str, port: int, import_data: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Return the zone options of all sensor YAML blocks for a server.
+
+        Each YAML block used to create its own sensors, so a zone stays
+        excluded only when every block excludes it. The blocks imported so
+        far are kept in memory only: after a restart the aggregate is built
+        again from the YAML as it is then.
+        """
+        exclude: set[int] = set(import_data.get(CONF_EXCLUDE_ZONES, ()))
+        # JSON storage requires string keys
+        zone_types: dict[str, str] = {
+            str(number): zone_type
+            for number, zone_type in import_data.get(CONF_ZONE_TYPES, {}).items()
+            if number not in exclude
+        }
+        imported = self.hass.data.setdefault(DATA_IMPORTED_ZONES, {})
+        if (previous := imported.get((host, port))) is not None:
+            exclude &= previous[0]
+            # The first block to set a zone's device class keeps it
+            zone_types |= previous[1]
+        imported[(host, port)] = (exclude, zone_types)
+        return {CONF_EXCLUDE_ZONES: sorted(exclude), CONF_ZONE_TYPES: zone_types}
 
 
 class Concord232OptionsFlow(OptionsFlow):
