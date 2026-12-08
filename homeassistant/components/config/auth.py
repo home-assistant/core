@@ -242,6 +242,14 @@ async def websocket_impersonate(
         )
         return
 
+    if connection.user.local_only and not user.local_only:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_NOT_ALLOWED,
+            "Local only users can only impersonate local only users",
+        )
+        return
+
     if error := async_user_not_allowed_do_auth(hass, user):
         connection.send_error(msg["id"], websocket_api.ERR_NOT_ALLOWED, error)
         return

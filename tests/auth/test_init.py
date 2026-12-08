@@ -869,7 +869,7 @@ async def test_impersonation_tokens_removed_with_impersonator(
     await manager.async_update_user(admin, name="Renamed")
     assert manager.async_get_refresh_token(token.id)
 
-    await manager.async_update_user(admin, group_ids=[])
+    await manager.async_update_user(admin, local_only=True)
     assert manager.async_get_refresh_token(token.id) is None
     assert manager.async_get_refresh_token(own_token.id)
     assert manager.async_get_refresh_token(other_token.id)

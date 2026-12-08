@@ -631,6 +631,24 @@ async def test_impersonate_local_only_user_remotely(
     assert not user.refresh_tokens
 
 
+async def test_impersonate_as_local_only_admin(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
+) -> None:
+    """Test a local only admin cannot impersonate a user with remote access."""
+    user = MockUser().add_to_hass(hass)
+    client = await hass_ws_client(hass)
+    hass_admin_user.local_only = True
+
+    await client.send_json(
+        {"id": 5, "type": "config/auth/impersonate", "user_id": user.id}
+    )
+
+    result = await client.receive_json()
+    assert not result["success"], result
+    assert result["error"]["code"] == "not_allowed"
+    assert not user.refresh_tokens
+
+
 async def test_impersonation_ends_with_admin_session(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_access_token: str
 ) -> None:

@@ -409,7 +409,7 @@ class AuthManager:
         }
         await self._store.async_update_user(user, **kwargs)
 
-        if not user.is_admin:
+        if not user.is_admin or user.local_only:
             self._async_remove_impersonation_tokens(user)
 
         if is_active is not None:
