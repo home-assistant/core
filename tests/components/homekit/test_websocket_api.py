@@ -3831,16 +3831,20 @@ async def test_stop_after_a_start_that_made_it_run(hass: HomeAssistant) -> None:
     """Test a bridge stopped while its start ends stops its driver once it runs."""
     _set_states(hass)
     main = await async_set_up_apple_home(hass, "recommended")
+    loading = asyncio.Event()
     loaded = asyncio.Event()
+    reloading = asyncio.Event()
     reloaded = asyncio.Event()
     initialize = AccessoryAidStorage.async_initialize
     reload_accessories = HomeKit.async_reload_accessories
 
     async def _slow_initialize(storage: AccessoryAidStorage) -> None:
+        loading.set()
         await loaded.wait()
         await initialize(storage)
 
     async def _slow_reload(homekit: HomeKit, entity_ids: Any) -> None:
+        reloading.set()
         await reloaded.wait()
         await reload_accessories(homekit, entity_ids)
 
@@ -3852,16 +3856,16 @@ async def test_stop_after_a_start_that_made_it_run(hass: HomeAssistant) -> None:
         hass.async_create_task(hass.config_entries.async_reload(main))
         entry = hass.config_entries.async_get_entry(main)
         assert entry is not None
-        for _ in range(10):
-            await asyncio.sleep(0)
+        async with asyncio.timeout(5):
+            await loading.wait()
         homekit = entry.runtime_data.homekit
         # Changed while it starts, so it reloads them once it runs
         await hass.data[DATA_MANAGER].async_set_entity_config(
             "light.porch", {CONF_NAME: "Porch lamp"}
         )
         loaded.set()
-        for _ in range(10):
-            await asyncio.sleep(0)
+        async with asyncio.timeout(5):
+            await reloading.wait()
         assert homekit.status == STATUS_RUNNING
         # The reload stopped the bridge it replaced already
         stops_before = driver_stop.call_count
