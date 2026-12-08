@@ -269,15 +269,6 @@ def _entity_info(
 
 
 @callback
-def _send_paused(
-    connection: websocket_api.ActiveConnection, msg: dict[str, Any]
-) -> None:
-    connection.send_error(
-        msg["id"], websocket_api.ERR_NOT_SUPPORTED, "Apple Home is switched off"
-    )
-
-
-@callback
 def _catalog(hass: HomeAssistant) -> dict[str, Any]:
     """Return how many entities each domain and place has.
 
@@ -479,8 +470,9 @@ async def ws_bridge_create(
 ) -> None:
     """Add a bridge, which means the user manages the bridges from now on."""
     manager = hass.data[DATA_MANAGER]
+    # Checked first, as adding a bridge switches to managing them yourself
     if manager.paused:
-        _send_paused(connection, msg)
+        connection.send_error(msg["id"], "paused", "Apple Home is switched off")
         return
     if manager.data.management == MANAGEMENT_AUTO and manager.data.bridges:
         await manager.async_set_management(MANAGEMENT_MANUAL)
@@ -626,9 +618,6 @@ async def ws_accessory_create(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Pair an entity on its own."""
-    if hass.data[DATA_MANAGER].paused:
-        _send_paused(connection, msg)
-        return
     if (state := hass.states.get(msg[CONF_ENTITY_ID])) is None:
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_FOUND, "Entity not found"
@@ -664,23 +653,10 @@ async def ws_entity_share(
     """Turn sharing an entity with Apple Home on or off."""
     manager = hass.data[DATA_MANAGER]
     entity_id = msg[CONF_ENTITY_ID]
-    # An accessory paired on its own is managed without a bridge
-    needs_bridge = entity_id not in manager.accessory_entries()
-    if needs_bridge and not manager.data.bridges and not msg["share"]:
-        connection.send_result(msg["id"])
-        return
-    if needs_bridge and not manager.data.bridges:
-        connection.send_error(
-            msg["id"], websocket_api.ERR_NOT_SUPPORTED, "Apple Home is not set up"
-        )
-        return
-    if msg["share"] and manager.paused:
-        _send_paused(connection, msg)
-        return
     try:
         await manager.async_share_entity(entity_id, msg["share"])
     except EntryNotCreated as err:
-        connection.send_error(msg["id"], err.reason, "The accessory was not added")
+        connection.send_error(msg["id"], err.reason, "Not shared with Apple Home")
         return
     connection.send_result(
         msg["id"], _entity_info(hass, manager, [entity_id]).get(entity_id)
