@@ -6,7 +6,7 @@ import pytest
 from pytest_homeassistant.common import async_capture_events
 from telegram import Chat, Message
 from telegram.constants import ChatType, ParseMode
-from telegram.error import NetworkError, TimedOut
+from telegram.error import Forbidden, NetworkError, TimedOut
 
 from homeassistant.components.notify import (
     DOMAIN as NOTIFY_DOMAIN,
@@ -14,7 +14,7 @@ from homeassistant.components.notify import (
     NotifyServiceArgument,
 )
 from homeassistant.components.telegram_bot.const import DOMAIN
-from homeassistant.const import TargetKey
+from homeassistant.const import STATE_UNKNOWN, TargetKey
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
@@ -81,6 +81,9 @@ async def test_send_message(
             id="network_error",
         ),
         pytest.param(TimedOut("Timed out"), id="timed_out"),
+        pytest.param(
+            Forbidden("Forbidden: bot was blocked by the user"), id="forbidden"
+        ),
     ],
 )
 async def test_send_message_telegram_error(
@@ -111,3 +114,8 @@ async def test_send_message_telegram_error(
     assert err.value.translation_domain == DOMAIN
     assert err.value.translation_key == "action_failed"
     assert err.value.translation_placeholders == {"error": str(error)}
+
+    # A failed send is not recorded as a notification
+    state = hass.states.get("notify.mock_chat")
+    assert state
+    assert state.state == STATE_UNKNOWN
