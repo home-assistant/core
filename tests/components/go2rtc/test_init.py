@@ -1782,7 +1782,7 @@ async def test_orientation_not_applied_to_native_source(
     )
 
 
-@pytest.mark.usefixtures("mock_is_docker_env", "mock_get_binary")
+@pytest.mark.usefixtures("mock_is_docker_env", "mock_get_binary", "server")
 @pytest.mark.parametrize(
     ("config", "supported"),
     [
@@ -1792,7 +1792,6 @@ async def test_orientation_not_applied_to_native_source(
 )
 async def test_homekit_source_only_on_managed_server(
     hass: HomeAssistant,
-    server: Mock,
     rest_client: AsyncMock,
     config: ConfigType,
     supported: bool,
