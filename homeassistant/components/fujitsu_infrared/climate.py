@@ -28,8 +28,8 @@ from homeassistant.components.climate import (
     SWING_OFF,
     SWING_VERTICAL,
     ClimateEntity,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
-    ClimateEntityStateAttribute,
     HVACMode,
 )
 from homeassistant.components.infrared import (
@@ -179,7 +179,7 @@ class FujitsuAcClimateEntity(
                 TemperatureConverter.convert(
                     float(temperature),
                     attributes.get(
-                        ClimateEntityStateAttribute.TEMPERATURE_UNIT,
+                        ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT,
                         self.hass.config.units.temperature_unit,
                     ),
                     self.native_temperature_unit,
