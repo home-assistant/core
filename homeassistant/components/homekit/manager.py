@@ -288,7 +288,6 @@ class AppleHomeManager:
                 aid_storage := entry_data.homekit.aid_storage
             ):
                 aid_storage.async_rename_entity_id(old_entity_id, new_entity_id)
-        data = self.data
         for suggestions in (data.dismissed_suggestions, data.known_suggestions):
             if suggestions is not None and old_entity_id in suggestions:
                 suggestions.discard(old_entity_id)
