@@ -28,9 +28,11 @@ from .const import (
     CONF_ENTITY_CONFIG,
     CONF_UNIQUE_LINKED_SENSORS,
     DATA_MANAGER,
+    DEFAULT_SHARED_DOMAINS,
     DOMAIN,
     MANAGEMENT_AUTO,
     MANAGEMENT_MANUAL,
+    SHARED_DOMAINS,
     SIGNAL_APPLE_HOME_UPDATED,
     STATUS_READY,
     STATUS_RUNNING,
@@ -52,7 +54,6 @@ from .manager import (
 )
 from .models import EntryNotCreated, HomeKitConfigEntry
 from .rules import LocationLookup, Rules, async_state_is_bridgeable, entry_is_hidden
-from .share_types import SHARE_TYPES, state_share_type
 from .util import (
     async_get_trigger_devices,
     async_port_is_available,
@@ -192,11 +193,6 @@ def _not_added(entry: HomeKitConfigEntry) -> set[str]:
     return entry.runtime_data.homekit.not_added
 
 
-def _entity_type(hass: HomeAssistant, entity_id: str) -> str | None:
-    state = hass.states.get(entity_id)
-    return state_share_type(state) if state else None
-
-
 @callback
 def _entity_info(
     hass: HomeAssistant,
@@ -232,7 +228,6 @@ def _entity_info(
                 "entry_ids": [entry_id],
                 # The bridge failed to add it, so Apple Home does not have it
                 "kind": "not_added" if entity_id in not_added else "bridge",
-                "type": _entity_type(hass, entity_id),
                 "show_as": entity_config.get(entity_id, {}).get(CONF_TYPE),
             }
     for key, entity_ids_waiting in manager.waiting.items():
@@ -242,7 +237,6 @@ def _entity_info(
                     "entry_id": key,
                     "entry_ids": [key] if key else [],
                     "kind": "waiting",
-                    "type": _entity_type(hass, entity_id),
                     "show_as": None,
                 }
     for entity_id, entry in manager.accessory_entries().items():
@@ -251,7 +245,6 @@ def _entity_info(
                 "entry_id": entry.entry_id,
                 "entry_ids": [entry.entry_id],
                 "kind": "accessory",
-                "type": _entity_type(hass, entity_id),
                 "show_as": entry_config(entry)
                 .get(CONF_ENTITY_CONFIG, {})
                 .get(entity_id, {})
@@ -271,30 +264,28 @@ def _send_paused(
 
 @callback
 def _catalog(hass: HomeAssistant) -> dict[str, Any]:
-    """Return how many entities each type and place has.
+    """Return how many entities each domain and place has.
 
     Place counts leave out entities HomeKit has no accessory for, and TVs,
     cameras and locks, which are paired on their own.
     """
     lookup = LocationLookup(hass)
-    types: dict[str, dict[str, int]] = {
-        share_type.id: {"count": 0, "unsupported": 0} for share_type in SHARE_TYPES
+    domains: dict[str, dict[str, int]] = {
+        domain: {"count": 0, "unsupported": 0} for domain in SHARED_DOMAINS
     }
-    unsupported: dict[str, list[str]] = {
-        share_type.id: [] for share_type in SHARE_TYPES
-    }
+    unsupported: dict[str, list[str]] = {domain: [] for domain in SHARED_DOMAINS}
     areas: dict[str, int] = {}
     floors: dict[str, int] = {}
     labels: dict[str, int] = {}
     for state in hass.states.async_all():
         if entry_is_hidden(entry := lookup.entry(state.entity_id)):
             continue
-        if (type_id := state_share_type(state)) is None:
+        if (counts := domains.get(state.domain)) is None:
             continue
-        types[type_id]["count"] += 1
+        counts["count"] += 1
         if not async_state_is_bridgeable(state):
-            types[type_id]["unsupported"] += 1
-            unsupported[type_id].append(state.entity_id)
+            counts["unsupported"] += 1
+            unsupported[state.domain].append(state.entity_id)
             continue
         if state_needs_accessory_mode(state):
             continue
@@ -306,14 +297,14 @@ def _catalog(hass: HomeAssistant) -> dict[str, Any]:
         for label_id in lookup.labels(entry):
             labels[label_id] = labels.get(label_id, 0) + 1
     return {
-        "types": [
+        "domains": [
             {
-                "id": share_type.id,
-                "default": share_type.default,
-                **types[share_type.id],
-                "unsupported_entities": unsupported[share_type.id],
+                "id": domain,
+                "default": domain in DEFAULT_SHARED_DOMAINS,
+                **domains[domain],
+                "unsupported_entities": unsupported[domain],
             }
-            for share_type in SHARE_TYPES
+            for domain in SHARED_DOMAINS
         ],
         "areas": areas,
         "floors": floors,
