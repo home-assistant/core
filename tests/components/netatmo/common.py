@@ -36,7 +36,7 @@ FAKE_WEBHOOK_ACTIVATION = {
     "push_type": "webhook_activation",
 }
 
-POLLING_INTERVAL = {"polling_cycles": 11, "polling_delta": timedelta(seconds=30)}
+POLLING_INTERVAL = {"polling_cycles": 9, "polling_delta": timedelta(seconds=30)}
 
 
 async def snapshot_platform_entities(
