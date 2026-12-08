@@ -393,8 +393,11 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
         try:
             await self._async_run(variables, context)
         except Exception:  # noqa: BLE001
-            # The script logged the error and the trace stored it. If the run
-            # failed before it started, nothing else releases the caller.
+            # The script logged the error and the trace stored it.
+            pass
+        finally:
+            # A run that was not started, because it failed or the script mode
+            # did not allow it, does not change the state, so release the caller.
             self._changed.set()
 
     async def _async_run(
