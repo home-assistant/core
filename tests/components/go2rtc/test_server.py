@@ -280,7 +280,10 @@ async def test_server_stop_cancelled_is_completed_by_next_stop(
     mock_remove_config_file: Mock,
     config_file: str,
 ) -> None:
-    """Test a stop that is cancelled while waiting is completed by the next stop."""
+    """Test a stop that is cancelled while waiting kills the process.
+
+    It is completed by the next stop.
+    """
     await server.start()
     process = mock_create_subprocess.return_value
     exited = asyncio.Event()
@@ -297,6 +300,8 @@ async def test_server_stop_cancelled_is_completed_by_next_stop(
     stop.cancel()
     with pytest.raises(asyncio.CancelledError):
         await stop
+    # Killed, as the stop may not be completed
+    process.kill.assert_called_once()
     mock_remove_config_file.assert_not_called()
 
     exited.set()
@@ -546,6 +551,51 @@ async def test_server_start_cleanup_cancelled_while_stopping_server(
 
     process.terminate.assert_called_once()
     mock_remove_config_file.assert_called_once_with(config_file)
+
+
+@pytest.mark.parametrize("ticks", range(1, 4))
+@pytest.mark.usefixtures("mock_write_config_file")
+async def test_server_start_cleanup_cancelled_kills_server(
+    mock_create_subprocess: MagicMock,
+    rest_client: AsyncMock,
+    server: Server,
+    ticks: int,
+) -> None:
+    """Test the server is killed when the cleanup of a cancelled start is cancelled.
+
+    A second SIGINT during shutdown cancels every task, also the cleanup, so
+    the cleanup is cancelled at several points.
+    """
+    validating = asyncio.Event()
+    exited = asyncio.Event()
+
+    async def validate_server_version() -> None:
+        validating.set()
+        await asyncio.Event().wait()
+
+    async def wait() -> None:
+        await exited.wait()
+
+    rest_client.validate_server_version.side_effect = validate_server_version
+    process = mock_create_subprocess.return_value
+    process.wait.side_effect = wait
+
+    before = asyncio.all_tasks()
+    start = asyncio.create_task(server.start())
+    await validating.wait()
+    start.cancel()
+    for _ in range(ticks):
+        await asyncio.sleep(0)
+    tasks = asyncio.all_tasks() - before
+    for task in tasks:
+        task.cancel()
+    try:
+        await asyncio.wait(tasks, timeout=5)
+
+        assert start.cancelled()
+        process.kill.assert_called()
+    finally:
+        exited.set()
 
 
 @pytest.mark.usefixtures("rest_client", "mock_write_config_file")

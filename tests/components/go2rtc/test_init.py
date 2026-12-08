@@ -1520,6 +1520,57 @@ async def test_working_dir_removed_on_stop(
     "rest_client",
     "server",
 )
+@pytest.mark.parametrize("ticks", range(8))
+async def test_server_killed_before_working_dir_removed_when_stop_cancelled(
+    hass: HomeAssistant,
+    server_dir: Path,
+    mock_create_subprocess: AsyncMock,
+    ticks: int,
+) -> None:
+    """Test the server is killed before its working directory is removed.
+
+    A second SIGINT during shutdown cancels every task, also while the stop
+    waits for the watchdog or for the process to exit, so the stop is
+    cancelled at several points.
+    """
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    process = mock_create_subprocess.return_value
+    exited = asyncio.Event()
+    exists_when_killed: list[bool] = []
+
+    async def wait() -> None:
+        await exited.wait()
+
+    process.wait.side_effect = wait
+    process.kill.side_effect = lambda: exists_when_killed.append(server_dir.exists())
+
+    before = asyncio.all_tasks()
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    for _ in range(ticks):
+        await asyncio.sleep(0)
+    # The tasks the stop created, which the runner cancels with all others
+    tasks = asyncio.all_tasks() - before
+    assert tasks
+    for task in tasks:
+        task.cancel()
+    try:
+        await asyncio.wait(tasks, timeout=5)
+
+        assert exists_when_killed == [True]
+        assert not server_dir.exists()
+    finally:
+        exited.set()
+
+
+@pytest.mark.usefixtures(
+    "mock_get_binary",
+    "mock_is_docker_env",
+    "mock_go2rtc_entry",
+    "rest_client",
+    "server",
+)
 async def test_working_dir_removed_when_stop_fails(
     hass: HomeAssistant, server_dir: Path, server_stop: AsyncMock
 ) -> None:

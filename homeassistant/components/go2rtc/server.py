@@ -258,9 +258,10 @@ class Server:
             await client.validate_server_version()
         except (Exception, asyncio.CancelledError) as err:
             # Don't leave the server running, or its config with the API
-            # credentials on disk, also when cancelled. The cleanup is shielded
-            # from further cancellations, as there may be no later stop to
-            # complete it. They are raised once it is done.
+            # credentials on disk, also when cancelled. A further cancellation
+            # of the start doesn't cancel the cleanup, as there may be no later
+            # stop to complete it. The cancellation is raised once the cleanup
+            # is done.
             cleanup = asyncio.create_task(
                 self._clean_up_failed_start(write_config_file)
             )
@@ -270,6 +271,9 @@ class Server:
                     await asyncio.shield(cleanup)
                 except asyncio.CancelledError:
                     cancelled = True
+            if cleanup.cancelled():
+                # As when every task is cancelled on a second SIGINT
+                self._kill()
             if cancelled and not isinstance(err, asyncio.CancelledError):
                 raise asyncio.CancelledError from err
             raise
@@ -386,8 +390,20 @@ class Server:
         """Stop the server and abort the watchdog task."""
         _LOGGER.debug("Server stop requested")
         self._stopping = True
-        await self._stop_watchdog()
+        try:
+            await self._stop_watchdog()
+        except asyncio.CancelledError:
+            # A cancelled stop may not be completed, as when every task is
+            # cancelled on a second SIGINT
+            self._kill()
+            raise
         await self._stop()
+
+    def _kill(self) -> None:
+        """Kill the process without waiting for it."""
+        if process := self._process:
+            with suppress(ProcessLookupError):
+                process.kill()
 
     async def _stop(self) -> None:
         """Stop the server."""
@@ -410,6 +426,10 @@ class Server:
                     await asyncio.wait_for(process.wait(), timeout=_TERMINATE_TIMEOUT)
                 except TimeoutError:
                     _LOGGER.warning("Could not wait for the killed go2rtc server")
+            except asyncio.CancelledError:
+                # See stop()
+                self._kill()
+                raise
             else:
                 _LOGGER.debug("Go2rtc server has been stopped")
             self._process = None
