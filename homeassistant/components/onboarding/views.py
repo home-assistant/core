@@ -10,7 +10,11 @@ from aiohttp.web_exceptions import HTTPUnauthorized
 import probatio
 
 from homeassistant.auth.const import GROUP_ID_ADMIN
-from homeassistant.auth.providers.homeassistant import HassAuthProvider, InvalidUsername
+from homeassistant.auth.providers.homeassistant import (
+    HassAuthProvider,
+    InvalidAuth,
+    InvalidUsername,
+)
 from homeassistant.components import person
 from homeassistant.components.auth import indieauth
 from homeassistant.components.http import (
@@ -167,7 +171,11 @@ class _BaseOnboardingStepView(BaseOnboardingView):
         """Mark step as done."""
         self._data["done"].append(self.step)
         try:
-            await self._store.async_save(self._data)
+            # Save a copy: the store retries failed writes with the object
+            # it was given, and the rollback below mutates this one
+            await self._store.async_save(
+                {**self._data, "done": list(self._data["done"])}
+            )
         except json_util.SerializationError, WriteError:
             # Roll back so a retry is not rejected once storage recovers
             self._data["done"].remove(self.step)
@@ -211,24 +219,52 @@ class UserOnboardingView(_BaseOnboardingStepView):
             provider = _async_get_hass_provider(hass)
             await provider.async_initialize()
 
-            # Add the auth before creating the user, as it validates the
-            # username, to avoid leaving an orphaned user behind on failure.
-            try:
-                await provider.async_add_auth(data["username"], data["password"])
-            except InvalidUsername as err:
-                return self.json_message(
-                    str(err), HTTPStatus.BAD_REQUEST, err.translation_key
-                )
-
-            user = await hass.auth.async_create_user(
-                data["name"], group_ids=[GROUP_ID_ADMIN]
-            )
             credentials = await provider.async_get_or_create_credentials(
                 {"username": data["username"]}
             )
-            await hass.auth.async_link_user(user, credentials)
-            if await async_wait_component(hass, "person"):
-                await person.async_create_person(hass, data["name"], user_id=user.id)
+            user = await hass.auth.async_get_user_by_credentials(credentials)
+
+            if user is None:
+                # Add the auth before creating the user, as it validates the
+                # username, to avoid leaving an orphaned user behind on failure.
+                try:
+                    await provider.async_add_auth(data["username"], data["password"])
+                except InvalidUsername as err:
+                    if err.translation_key != "username_already_exists":
+                        return self.json_message(
+                            str(err), HTTPStatus.BAD_REQUEST, err.translation_key
+                        )
+                    # An earlier attempt registered the username but failed
+                    # before linking it to a user; validated below like a resume
+                    resuming = True
+                else:
+                    resuming = False
+            else:
+                # An earlier attempt created the account but failed before the
+                # step was saved. Resume with the existing user.
+                resuming = True
+
+            if resuming:
+                # This endpoint is unauthenticated, so the password is the
+                # only thing keeping a retry from handing out the account
+                try:
+                    await provider.async_validate_login(
+                        data["username"], data["password"]
+                    )
+                except InvalidAuth:
+                    return self.json_message(
+                        "Invalid username or password", HTTPStatus.FORBIDDEN
+                    )
+
+            if user is None:
+                user = await hass.auth.async_create_user(
+                    data["name"], group_ids=[GROUP_ID_ADMIN]
+                )
+                await hass.auth.async_link_user(user, credentials)
+                if await async_wait_component(hass, "person"):
+                    await person.async_create_person(
+                        hass, data["name"], user_id=user.id
+                    )
 
             # Create default areas using the users supplied language.
             translations = await async_get_translations(
