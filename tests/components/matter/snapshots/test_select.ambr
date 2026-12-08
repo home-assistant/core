@@ -879,7 +879,6 @@
     'area_id': None,
     'capabilities': dict({
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'unknown',
         'wall',
         'ceiling',
       ]),
@@ -919,7 +918,6 @@
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Spatial Multi-Sensor FP400 Mounting location',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'unknown',
         'wall',
         'ceiling',
       ]),
@@ -940,7 +938,6 @@
     'area_id': None,
     'capabilities': dict({
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'unknown',
         'wall',
         'left_corner',
         'right_corner',
@@ -981,7 +978,6 @@
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Spatial Multi-Sensor FP400 Wall mounting position',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'unknown',
         'wall',
         'left_corner',
         'right_corner',

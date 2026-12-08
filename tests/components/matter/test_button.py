@@ -160,7 +160,7 @@ async def test_aqara_presence_fp400_buttons(
     matter_node: MatterNode,
 ) -> None:
     """Test AI spatial learning button on Aqara Spatial Multi-Sensor FP400."""
-    entity_id = "button.aqara_spatial_multi_sensor_fp400_ai_spatial_learning"
+    entity_id = "button.aqara_spatial_multi_sensor_fp400_start_ai_spatial_learning"
     assert hass.states.get(entity_id)
 
     await hass.services.async_call(

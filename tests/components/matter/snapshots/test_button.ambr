@@ -1580,56 +1580,6 @@
     'state': 'unknown',
   })
 # ---
-# name: test_buttons[aqara_presence_fp400][button.aqara_spatial_multi_sensor_fp400_ai_spatial_learning-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B3-MatterNodeDevice'), ('matter', 'serial_serial_1203')]>,
-    'disabled_by': None,
-    'domain': 'button',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'button.aqara_spatial_multi_sensor_fp400_ai_spatial_learning',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'AI spatial learning',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'AI spatial learning',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'ai_spatial_learning',
-    'unique_id': '00000000000004D2-00000000000004B3-MatterNodeDevice-1-AqaraAmbientSensingStartBackgroundLearning-291503114-65529',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_buttons[aqara_presence_fp400][button.aqara_spatial_multi_sensor_fp400_ai_spatial_learning-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Spatial Multi-Sensor FP400 AI spatial learning',
-    }),
-    'context': <ANY>,
-    'entity_id': 'button.aqara_spatial_multi_sensor_fp400_ai_spatial_learning',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'unknown',
-  })
-# ---
 # name: test_buttons[aqara_presence_fp400][button.aqara_spatial_multi_sensor_fp400_identify_1-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -2083,6 +2033,56 @@
     }),
     'context': <ANY>,
     'entity_id': 'button.aqara_spatial_multi_sensor_fp400_identify_9',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
+# name: test_buttons[aqara_presence_fp400][button.aqara_spatial_multi_sensor_fp400_start_ai_spatial_learning-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B3-MatterNodeDevice'), ('matter', 'serial_serial_1203')]>,
+    'disabled_by': None,
+    'domain': 'button',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'button.aqara_spatial_multi_sensor_fp400_start_ai_spatial_learning',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Start AI spatial learning',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Start AI spatial learning',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'ai_spatial_learning',
+    'unique_id': '00000000000004D2-00000000000004B3-MatterNodeDevice-1-AqaraAmbientSensingStartBackgroundLearning-291503114-65529',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_buttons[aqara_presence_fp400][button.aqara_spatial_multi_sensor_fp400_start_ai_spatial_learning-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Spatial Multi-Sensor FP400 Start AI spatial learning',
+    }),
+    'context': <ANY>,
+    'entity_id': 'button.aqara_spatial_multi_sensor_fp400_start_ai_spatial_learning',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

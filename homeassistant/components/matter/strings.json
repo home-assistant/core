@@ -183,7 +183,7 @@
     },
     "button": {
       "ai_spatial_learning": {
-        "name": "AI spatial learning"
+        "name": "Start AI spatial learning"
       },
       "cancel_boost": {
         "name": "Cancel boost"
@@ -445,7 +445,6 @@
         "name": "Mounting location",
         "state": {
           "ceiling": "Ceiling",
-          "unknown": "Unknown",
           "wall": "Wall"
         }
       },
@@ -530,7 +529,6 @@
         "state": {
           "left_corner": "Left corner",
           "right_corner": "Right corner",
-          "unknown": "Unknown",
           "wall": "Flat wall"
         }
       },

@@ -1510,8 +1510,7 @@ async def test_aqara_presence_fp400_sensors(
     assert state
     assert state.state == "3"
 
-    # 255 represents unknown on the device
-    set_node_attribute(matter_node, 1, 291503115, 2, 255)
+    set_node_attribute(matter_node, 1, 291503115, 2, None)
     await trigger_subscription_callback(hass, matter_client)
     state = hass.states.get(human_count)
     assert state

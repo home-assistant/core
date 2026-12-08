@@ -62,14 +62,12 @@ NIGHT_VISION_MAP = {
 NIGHT_VISION_MAP_REVERSE = {v: k for k, v in NIGHT_VISION_MAP.items()}
 
 AQARA_INSTALL_MODE_MAP = {
-    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.InstallModeEnum.kUnknown: "unknown",
     custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.InstallModeEnum.kSideMount: "wall",
     custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.InstallModeEnum.kTopMount: "ceiling",
 }
 AQARA_INSTALL_MODE_MAP_REVERSE = {v: k for k, v in AQARA_INSTALL_MODE_MAP.items()}
 
 AQARA_SIDE_INSTALL_MAP = {
-    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.SideInstallEnum.kUnknown: "unknown",
     custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.SideInstallEnum.kWall: "wall",
     custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.SideInstallEnum.kLeftCorner: "left_corner",
     custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.SideInstallEnum.kRightCorner: "right_corner",

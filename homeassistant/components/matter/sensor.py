@@ -2165,8 +2165,6 @@ DISCOVERY_SCHEMAS = [
             key="AqaraRadarSensingCurrentHumanCount",
             translation_key="human_count",
             state_class=SensorStateClass.MEASUREMENT,
-            # 255 represents unknown on the device
-            device_to_ha=lambda x: None if x == 255 else x,
         ),
         entity_class=MatterSensor,
         required_attributes=(
@@ -2183,7 +2181,6 @@ DISCOVERY_SCHEMAS = [
             key="AqaraAmbientSensingInstallAngle",
             translation_key="mounting_angle",
             native_unit_of_measurement=DEGREE,
-            state_class=SensorStateClass.MEASUREMENT,
             entity_category=EntityCategory.DIAGNOSTIC,
         ),
         entity_class=MatterSensor,
