@@ -6,12 +6,13 @@ from unittest.mock import patch
 import pytest
 from pytest_homeassistant.common import (
     async_mock_service,
+    import_and_test_deprecated_constant_enum,
     mock_restore_cache,
     setup_test_component_platform,
 )
 
 from homeassistant.components import light, scene
-from homeassistant.components.scene import DOMAIN, SceneService
+from homeassistant.components.scene import DOMAIN, SceneService, SceneServiceArgument
 from homeassistant.const import (
     ENTITY_MATCH_ALL,
     STATE_UNAVAILABLE,
@@ -286,3 +287,10 @@ async def test_invalid_platform(
     await hass.async_block_till_done()
     assert "Invalid platform specified" in caplog.text
     assert "does_not_exist" in caplog.text
+
+
+def test_deprecated_attr_transition(caplog: pytest.LogCaptureFixture) -> None:
+    """Test ATTR_TRANSITION deprecation in favor of SceneServiceArgument.TRANSITION."""
+    import_and_test_deprecated_constant_enum(
+        caplog, scene, SceneServiceArgument.TRANSITION, "ATTR_", "2028.2.0"
+    )
