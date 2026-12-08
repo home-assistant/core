@@ -30,7 +30,6 @@ from homeassistant.components.overkiz.const import (
     OverkizServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     EVENT_HOMEASSISTANT_STARTED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -1957,7 +1956,7 @@ async def test_set_cover_position_and_tilt_executes_single_command(
         DOMAIN,
         "set_cover_position_and_tilt",
         {
-            ATTR_ENTITY_ID: DYNAMIC_EXTERIOR_VENETIAN_BLIND.entity_id,
+            TargetKey.ENTITY_ID: DYNAMIC_EXTERIOR_VENETIAN_BLIND.entity_id,
             OverkizServiceArgument.POSITION: 30,
             OverkizServiceArgument.TILT_POSITION: 80,
         },
@@ -1998,7 +1997,7 @@ async def test_set_cover_position_and_tilt_inverts_boundaries(
         DOMAIN,
         "set_cover_position_and_tilt",
         {
-            ATTR_ENTITY_ID: DYNAMIC_EXTERIOR_VENETIAN_BLIND.entity_id,
+            TargetKey.ENTITY_ID: DYNAMIC_EXTERIOR_VENETIAN_BLIND.entity_id,
             OverkizServiceArgument.POSITION: position,
             OverkizServiceArgument.TILT_POSITION: tilt_position,
         },
@@ -2035,7 +2034,7 @@ async def test_set_cover_position_and_tilt_unsupported_command_raises(
             DOMAIN,
             "set_cover_position_and_tilt",
             {
-                ATTR_ENTITY_ID: DYNAMIC_VENETIAN_BLIND.entity_id,
+                TargetKey.ENTITY_ID: DYNAMIC_VENETIAN_BLIND.entity_id,
                 OverkizServiceArgument.POSITION: 50,
                 OverkizServiceArgument.TILT_POSITION: 50,
             },
