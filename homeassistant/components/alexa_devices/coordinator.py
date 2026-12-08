@@ -270,6 +270,20 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
                 await self._async_remove_todo_lists_stale(stale_todo_lists)
             self.previous_todo_lists = current_todo_lists
 
+            # Todo list items are primarily updated via pushed events, which
+            # can be missed (e.g. #181229), leaving entities stale until the
+            # next write. Poll the lists on each refresh as a fallback so
+            # external changes still converge.
+            for todo_list in self.api.todo_lists:
+                try:
+                    await self.refresh_todo_list_items(todo_list.id)
+                except Exception:  # noqa: BLE001
+                    LOGGER.debug(
+                        "Failed to refresh todo list %s during poll",
+                        todo_list.id,
+                        exc_info=True,
+                    )
+
             return data
 
     async def _async_sync_on_device_list_change(self) -> None:
