@@ -94,7 +94,7 @@ def oauth_data(
 
 
 def oauth_implementation(
-    access_token: str | None = None,
+    access_token: str | int | None = None,
     *,
     subject: str = ACCOUNT_SUBJECT,
     domain: str = "test",
@@ -179,28 +179,29 @@ async def test_missing_credentials_without_cloud(hass: HomeAssistant) -> None:
 
 @pytest.mark.asyncio
 async def test_successful_oauth_setup(
-    hass: HomeAssistant, hass_client_no_auth: ClientSessionGenerator
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Test successful OAuth account setup."""
-    with (
-        patch("homeassistant.components.nuheat.config_flow.async_get_clientsession"),
-        patch(
-            "homeassistant.components.nuheat.config_flow.NuHeatClient.get_account",
-            AsyncMock(return_value=Account("Owner@Example.com")),
-        ),
-        patch(
-            "homeassistant.components.nuheat.config_flow.NuHeatClient.list_thermostats",
-            AsyncMock(return_value=[thermostat()]),
-        ),
+    aioclient_mock.get(
+        "https://api.nam.mynuheat.com/api/v2/Account",
+        json={"userName": "Owner@Example.com"},
+    )
+    aioclient_mock.get("https://api.nam.mynuheat.com/api/v2/Thermostat", json=[])
+    implementation = oauth_implementation()
+    with patch(
+        "homeassistant.components.nuheat.async_get_config_entry_implementation",
+        return_value=implementation,
     ):
-        result = await complete_oauth_flow(
-            hass, hass_client_no_auth, oauth_implementation()
-        )
+        result = await complete_oauth_flow(hass, hass_client_no_auth, implementation)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Owner@Example.com"
     assert result["data"]["auth_implementation"] == "test"
     assert result["data"][CONF_TOKEN][CONF_ACCESS_TOKEN] == jwt_access_token()
     assert result["result"].unique_id == ACCOUNT_SUBJECT
+    for _, _, _, headers in aioclient_mock.mock_calls[:2]:
+        assert headers["Authorization"] == f"Bearer {jwt_access_token()}"
 
 
 @pytest.mark.asyncio
@@ -354,11 +355,12 @@ async def test_reauthentication_rejects_wrong_account(
         jwt_access_token(None),
         jwt_access_token(""),
         jwt_access_token("   "),
+        pytest.param(123456789987, id="non-string-access-token"),
     ],
 )
 async def test_missing_or_malformed_subject_aborts_without_api_calls(
     hass: HomeAssistant,
-    access_token: str,
+    access_token: str | int,
     caplog: pytest.LogCaptureFixture,
     hass_client_no_auth: ClientSessionGenerator,
 ) -> None:
@@ -384,7 +386,7 @@ async def test_missing_or_malformed_subject_aborts_without_api_calls(
     assert result["reason"] == "invalid_account_identity"
     get_account.assert_not_awaited()
     list_thermostats.assert_not_awaited()
-    assert access_token not in caplog.text
+    assert str(access_token) not in caplog.text
     assert hass.config_entries.async_entries(DOMAIN) == []
 
 
