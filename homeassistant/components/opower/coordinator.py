@@ -418,15 +418,15 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                     )
             if bill_costs:
                 # The day/hour reads have no cost, so keep the bill costs
+                cost_starts = [
+                    start
+                    for start in (
+                        last_starts[cost_statistic_id],
+                        last_starts[compensation_statistic_id],
+                    )
+                    if start is not None
+                ]
                 if bill_reads is None:
-                    cost_starts = [
-                        start
-                        for start in (
-                            last_starts[cost_statistic_id],
-                            last_starts[compensation_statistic_id],
-                        )
-                        if start is not None
-                    ]
                     bill_reads = await self._async_get_bill_reads(
                         account,
                         datetime.fromtimestamp(min(cost_starts), tz=tz)
@@ -438,6 +438,15 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 # leave the finalized bill out, since only later rows are written.
                 while bill_reads and not bill_reads[-1].provided_cost:
                     bill_reads = bill_reads[:-1]
+                if cost_starts:
+                    # Keep bill rows spaced apart from the rows before them,
+                    # so they're still recognized as bills
+                    bill_reads = [
+                        bill_read
+                        for bill_read in bill_reads
+                        if bill_read.start_time.timestamp()
+                        > max(cost_starts) + BILL_SPACING
+                    ]
                 cost_source = bill_reads
             else:
                 cost_source = cost_reads

@@ -2037,6 +2037,8 @@ async def test_coordinator_bill_costs(
         (_la(3), 10.0, 10.0),
     ]
 
+    await async_wait_recording_done(hass)
+
     # An unrated bill can also come back as $0
     bills[3:] = [_bill(4, 70.0), _bill(5, 0.0)]
     _mock_reads(mock_opower_api, bills, _hours(4, 1, 6))
@@ -2048,6 +2050,8 @@ async def test_coordinator_bill_costs(
     assert str(start.tzinfo) == str(end.tzinfo) == "America/Los_Angeles"
 
     # The hourly reads stop, but the next bill is still added
+    await async_wait_recording_done(hass)
+
     bills[4:] = [_bill(5, 80.0)]
     _mock_reads(mock_opower_api, bills, [])
     await coordinator._async_update_data()
@@ -2183,4 +2187,74 @@ async def test_coordinator_interval_costs_continue_after_last_bill(
         (_la(3, 9), 70.0, 130.0),
         (_la(3, 9, 1), 0.5, 130.5),
         (_la(3, 9, 2), 0.5, 131.0),
+    ]
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_bill_right_after_zero_interval_costs_skipped(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test a first bill right after $0 hourly costs is skipped, so later bills are still found."""
+    account = mock_opower_api.async_get_accounts.return_value[0]
+    mock_opower_api.async_get_accounts.return_value = [account]
+    usage = [_la(4, 30, hour) for hour in range(21, 24)]
+    _seed_usage(hass, usage)
+    _seed(hass, COST_ID, [(start, 0.0, 0.0) for start in usage])
+    _seed(hass, COMPENSATION_ID, [(start, 0.0, 0.0) for start in usage])
+    await async_wait_recording_done(hass)
+
+    bills = [_bill(4, 70.0), _bill(5, 80.0)]
+    _mock_reads(mock_opower_api, bills, _hours(5, 1, 3))
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    assert (await _rows(hass, COST_ID))[-1] == (_la(4, 30, 23), 0.0, 0.0)
+
+    # Without usage it can't tell bills are needed
+    bills.append(_bill(6, 90.0))
+    _mock_reads(mock_opower_api, bills, [])
+    await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    assert _bill_fetches(mock_opower_api) == []
+
+    _mock_reads(mock_opower_api, bills, _hours(5, 1, 6))
+    await coordinator._async_update_data()
+
+    assert (await _rows(hass, COST_ID))[-2:] == [
+        (_la(4, 30, 23), 0.0, 0.0),
+        (_la(6), 90.0, 90.0),
+    ]
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_bill_right_after_single_zero_cost_row_skipped(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test a single $0 cost row, which looks like a bill, doesn't let a close bill in."""
+    account = mock_opower_api.async_get_accounts.return_value[0]
+    mock_opower_api.async_get_accounts.return_value = [account]
+    _seed_usage(hass, [_la(4, 30, 22), _la(4, 30, 23)])
+    _seed(hass, COST_ID, [(_la(4, 30, 23), 0.0, 0.0)])
+    _seed(hass, COMPENSATION_ID, [(_la(4, 30, 23), 0.0, 0.0)])
+    await async_wait_recording_done(hass)
+
+    bills = [_bill(4, 70.0), _bill(5, 80.0)]
+    _mock_reads(mock_opower_api, bills, _hours(5, 1, 3))
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    bills.append(_bill(6, 90.0))
+    _mock_reads(mock_opower_api, bills, _hours(5, 1, 6))
+    await coordinator._async_update_data()
+
+    assert await _rows(hass, COST_ID) == [
+        (_la(4, 30, 23), 0.0, 0.0),
+        (_la(6), 90.0, 90.0),
     ]
