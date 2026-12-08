@@ -341,6 +341,17 @@ class AppleHomeManager:
         self._store.async_schedule_save()
         return True
 
+    async def async_set_entity_config(
+        self, entity_id: str, config: dict[str, Any]
+    ) -> None:
+        """Change the HomeKit options of an entity; none removes them."""
+        if config:
+            self.data.entity_config[entity_id] = config
+        else:
+            self.data.entity_config.pop(entity_id, None)
+        self._store.async_schedule_save()
+        await self.async_push_entity_config()
+
     async def async_push_entity_config(self) -> None:
         """Bring the entity options of the running bridges and accessories in line."""
         await asyncio.gather(
