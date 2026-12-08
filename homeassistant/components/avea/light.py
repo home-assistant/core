@@ -7,12 +7,7 @@ from typing import Any, override
 import avea
 from bleak.exc import BleakError
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_HS_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
@@ -110,13 +105,13 @@ class AveaLight(LightEntity):
         if not kwargs:
             self._light.set_brightness(_ha_brightness_to_avea(self._last_brightness))
         else:
-            if ATTR_BRIGHTNESS in kwargs:
-                brightness = kwargs[ATTR_BRIGHTNESS]
+            if LightServiceArgument.BRIGHTNESS in kwargs:
+                brightness = kwargs[LightServiceArgument.BRIGHTNESS]
                 if brightness:
                     self._last_brightness = brightness
                 self._light.set_brightness(_ha_brightness_to_avea(brightness))
-            if ATTR_HS_COLOR in kwargs:
-                rgb = color_util.color_hs_to_RGB(*kwargs[ATTR_HS_COLOR])
+            if LightServiceArgument.HS_COLOR in kwargs:
+                rgb = color_util.color_hs_to_RGB(*kwargs[LightServiceArgument.HS_COLOR])
                 self._light.set_rgb(rgb[0], rgb[1], rgb[2])
 
     @override

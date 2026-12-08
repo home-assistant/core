@@ -421,7 +421,9 @@ async def test_reload_service(
             "homeassistant.components.knx.async_unload_entry",
             wraps=knx_async_unload_entry,
         ) as mock_unload_entry,
-        patch("homeassistant.components.knx.async_setup_entry") as mock_setup_entry,
+        patch(
+            "homeassistant.components.knx.async_setup_entry", return_value=None
+        ) as mock_setup_entry,
     ):
         await hass.services.async_call(
             DOMAIN,

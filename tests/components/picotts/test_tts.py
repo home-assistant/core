@@ -12,9 +12,10 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import tts
-from homeassistant.components.media_player import ATTR_MEDIA_CONTENT_ID
+from homeassistant.components.media_player import MediaPlayerServiceArgument
 from homeassistant.components.picotts.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.components.tts import TextToSpeechServiceArgument
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError
@@ -74,9 +75,19 @@ def config_fixture() -> dict[str, Any]:
     [
         ({}, "tts.pico_tts_en_us", {}, "en-US"),
         ({tts.CONF_LANG: "de-DE"}, "tts.pico_tts_de_de", {}, "de-DE"),
-        ({}, "tts.pico_tts_en_us", {tts.ATTR_LANGUAGE: "de-DE"}, "de-DE"),
+        (
+            {},
+            "tts.pico_tts_en_us",
+            {TextToSpeechServiceArgument.LANGUAGE: "de-DE"},
+            "de-DE",
+        ),
         ({tts.CONF_LANG: "en-GB"}, "tts.pico_tts_en_gb", {}, "en-GB"),
-        ({}, "tts.pico_tts_en_us", {tts.ATTR_LANGUAGE: "en-GB"}, "en-GB"),
+        (
+            {},
+            "tts.pico_tts_en_us",
+            {TextToSpeechServiceArgument.LANGUAGE: "en-GB"},
+            "en-GB",
+        ),
     ],
 )
 async def test_tts_service(
@@ -93,9 +104,9 @@ async def test_tts_service(
         tts.DOMAIN,
         "speak",
         {
-            ATTR_ENTITY_ID: entity_id,
-            tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-            tts.ATTR_MESSAGE: "There is a person at the front door.",
+            TargetKey.ENTITY_ID: entity_id,
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             **extra_service_data,
         },
         blocking=True,
@@ -104,7 +115,9 @@ async def test_tts_service(
     assert len(service_calls) == 2
     assert (
         await retrieve_media(
-            hass, hass_client, service_calls[1].data[ATTR_MEDIA_CONTENT_ID]
+            hass,
+            hass_client,
+            service_calls[1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
         )
         == HTTPStatus.OK
     )

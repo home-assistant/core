@@ -19,6 +19,7 @@ async def async_get_config_entry_diagnostics(
     """Return diagnostics for a config entry."""
     shelly_entry_data = entry.runtime_data
 
+    device_info: str | dict = "not initialized"
     device_settings: str | dict = "not initialized"
     device_status: str | dict = "not initialized"
     bluetooth: str | dict = "not initialized"
@@ -57,9 +58,7 @@ async def async_get_config_entry_diagnostics(
         if block_coordinator.device.last_error:
             last_error = repr(block_coordinator.device.last_error)
 
-    else:
-        rpc_coordinator = shelly_entry_data.rpc
-        assert rpc_coordinator
+    elif rpc_coordinator := shelly_entry_data.rpc:
         device_info = {
             "name": rpc_coordinator.name,
             "model": rpc_coordinator.model,
