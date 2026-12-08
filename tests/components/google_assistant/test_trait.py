@@ -58,6 +58,7 @@ from homeassistant.components.cover import (
 from homeassistant.components.fan import FanEntityFeature
 from homeassistant.components.google_assistant import const, error, helpers, trait
 from homeassistant.components.google_assistant.error import SmartHomeError
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.humidifier import (
     HumidifierEntityCapabilityAttribute,
     HumidifierEntityFeature,
@@ -105,10 +106,7 @@ from homeassistant.components.water_heater import (
     WaterHeaterStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     EVENT_CALL_SERVICE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_IDLE,
     STATE_OFF,
     STATE_ON,
@@ -240,15 +238,19 @@ async def test_onoff_group(hass: HomeAssistant) -> None:
 
     assert trt_off.query_attributes() == {"on": False}
 
-    on_calls = async_mock_service(hass, HOMEASSISTANT_DOMAIN, SERVICE_TURN_ON)
+    on_calls = async_mock_service(
+        hass, HOMEASSISTANT_DOMAIN, HomeAssistantService.TURN_ON
+    )
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": True}, {})
     assert len(on_calls) == 1
-    assert on_calls[0].data == {ATTR_ENTITY_ID: "group.bla"}
+    assert on_calls[0].data == {TargetKey.ENTITY_ID: "group.bla"}
 
-    off_calls = async_mock_service(hass, HOMEASSISTANT_DOMAIN, SERVICE_TURN_OFF)
+    off_calls = async_mock_service(
+        hass, HOMEASSISTANT_DOMAIN, HomeAssistantService.TURN_OFF
+    )
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": False}, {})
     assert len(off_calls) == 1
-    assert off_calls[0].data == {ATTR_ENTITY_ID: "group.bla"}
+    assert off_calls[0].data == {TargetKey.ENTITY_ID: "group.bla"}
 
 
 async def test_onoff_input_boolean(hass: HomeAssistant) -> None:
@@ -3587,19 +3589,27 @@ async def test_openclose_cover_valve_unknown_state(
 
 
 @pytest.mark.parametrize(
-    ("domain", "set_position_service", "set_position_feature", "state_open"),
+    (
+        "domain",
+        "set_position_service",
+        "set_position_feature",
+        "state_open",
+        "attr_position",
+    ),
     [
         (
             cover.DOMAIN,
             CoverService.SET_POSITION,
             CoverEntityFeature.SET_POSITION,
             cover.CoverState.OPEN,
+            CoverServiceArgument.POSITION,
         ),
         (
             valve.DOMAIN,
             ValveService.SET_POSITION,
             ValveEntityFeature.SET_POSITION,
             valve.ValveState.OPEN,
+            ValveServiceArgument.POSITION,
         ),
     ],
 )
@@ -3609,6 +3619,7 @@ async def test_openclose_cover_valve_assumed_state(
     set_position_service: str,
     set_position_feature: int,
     state_open: str,
+    attr_position: str,
 ) -> None:
     """Test OpenClose trait support."""
     assert helpers.get_google_type(domain, None) is not None
@@ -3636,7 +3647,7 @@ async def test_openclose_cover_valve_assumed_state(
     assert len(calls) == 1
     assert calls[0].data == {
         TargetKey.ENTITY_ID: f"{domain}.bla",
-        cover.ATTR_POSITION: 40,
+        attr_position: 40,
     }
 
 
