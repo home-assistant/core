@@ -11,6 +11,9 @@ from zwave_js_server.const.command_class.energy_production import (
     CC_SPECIFIC_SCALE as ENERGY_PRODUCTION_CC_SPECIFIC_SCALE,
     EnergyProductionParameter,
     PowerScale,
+    TodaysProductionScale,
+    TotalProductionScale,
+    TotalTimeScale,
 )
 from zwave_js_server.const.command_class.meter import (
     CC_SPECIFIC_METER_TYPE,
@@ -104,13 +107,8 @@ from .const import (
     ATTR_VALUE,
     DOMAIN,
     ENTITY_DESC_KEY_BATTERY_LIST_STATE,
-    ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY,
-    ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
     ENTITY_DESC_KEY_CO,
     ENTITY_DESC_KEY_ENERGY_MEASUREMENT,
-    ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
-    ENTITY_DESC_KEY_ENERGY_PRODUCTION_TODAY,
-    ENTITY_DESC_KEY_ENERGY_PRODUCTION_TOTAL,
     ENTITY_DESC_KEY_HUMIDITY,
     ENTITY_DESC_KEY_ILLUMINANCE,
     ENTITY_DESC_KEY_MEASUREMENT,
@@ -134,65 +132,6 @@ from .models import (
 
 PARALLEL_UPDATES = 0
 
-
-# These descriptions should have a non None unit of measurement.
-ENTITY_DESCRIPTION_KEY_UNIT_MAP: dict[tuple[str, str], SensorEntityDescription] = {
-    (
-        ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY,
-        UnitOfRatio.PERCENTAGE,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
-        entity_registry_enabled_default=False,
-    ),
-    (
-        ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
-        UnitOfTemperature.CELSIUS,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        entity_registry_enabled_default=False,
-    ),
-    (
-        ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
-        UnitOfTime.SECONDS,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
-        name="Energy production time",
-        device_class=SensorDeviceClass.DURATION,
-        native_unit_of_measurement=UnitOfTime.SECONDS,
-    ),
-    (ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME, UnitOfTime.HOURS): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
-        device_class=SensorDeviceClass.DURATION,
-        native_unit_of_measurement=UnitOfTime.HOURS,
-    ),
-    (
-        ENTITY_DESC_KEY_ENERGY_PRODUCTION_TODAY,
-        UnitOfEnergy.WATT_HOUR,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ENERGY_PRODUCTION_TODAY,
-        name="Energy production today",
-        device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
-        native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
-    ),
-    (
-        ENTITY_DESC_KEY_ENERGY_PRODUCTION_TOTAL,
-        UnitOfEnergy.WATT_HOUR,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ENERGY_PRODUCTION_TOTAL,
-        name="Energy production total",
-        device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
-        native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
-    ),
-}
 
 # These descriptions are without unit of measurement.
 ENTITY_DESCRIPTION_KEY_MAP = {
@@ -459,15 +398,10 @@ def get_entity_description(
     data: NumericSensorDataTemplateData,
 ) -> SensorEntityDescription:
     """Return the entity description for the given data."""
-    data_description_key = data.entity_description_key or ""
-    data_unit = data.unit_of_measurement or ""
-    return ENTITY_DESCRIPTION_KEY_UNIT_MAP.get(
-        (data_description_key, data_unit),
-        ENTITY_DESCRIPTION_KEY_MAP.get(
-            data_description_key,
-            SensorEntityDescription(
-                key="base_sensor", native_unit_of_measurement=data.unit_of_measurement
-            ),
+    return ENTITY_DESCRIPTION_KEY_MAP.get(
+        data.entity_description_key or "",
+        SensorEntityDescription(
+            key="base_sensor", native_unit_of_measurement=data.unit_of_measurement
         ),
     )
 
@@ -1027,6 +961,39 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             entity_category=EntityCategory.DIAGNOSTIC,
             state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            type={ValueType.NUMBER},
+            property={"maximumCapacity"},
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="battery_maximum_capacity",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            entity_registry_enabled_default=False,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            type={ValueType.NUMBER},
+            property={"temperature"},
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="battery_temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+            entity_registry_enabled_default=False,
         ),
     ),
     NewZWaveDiscoverySchema(
@@ -1648,6 +1615,79 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             device_class=SensorDeviceClass.POWER,
             state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement=UnitOfPower.WATT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.ENERGY_PRODUCTION},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_PARAMETER, EnergyProductionParameter.TOTAL_PRODUCTION),
+                (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TotalProductionScale.WATT_HOURS),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="energy_production_total",
+            name="Energy production total",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.ENERGY_PRODUCTION},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_PARAMETER, EnergyProductionParameter.TODAYS_PRODUCTION),
+                (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TodaysProductionScale.WATT_HOURS),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="energy_production_today",
+            name="Energy production today",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.ENERGY_PRODUCTION},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_PARAMETER, EnergyProductionParameter.TOTAL_TIME),
+                (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TotalTimeScale.SECONDS),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="energy_production_time_seconds",
+            name="Energy production time",
+            device_class=SensorDeviceClass.DURATION,
+            native_unit_of_measurement=UnitOfTime.SECONDS,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.ENERGY_PRODUCTION},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_PARAMETER, EnergyProductionParameter.TOTAL_TIME),
+                (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TotalTimeScale.HOURS),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="energy_production_time_hours",
+            device_class=SensorDeviceClass.DURATION,
+            native_unit_of_measurement=UnitOfTime.HOURS,
         ),
     ),
 ]

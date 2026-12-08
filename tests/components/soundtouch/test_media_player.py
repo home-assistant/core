@@ -3,20 +3,18 @@
 from datetime import timedelta
 from typing import Any
 
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from requests_mock import Mocker
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_TRACK,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.components.soundtouch.const import DOMAIN
 from homeassistant.components.soundtouch.media_player import (
@@ -27,6 +25,7 @@ from homeassistant.components.soundtouch.services import SoundTouchService
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
 from homeassistant.const import STATE_OFF, STATE_PAUSED, STATE_PLAYING
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -61,17 +60,13 @@ async def test_playing_media(
     hass: HomeAssistant,
     device1_config: MockConfigEntry,
     device1_requests_mock_upnp,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test playing media info."""
     await setup_soundtouch(hass, device1_config)
 
-    entity_state = hass.states.get(DEVICE_1_ENTITY_ID)
-    assert entity_state.state == STATE_PLAYING
-    assert entity_state.attributes[ATTR_MEDIA_TITLE] == "MockArtist - MockTrack"
-    assert entity_state.attributes[ATTR_MEDIA_TRACK] == "MockTrack"
-    assert entity_state.attributes[ATTR_MEDIA_ARTIST] == "MockArtist"
-    assert entity_state.attributes[ATTR_MEDIA_ALBUM_NAME] == "MockAlbum"
-    assert entity_state.attributes[ATTR_MEDIA_DURATION] == 42
+    await snapshot_platform(hass, entity_registry, snapshot, device1_config.entry_id)
 
 
 async def test_playing_radio(
@@ -84,7 +79,10 @@ async def test_playing_radio(
 
     entity_state = hass.states.get(DEVICE_1_ENTITY_ID)
     assert entity_state.state == STATE_PLAYING
-    assert entity_state.attributes[ATTR_MEDIA_TITLE] == "MockStation"
+    assert (
+        entity_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "MockStation"
+    )
 
 
 async def test_playing_aux(
@@ -97,23 +95,22 @@ async def test_playing_aux(
 
     entity_state = hass.states.get(DEVICE_1_ENTITY_ID)
     assert entity_state.state == STATE_PLAYING
-    assert entity_state.attributes[ATTR_INPUT_SOURCE] == "AUX"
+    assert (
+        entity_state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "AUX"
+    )
 
 
 async def test_playing_bluetooth(
     hass: HomeAssistant,
     device1_config: MockConfigEntry,
     device1_requests_mock_bluetooth,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test playing Bluetooth info."""
     await setup_soundtouch(hass, device1_config)
 
-    entity_state = hass.states.get(DEVICE_1_ENTITY_ID)
-    assert entity_state.state == STATE_PLAYING
-    assert entity_state.attributes[ATTR_INPUT_SOURCE] == "BLUETOOTH"
-    assert entity_state.attributes[ATTR_MEDIA_TRACK] == "MockTrack"
-    assert entity_state.attributes[ATTR_MEDIA_ARTIST] == "MockArtist"
-    assert entity_state.attributes[ATTR_MEDIA_ALBUM_NAME] == "MockAlbum"
+    await snapshot_platform(hass, entity_registry, snapshot, device1_config.entry_id)
 
 
 async def test_get_volume_level(
@@ -165,7 +162,9 @@ async def test_is_muted(
         await setup_soundtouch(hass, device1_config)
 
         entity_state = hass.states.get(DEVICE_1_ENTITY_ID)
-        assert entity_state.attributes[ATTR_MEDIA_VOLUME_MUTED]
+        assert entity_state.attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        ]
 
 
 async def test_should_turn_off(
@@ -364,8 +363,8 @@ async def test_play_media(
         "play_media",
         {
             "entity_id": DEVICE_1_ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: "PLAYLIST",
-            ATTR_MEDIA_CONTENT_ID: 1,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "PLAYLIST",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: 1,
         },
         True,
     )
@@ -380,8 +379,8 @@ async def test_play_media(
         "play_media",
         {
             "entity_id": DEVICE_1_ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: "PLAYLIST",
-            ATTR_MEDIA_CONTENT_ID: 2,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "PLAYLIST",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: 2,
         },
         True,
     )
@@ -404,8 +403,8 @@ async def test_play_media_url(
         "play_media",
         {
             "entity_id": DEVICE_1_ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: "MUSIC",
-            ATTR_MEDIA_CONTENT_ID: "http://fqdn/file.mp3",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "MUSIC",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://fqdn/file.mp3",
         },
         True,
     )
@@ -426,7 +425,7 @@ async def test_select_source_aux(
     await hass.services.async_call(
         "media_player",
         "select_source",
-        {"entity_id": DEVICE_1_ENTITY_ID, ATTR_INPUT_SOURCE: "AUX"},
+        {"entity_id": DEVICE_1_ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "AUX"},
         True,
     )
     assert device1_requests_mock_select.call_count == 1
@@ -446,7 +445,10 @@ async def test_select_source_bluetooth(
     await hass.services.async_call(
         "media_player",
         "select_source",
-        {"entity_id": DEVICE_1_ENTITY_ID, ATTR_INPUT_SOURCE: "BLUETOOTH"},
+        {
+            "entity_id": DEVICE_1_ENTITY_ID,
+            MediaPlayerServiceArgument.SOURCE: "BLUETOOTH",
+        },
         True,
     )
     assert device1_requests_mock_select.call_count == 1
@@ -468,7 +470,7 @@ async def test_select_source_invalid_source(
         "select_source",
         {
             "entity_id": DEVICE_1_ENTITY_ID,
-            ATTR_INPUT_SOURCE: "SOMETHING_UNSUPPORTED",
+            MediaPlayerServiceArgument.SOURCE: "SOMETHING_UNSUPPORTED",
         },
         True,
     )

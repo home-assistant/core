@@ -184,7 +184,11 @@ Every check has a code following the
 | `W7460` | [`home-assistant-runtime-data-untyped-config-entry`](#w7460-home-assistant-runtime-data-untyped-config-entry) | Config entry that sets `runtime_data` should use a typed config entry instead of `ConfigEntry` |
 | `W7463` | [`home-assistant-callback-override-missing-decorator`](#w7463-home-assistant-callback-override-missing-decorator) | Override of a `@callback` method should be decorated with `@callback` |
 | `W7464` | [`home-assistant-use-typed-config-entry`](#w7464-home-assistant-use-typed-config-entry) | Use the integration's typed config entry instead of `ConfigEntry` |
+| `W7465` | [`home-assistant-tests-setup-component-config-entry`](#w7465-home-assistant-tests-setup-component-config-entry) | Tests should set up the config entry of an integration that is only set up through config entries |
 | `W7466` | [`home-assistant-action-exceptions-exempt`](#w7466-home-assistant-action-exceptions-exempt) | `action-exceptions` should not be exempt when a platform provides entity actions |
+| `W7467` | [`home-assistant-device-automation-static-schema-first`](#w7467-home-assistant-device-automation-static-schema-first) | Dynamic device automation validator should start with the static schema |
+| `W7468` | [`home-assistant-device-automation-validated-twice`](#w7468-home-assistant-device-automation-validated-twice) | Dynamic device automation validator should not validate the result of the static schema again |
+| `W7469` | [`home-assistant-device-automation-revalidated-config`](#w7469-home-assistant-device-automation-revalidated-config) | Device automation platform should not apply the static schema to an already validated config |
 
 ## `home_assistant_logger` checker
 
@@ -830,6 +834,40 @@ skipped too: they make a mock raise an exception through `side_effect` or
 expect non-empty `errors`. Resetting a `side_effect` to `None`, replacing a
 method with a function or a mock, or returning a list of values doesn't count
 as an error.
+
+
+## `home_assistant_tests_setup_component_config_entry` checker
+
+Detects tests that set up an integration with `async_setup_component` when
+the integration is only set up through config entries.
+
+### `W7465`: `home-assistant-tests-setup-component-config-entry`
+
+When an integration has a config flow and doesn't accept YAML configuration,
+`async_setup_component` only sets up its config entries. Tests should set up
+the config entry directly instead, so it's clear which entry the test sets up:
+
+```python
+# Bad
+entry.add_to_hass(hass)
+await async_setup_component(hass, DOMAIN, {})
+
+# Good
+entry.add_to_hass(hass)
+await hass.config_entries.async_setup(entry.entry_id)
+```
+
+Only modules in `tests/components/<domain>/` are checked, and only calls that
+set up `<domain>` itself, so setting up other integrations, such as
+`homeassistant` or `automation`, is fine. An integration doesn't accept YAML
+when its `manifest.json` sets `config_flow` and its `__init__.py` has no
+`async_setup`, or sets `CONFIG_SCHEMA` with
+`cv.config_entry_only_config_schema` or `cv.empty_config_schema`.
+
+Integrations that are loaded without a config entry in practice are skipped:
+the ones `default_config` sets up, like `bluetooth` and `sun`, ones other
+integrations depend on, like `esphome` and `thread`, and ones the system sets
+up, like `marketplace`.
 
 
 ## `home_assistant_tests_config_flow_error_recovery` checker
@@ -1621,10 +1659,14 @@ could be grouped into a single call.
 
 ### `W7454`: `home-assistant-sequential-add-entities`
 
-Two or more `async_add_entities` (or `add_entities`) calls appearing as
-consecutive statements (uninterrupted by control flow such as
-`if`/`try`/`with`/`for`) should be combined into a single call that adds all
-entities at once. Calls with different arguments besides the entities, such
+Two or more sequential `async_add_entities` (or `add_entities`) calls should
+be combined into a single call that adds all entities at once. Calls are
+sequential when only statements that can't suspend or leave the function run
+between them (no `await`, `async for`, `async with`, `yield`, `return`,
+`raise`, `break` or `continue`), and these statements don't use the names that
+the calls' other arguments, such as `config_subentry_id`, refer to.
+The later call can be nested in an `if`, `with` or `try` block, but not in a
+loop, an `async with` or an `except` handler. Calls with different arguments besides the entities, such
 as a different `config_subentry_id` when adding entities for multiple
 subentries or a different `update_before_add`, cannot be combined and are not
 flagged. Only calls to the callback passed to the platform setup function
@@ -1846,4 +1888,105 @@ result = await hass.config_entries.flow.async_init(
 
 # Good
 result = await entry.start_reauth_flow(hass)
+```
+
+
+## `home_assistant_device_automation_static_schema` checker
+
+Checks that the dynamic validator of a device automation platform starts with
+the platform's static schema, and that a config is validated only once.
+
+### `W7467`: `home-assistant-device-automation-static-schema-first`
+
+For a device automation platform with a dynamic validator
+(`async_validate_trigger_config`, `async_validate_condition_config` or
+`async_validate_action_config`), every config the dynamic validator accepts
+must also be accepted by the static schema (`TRIGGER_SCHEMA`,
+`CONDITION_SCHEMA` or `ACTION_SCHEMA`). Home Assistant validates with the
+static schema alone when the config entry of the device is not loaded, so a
+config the static schema rejects disables the automation.
+
+The static schema holds only checks that don't need runtime data. The simplest
+way to keep the rule is to start the dynamic validator with the static schema,
+which is what this checker enforces in `device_trigger.py`,
+`device_condition.py` and `device_action.py` modules which define both:
+
+```python
+async def async_validate_trigger_config(
+    hass: HomeAssistant, config: ConfigType
+) -> ConfigType:
+    """Validate config."""
+    config = TRIGGER_SCHEMA(config)
+    # Checks which need the device or the config entry go here
+    return config
+```
+
+`return TRIGGER_SCHEMA(config)` as the first statement is also accepted. A
+platform whose automations can't be described without runtime data can leave
+out the static schema.
+Apply the static schema once. If the validator needs another schema, see
+[`W7468`](#w7468-home-assistant-device-automation-validated-twice).
+
+### `W7468`: `home-assistant-device-automation-validated-twice`
+
+A schema is applied once. The result of the static schema holds converted
+values, for example `variables` as `ScriptVariables` and a templated `enabled`
+as a `Template`, and a schema rejects them when it sees them again. A dynamic
+validator which passes the result of the static schema to another schema or
+validator fails for automations with those keys.
+
+If the validator needs a second schema, for example one for the device, keep
+the result of the static schema in another name for reads and early returns,
+and apply the second schema to the config as passed in:
+
+```python
+# Bad
+config = TRIGGER_SCHEMA(config)
+if not (schema := get_device_schema(hass, config[CONF_DEVICE_ID])):
+    return config
+return schema(config)
+
+# Good
+validated = TRIGGER_SCHEMA(config)
+if not (schema := get_device_schema(hass, validated[CONF_DEVICE_ID])):
+    return validated
+return schema(config)
+```
+
+The checker reports a call in the dynamic validator which has the result of
+the static schema as an argument, when the name of the called function
+contains `schema` or starts with `async_validate_` or `validate_`. It also
+reports a call with the result as its only argument, when a variable, a
+constant or the result of a lookup is called, as in `schema(config)` and
+`VALIDATORS[key](config)`.
+
+### `W7469`: `home-assistant-device-automation-revalidated-config`
+
+`async_attach_trigger`, `async_condition_from_config` and
+`async_call_action_from_config` get a config which is already validated. They
+must not apply the static schema of the platform to it, for the same reason as
+`W7468`.
+
+```python
+# Bad
+async def async_attach_trigger(
+    hass: HomeAssistant,
+    config: ConfigType,
+    action: TriggerActionType,
+    trigger_info: TriggerInfo,
+) -> CALLBACK_TYPE:
+    """Attach a trigger."""
+    config = TRIGGER_SCHEMA(config)
+    event_data = {ATTR_DEVICE_ID: config[CONF_DEVICE_ID]}
+
+
+# Good
+async def async_attach_trigger(
+    hass: HomeAssistant,
+    config: ConfigType,
+    action: TriggerActionType,
+    trigger_info: TriggerInfo,
+) -> CALLBACK_TYPE:
+    """Attach a trigger."""
+    event_data = {ATTR_DEVICE_ID: config[CONF_DEVICE_ID]}
 ```

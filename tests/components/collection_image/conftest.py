@@ -53,11 +53,14 @@ def config_entry() -> MockConfigEntry:
     return MockConfigEntry(
         domain=DOMAIN,
         title="Random Image",
-        data={
-            "media": {
-                "media_content_id": MOCK_MEDIA_DIR_URI_1,
-                "media_content_type": "",
-            },
+        version=2,
+        options={
+            "media": [
+                {
+                    "media_content_id": MOCK_MEDIA_DIR_URI_1,
+                    "media_content_type": "",
+                }
+            ],
         },
     )
 
