@@ -7,6 +7,7 @@ from datetime import timedelta
 import errno
 import io
 from ipaddress import ip_address
+import logging
 import os
 from pathlib import Path
 import ssl
@@ -33,6 +34,7 @@ from telegram import (
     File,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InputFile,
     Message,
     Update,
 )
@@ -1787,7 +1789,9 @@ async def test_send_video(
             id="status_code",
         ),
         pytest.param(
-            {TelegramBotServiceArgument.URL: "https://mock"},
+            {
+                TelegramBotServiceArgument.URL: "https://user:secret@mock/secret-id/snap.jpg?token=secret"
+            },
             {"return_value": AsyncMock(status_code=200, content=b"")},
             "failed_to_load_url_empty",
             {"url": "https://mock"},
@@ -1843,8 +1847,10 @@ async def test_send_video_url_error(
     get_kwargs: dict[str, Any],
     translation_key: str,
     translation_placeholders: dict[str, str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test loading a URL fails with the origin of the URL in the error."""
+    """Test loading a URL fails with only the origin of the URL in errors and logs."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.telegram_bot")
     mock_broadcast_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -1864,6 +1870,135 @@ async def test_send_video_url_error(
     assert err.value.translation_domain == DOMAIN
     assert err.value.translation_key == translation_key
     assert err.value.translation_placeholders == translation_placeholders
+    messages = [record.getMessage() for record in caplog.records]
+    origin = translation_placeholders["url"]
+    if translation_key == "failed_to_load_url_status":
+        status_code = translation_placeholders["status_code"]
+        assert f"Status code {status_code} (retry #5) loading {origin}" in messages
+    elif translation_key == "failed_to_load_url_empty":
+        assert f"Empty data (retry #5) in {origin}" in messages
+    assert "secret" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("url", "file_name", "input_file_name", "mime_type"),
+    [
+        pytest.param(
+            "https://user:secret@mock:8443/api/secret-id/snap.jpg?token=secret#secret",
+            "snap.jpg",
+            "snap.jpg",
+            "image/jpeg",
+            id="credentials_path_query",
+        ),
+        pytest.param(
+            "https://mock/my%20snap.jpg",
+            "my snap.jpg",
+            "my snap.jpg",
+            "image/jpeg",
+            id="percent_encoded",
+        ),
+        pytest.param(
+            "https://user:secret@mock/?token=secret",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="no_path",
+        ),
+        pytest.param(
+            "https://mock/snap.jpg;jsessionid=secret",
+            "snap.jpg",
+            "snap.jpg",
+            "image/jpeg",
+            id="path_parameters",
+        ),
+        pytest.param(
+            "https://mock/;jsessionid=secret",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="only_path_parameters",
+        ),
+        pytest.param(
+            "https://mock/dir%2Fsnap.jpg",
+            "snap.jpg",
+            "snap.jpg",
+            "image/jpeg",
+            id="encoded_slash",
+        ),
+        pytest.param(
+            "https://mock/snap%0D%0A%00.jpg",
+            "snap.jpg",
+            "snap.jpg",
+            "image/jpeg",
+            id="control_characters",
+        ),
+        pytest.param(
+            "https://mock/snap%E2%80%AEgpj.png",
+            "snapgpj.png",
+            "snapgpj.png",
+            "image/png",
+            id="bidi_override",
+        ),
+        # httpx rejects this URL before a download, so this only covers the
+        # fallback when the file name can't be parsed
+        pytest.param(
+            "https://user:secret@mock:port/snap.jpg?token=secret",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="invalid_url",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_send_document_url_file_name(
+    hass: HomeAssistant,
+    mock_broadcast_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    url: str,
+    file_name: str | None,
+    input_file_name: str,
+    mime_type: str,
+) -> None:
+    """Test the file name sent to Telegram and the logs leave out URL secrets."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.telegram_bot")
+    mock_broadcast_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with (
+        patch(
+            "homeassistant.components.telegram_bot.bot.httpx2.AsyncClient.get",
+            return_value=AsyncMock(status_code=200, content=b"mock content"),
+        ),
+        patch(
+            "homeassistant.components.telegram_bot.bot.Bot.send_document",
+            AsyncMock(
+                return_value=Message(
+                    message_id=12345,
+                    date=dt_util.utcnow(),
+                    chat=Chat(id=123456, type=ChatType.PRIVATE),
+                )
+            ),
+        ) as mock_send_document,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            TelegramBotService.SEND_DOCUMENT,
+            {
+                TelegramBotServiceArgument.URL: url,
+                TelegramBotServiceArgument.VERIFY_SSL: True,
+            },
+            blocking=True,
+        )
+
+    document = mock_send_document.call_args.kwargs["document"]
+    assert getattr(document, "name", None) == file_name
+    input_file = InputFile(document)
+    assert input_file.filename == input_file_name
+    assert input_file.mimetype == mime_type
+    assert "file downloaded: " in caplog.text
+    assert "secret" not in caplog.text
 
 
 URL_SERVICE_PARAMS = [
@@ -3205,8 +3340,10 @@ async def test_send_media_group(
     hass: HomeAssistant,
     mock_broadcast_config_entry: MockConfigEntry,
     mock_external_calls: None,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test the send_media_group service with multiple media types."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.telegram_bot")
     mock_broadcast_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -3223,7 +3360,7 @@ async def test_send_media_group(
                 TelegramBotServiceArgument.MEDIA: [
                     {
                         TelegramBotServiceArgument.MEDIA_TYPE: InputMediaType.PHOTO,
-                        TelegramBotServiceArgument.URL: "https://mock/photo.jpg",
+                        TelegramBotServiceArgument.URL: "https://user:secret@mock/secret-id/photo.jpg?token=secret",
                         TelegramBotServiceArgument.CAPTION: "mock photo",
                     },
                     {
@@ -3256,6 +3393,10 @@ async def test_send_media_group(
             }
         ]
     }
+    assert "downloaded: https://mock" in [
+        record.getMessage() for record in caplog.records
+    ]
+    assert "secret" not in caplog.text
 
 
 async def test_send_media_group_caption_parse_mode(
@@ -3300,7 +3441,7 @@ async def test_send_media_group_caption_parse_mode(
                     },
                     {
                         TelegramBotServiceArgument.MEDIA_TYPE: InputMediaType.PHOTO,
-                        TelegramBotServiceArgument.URL: "https://mock/photo2.jpg",
+                        TelegramBotServiceArgument.URL: "https://mock/photo2.jpg?token=secret",
                     },
                 ],
             },
@@ -3311,6 +3452,7 @@ async def test_send_media_group_caption_parse_mode(
     media = mock_send_media_group.call_args.kwargs["media"]
     assert media[0].caption == "*bold*"
     assert media[0].parse_mode == TelegramBotParseMode.MARKDOWN
+    assert [item.media.filename for item in media] == ["photo.jpg", "photo2.jpg"]
 
 
 @pytest.mark.parametrize(
