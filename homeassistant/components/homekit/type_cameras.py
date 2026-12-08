@@ -10,6 +10,7 @@ import math
 import re
 import shlex
 from typing import TYPE_CHECKING, Any, override
+from uuid import UUID
 
 from haffmpeg.core import FFMPEG_STDERR, HAFFmpeg
 from homekit_audio_proxy import AudioProxy
@@ -530,6 +531,18 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
                 " camera might not be compatible with HomeKit yet"
             )
         return stream_source
+
+    @override
+    async def _start_stream(self, objs: dict[bytes, Any], reconfigure: bool) -> None:
+        """Start or reconfigure a stream, ignoring sessions stopped mid-start."""
+        try:
+            await super()._start_stream(objs, reconfigure)
+        except KeyError as err:
+            if not err.args or not isinstance(err.args[0], UUID):
+                raise
+            # pyhap deletes the session unconditionally when start_stream returns
+            # False, which raises KeyError if _stop_stream already removed it.
+            _LOGGER.debug("[%s] Session ended while starting stream", err.args[0])
 
     async def start_stream(
         self, session_info: dict[str, Any], stream_config: dict[str, Any]

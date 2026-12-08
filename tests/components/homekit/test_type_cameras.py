@@ -2527,6 +2527,5 @@ async def test_camera_session_removed_while_starting(
     assert "KeyError" not in caplog.text
     assert FFMPEG_WATCHER not in session_info
     assert FFMPEG_LOGGER not in session_info
-    assert "KeyError" not in caplog.text
     assert await acc._async_ffmpeg_watch(session_info["id"]) is False
     await acc.stop()
