@@ -22,6 +22,7 @@ class StoredData(TypedDict):
     main_bridge: str | None
     bridges: dict[str, list[str]]
     entity_config: dict[str, dict[str, Any]]
+    paused_entries: list[str]
     dismissed_suggestions: list[str]
     known_suggestions: list[str] | None
     new_accessories: list[str]
@@ -45,6 +46,8 @@ class AppleHomeData:
     bridges: dict[str, list[str]] = field(default_factory=dict)
     # The HomeKit options of each entity, wherever it is shared
     entity_config: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The bridges and accessories pausing Apple Home switched off
+    paused_entries: set[str] = field(default_factory=set)
     dismissed_suggestions: set[str] = field(default_factory=set)
     # TVs, cameras and locks seen before; None until Apple Home first looked
     known_suggestions: set[str] | None = None
@@ -66,6 +69,7 @@ class AppleHomeData:
                 for entry_id, entities in data["bridges"].items()
             },
             entity_config=data["entity_config"],
+            paused_entries=set(data["paused_entries"]),
             dismissed_suggestions=set(data["dismissed_suggestions"]),
             known_suggestions=set(known)
             if (known := data["known_suggestions"]) is not None
@@ -84,6 +88,7 @@ class AppleHomeData:
                 entry_id: list(entities) for entry_id, entities in self.bridges.items()
             },
             "entity_config": self.entity_config,
+            "paused_entries": sorted(self.paused_entries),
             "dismissed_suggestions": sorted(self.dismissed_suggestions),
             "known_suggestions": sorted(self.known_suggestions)
             if self.known_suggestions is not None

@@ -421,22 +421,25 @@ def legacy_filter_shares(
 
 @callback
 def async_rules_from_legacy_config(
-    hass: HomeAssistant, config: Mapping[str, Any], unloaded: Collection[str] = ()
+    hass: HomeAssistant, config: Mapping[str, Any], paired: Collection[str] = ()
 ) -> tuple[Rules, list[str]]:
     """Convert a bridge's legacy filter into rules that share exactly the same.
 
     Returns the rules and the entities the filter shares right now, which
     the rules keep as exceptions where they would otherwise differ. The
-    unloaded entities, which the bridge had accessories for but have no
-    state yet, stay shared too.
+    paired entities, which the bridge had accessories for, also those with
+    no state yet, keep their places, so new ones over the limit wait.
     """
     entity_filter = FILTER_SCHEMA(config.get(CONF_FILTER, {}))
     exclude_accessory_mode = config.get(CONF_EXCLUDE_ACCESSORY_MODE, False)
     lookup = LocationLookup(hass)
-    # Unloaded entities keep their slots, so loaded ones over the limit wait
-    shared: list[str] = list(unloaded)
+    shared = [entity_id for entity_id in paired if hass.states.get(entity_id) is None]
     over_limit: set[str] = set()
-    for state in hass.states.async_all():
+    paired_set = set(paired)
+    states = sorted(
+        hass.states.async_all(), key=lambda state: state.entity_id not in paired_set
+    )
+    for state in states:
         entity_id = state.entity_id
         if not legacy_filter_shares(
             entity_filter, entity_id, lookup.entry(entity_id)
