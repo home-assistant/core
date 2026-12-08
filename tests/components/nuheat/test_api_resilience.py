@@ -61,6 +61,7 @@ async def test_initial_poll_honors_retry_after(
         assert entry.state is ConfigEntryState.SETUP_RETRY
 
         await advance(hass, freezer, 2)
+        await hass.async_block_till_done(wait_background_tasks=True)
         assert aioclient_mock.call_count == 1
         loaded_entry = hass.config_entries.async_get_entry(entry.entry_id)
         assert loaded_entry is not None
