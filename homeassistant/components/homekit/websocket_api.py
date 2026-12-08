@@ -1,7 +1,7 @@
 """Websocket API for the Apple Home page."""
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict
 import ipaddress
 from typing import Any
@@ -19,15 +19,17 @@ from homeassistant.const import (
     CONF_TYPE,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.json import json_bytes, json_fragment
 from homeassistant.util.hass_dict import HassKey
 
 from .const import (
+    BRIDGE_NAME,
     CONF_ADVERTISE_IP,
     CONF_UNIQUE_LINKED_SENSORS,
     DATA_MANAGER,
+    DEFAULT_PORT,
     DEFAULT_SHARED_DOMAINS,
     DOMAIN,
     MANAGEMENT_AUTO,
@@ -156,6 +158,14 @@ def _entry_status(entry: HomeKitConfigEntry) -> dict[str, Any]:
     return status
 
 
+def _with_name_and_port(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the data of an entry with the name and port it uses.
+
+    An entry from YAML that was never set up since has neither stored yet.
+    """
+    return {CONF_NAME: BRIDGE_NAME, CONF_PORT: DEFAULT_PORT, **data}
+
+
 @callback
 def _overview(hass: HomeAssistant, manager: AppleHomeManager) -> dict[str, Any]:
     """Return everything the Apple Home page shows."""
@@ -213,9 +223,12 @@ def _sharing_entry(
     """Return the accessory or bridge that shares an entity, or would."""
     if entry := manager.accessory_entries().get(entity_id):
         return entry
-    if entry_id := next(
-        iter(manager.bridges_sharing(entity_id)), manager.data.main_bridge
-    ):
+    if bridged_on := manager.bridges_sharing(entity_id):
+        return hass.config_entries.async_get_entry(bridged_on[0])
+    # Sharing one of these pairs it on its own
+    if (state := hass.states.get(entity_id)) and state_needs_accessory_mode(state):
+        return None
+    if entry_id := manager.data.main_bridge:
         return hass.config_entries.async_get_entry(entry_id)
     return None
 
@@ -268,9 +281,11 @@ def _entity_info(
                 }
     for entity_id, entry in manager.accessory_entries().items():
         if wanted is None or entity_id in wanted:
+            # Bridges from before Apple Home can share it as well
+            bridged_on = info.get(entity_id, {}).get("entry_ids", [])
             info[entity_id] = {
                 "entry_id": entry.entry_id,
-                "entry_ids": [entry.entry_id],
+                "entry_ids": [entry.entry_id, *bridged_on],
                 "kind": "accessory",
                 "show_as": entity_config.get(entity_id, {}).get(CONF_TYPE),
             }
@@ -519,7 +534,8 @@ def ws_entry_update(
     manager = hass.data[DATA_MANAGER]
     if (entry := _get_entry(hass, connection, msg)) is None:
         return
-    data = dict(entry.data)
+    data = _with_name_and_port(entry.data)
+    old_port = data[CONF_PORT]
     options = dict(entry.options)
     for key in (CONF_NAME, CONF_PORT, CONF_IP_ADDRESS, CONF_ADVERTISE_IP):
         if key in msg:
@@ -537,7 +553,25 @@ def ws_entry_update(
             )
             return
         devices: list[str] = msg[CONF_DEVICES]
-        current = len(entry_config(entry).get(CONF_DEVICES, []))
+        dev_reg = dr.async_get(hass)
+        # The bridge skips devices that are gone, and child devices
+        if not all(
+            dev_reg.async_get(device_id, include_child_devices=False)
+            for device_id in devices
+        ):
+            connection.send_error(
+                msg["id"],
+                websocket_api.ERR_INVALID_FORMAT,
+                "Only a device that exists, and is not part of another, can be shared",
+            )
+            return
+        current = len(
+            [
+                device_id
+                for device_id in entry_config(entry).get(CONF_DEVICES, [])
+                if dev_reg.async_get(device_id, include_child_devices=False)
+            ]
+        )
         # The entities already on the bridge stay, so new devices need room
         room = manager.capacity(entry.entry_id) + current
         entities = len(manager.bridge_entities(entry.entry_id))
@@ -551,7 +585,7 @@ def ws_entry_update(
         options[CONF_DEVICES] = devices
 
     others = [
-        entry_config(other)
+        _with_name_and_port(entry_config(other))
         for other in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
         if other.entry_id != entry.entry_id
     ]
@@ -566,9 +600,7 @@ def ws_entry_update(
         )
         return
     # The bridge holds its own port, so only a new one is checked
-    if data[CONF_PORT] != entry.data[CONF_PORT] and not async_port_is_available(
-        data[CONF_PORT]
-    ):
+    if data[CONF_PORT] != old_port and not async_port_is_available(data[CONF_PORT]):
         connection.send_error(
             msg["id"], ERR_PORT_IN_USE, "Another program on this host uses this port"
         )
@@ -662,6 +694,15 @@ async def ws_entity_share(
     """Turn sharing an entity with Apple Home on or off."""
     manager = hass.data[DATA_MANAGER]
     entity_id = msg[CONF_ENTITY_ID]
+    if (
+        msg["share"]
+        and (state := hass.states.get(entity_id))
+        and not async_state_is_bridgeable(state)
+    ):
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_SUPPORTED, "HomeKit cannot share this"
+        )
+        return
     try:
         await manager.async_share_entity(entity_id, msg["share"])
     except EntryNotCreated as err:

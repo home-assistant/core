@@ -2,18 +2,20 @@
 
 import asyncio
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 from uuid import UUID
 
 from freezegun.api import FrozenDateTimeFactory
+import probatio
 from pyhap.accessory_driver import AccessoryDriver
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, mock_platform
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.climate import ClimateEntityFeature
+from homeassistant.components.device_automation import DEVICE_TRIGGER_BASE_SCHEMA
 from homeassistant.components.homekit import HomeKit
 from homeassistant.components.homekit.accessories import HomeAccessory, get_accessory
 from homeassistant.components.homekit.aidmanager import AccessoryAidStorage
@@ -22,6 +24,7 @@ from homeassistant.components.homekit.const import (
     CONF_FILTER,
     CONF_HOMEKIT_MODE,
     CONF_RULES,
+    CONF_UNIQUE_LINKED_SENSORS,
     DATA_MANAGER,
     DOMAIN,
     HOMEKIT_MODE_ACCESSORY,
@@ -35,6 +38,7 @@ from homeassistant.components.homekit.const import (
     Unmatched,
 )
 from homeassistant.components.homekit.manager import AppleHomeManager
+from homeassistant.components.homekit.models import EntryNotCreated
 from homeassistant.components.homekit.repairs import async_create_new_bridge_issue
 from homeassistant.components.homekit.rules import Rules, async_rules_from_legacy_config
 from homeassistant.components.homekit.store import STORAGE_KEY, AppleHomeStore
@@ -60,7 +64,9 @@ from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
     entity_registry as er,
+    floor_registry as fr,
     issue_registry as ir,
+    label_registry as lr,
 )
 from homeassistant.helpers.entityfilter import (
     CONF_EXCLUDE_DOMAINS,
@@ -103,6 +109,17 @@ def _set_states(hass: HomeAssistant) -> None:
             EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
             EntityStateAttribute.SUPPORTED_FEATURES: 1,
         },
+    )
+
+
+def _add_device(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry, name: str
+) -> dr.DeviceEntry:
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.add_to_hass(hass)
+    hass.config.components.add("test")
+    return device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={("test", name)}, name=name
     )
 
 
@@ -709,9 +726,14 @@ async def test_bridge_create_with_name(
     assert bridged_entities(hass, entry.entry_id) == SHARED_BY_DEFAULT
 
 
-async def test_entry_update(hass: HomeAssistant, ws_client: AppleHomeClient) -> None:
+async def test_entry_update(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    device_registry: dr.DeviceRegistry,
+) -> None:
     """Test renaming a bridge, changing its network and making another one main."""
     _set_states(hass)
+    doorbell = _add_device(hass, device_registry, "doorbell")
     main = await async_set_up_apple_home(hass, "empty")
     second = (await ws_client.command(type="homekit/bridge/create", empty=True))[
         "entry_id"
@@ -726,7 +748,7 @@ async def test_entry_update(hass: HomeAssistant, ws_client: AppleHomeClient) -> 
         port=21099,
         ip_address="10.0.0.5",
         advertise_ip=["10.0.0.6"],
-        devices=["device_1"],
+        devices=[doorbell.id],
         main=True,
     )
 
@@ -734,7 +756,7 @@ async def test_entry_update(hass: HomeAssistant, ws_client: AppleHomeClient) -> 
     assert second_entry.data[CONF_PORT] == 21099
     assert second_entry.data["ip_address"] == "10.0.0.5"
     assert second_entry.data["advertise_ip"] == ["10.0.0.6"]
-    assert second_entry.options["devices"] == ["device_1"]
+    assert second_entry.options["devices"] == [doorbell.id]
     assert second_entry.state is ConfigEntryState.LOADED
     overview = await ws_client.overview()
     assert [bridge["main"] for bridge in overview["bridges"]] == [False, True]
@@ -1210,13 +1232,31 @@ async def test_main_bridge_keeps_its_name_at_start(
 async def test_catalog_counts_domains(
     hass: HomeAssistant,
     ws_client: AppleHomeClient,
+    area_registry: ar.AreaRegistry,
+    floor_registry: fr.FloorRegistry,
+    label_registry: lr.LabelRegistry,
+    entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test the catalog counts entities per domain, and which can be shared.
+    """Test the catalog counts entities per domain and place, and which can be shared.
 
     The TV is paired on its own and a power sensor has no accessory in Apple
     Home, so neither counts in its place.
     """
+    ground_floor = floor_registry.async_create("Ground floor")
+    kitchen = area_registry.async_create("Kitchen", floor_id=ground_floor.floor_id)
+    outside = label_registry.async_create("Outside")
+    for domain, object_id in (
+        ("light", "kitchen"),
+        ("media_player", "tv"),
+        ("sensor", "power"),
+    ):
+        entity = entity_registry.async_get_or_create(
+            domain, "demo", object_id, suggested_object_id=object_id
+        )
+        entity_registry.async_update_entity(
+            entity.entity_id, area_id=kitchen.id, labels={outside.label_id}
+        )
     _set_states(hass)
     hass.states.async_set("sensor.power", "5", {"device_class": "power"})
     await async_setup_homekit(hass)
@@ -1224,17 +1264,94 @@ async def test_catalog_counts_domains(
     assert (await ws_client.first_event())["catalog"] == snapshot
 
 
-async def test_trigger_devices(hass: HomeAssistant, ws_client: AppleHomeClient) -> None:
-    """Test listing the devices a bridge can share as buttons and doorbells."""
+async def test_trigger_devices(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test listing the devices a bridge can share as buttons and doorbells.
+
+    A device whose triggers all need more input than HomeKit gives, or that
+    has none, and a child device, are left out, as the bridge skips them.
+    """
     await async_setup_homekit(hass)
+    doorbell = _add_device(hass, device_registry, "doorbell")
+    dial = _add_device(hass, device_registry, "dial")
+    _add_device(hass, device_registry, "plain")
+    chime = device_registry.async_get_or_create_child(
+        config_entry_id=doorbell.config_entry_id,
+        identifiers={("test", "chime")},
+        parent_device_id=doorbell.id,
+    )
+    triggers: dict[str, list[dict[str, str]]] = {
+        doorbell.id: [{"event_type": "ring"}],
+        dial.id: [{}],
+        chime.id: [{"event_type": "ring"}],
+    }
 
-    with patch(
-        "homeassistant.components.homekit.websocket_api.async_get_trigger_devices",
-        return_value={"device_1": "Doorbell"},
-    ):
-        result = await ws_client.command(type="homekit/trigger_devices")
+    async def async_get_triggers(
+        hass: HomeAssistant, device_id: str
+    ) -> list[dict[str, str]]:
+        return [
+            {
+                "platform": "device",
+                "domain": "test",
+                "device_id": device_id,
+                "type": "pressed",
+                **trigger,
+            }
+            for trigger in triggers.get(device_id, [])
+        ]
 
-    assert result == [{"device_id": "device_1", "name": "Doorbell"}]
+    mock_platform(
+        hass,
+        "test.device_trigger",
+        Mock(
+            TRIGGER_SCHEMA=DEVICE_TRIGGER_BASE_SCHEMA.extend(
+                {
+                    probatio.Required("type"): "pressed",
+                    probatio.Required("event_type"): str,
+                }
+            ),
+            async_get_triggers=async_get_triggers,
+            spec=["TRIGGER_SCHEMA", "async_get_triggers"],
+        ),
+    )
+
+    result = await ws_client.command(type="homekit/trigger_devices")
+
+    assert result == [{"device_id": doorbell.id, "name": "doorbell"}]
+
+
+async def test_entry_update_refuses_devices_the_bridge_skips(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a bridge only takes buttons and doorbells it can add.
+
+    With none left, the bridge would ask for the triggers of every device.
+    """
+    parent = _add_device(hass, device_registry, "doorbell")
+    child = device_registry.async_get_or_create_child(
+        config_entry_id=parent.config_entry_id,
+        identifiers={("test", "child")},
+        parent_device_id=parent.id,
+    )
+    main = await async_set_up_apple_home(hass, "empty")
+
+    assert (
+        await ws_client.error(
+            type="homekit/entry/update", entry_id=main, devices=["missing"]
+        )
+        == "invalid_format"
+    )
+    assert (
+        await ws_client.error(
+            type="homekit/entry/update", entry_id=main, devices=[child.id]
+        )
+        == "invalid_format"
+    )
 
 
 @pytest.mark.usefixtures("bridge_size")
@@ -1469,9 +1586,9 @@ async def test_yaml_bridges_keep_what_they_share(
     ]
 
 
+@pytest.mark.usefixtures("ws_client")
 async def test_renamed_entity_follows_on_its_bridge(
     hass: HomeAssistant,
-    ws_client: AppleHomeClient,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
@@ -1823,10 +1940,10 @@ async def test_options_set_before_sharing_are_used(
     ]
 
 
+@pytest.mark.usefixtures("ws_client")
 async def test_entity_with_late_state_joins_its_bridge(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
-    ws_client: AppleHomeClient,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
@@ -1885,30 +2002,45 @@ async def test_stop_sharing_an_accessory_without_bridges(
 
 
 @pytest.mark.usefixtures("bridge_size")
+@pytest.mark.parametrize(
+    "devices",
+    [
+        pytest.param([], id="none"),
+        # The bridge skips it, so it takes no room
+        pytest.param(["deleted_device"], id="deleted"),
+    ],
+)
 async def test_buttons_need_room_on_the_bridge(
     hass: HomeAssistant,
     ws_client: AppleHomeClient,
+    device_registry: dr.DeviceRegistry,
     freezer: FrozenDateTimeFactory,
+    devices: list[str],
 ) -> None:
     """Test buttons and doorbells are refused when the bridge is full.
 
     The entities on it stay, so a button would not fit and silently be missing.
     """
     _set_states(hass)
+    doorbell = _add_device(hass, device_registry, "doorbell")
     await async_setup_homekit(hass)
     main = await async_set_up_apple_home(hass, "recommended")
+    entry = hass.config_entries.async_get_entry(main)
+    assert entry is not None
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "devices": devices}
+    )
+    await hass.async_block_till_done()
     await async_reconcile(hass, freezer)
     assert len(bridged_entities(hass, main)) == 2
 
     assert (
         await ws_client.error(
-            type="homekit/entry/update", entry_id=main, devices=["device_1"]
+            type="homekit/entry/update", entry_id=main, devices=[doorbell.id]
         )
         == "bridge_full"
     )
-    entry = hass.config_entries.async_get_entry(main)
-    assert entry is not None
-    assert entry.options.get("devices", []) == []
+    assert entry.options.get("devices", []) == devices
 
 
 @pytest.mark.usefixtures("bridge_size")
@@ -2546,29 +2678,29 @@ async def test_removed_bridge_leaves_options_to_its_entities(
     assert _entity_config(hass)["switch.fountain"] == {"type": "sprinkler"}
 
 
-async def test_legacy_bridge_starts_once_converted(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
-) -> None:
+@pytest.mark.usefixtures("freezer")
+async def test_legacy_bridge_starts_once_converted(hass: HomeAssistant) -> None:
     """Test a legacy bridge waits for its conversion to start, with its accessories."""
     _set_states(hass)
     bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
+    loading = asyncio.Event()
     release = asyncio.Event()
-    paired = AppleHomeManager._async_paired
+    initialize = AccessoryAidStorage.async_initialize
 
-    async def _slow_storage(
-        manager: AppleHomeManager, entry: MockConfigEntry
-    ) -> list[str]:
+    async def _slow_storage(storage: AccessoryAidStorage) -> None:
+        loading.set()
         await release.wait()
-        return await paired(manager, entry)
+        await initialize(storage)
 
     hass.set_state(CoreState.not_running)
-    with patch.object(AppleHomeManager, "_async_paired", _slow_storage):
+    with patch.object(AccessoryAidStorage, "async_initialize", _slow_storage):
         await async_setup_homekit(hass)
         hass.set_state(CoreState.running)
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
-        for _ in range(5):
-            await asyncio.sleep(0)
+        # The conversion reads the IDs of what the bridge paired
+        async with asyncio.timeout(5):
+            await loading.wait()
 
         assert bridge.runtime_data.homekit.status == STATUS_READY
 
@@ -2702,7 +2834,10 @@ async def test_stopped_sharing_raises_no_new_accessory_repair(
 async def test_bridged_copy_stays_until_the_accessory_runs(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:
-    """Test pairing a bridged TV on its own keeps it bridged if it does not start."""
+    """Test pairing a bridged TV on its own keeps it bridged until the accessory runs.
+
+    It leaves the bridge once the accessory starts, also when that is late.
+    """
     _set_states(hass)
     bridge = _legacy_bridge(
         "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
@@ -2710,12 +2845,21 @@ async def test_bridged_copy_stays_until_the_accessory_runs(
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
 
-    with patch.object(AppleHomeManager, "async_wait_running", return_value=False):
-        await ws_client.command(
+    with (
+        patch.object(HomeKit, "async_start"),
+        patch.object(AppleHomeManager, "async_wait_running", return_value=False),
+    ):
+        result = await ws_client.command(
             type="homekit/accessory/create", entity_id="media_player.tv"
         )
-
     assert bridged_entities(hass, bridge.entry_id) == {"media_player.tv"}
+
+    accessory = hass.config_entries.async_get_entry(result["entry_id"])
+    assert accessory is not None
+    await accessory.runtime_data.homekit.async_start()
+    await hass.async_block_till_done()
+
+    assert bridged_entities(hass, bridge.entry_id) == set()
 
 
 async def test_shared_again_links_the_current_sensors(
@@ -3611,9 +3755,8 @@ async def test_storage_shows_once_loaded(hass: HomeAssistant) -> None:
     assert homekit.aid_storage is not None
 
 
-async def test_second_switch_waits_for_the_first(
-    hass: HomeAssistant, ws_client: AppleHomeClient
-) -> None:
+@pytest.mark.usefixtures("ws_client")
+async def test_second_switch_waits_for_the_first(hass: HomeAssistant) -> None:
     """Test switching back while Home Assistant takes over ends up switched back."""
     _set_states(hass)
     first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
@@ -3652,6 +3795,7 @@ async def test_pausing_skips_an_entry_removed_meanwhile(
         nonlocal calls
         calls += 1
         if calls == 1:
+            await hass.config_entries.async_remove(entry_id)
             raise UnknownEntry
         return await set_disabled_by(entry_id, disabled_by)
 
@@ -3659,6 +3803,10 @@ async def test_pausing_skips_an_entry_removed_meanwhile(
         await ws_client.command(type="homekit/set_enabled", enabled=False)
 
     assert calls == 2
+    assert all(
+        entry.disabled_by is ConfigEntryDisabler.USER
+        for entry in hass.config_entries.async_entries(DOMAIN)
+    )
 
 
 async def test_bridge_paired_meanwhile_is_not_removed(
@@ -3957,3 +4105,278 @@ async def test_stop_after_a_start_that_made_it_run(hass: HomeAssistant) -> None:
 
     assert driver_stop.call_count == stops_before + 1
     assert homekit.status == STATUS_STOPPED
+
+
+async def test_entry_update_of_a_yaml_bridge_not_set_up_since(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test changing a bridge from YAML that has no name and port stored yet.
+
+    It got them from YAML at each start, so it uses the defaults until set up.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        data={},
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    entry.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    await ws_client.command(
+        type="homekit/entry/update", entry_id=entry.entry_id, name="Garden bridge"
+    )
+
+    assert entry.data[CONF_NAME] == "Garden bridge"
+    assert entry.data[CONF_PORT] == 21063
+
+
+async def test_entity_on_a_bridge_and_on_its_own(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test an entity paired on its own still lists the older bridge sharing it."""
+    _set_states(hass)
+    bridge = _legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]})
+    bridge.add_to_hass(hass)
+    accessory = MockConfigEntry(
+        domain=DOMAIN,
+        title="TV:21080",
+        data={CONF_NAME: "TV", CONF_PORT: 21080},
+        options={
+            CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
+            CONF_FILTER: {
+                CONF_INCLUDE_DOMAINS: [],
+                CONF_INCLUDE_ENTITIES: ["media_player.tv"],
+                CONF_EXCLUDE_DOMAINS: [],
+                CONF_EXCLUDE_ENTITIES: [],
+            },
+        },
+    )
+    accessory.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    result = await ws_client.command(
+        type="homekit/entities", entity_ids=["media_player.tv"]
+    )
+
+    assert result["media_player.tv"]["entry_id"] == accessory.entry_id
+    assert result["media_player.tv"]["entry_ids"] == [
+        accessory.entry_id,
+        bridge.entry_id,
+    ]
+
+
+async def test_share_an_entity_homekit_has_no_accessory_for(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test sharing an entity Apple Home cannot show is refused, not saved."""
+    _set_states(hass)
+    await async_set_up_apple_home(hass, "empty")
+
+    assert (
+        await ws_client.error(
+            type="homekit/entity/share", entity_id="sensor.unsupported", share=True
+        )
+        == "not_supported"
+    )
+    assert (await ws_client.overview())["rules"]["always"] == []
+
+
+async def test_entity_options_update_the_page(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an open page shows how an entity is shown once its options change."""
+    _set_states(hass)
+    await async_set_up_apple_home(hass, "recommended")
+    await async_reconcile(hass, freezer)
+    subscription = await ws_client.subscribe()
+    await ws_client.event(subscription)
+
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id="switch.fountain",
+        config={"type": "outlet"},
+    )
+    await async_notify(hass, freezer)
+
+    event = await ws_client.event(subscription)
+    assert event["entities"]["switch.fountain"]["show_as"] == "outlet"
+
+
+async def test_rules_without_a_bridge_are_the_main_bridges_in_manual_mode(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test rules for Apple Home change only the main bridge's while the user manages.
+
+    The other bridge keeps what it shares.
+    """
+    _set_states(hass)
+    main = _legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    other = _legacy_bridge("Other", 21070, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
+    main.add_to_hass(hass)
+    other.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    rules = Rules(domains=frozenset({"switch"}))
+
+    preview = await ws_client.command(
+        type="homekit/rules/preview", rules=rules.as_dict()
+    )
+    assert preview["no_longer_matching"] == ["light.kitchen"]
+
+    await ws_client.command(
+        type="homekit/rules/update", rules=rules.as_dict(), unmatched="remove"
+    )
+    assert bridged_entities(hass, main.entry_id) == {"switch.fountain"}
+    assert bridged_entities(hass, other.entry_id) == {"light.porch"}
+
+
+async def test_pausing_switches_off_an_entry_added_meanwhile(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test an accessory added while Apple Home is switched off is switched off too."""
+    _set_states(hass)
+    await async_set_up_apple_home(hass, "empty")
+    added = MockConfigEntry(domain=DOMAIN, data={CONF_NAME: "TV", CONF_PORT: 21080})
+    set_disabled_by = hass.config_entries.async_set_disabled_by
+
+    async def _set_disabled_by(entry_id: str, disabled_by: Any) -> bool:
+        if hass.config_entries.async_get_entry(added.entry_id) is None:
+            added.add_to_hass(hass)
+        return await set_disabled_by(entry_id, disabled_by)
+
+    with patch.object(hass.config_entries, "async_set_disabled_by", _set_disabled_by):
+        await ws_client.command(type="homekit/set_enabled", enabled=False)
+    assert added.disabled_by is ConfigEntryDisabler.USER
+
+    await ws_client.command(type="homekit/set_enabled", enabled=True)
+    assert added.disabled_by is None
+
+
+def _legacy_accessory(entity_id: str, port: int) -> MockConfigEntry:
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title=f"{entity_id}:{port}",
+        data={CONF_NAME: entity_id, CONF_PORT: port},
+        options={
+            CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
+            CONF_FILTER: {
+                CONF_INCLUDE_DOMAINS: [],
+                CONF_INCLUDE_ENTITIES: [entity_id],
+                CONF_EXCLUDE_DOMAINS: [],
+                CONF_EXCLUDE_ENTITIES: [],
+            },
+        },
+    )
+
+
+async def test_new_accessory_repairs_with_only_accessories(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a setup with only accessories asks about new locks.
+
+    Once the last one goes, the next setup looks at what is there afresh.
+    """
+    _set_states(hass)
+    hass.states.async_set("lock.front_door", "locked")
+    accessory = _legacy_accessory("media_player.tv", 21080)
+    accessory.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    await async_reconcile(hass, freezer)
+    assert not issue_registry.async_get_issue(DOMAIN, "new_accessory_lock.front_door")
+
+    hass.states.async_set("lock.back_door", "locked")
+    await async_reconcile(hass, freezer)
+    assert issue_registry.async_get_issue(DOMAIN, "new_accessory_lock.back_door")
+
+    await hass.config_entries.async_remove(accessory.entry_id)
+    await async_reconcile(hass, freezer)
+    assert not issue_registry.async_get_issue(DOMAIN, "new_accessory_lock.back_door")
+    assert hass.data[DATA_MANAGER].data.known_suggestions is None
+
+
+async def test_accessory_for_an_entity_without_state(hass: HomeAssistant) -> None:
+    """Test an entity without a state is not paired on its own."""
+    await async_set_up_apple_home(hass, "empty")
+
+    with pytest.raises(EntryNotCreated) as err:
+        await hass.data[DATA_MANAGER].async_create_accessory_entry("lock.gone")
+
+    assert err.value.reason == "not_found"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+async def test_sharing_on_and_off_at_once(hass: HomeAssistant) -> None:
+    """Test sharing a TV turned off while it is paired on its own ends up off."""
+    _set_states(hass)
+    await async_set_up_apple_home(hass, "empty")
+    manager = hass.data[DATA_MANAGER]
+    init = hass.config_entries.flow.async_init
+    tasks: list[asyncio.Task[None]] = []
+
+    async def _init_while_sharing_off(*args: Any, **kwargs: Any) -> ConfigFlowResult:
+        tasks.append(
+            hass.async_create_task(manager.async_share_entity("media_player.tv", False))
+        )
+        # Let it start before the entry exists
+        await asyncio.sleep(0)
+        return await init(*args, **kwargs)
+
+    with patch.object(hass.config_entries.flow, "async_init", _init_while_sharing_off):
+        await manager.async_share_entity("media_player.tv", True)
+    await asyncio.gather(*tasks)
+
+    assert manager.accessory_entries() == {}
+
+
+async def test_camera_not_added_keeps_no_defaults(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a camera that was not paired on its own gets its defaults the next time."""
+    hass.states.async_set("camera.porch", "idle")
+    await async_set_up_apple_home(hass, "empty")
+    await ws_client.command(type="homekit/set_enabled", enabled=False)
+
+    assert (
+        await ws_client.error(type="homekit/accessory/create", entity_id="camera.porch")
+        == "paused"
+    )
+    assert "camera.porch" not in _entity_config(hass)
+
+
+@pytest.mark.parametrize(
+    ("minor_version", "unique_only"),
+    [
+        pytest.param(1, False, id="older_bridge"),
+        pytest.param(2, True, id="newer_bridge"),
+    ],
+)
+async def test_accessory_from_a_bridge_links_sensors_as_it_did(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    minor_version: int,
+    unique_only: bool,
+) -> None:
+    """Test a TV paired on its own links the sensors its bridge linked."""
+    _set_states(hass)
+    bridge = _legacy_bridge(
+        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
+    )
+    bridge.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        bridge,
+        data={**bridge.data, CONF_UNIQUE_LINKED_SENSORS: unique_only},
+        minor_version=minor_version,
+    )
+    await async_setup_homekit(hass)
+
+    result = await ws_client.command(
+        type="homekit/accessory/create", entity_id="media_player.tv"
+    )
+
+    accessory = hass.config_entries.async_get_entry(result["entry_id"])
+    assert accessory is not None
+    assert accessory.data[CONF_UNIQUE_LINKED_SENSORS] is unique_only
