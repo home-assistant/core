@@ -183,6 +183,7 @@ LOCK_SENSOR_TYPE_LOCK_STATE_DESCRIPTION = SwitchbotCloudSensorEntityDescription(
     ),
 )
 
+# https://github.com/OpenWonderLabs/SwitchBotAPI/blob/main/devices/robot-vacuum/robot-vacuum-k11-pro.md#webhook-events
 K11_PLUS_PRO_TASK_STATES = {
     task.value: task.name.lower()
     for task in (
@@ -199,6 +200,8 @@ K11_PLUS_PRO_TASK_STATES = {
         VacuumTaskType.CLEAN_WITH_EXPLORER,
     )
 }
+
+# https://github.com/OpenWonderLabs/SwitchBotAPI/blob/main/devices/robot-vacuum/robot-vacuum-k11-pro.md#device-status
 K11_PLUS_PRO_ROBOT_STATES = {
     status.value: status.name.lower() for status in VacuumWorkingStatus
 }
