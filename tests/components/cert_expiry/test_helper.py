@@ -49,8 +49,24 @@ async def test_async_get_cert_retries_with_static_rsa_ciphers(
     assert "AES256-GCM-SHA384" in ciphers
     assert "AES128-GCM-SHA256" in ciphers
     # Certificate verification must stay fully enabled on the retry.
-    assert retry_context.verify_mode is ssl.CERT_REQUIRED
+    assert retry_context.verify_mode == ssl.CERT_REQUIRED
     assert retry_context.check_hostname is True
+
+
+async def test_async_get_cert_reuses_static_rsa_context(hass: HomeAssistant) -> None:
+    """Test the static-RSA context is created once and reused on later retries."""
+    handshake_error = ssl.SSLError(1, "[SSL: SSLV3_ALERT_HANDSHAKE_FAILURE]")
+    with patch(
+        FETCH_CERT,
+        new_callable=AsyncMock,
+        side_effect=[handshake_error, CERT, handshake_error, CERT],
+    ) as mock_fetch:
+        await async_get_cert(hass, HOST, PORT)
+        await async_get_cert(hass, HOST, PORT)
+
+    first_retry_context = mock_fetch.await_args_list[1].args[3]
+    second_retry_context = mock_fetch.await_args_list[3].args[3]
+    assert first_retry_context is second_retry_context
 
 
 async def test_async_get_cert_does_not_retry_verification_errors(

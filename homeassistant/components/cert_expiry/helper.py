@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime as dt
+from functools import cache
 import logging
 import socket
 import ssl
@@ -29,6 +30,18 @@ _LOGGER = logging.getLogger(__name__)
 # list is widened, and only after a normal handshake has failed. This
 # integration reads nothing but the certificate's expiry date.
 _LEGACY_RSA_CIPHERS = "DEFAULT:AES256-GCM-SHA384:AES128-GCM-SHA256"
+
+
+@cache
+def _get_legacy_rsa_context() -> ssl.SSLContext:
+    """Return a client context that also allows static-RSA cipher suites.
+
+    Creating an SSL context loads CA certificates, which is blocking I/O, so
+    this must be called in the executor. The context is cached and reused.
+    """
+    context = create_client_context()
+    context.set_ciphers(_LEGACY_RSA_CIPHERS)
+    return context
 
 
 async def _async_fetch_cert(
@@ -71,8 +84,7 @@ async def async_get_cert(
             port,
             err,
         )
-        context = create_client_context()
-        context.set_ciphers(_LEGACY_RSA_CIPHERS)
+        context = await hass.async_add_executor_job(_get_legacy_rsa_context)
         return await _async_fetch_cert(hass, host, port, context)
 
 
