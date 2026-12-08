@@ -122,7 +122,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: Concord232ConfigEntry) -
     url = build_url(entry.data[CONF_HOST], entry.data[CONF_PORT])
     try:
         client = await hass.async_add_executor_job(_connect, url)
-    except requests.exceptions.RequestException as ex:
+    # KeyError, TypeError: the host answered with JSON that is not concord232's
+    except (requests.exceptions.RequestException, KeyError, TypeError) as ex:
         raise ConfigEntryNotReady(f"Unable to connect to Concord232 at {url}") from ex
 
     platforms = entry_platforms(entry)

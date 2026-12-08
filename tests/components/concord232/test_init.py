@@ -64,6 +64,26 @@ async def test_setup_connection_error_retries(
     assert hass.states.get("binary_sensor.front_door") is None
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(KeyError("zones"), id="json_without_zones"),
+        pytest.param(TypeError("list indices"), id="json_not_an_object"),
+    ],
+)
+async def test_setup_foreign_server_retries(
+    hass: HomeAssistant,
+    mock_concord232_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    error: Exception,
+) -> None:
+    """Test a host that does not answer like concord232 defers setup."""
+    mock_concord232_client.list_zones.side_effect = error
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
 @pytest.mark.usefixtures("mock_concord232_client")
 @pytest.mark.parametrize(
     ("platforms", "alarm_expected", "sensor_expected"),
