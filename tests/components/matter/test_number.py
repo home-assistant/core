@@ -973,3 +973,23 @@ async def test_aqara_presence_fp400(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "2500"
+
+    set_node_attribute(matter_node, 1, 291503114, 5, 1800)
+    await trigger_subscription_callback(
+        hass,
+        matter_client,
+        node_id=matter_node.node_id,
+        attribute_path="1/291503114/5",
+    )
+    set_node_attribute(matter_node, 1, 291503114, 6, 3500)
+    await trigger_subscription_callback(
+        hass,
+        matter_client,
+        node_id=matter_node.node_id,
+        attribute_path="1/291503114/6",
+    )
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["min"] == 1800
+    assert state.attributes["max"] == 3500
