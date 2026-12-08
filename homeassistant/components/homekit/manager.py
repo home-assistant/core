@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Collection, Coroutine, Iterable, Mapping
+from contextlib import suppress
 from copy import deepcopy
 import logging
 from typing import Any
@@ -11,6 +12,7 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryChange,
     ConfigEntryDisabler,
+    UnknownEntry,
 )
 from homeassistant.const import CONF_DEVICES, CONF_NAME, MATCH_ALL, STATE_UNAVAILABLE
 from homeassistant.core import (
@@ -1034,9 +1036,11 @@ class AppleHomeManager:
         self._pausing = not enabled
         try:
             for entry in targets:
-                await self.hass.config_entries.async_set_disabled_by(
-                    entry.entry_id, disabled_by
-                )
+                # It may have been removed meanwhile
+                with suppress(UnknownEntry):
+                    await self.hass.config_entries.async_set_disabled_by(
+                        entry.entry_id, disabled_by
+                    )
         finally:
             self._pausing = False
         if enabled:
