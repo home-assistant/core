@@ -153,6 +153,8 @@ class AppleHomeManager:
         self._added_states: set[str] = set()
         # Set for the first reconcile once Home Assistant has started
         self._prune_missing = False
+        # Entities removed from the registry since the last reconcile
+        self._removed_entities: set[str] = set()
         # One standalone accessory per entity, also for requests at once
         self._accessory_locks: dict[str, asyncio.Lock] = {}
         self._debouncer = Debouncer(
@@ -203,7 +205,9 @@ class AppleHomeManager:
 
         @callback
         def _entity_updated(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
-            if event.data["action"] == "update" and (
+            if event.data["action"] == "remove":
+                self._removed_entities.add(event.data["entity_id"])
+            elif event.data["action"] == "update" and (
                 old_entity_id := event.data.get("old_entity_id")
             ):
                 self._async_entity_renamed(old_entity_id, event.data["entity_id"])
@@ -572,6 +576,7 @@ class AppleHomeManager:
         # Entities without a registry entry have no removal event, so one is
         # only gone when it is still missing once Home Assistant has started
         prune_missing, self._prune_missing = self._prune_missing, False
+        removed, self._removed_entities = self._removed_entities, set()
         for entry_id, entities in data.bridges.items():
             # Entities removed from Home Assistant leave the bridge
             keep = [
@@ -579,7 +584,7 @@ class AppleHomeManager:
                 for entity_id in entities
                 if entity_id in states
                 or ent_reg.async_get(entity_id) is not None
-                or not prune_missing
+                or (not prune_missing and entity_id not in removed)
             ]
             if keep != entities:
                 data.bridges[entry_id] = keep
