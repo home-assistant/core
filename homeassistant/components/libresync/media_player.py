@@ -1,8 +1,8 @@
 """Media player for the LibreSync integration."""
 
-from dataclasses import replace
+from dataclasses import asdict, dataclass, replace
 from datetime import timedelta
-from typing import override
+from typing import Any, override
 
 from aiolibresync import DeviceState, LibreSyncClient, NowPlaying, PlayState
 
@@ -16,6 +16,7 @@ from homeassistant.components.media_player import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util import dt as dt_util
 
 from . import LibreSyncConfigEntry
@@ -71,14 +72,27 @@ def _source_key(name: str) -> str:
     return SOURCE_KEYS.get(name, name)
 
 
-class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity):
+@dataclass
+class _MuteStoredData(ExtraStoredData):
+    """The volume a simulated mute restores."""
+
+    muted_volume: int | None
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        """Return the stored data."""
+        return asdict(self)
+
+
+class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
     """A LibreSync hub.
 
     There is no turn on or off: the hub's power command is a stop that ends
     the session, and when playback starts on a hub that is off, power on is
     reported last, as a consequence rather than a cause.
 
-    Mute is simulated: the volume is set to zero and restored on unmute.
+    Mute is simulated: the volume is set to zero and restored on unmute. The
+    saved volume survives a restart if the hub is still at zero.
     """
 
     _attr_name = None
@@ -106,6 +120,23 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity):
         self._written = client.state
         self._received_position_ms = client.state.position_ms
         self._take_position(client.state)
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe, and take back a simulated mute the hub still holds."""
+        await super().async_added_to_hass()
+        if (
+            (stored := await self.async_get_last_extra_data()) is not None
+            and isinstance(volume := stored.as_dict().get("muted_volume"), int)
+            and self.snapshot.volume == 0
+        ):
+            self._muted_volume = volume
+
+    @property
+    @override
+    def extra_restore_state_data(self) -> _MuteStoredData:
+        """Return the volume a simulated mute restores."""
+        return _MuteStoredData(self._muted_volume)
 
     @callback
     @override

@@ -539,3 +539,35 @@ async def test_unmute_refused_when_also_muted_by_device(
     await hass.async_block_till_done()
     await mute(hass, False)
     mock_client.async_set_volume.assert_awaited_once_with(STATE.volume)
+
+
+@pytest.mark.usefixtures("hub_volume")
+async def test_mute_kept_across_reload(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """Test a simulated mute survives a reload while the hub stays at zero."""
+    await mute(hass, True)
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert muted_shown(hass) is True
+
+    mock_client.async_set_volume.reset_mock()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(STATE.volume)
+
+
+@pytest.mark.usefixtures("hub_volume")
+async def test_mute_dropped_across_reload_after_a_volume_change(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """Test a saved volume is not taken back if the hub is no longer at zero."""
+    await mute(hass, True)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    mock_client.state = STATE.evolve(volume=15)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert muted_shown(hass) is False
+
+    mock_client.async_set_volume.reset_mock()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_not_awaited()
