@@ -7,6 +7,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.homekit.const import (
     CONF_ENTITY_CONFIG,
+    CONF_FILTER,
     CONF_RULES,
     CONF_UNIQUE_LINKED_SENSORS,
     DATA_MANAGER,
@@ -27,6 +28,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.entityfilter import CONF_INCLUDE_DOMAINS
 
 from .util import (
     AppleHomeClient,
@@ -277,3 +279,162 @@ async def test_editing_keeps_options_of_a_bridge_not_loaded(
         "light.porch": {CONF_NAME: "Porch"},
     }
     assert CONF_ENTITY_CONFIG not in bridge.data
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "attributes", "option", "default"),
+    [
+        pytest.param(
+            SPEAKER,
+            {
+                ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.PLAY
+                | MediaPlayerEntityFeature.PAUSE
+            },
+            "feature_list",
+            ["play_pause", "play_stop"],
+            id="media_controls",
+        ),
+        pytest.param(
+            "sensor.garage_co",
+            {ATTR_DEVICE_CLASS: SensorDeviceClass.CO},
+            "co_threshold",
+            25,
+            id="carbon_monoxide",
+        ),
+        pytest.param(
+            "sensor.office",
+            {ATTR_DEVICE_CLASS: SensorDeviceClass.CO2},
+            "co2_threshold",
+            1000,
+            id="carbon_dioxide",
+        ),
+        pytest.param(
+            "sensor.office_co2", {}, "co2_threshold", 1000, id="carbon_dioxide_by_id"
+        ),
+    ],
+)
+async def test_defaults_are_what_the_accessory_uses(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_id: str,
+    attributes: dict[str, Any],
+    option: str,
+    default: Any,
+) -> None:
+    """Test an option nobody set shows the value the accessory uses."""
+    hass.states.async_set(entity_id, "1", attributes)
+    await async_set_up_apple_home(hass, "empty")
+
+    result = await ws_client.command(
+        type="homekit/entity_config/get", entity_id=entity_id
+    )
+
+    assert option in {field["name"] for field in result["fields"]}
+    assert result["defaults"][option] == default
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param({"feature_list": False}, id="feature_list_not_a_list"),
+        pytest.param({"video_profile_names": 1}, id="profiles_not_a_list"),
+        pytest.param({"max_width": 160}, id="narrower_than_any_resolution"),
+        pytest.param({"max_height": 120}, id="lower_than_any_resolution"),
+    ],
+)
+async def test_invalid_options_are_refused(
+    hass: HomeAssistant, ws_client: AppleHomeClient, config: dict[str, Any]
+) -> None:
+    """Test options of the wrong type, or a camera without resolutions, are refused."""
+    hass.states.async_set(CAMERA, "idle")
+    await async_set_up_apple_home(hass, "empty")
+
+    assert (
+        await ws_client.error(
+            type="homekit/entity_config/update", entity_id=CAMERA, config=config
+        )
+        == "invalid_format"
+    )
+
+
+async def test_camera_size_starts_at_the_smallest_resolution(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test the form does not offer a camera size below every resolution."""
+    hass.states.async_set(CAMERA, "idle")
+    await async_set_up_apple_home(hass, "empty")
+
+    result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
+    fields = {field["name"]: field for field in result["fields"]}
+
+    assert fields["max_width"]["selector"]["number"]["min"] == 320
+    assert fields["max_height"]["selector"]["number"]["min"] == 180
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param(
+            {"video_codec": "libx264", "camera_mode": "standard"},
+            id="explicit_defaults",
+        ),
+        pytest.param(
+            {"video_codec": "copy", "video_profile_names": ["main"]},
+            id="short_profile_list_when_copying",
+        ),
+    ],
+)
+async def test_camera_choices_are_kept(
+    hass: HomeAssistant, ws_client: AppleHomeClient, config: dict[str, Any]
+) -> None:
+    """Test a camera keeps the codec and mode picked, and older profile lists.
+
+    Without them, pairing it on its own picks its own; and copying the stream
+    uses no encoder profile.
+    """
+    hass.states.async_set(CAMERA, "idle")
+    await async_set_up_apple_home(hass, "empty")
+
+    await ws_client.command(
+        type="homekit/entity_config/update", entity_id=CAMERA, config=config
+    )
+    result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
+
+    assert result["values"] == config
+
+
+async def test_unshared_camera_detects_as_its_own_accessory(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an unshared camera detects sensors as it would paired on its own.
+
+    An older main bridge links the last of two motion sensors; the camera's
+    own accessory links neither.
+    """
+    device_entry = MockConfigEntry(domain="test")
+    device_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=device_entry.entry_id, identifiers={("test", "porch")}
+    )
+    camera = _add_device_entity(entity_registry, device, "camera", "porch")
+    hass.states.async_set(camera, "idle")
+    for unique_id in ("motion_1", "motion_2"):
+        motion = _add_device_entity(
+            entity_registry, device, "binary_sensor", unique_id, "motion"
+        )
+        hass.states.async_set(motion, "off")
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "Bridge", CONF_PORT: 21063},
+        options={CONF_FILTER: {CONF_INCLUDE_DOMAINS: ["light"]}},
+        minor_version=1,
+    ).add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    result = await ws_client.command(type="homekit/entity_config/get", entity_id=camera)
+
+    assert result["entry_id"] is None
+    assert result["detected"] == {}

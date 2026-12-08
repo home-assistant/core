@@ -149,18 +149,23 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
 
         state = self.hass.states.get(entity_id)
         assert state is not None
-        name = self._async_available_name(
-            state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) or entity_id
-        )
+        title = state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) or entity_id
+        name = self._async_available_name(title)
+        # A name in another script has no character mDNS takes
+        if not name.strip():
+            name = self._async_available_name(entity_id)
 
         entry_data = {
             CONF_PORT: port,
             CONF_NAME: name,
             CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
-            CONF_UNIQUE_LINKED_SENSORS: True,
+            # One from a bridge links the sensors as it did there
+            CONF_UNIQUE_LINKED_SENSORS: accessory_input.get(
+                CONF_UNIQUE_LINKED_SENSORS, True
+            ),
             CONF_FILTER: _make_entity_filter(include_entities=[entity_id]),
         }
-        return self.async_create_entry(title=name, data=entry_data)
+        return self.async_create_entry(title=title, data=entry_data)
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import a bridge or accessory from YAML once."""

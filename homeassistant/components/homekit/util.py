@@ -23,6 +23,10 @@ from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAI
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.cover import DOMAIN as COVER_DOMAIN
+from homeassistant.components.device_automation import InvalidDeviceAutomationConfig
+from homeassistant.components.device_automation.trigger import (  # pylint: disable=home-assistant-component-root-import
+    async_validate_trigger_config,
+)
 from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
 from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.humidifier import DOMAIN as HUMIDIFIER_DOMAIN
@@ -62,8 +66,6 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import (
-    AUDIO_CODEC_COPY,
-    AUDIO_CODEC_OPUS,
     BRIDGE_NAME,
     CAMERA_MODES,
     CLIMATE_TYPES,
@@ -130,12 +132,9 @@ from .const import (
     SWITCH_TYPES,
     TYPE_FAN,
     TYPE_SWITCH,
+    VALID_AUDIO_CODECS,
+    VALID_VIDEO_CODECS,
     VALVE_TYPES,
-    VIDEO_CODEC_COPY,
-    VIDEO_CODEC_H264_OMX,
-    VIDEO_CODEC_H264_QSV,
-    VIDEO_CODEC_H264_V4L2M2M,
-    VIDEO_CODEC_LIBX264,
 )
 from .models import HomeKitConfigEntry, HomeKitEntryData
 
@@ -152,14 +151,6 @@ MAX_VERSION_PART = 2**32 - 1
 
 
 MAX_PORT = 65535
-VALID_VIDEO_CODECS = [
-    VIDEO_CODEC_LIBX264,
-    VIDEO_CODEC_H264_OMX,
-    VIDEO_CODEC_H264_QSV,
-    VIDEO_CODEC_H264_V4L2M2M,
-    AUDIO_CODEC_COPY,
-]
-VALID_AUDIO_CODECS = [AUDIO_CODEC_OPUS, VIDEO_CODEC_COPY]
 
 BASIC_INFO_SCHEMA = probatio.Schema(
     {
@@ -915,6 +906,26 @@ def _yaml_key(conf: dict[str, Any]) -> str:
     return f"{conf.get(CONF_NAME, BRIDGE_NAME)}:{conf.get(CONF_PORT, DEFAULT_PORT)}"
 
 
+async def async_supported_triggers(
+    hass: HomeAssistant, triggers: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Return the validated triggers of a device that HomeKit can add."""
+    supported: list[dict[str, Any]] = []
+    for trigger in triggers:
+        try:
+            supported.append(await async_validate_trigger_config(hass, trigger))
+        except (probatio.Invalid, InvalidDeviceAutomationConfig) as ex:
+            _LOGGER.debug(
+                (
+                    "HomeKit cannot add unsupported trigger %s because it requires"
+                    " additional inputs which are not supported by HomeKit: %s"
+                ),
+                trigger,
+                ex,
+            )
+    return supported
+
+
 async def async_get_trigger_devices(hass: HomeAssistant) -> dict[str, str]:
     """Return the devices with triggers HomeKit can add, by name."""
     results = await device_automation.async_get_device_automations(
@@ -922,11 +933,13 @@ async def async_get_trigger_devices(hass: HomeAssistant) -> dict[str, str]:
     )
     dev_reg = dr.async_get(hass)
     devices: dict[str, str] = {}
-    for device_id in results:
-        entry = dev_reg.async_get(device_id)
-        devices[device_id] = (
-            entry.name_by_user or entry.name or device_id if entry else device_id
-        )
+    for device_id, triggers in results.items():
+        # A bridge skips child devices
+        if (
+            entry := dev_reg.async_get(device_id, include_child_devices=False)
+        ) is None or not await async_supported_triggers(hass, triggers):
+            continue
+        devices[device_id] = entry.name_by_user or entry.name or device_id
     return dict(sorted(devices.items(), key=itemgetter(1)))
 
 
