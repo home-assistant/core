@@ -2,6 +2,9 @@
 
 from typing import TYPE_CHECKING
 
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+
 from .const import BATTERY_DIRECTIONS
 
 if TYPE_CHECKING:
@@ -64,3 +67,14 @@ def generate_power_sensor_entity_id(source_type: str, config: PowerConfig) -> st
         return f"sensor.energy_{source_type}_{sensor_ids}_net_power"
     # Unreachable: schema validation ensures one of the methods above is used
     raise RuntimeError("Invalid power config: missing required keys")
+
+
+def cost_sensor_unique_id(
+    hass: HomeAssistant, stat_energy: str, source_type: str, suffix: str = "cost"
+) -> str:
+    """Return the unique ID of the cost sensor generated for an energy statistic."""
+    if registry_entry := er.async_get(hass).async_get(stat_energy):
+        prefix = registry_entry.id
+    else:
+        prefix = stat_energy
+    return f"{prefix}_{source_type}_{suffix}"

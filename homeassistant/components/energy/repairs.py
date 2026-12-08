@@ -23,7 +23,7 @@ from .data import (
     GasSourceType,
     async_get_manager,
 )
-from .sensor import cost_sensor_unique_id
+from .helpers import cost_sensor_unique_id
 
 ISSUE_GAS_IN_ENERGY_UNITS = "gas_in_energy_units"
 

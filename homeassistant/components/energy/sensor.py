@@ -49,7 +49,11 @@ from homeassistant.util.unit_system import METRIC_SYSTEM
 
 from .const import BATTERY_CHARGE_DIRECTIONS, BATTERY_DIRECTIONS, DOMAIN
 from .data import EnergyManager, FixedCostType, PowerConfig, async_get_manager
-from .helpers import generate_power_sensor_entity_id, generate_power_sensor_unique_id
+from .helpers import (
+    cost_sensor_unique_id,
+    generate_power_sensor_entity_id,
+    generate_power_sensor_unique_id,
+)
 
 SUPPORTED_STATE_CLASSES = {
     SensorStateClass.MEASUREMENT,
@@ -195,6 +199,10 @@ class SensorManager:
                 self.current_entities.pop(key)
                 await _async_remove_if_added(entity)
 
+            if to_add:
+                self.async_add_entities(to_add)
+                await asyncio.wait(ent.add_finished for ent in to_add)
+
             for power_key, power_entity in power_to_remove.items():
                 self.current_power_entities.pop(power_key)
                 await _async_remove_if_added(power_entity)
@@ -202,10 +210,6 @@ class SensorManager:
             for fixed_cost_id, fixed_cost_entity in fixed_cost_to_remove.items():
                 self.current_fixed_cost_entities.pop(fixed_cost_id)
                 await self._async_remove_fixed_cost_sensor(fixed_cost_entity)
-
-            if to_add:
-                self.async_add_entities(to_add)
-                await asyncio.wait(ent.add_finished for ent in to_add)
 
         # This guard is for the optional typing of EnergyManager.data.
         # In practice, data is always set to default preferences in async_update
@@ -407,17 +411,6 @@ class SensorManager:
         )
         self.current_power_entities[unique_id] = sensor
         to_add.append(sensor)
-
-
-def cost_sensor_unique_id(
-    hass: HomeAssistant, stat_energy: str, source_type: str, suffix: str = "cost"
-) -> str:
-    """Return the unique ID of the cost sensor generated for an energy statistic."""
-    if registry_entry := er.async_get(hass).async_get(stat_energy):
-        prefix = registry_entry.id
-    else:
-        prefix = stat_energy
-    return f"{prefix}_{source_type}_{suffix}"
 
 
 def _name_from_entity_id(entity_id: str) -> str:
