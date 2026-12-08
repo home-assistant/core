@@ -2694,8 +2694,8 @@ async def test_send_message_to_notify_entity_with_message_thread(
             (987, 555),
             {},
             "notify.mock_chat_987",
-            987,
-            id="no thread requested takes the first thread subentry",
+            None,
+            id="no thread requested sends to the General topic",
         ),
         pytest.param(
             (987, 555),

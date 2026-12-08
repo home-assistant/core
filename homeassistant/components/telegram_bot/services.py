@@ -561,7 +561,7 @@ def _build_targets(
     message_thread_id).
     The config_entry identifies the bot to use for the service call.
     The chat_id or notify_entity_id identifies the recipient of the message.
-    The message_thread_id is the target's thread, if any.
+    The message_thread_id is the thread to post to, if any.
     """
 
     targets: list[tuple[TelegramBotConfigEntry, int, str, int | None]] = []
@@ -713,12 +713,13 @@ def _build_targets(
             if not entity_id:
                 invalid_chat_ids.add(chat_id)
             else:
+                # Without a requested thread, the message goes to the General topic
                 targets.append(
                     (
                         config_entry,
                         chat_id,
                         entity_id,
-                        target_config_subentry.data.get(CONF_MESSAGE_THREAD_ID),
+                        message_thread_id,
                     )
                 )
 
