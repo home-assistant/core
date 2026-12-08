@@ -1,12 +1,13 @@
 """Storage of how Apple Home shares entities across bridges."""
 
 from dataclasses import dataclass, field
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, MANAGEMENT_AUTO
+from .rules import Rules
 
 STORAGE_KEY = f"{DOMAIN}.apple_home"
 STORAGE_VERSION = 1
@@ -17,8 +18,10 @@ class StoredData(TypedDict):
     """Stored data of Apple Home."""
 
     management: str
+    rules: dict[str, Any]
     main_bridge: str | None
     bridges: dict[str, list[str]]
+    entity_config: dict[str, dict[str, Any]]
     imported_yaml: list[str]
 
 
@@ -26,15 +29,19 @@ class StoredData(TypedDict):
 class AppleHomeData:
     """How Apple Home shares entities.
 
-    The rules of a bridge live in its config entry; this holds what spans
-    the bridges.
+    The rules of a bridge live in its config entry, used while the user
+    manages the bridges; this holds what spans the bridges.
     """
 
     management: str = MANAGEMENT_AUTO
+    # The rules of Apple Home while Home Assistant manages the bridges
+    rules: Rules = field(default_factory=Rules)
     main_bridge: str | None = None
     # The entities each bridge shares, in the order they were added, which
     # is how they fill the bridge
     bridges: dict[str, list[str]] = field(default_factory=dict)
+    # The HomeKit options of each entity, wherever it is shared
+    entity_config: dict[str, dict[str, Any]] = field(default_factory=dict)
     # The YAML bridges imported once, by name and port, also after their
     # entry is deleted
     imported_yaml: set[str] = field(default_factory=set)
@@ -44,11 +51,13 @@ class AppleHomeData:
         """Create the data from storage."""
         return cls(
             management=data["management"],
+            rules=Rules.from_dict(data["rules"]),
             main_bridge=data["main_bridge"],
             bridges={
                 entry_id: list(entities)
                 for entry_id, entities in data["bridges"].items()
             },
+            entity_config=data["entity_config"],
             imported_yaml=set(data["imported_yaml"]),
         )
 
@@ -56,10 +65,12 @@ class AppleHomeData:
         """Return the data for storage."""
         return {
             "management": self.management,
+            "rules": self.rules.as_dict(),
             "main_bridge": self.main_bridge,
             "bridges": {
                 entry_id: list(entities) for entry_id, entities in self.bridges.items()
             },
+            "entity_config": self.entity_config,
             "imported_yaml": sorted(self.imported_yaml),
         }
 
