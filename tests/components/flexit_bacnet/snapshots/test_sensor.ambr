@@ -56,6 +56,60 @@
     'state': '8820.0',
   })
 # ---
+# name: test_sensors[sensor.device_name_dehumidification_fan_control-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('flexit_bacnet', '0000-0001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.device_name_dehumidification_fan_control',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Dehumidification fan control',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Dehumidification fan control',
+    'platform': 'flexit_bacnet',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'dehumidification_fan_control',
+    'unique_id': '0000-0001-dehumidification_fan_control',
+    'unit_of_measurement': '%',
+  })
+# ---
+# name: test_sensors[sensor.device_name_dehumidification_fan_control-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Device Name Dehumidification fan control',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.device_name_dehumidification_fan_control',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '25.0',
+  })
+# ---
 # name: test_sensors[sensor.device_name_electric_heater_power-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -556,6 +610,114 @@
     'state': '100',
   })
 # ---
+# name: test_sensors[sensor.device_name_humidity_rise-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('flexit_bacnet', '0000-0001')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.device_name_humidity_rise',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Humidity rise',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Humidity rise',
+    'platform': 'flexit_bacnet',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'dehumidification_slope',
+    'unique_id': '0000-0001-dehumidification_slope',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[sensor.device_name_humidity_rise-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Device Name Humidity rise',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.device_name_humidity_rise',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '1.2',
+  })
+# ---
+# name: test_sensors[sensor.device_name_humidity_setpoint-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('flexit_bacnet', '0000-0001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.device_name_humidity_setpoint',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Humidity setpoint',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.HUMIDITY: 'humidity'>,
+    'original_icon': None,
+    'original_name': 'Humidity setpoint',
+    'platform': 'flexit_bacnet',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'humidity_setpoint',
+    'unique_id': '0000-0001-humidity_setpoint',
+    'unit_of_measurement': '%',
+  })
+# ---
+# name: test_sensors[sensor.device_name_humidity_setpoint-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'humidity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Device Name Humidity setpoint',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.device_name_humidity_setpoint',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '70.0',
+  })
+# ---
 # name: test_sensors[sensor.device_name_outside_air_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -612,6 +774,188 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '-8.6',
+  })
+# ---
+# name: test_sensors[sensor.device_name_plant_operating_mode-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'off',
+        'protection',
+        'economy',
+        'pre_comfort',
+        'comfort',
+        'warm_up',
+        'cool_down',
+        'room_low_temperature_protection',
+        'condensation_overflow_protection',
+        'free_cooling',
+        'night_cooling',
+        'ventilation',
+        'equipment_temperature_protection',
+        'air_volume_flow_off',
+        'smoke_extraction_positive_pressure',
+        'smoke_extraction_negative_pressure',
+        'purge',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('flexit_bacnet', '0000-0001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.device_name_plant_operating_mode',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Plant operating mode',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Plant operating mode',
+    'platform': 'flexit_bacnet',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'plant_operating_mode',
+    'unique_id': '0000-0001-plant_operating_mode',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[sensor.device_name_plant_operating_mode-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Device Name Plant operating mode',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'off',
+        'protection',
+        'economy',
+        'pre_comfort',
+        'comfort',
+        'warm_up',
+        'cool_down',
+        'room_low_temperature_protection',
+        'condensation_overflow_protection',
+        'free_cooling',
+        'night_cooling',
+        'ventilation',
+        'equipment_temperature_protection',
+        'air_volume_flow_off',
+        'smoke_extraction_positive_pressure',
+        'smoke_extraction_negative_pressure',
+        'purge',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.device_name_plant_operating_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'pre_comfort',
+  })
+# ---
+# name: test_sensors[sensor.device_name_plant_state-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'normal_operation',
+        'deicing_exhaust_temperature',
+        'deicing_heat_exchanger',
+        'air_quality_control',
+        'dehumidification_setpoint',
+        'dehumidification_slope',
+        'free_cooling',
+        'deicing_fan',
+        'shutdown',
+        'startup',
+        'maintenance_shutdown',
+        'alarm_protection',
+        'frost_water',
+        'power_up',
+        'smoke_extract_supply_exhaust',
+        'smoke_extract_exhaust',
+        'smoke_extract_supply',
+        'emergency_off',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('flexit_bacnet', '0000-0001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.device_name_plant_state',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Plant state',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Plant state',
+    'platform': 'flexit_bacnet',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'plant_state',
+    'unique_id': '0000-0001-plant_state',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[sensor.device_name_plant_state-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Device Name Plant state',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'normal_operation',
+        'deicing_exhaust_temperature',
+        'deicing_heat_exchanger',
+        'air_quality_control',
+        'dehumidification_setpoint',
+        'dehumidification_slope',
+        'free_cooling',
+        'deicing_fan',
+        'shutdown',
+        'startup',
+        'maintenance_shutdown',
+        'alarm_protection',
+        'frost_water',
+        'power_up',
+        'smoke_extract_supply_exhaust',
+        'smoke_extract_exhaust',
+        'smoke_extract_supply',
+        'emergency_off',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.device_name_plant_state',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'dehumidification_slope',
   })
 # ---
 # name: test_sensors[sensor.device_name_rapid_ventilation_remaining_duration-entry]
