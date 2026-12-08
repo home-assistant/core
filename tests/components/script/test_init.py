@@ -799,6 +799,18 @@ missing_key:
   sequence:
     - repeat:
         sequence: []
+
+missing_section:
+  alias: missing_section
+
+blueprint_inputs:
+  alias: blueprint_inputs
+  use_blueprint:
+    path: input_blueprint.yaml
+    input:
+      a_delay: -1
+      an_action:
+        dict: not allowed
 """,
     "blueprints/script/bad_blueprint.yaml": """\
 blueprint:
@@ -809,6 +821,20 @@ blueprint:
 sequence:
   - delay: !input a_delay
   - not_an_action: 1
+""",
+    "blueprints/script/input_blueprint.yaml": """\
+blueprint:
+  name: Input blueprint
+  domain: script
+  input:
+    a_delay:
+    an_action:
+    a_default:
+      default: -1
+sequence:
+  - delay: !input a_delay
+  - action: !input an_action
+  - delay: !input a_default
 """,
 }
 

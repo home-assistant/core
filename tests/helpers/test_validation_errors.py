@@ -1191,7 +1191,7 @@ actions:
         ),
         pytest.param(
             ["conditions", 0],
-            "bad at 'conditions[0]'. Got None",
+            "bad at 'conditions[0]' (test.yaml, line 1). Got None",
             id="missing_section",
         ),
     ],
@@ -1202,8 +1202,7 @@ def test_humanize_validation_errors_locate_with_find_annotation(
     """Test the file and the line of errors in a config loaded from YAML."""
     content = StringIO(_ANNOTATED_YAML)
     content.name = "test.yaml"
-    # As automation and script do: the top level dict is a copy
-    data = dict(parse_yaml(content))
+    data = parse_yaml(content)
 
     def locate(path: tuple[Any, ...]) -> tuple[str, int | str] | None:
         return find_annotation(data, list(path))

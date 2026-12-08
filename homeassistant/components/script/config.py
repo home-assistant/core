@@ -131,7 +131,19 @@ async def _async_validate_config_item(  # noqa: C901
 
         def _locate(path: tuple[Any, ...]) -> tuple[str, int | str] | None:
             """Return the file and the line the item at path is written at."""
-            if (annotation := find_annotation(data, list(path))) is None:
+            annotation = None
+            if (
+                uses_blueprint
+                and (instance_path := blueprint_inputs.async_instance_path(path))
+                is not None
+            ):
+                # The value of an input is written in the blueprint instance
+                annotation = find_annotation(
+                    blueprint_inputs.config_with_inputs, list(instance_path)
+                )
+            if annotation is None:
+                annotation = find_annotation(data, list(path))
+            if annotation is None:
                 return None
             return (
                 os.path.relpath(annotation[0], hass.config.config_dir),

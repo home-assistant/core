@@ -2274,6 +2274,19 @@ automation:
     triggers:
       - trigger: event
     actions: []
+
+  - alias: missing_section
+    triggers:
+      - trigger: event
+        event_type: test_event
+
+  - alias: blueprint_inputs
+    use_blueprint:
+      path: input_blueprint.yaml
+      input:
+        a_delay: -1
+        an_action:
+          dict: not allowed
 """,
     "included_automation.yaml": """\
 alias: included
@@ -2297,6 +2310,23 @@ triggers:
 actions:
   - delay: !input a_delay
   - not_an_action: 1
+""",
+    "blueprints/automation/input_blueprint.yaml": """\
+blueprint:
+  name: Input blueprint
+  domain: automation
+  input:
+    a_delay:
+    an_action:
+    a_default:
+      default: -1
+triggers:
+  - trigger: event
+    event_type: test_event
+actions:
+  - delay: !input a_delay
+  - action: !input an_action
+  - delay: !input a_default
 """,
 }
 
