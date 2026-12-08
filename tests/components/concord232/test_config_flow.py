@@ -39,11 +39,13 @@ from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
     CONF_CODE,
+    CONF_ENTITY_NAMESPACE,
     CONF_HOST,
     CONF_MODE,
     CONF_NAME,
     CONF_PLATFORM,
     CONF_PORT,
+    CONF_SCAN_INTERVAL,
     EVENT_HOMEASSISTANT_STOP,
     TargetKey,
 )
@@ -1564,6 +1566,83 @@ async def test_stopping_home_assistant_drops_the_pending_import(
 
     await finish_yaml_import(hass)
     assert not hass.config_entries.async_entries(DOMAIN)
+
+
+@pytest.mark.usefixtures("mock_concord232_client")
+@pytest.mark.parametrize(
+    ("alarm_keys", "sensor_keys", "expected_keys", "log"),
+    [
+        pytest.param(
+            {CONF_SCAN_INTERVAL: 30},
+            {CONF_ENTITY_NAMESPACE: "house", CONF_SCAN_INTERVAL: 60},
+            "`entity_namespace`, `scan_interval`",
+            "sets entity_namespace and scan_interval, which no longer applies",
+            id="both_keys_across_platforms",
+        ),
+        pytest.param(
+            {},
+            {CONF_SCAN_INTERVAL: 60},
+            "`scan_interval`",
+            "sets scan_interval, which no longer applies",
+            id="scan_interval_of_one_block",
+        ),
+        pytest.param(
+            {CONF_ENTITY_NAMESPACE: "house"},
+            {},
+            "`entity_namespace`",
+            "sets entity_namespace, which no longer applies",
+            id="entity_namespace_of_one_block",
+        ),
+    ],
+)
+async def test_yaml_namespace_and_scan_interval_raise_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
+    alarm_keys: dict[str, Any],
+    sensor_keys: dict[str, Any],
+    expected_keys: str,
+    log: str,
+) -> None:
+    """Test YAML options that no longer apply are reported once per server."""
+    assert await async_setup_component(
+        hass,
+        ALARM_DOMAIN,
+        {ALARM_DOMAIN: {CONF_PLATFORM: DOMAIN, **ALARM_YAML, **alarm_keys}},
+    )
+    assert await async_setup_component(
+        hass,
+        BINARY_SENSOR_DOMAIN,
+        {
+            BINARY_SENSOR_DOMAIN: [
+                {CONF_PLATFORM: DOMAIN, CONF_HOST: "localhost", **sensor_keys},
+                {CONF_PLATFORM: DOMAIN, CONF_HOST: "other.local"},
+            ]
+        },
+    )
+    await finish_yaml_import(hass)
+
+    issue = issue_registry.async_get_issue(
+        DOMAIN, "yaml_options_not_applied_localhost_5007"
+    )
+    assert issue is not None
+    assert issue.translation_key == "yaml_options_not_applied"
+    assert issue.translation_placeholders == {
+        "host": "localhost",
+        "port": "5007",
+        "keys": expected_keys,
+    }
+    assert log in caplog.text
+    # The server whose YAML does not set these options has no issue
+    assert not issue_registry.async_get_issue(
+        DOMAIN, "yaml_options_not_applied_other.local_5007"
+    )
+    assert "other.local:5007 sets" not in caplog.text
+
+    # The import itself is not affected, the entities are not namespaced
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 2
+    assert hass.states.get("alarm_control_panel.test_alarm") is not None
+    assert hass.states.get("binary_sensor.front_door") is not None
 
 
 @pytest.mark.usefixtures("mock_concord232_client")

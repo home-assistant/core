@@ -3,15 +3,24 @@
 import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime
+import logging
 
 from concord232 import client as concord232_client
 import requests
 from yarl import URL
 
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
-from homeassistant.const import CONF_HOST, CONF_PORT, EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.const import (
+    CONF_ENTITY_NAMESPACE,
+    CONF_HOST,
+    CONF_PORT,
+    CONF_SCAN_INTERVAL,
+    EVENT_HOMEASSISTANT_STOP,
+    Platform,
+)
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
@@ -19,8 +28,13 @@ from homeassistant.util.hass_dict import HassKey
 
 from .const import CONF_PLATFORMS, CONNECT_TIMEOUT, DOMAIN
 
+_LOGGER = logging.getLogger(__name__)
+
 # Seconds without a new YAML block of a server before its blocks are imported
 IMPORT_DEBOUNCE = 1.5
+
+# Options every YAML platform accepts that do not apply to a config entry
+IGNORED_YAML_KEYS = (CONF_ENTITY_NAMESPACE, CONF_SCAN_INTERVAL)
 
 
 @dataclass
@@ -31,6 +45,8 @@ class YamlImport:
     # Serializes the import flows of the server, see _async_import_pending
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     cancel_timer: CALLBACK_TYPE | None = None
+    # The IGNORED_YAML_KEYS the blocks of this server have set since startup
+    ignored_keys: set[str] = field(default_factory=set)
 
 
 DATA_YAML_IMPORTS: HassKey[dict[tuple[str, int], YamlImport]] = HassKey(
@@ -107,6 +123,7 @@ def async_import_yaml(hass: HomeAssistant, config: ConfigType) -> None:
 
     pending = imports.setdefault(server, YamlImport())
     pending.blocks.append(config)
+    pending.ignored_keys.update(key for key in IGNORED_YAML_KEYS if key in config)
 
     async def _async_import(_now: datetime) -> None:
         pending.cancel_timer = None
@@ -129,6 +146,8 @@ async def _async_import_pending(
     merges into it instead of creating a duplicate. The lock is scoped to
     the server, so a slow server does not hold up the import of another.
     """
+    if pending.ignored_keys:
+        _async_report_ignored_keys(hass, server, sorted(pending.ignored_keys))
     async with pending.lock:
         if not pending.blocks:
             # The flow of an earlier timer already imported these blocks
@@ -137,6 +156,41 @@ async def _async_import_pending(
         await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_IMPORT}, data=pending.blocks.pop(0)
         )
+
+
+@callback
+def _async_report_ignored_keys(
+    hass: HomeAssistant, server: tuple[str, int], keys: list[str]
+) -> None:
+    """Report YAML platform options that no longer apply to the entities.
+
+    The entities of a config entry are not created in an entity namespace
+    and are polled at the interval of the platform. Without unique IDs the
+    entities cannot be migrated to their old entity IDs.
+    """
+    host, port = server
+    _LOGGER.warning(
+        "The YAML configuration of the Concord232 server at %s:%s sets %s, "
+        "which no longer applies: entity IDs do not start with the entity "
+        "namespace and the entities are polled at the default interval",
+        host,
+        port,
+        " and ".join(keys),
+    )
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"yaml_options_not_applied_{host}_{port}",
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="yaml_options_not_applied",
+        translation_placeholders={
+            "host": host,
+            "port": str(port),
+            "keys": ", ".join(f"`{key}`" for key in keys),
+        },
+    )
 
 
 def _connect(url: str, load_zones: bool) -> concord232_client.Client:

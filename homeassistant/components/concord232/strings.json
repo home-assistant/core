@@ -32,6 +32,10 @@
     "yaml_alarm_panel_not_imported": {
       "description": "Your YAML configuration contains more than one alarm control panel for the concord232 server at {host}:{port}. Only one alarm control panel per server is supported now, so the panel named `{name}` was not imported and its entity no longer exists.\n\nUpdate the automations, scripts and dashboards that use it to use the alarm control panel that was imported for this server, then remove the extra alarm control panel from your configuration.yaml file.",
       "title": "YAML alarm control panel {name} was not imported"
+    },
+    "yaml_options_not_applied": {
+      "description": "Your YAML configuration for the concord232 server at {host}:{port} sets {keys}. These options no longer apply to the Concord232 entities.\n\nIf you set `entity_namespace`, the entity IDs no longer start with the namespace: for example, `binary_sensor.house_front_door` is now `binary_sensor.front_door`. Update the automations, scripts and dashboards that use the old entity IDs.\n\nIf you set `scan_interval`, the entities are now polled every 10 seconds. To poll at another interval, turn off polling for changes in the system options of the Concord232 entry and use an automation that calls the `homeassistant.update_entity` action.\n\nThen remove these options from the Concord232 configuration in your configuration.yaml file and restart Home Assistant.",
+      "title": "Concord232 YAML options no longer apply"
     }
   },
   "options": {
