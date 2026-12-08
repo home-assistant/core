@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 from freezegun.api import FrozenDateTimeFactory
+from pyhap.accessory_driver import AccessoryDriver
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
@@ -3375,6 +3376,12 @@ async def test_bridge_removed_while_it_starts(hass: HomeAssistant) -> None:
     with (
         patch.object(AccessoryAidStorage, "async_initialize", _slow_initialize),
         patch.object(HomeKit, "_async_register_bridge") as register,
+        patch.object(
+            HomeKit,
+            "_async_stop_accessories",
+            autospec=True,
+            side_effect=HomeKit._async_stop_accessories,
+        ) as stop_accessories,
     ):
         hass.async_create_task(hass.config_entries.async_reload(main))
         entry = hass.config_entries.async_get_entry(main)
@@ -3389,6 +3396,8 @@ async def test_bridge_removed_while_it_starts(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     register.assert_not_called()
+    # Its buttons and doorbells let go of their triggers
+    stop_accessories.assert_called_once_with(homekit)
     assert homekit.status == STATUS_STOPPED
 
 
@@ -3413,3 +3422,76 @@ async def test_failing_to_add_a_bridge_is_logged(
 
     assert "Could not add a bridge for the entities waiting for one" in caplog.text
     assert (await ws_client.overview())["waiting"] == ["switch.fountain"]
+
+
+async def test_bridge_stopped_while_saving_its_first_start(hass: HomeAssistant) -> None:
+    """Test a bridge stopped while it saves its first start does not run."""
+    _set_states(hass)
+
+    def _persist(_driver: AccessoryDriver) -> None:
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            entry.runtime_data.homekit.status = STATUS_STOPPED
+
+    with patch.object(AccessoryDriver, "persist", _persist):
+        main = await async_set_up_apple_home(hass, "recommended")
+
+    entry = hass.config_entries.async_get_entry(main)
+    assert entry is not None
+    assert entry.runtime_data.homekit.status == STATUS_STOPPED
+
+
+async def test_bridge_unloaded_while_it_waits_does_not_start(
+    hass: HomeAssistant,
+) -> None:
+    """Test a bridge unloaded while it waits to be converted does not start."""
+    _set_states(hass)
+    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge.add_to_hass(hass)
+    release = asyncio.Event()
+    paired = AppleHomeManager._async_paired
+
+    async def _slow_paired(
+        manager: AppleHomeManager, entry: MockConfigEntry
+    ) -> list[str]:
+        await release.wait()
+        return await paired(manager, entry)
+
+    hass.set_state(CoreState.not_running)
+    with (
+        patch.object(AppleHomeManager, "_async_paired", _slow_paired),
+        patch.object(HomeKit, "async_start", autospec=True) as start,
+    ):
+        await async_setup_homekit(hass)
+        hass.set_state(CoreState.running)
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        await hass.config_entries.async_unload(bridge.entry_id)
+
+        release.set()
+        await hass.async_block_till_done()
+
+    start.assert_not_called()
+
+
+async def test_pausing_counts_as_paused_from_the_start(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test Apple Home counts as paused while its entries switch off one by one.
+
+    A bridge it would otherwise add meanwhile would stay on.
+    """
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    manager = hass.data[DATA_MANAGER]
+    paused: list[bool] = []
+    set_disabled_by = hass.config_entries.async_set_disabled_by
+
+    async def _set_disabled_by(entry_id: str, disabled_by: Any) -> bool:
+        paused.append(manager.paused)
+        return await set_disabled_by(entry_id, disabled_by)
+
+    with patch.object(hass.config_entries, "async_set_disabled_by", _set_disabled_by):
+        await ws_client.command(type="homekit/set_enabled", enabled=False)
+
+    assert paused == [True, True]
