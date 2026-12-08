@@ -427,9 +427,9 @@
       'show_as': None,
     }),
     'media_player.tv': dict({
-      'entry_id': '<entry media player tv>',
+      'entry_id': '<entry media_player.tv>',
       'entry_ids': list([
-        '<entry media player tv>',
+        '<entry media_player.tv>',
       ]),
       'kind': 'accessory',
       'show_as': None,
@@ -452,7 +452,7 @@
         ]),
         'disabled': False,
         'entity_id': 'media_player.tv',
-        'entry_id': '<entry media player tv>',
+        'entry_id': '<entry media_player.tv>',
         'ip_address': None,
         'name': 'media player tv',
         'paired': False,
@@ -460,7 +460,7 @@
         'port': 21065,
         'setup_code': '<setup_code>',
         'status': 'running',
-        'title': 'media player tv',
+        'title': 'media_player.tv',
       }),
     ]),
     'bridges': list([

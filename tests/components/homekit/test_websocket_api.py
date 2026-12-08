@@ -3652,6 +3652,7 @@ async def test_pausing_skips_an_entry_removed_meanwhile(
         nonlocal calls
         calls += 1
         if calls == 1:
+            await hass.config_entries.async_remove(entry_id)
             raise UnknownEntry
         return await set_disabled_by(entry_id, disabled_by)
 
@@ -3659,6 +3660,10 @@ async def test_pausing_skips_an_entry_removed_meanwhile(
         await ws_client.command(type="homekit/set_enabled", enabled=False)
 
     assert calls == 2
+    assert all(
+        entry.disabled_by is ConfigEntryDisabler.USER
+        for entry in hass.config_entries.async_entries(DOMAIN)
+    )
 
 
 async def test_bridge_paired_meanwhile_is_not_removed(
