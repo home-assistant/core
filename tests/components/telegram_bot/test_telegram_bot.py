@@ -1758,7 +1758,13 @@ async def test_send_video(
 
 
 @pytest.mark.parametrize(
-    ("service_data", "get_kwargs", "translation_key", "translation_placeholders"),
+    (
+        "service_data",
+        "get_kwargs",
+        "translation_key",
+        "translation_placeholders",
+        "retry_warnings",
+    ),
     [
         pytest.param(
             {
@@ -1774,6 +1780,7 @@ async def test_send_video(
                 "url": "http://10.0.0.1:10443",
                 "error": "Server disconnected without sending a response.",
             },
+            [],
             id="server_disconnected",
         ),
         pytest.param(
@@ -1786,6 +1793,10 @@ async def test_send_video(
             {"return_value": AsyncMock(status_code=404, text="Success")},
             "failed_to_load_url_status",
             {"url": "https://mock:8443", "status_code": "404"},
+            [
+                f"Status code 404 (retry #{retry}) loading https://mock:8443"
+                for retry in range(1, 6)
+            ],
             id="status_code",
         ),
         pytest.param(
@@ -1795,6 +1806,7 @@ async def test_send_video(
             {"return_value": AsyncMock(status_code=200, content=b"")},
             "failed_to_load_url_empty",
             {"url": "https://mock"},
+            [f"Empty data (retry #{retry}) in https://mock" for retry in range(1, 6)],
             id="empty_response",
         ),
         pytest.param(
@@ -1814,6 +1826,7 @@ async def test_send_video(
                 "url": "URL",
                 "error": "Request URL is missing an 'http://' or 'https://' protocol.",
             },
+            [],
             id="invalid_url",
         ),
         pytest.param(
@@ -1828,6 +1841,7 @@ async def test_send_video(
                 "url": "URL",
                 "error": "Request URL is missing an 'http://' or 'https://' protocol.",
             },
+            [],
             id="no_scheme_with_secret",
         ),
         pytest.param(
@@ -1835,6 +1849,7 @@ async def test_send_video(
             {"side_effect": httpx2.InvalidURL("Invalid port: 'port'")},
             "failed_to_load_url",
             {"url": "URL", "error": "Invalid port: 'port'"},
+            [],
             id="invalid_port_with_credentials",
         ),
     ],
@@ -1847,6 +1862,7 @@ async def test_send_video_url_error(
     get_kwargs: dict[str, Any],
     translation_key: str,
     translation_placeholders: dict[str, str],
+    retry_warnings: list[str],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test loading a URL fails with only the origin of the URL in errors and logs."""
@@ -1870,13 +1886,11 @@ async def test_send_video_url_error(
     assert err.value.translation_domain == DOMAIN
     assert err.value.translation_key == translation_key
     assert err.value.translation_placeholders == translation_placeholders
-    messages = [record.getMessage() for record in caplog.records]
-    origin = translation_placeholders["url"]
-    if translation_key == "failed_to_load_url_status":
-        status_code = translation_placeholders["status_code"]
-        assert f"Status code {status_code} (retry #5) loading {origin}" in messages
-    elif translation_key == "failed_to_load_url_empty":
-        assert f"Empty data (retry #5) in {origin}" in messages
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+    ] == retry_warnings
     assert "secret" not in caplog.text
 
 
