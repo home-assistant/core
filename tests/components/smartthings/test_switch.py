@@ -275,8 +275,8 @@ async def test_ac_purify_switch(
 @pytest.mark.parametrize(
     ("action", "option", "expected_state"),
     [
-        (SERVICE_TURN_ON, "Light_Off", STATE_ON),
-        (SERVICE_TURN_OFF, "Light_On", STATE_OFF),
+        (SwitchService.TURN_ON, "Light_Off", STATE_ON),
+        (SwitchService.TURN_OFF, "Light_On", STATE_OFF),
     ],
 )
 async def test_ac_ocf_display_lighting_switch(
@@ -305,7 +305,7 @@ async def test_ac_ocf_display_lighting_switch(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -400,8 +400,8 @@ async def test_ac_ocf_display_lighting_command_quota_exceeded(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "switch.clim_salon_display_lighting"},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "switch.clim_salon_display_lighting"},
             blocking=True,
         )
 

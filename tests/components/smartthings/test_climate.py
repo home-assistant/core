@@ -230,6 +230,7 @@ async def test_ac_set_hvac_mode_switch_on_fails(
         "Command failed"
     )
     await setup_integration(hass, mock_config_entry)
+    devices.execute_device_command.reset_mock()
 
     with pytest.raises(SmartThingsConnectionError):
         await hass.services.async_call(
