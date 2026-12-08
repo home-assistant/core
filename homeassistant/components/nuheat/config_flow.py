@@ -5,32 +5,28 @@ import logging
 from typing import Any, override
 
 from chemelex_nuheat import (
+    InvalidAccountSubjectError,
     NuHeatApiError,
     NuHeatAuthError,
     NuHeatClient,
     NuHeatDataError,
     NuHeatPermissionError,
     NuHeatRateLimitError,
+    account_subject_from_access_token,
 )
 from probatio import Schema
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlowResult
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_TOKEN
-from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers import (
+    config_entry_oauth2_flow,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .account_identity import (
-    InvalidAccountSubjectError,
-    account_subject_from_entry_data,
-)
-from .const import DOMAIN, OAUTH_SCOPES
-from .migration import (
-    OAUTH_CONFIG_ENTRY_VERSION,
-    MigrationAccountMismatchError,
-    async_consolidate_legacy_entries,
-    async_resume_migration_cleanup,
-    is_legacy_entry,
-)
+from . import NuHeatConfigEntry
+from .const import CONF_SERIAL_NUMBER, DOMAIN, OAUTH_SCOPES
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,19 +37,7 @@ class NuHeatConfigFlow(
     """Handle NuHeat OAuth2 setup, migration, and reauthentication."""
 
     DOMAIN = DOMAIN
-    VERSION = OAUTH_CONFIG_ENTRY_VERSION
-
-    @override
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Check we have the cloud integration set up."""
-        if "cloud" not in self.hass.config.components:
-            return self.async_abort(
-                reason="cloud_not_enabled",
-                description_placeholders={"default_config": "default_config"},
-            )
-        return await super().async_step_user(user_input)
+    VERSION = 2
 
     @property
     @override
@@ -67,15 +51,17 @@ class NuHeatConfigFlow(
 
     @override
     async def async_oauth_create_entry(self, data: dict[str, Any]) -> ConfigFlowResult:
-        token = data[CONF_TOKEN]
+        access_token = data[CONF_TOKEN].get(CONF_ACCESS_TOKEN)
+        if not isinstance(access_token, str):
+            return self.async_abort(reason="invalid_account_identity")
 
         try:
-            unique_id = account_subject_from_entry_data(data)
+            unique_id = account_subject_from_access_token(access_token)
         except InvalidAccountSubjectError:
             return self.async_abort(reason="invalid_account_identity")
 
         async def async_access_token(force_refresh: bool) -> str:
-            return token[CONF_ACCESS_TOKEN]
+            return access_token
 
         api = NuHeatClient(async_get_clientsession(self.hass), async_access_token)
         try:
@@ -91,40 +77,21 @@ class NuHeatConfigFlow(
             return self.async_abort(reason="cannot_connect")
 
         account_title = account.username or "NuHeat"
-        await self.async_set_unique_id(unique_id)
+        account_entry = await self.async_set_unique_id(unique_id)
 
         if self.source == SOURCE_REAUTH:
             entry = self._get_reauth_entry()
-            if is_legacy_entry(entry):
-                try:
-                    migration_result = await async_consolidate_legacy_entries(
-                        self.hass,
-                        entry,
-                        oauth_data=data,
-                        account_unique_id=unique_id,
-                        account_title=account_title,
-                        thermostats=thermostats,
-                    )
-                except MigrationAccountMismatchError:
-                    return self.async_abort(reason="migration_account_mismatch")
-                except Exception:  # noqa: BLE001
-                    return self.async_abort(reason="migration_failed")
-                result = self.async_abort(reason="migration_successful")
-                if migration_result.pending_cleanup_entry_ids:
-                    migration_result.anchor_entry.async_create_task(
-                        self.hass,
-                        async_resume_migration_cleanup(
-                            self.hass, migration_result.anchor_entry
-                        ),
-                        "deferred NuHeat migration cleanup",
-                        eager_start=False,
-                    )
-                return result
+            if CONF_TOKEN not in entry.data:
+                return await self._async_migrate_legacy_entries(
+                    entry,
+                    account_entry=account_entry,
+                    serials={thermostat.serial_number for thermostat in thermostats},
+                    unique_id=unique_id,
+                    title=account_title,
+                    data=data,
+                )
 
             self._abort_if_unique_id_mismatch(reason="reauth_account_mismatch")
-            self.hass.config_entries.async_update_entry(
-                entry, version=OAUTH_CONFIG_ENTRY_VERSION
-            )
             return self.async_update_reload_and_abort(
                 entry, title=account_title, data_updates=data
             )
@@ -132,11 +99,94 @@ class NuHeatConfigFlow(
         self._abort_if_unique_id_configured()
         return self.async_create_entry(title=account_title, data=data)
 
+    async def _async_migrate_legacy_entries(
+        self,
+        entry: NuHeatConfigEntry,
+        *,
+        account_entry: NuHeatConfigEntry | None,
+        serials: set[str],
+        unique_id: str,
+        title: str,
+        data: dict[str, Any],
+    ) -> ConfigFlowResult:
+        """Consolidate legacy thermostats belonging to the authorized account."""
+        if entry.data[CONF_SERIAL_NUMBER] not in serials:
+            return self.async_abort(reason="migration_account_mismatch")
+
+        config_entries = self.hass.config_entries
+        target = account_entry or entry
+        device_registry = dr.async_get(self.hass)
+        entity_registry = er.async_get(self.hass)
+        legacy_devices = [
+            (
+                legacy,
+                dr.async_entries_for_config_entry(device_registry, legacy.entry_id),
+            )
+            for legacy in config_entries.async_entries(DOMAIN)
+            if legacy is not target
+            and CONF_TOKEN not in legacy.data
+            and legacy.data.get(CONF_SERIAL_NUMBER) in serials
+        ]
+
+        target_devices = dr.async_entries_for_config_entry(
+            device_registry, target.entry_id
+        )
+        identifiers = {
+            identifier for device in target_devices for identifier in device.identifiers
+        }
+        connections = {
+            connection for device in target_devices for connection in device.connections
+        }
+        for _, devices in legacy_devices:
+            for device in devices:
+                if (
+                    identifiers & device.identifiers
+                    or connections & device.connections
+                    or any(
+                        device_registry.async_get_child_device_by_identifier(
+                            identifier, target.entry_id
+                        )
+                        for identifier in device.identifiers
+                    )
+                ):
+                    return self.async_abort(reason="migration_device_conflict")
+                identifiers.update(device.identifiers)
+                connections.update(device.connections)
+
+        for legacy, devices in legacy_devices:
+            # Moving the device first can remove entities still owned by the old entry.
+            for entity in er.async_entries_for_config_entry(
+                entity_registry, legacy.entry_id
+            ):
+                entity_registry.async_update_entity(
+                    entity.entity_id, config_entry_id=target.entry_id
+                )
+            for device in devices:
+                device_registry.async_update_device(
+                    device.id, new_config_entry_id=target.entry_id
+                )
+
+        for legacy, _ in legacy_devices:
+            if legacy is not entry:
+                await config_entries.async_remove(legacy.entry_id)
+
+        # A disabled legacy entry can reauthenticate before Core migrates it.
+        config_entries.async_update_entry(
+            target, unique_id=unique_id, title=title, data=data, version=self.VERSION
+        )
+        result = self.async_update_reload_and_abort(target)
+        if target is not entry:
+            # Let the flow finish before Core removes its reauth entry.
+            self.hass.async_create_task(
+                config_entries.async_remove(entry.entry_id), eager_start=False
+            )
+        return result
+
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
         """Start reauthentication."""
-        if is_legacy_entry(self._get_reauth_entry()):
+        if CONF_TOKEN not in entry_data:
             return await self.async_step_migration_confirm()
         return await self.async_step_reauth_confirm()
 

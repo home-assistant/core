@@ -1,8 +1,5 @@
 """Support for NuHeat thermostats."""
 
-from asyncio import timeout
-from dataclasses import dataclass
-
 from chemelex_nuheat import NuHeatApiError, NuHeatAuthError, NuHeatClient
 
 from homeassistant.config_entries import ConfigEntry
@@ -10,11 +7,9 @@ from homeassistant.const import CONF_TOKEN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
-    ConfigEntryError,
     ConfigEntryNotReady,
-    OAuth2TokenRequestError,
+    OAuth2TokenRequestBaseError,
     OAuth2TokenRequestReauthError,
-    OAuth2TokenRequestTransientError,
 )
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -24,39 +19,20 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
     async_get_config_entry_implementation,
 )
 
-from .const import DOMAIN
+from .const import CONF_SERIAL_NUMBER, DOMAIN
 from .coordinator import NuHeatCoordinator
-from .migration import (
-    OAUTH_CONFIG_ENTRY_VERSION,
-    async_resume_migration_cleanup,
-    is_legacy_entry,
-    is_pending_cleanup_entry,
-    migration_reload_active,
-)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PLATFORMS = [Platform.CLIMATE]
 
 
-@dataclass(slots=True)
-class NuHeatRuntimeData:
-    """Runtime objects for a NuHeat account."""
-
-    api: NuHeatClient
-    coordinator: NuHeatCoordinator
-    oauth_session: OAuth2Session
-
-
-type NuHeatConfigEntry = ConfigEntry[NuHeatRuntimeData]
+type NuHeatConfigEntry = ConfigEntry[NuHeatCoordinator]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: NuHeatConfigEntry) -> None:
     """Set up NuHeat from an OAuth config entry."""
-    if is_pending_cleanup_entry(entry):
-        # Deleting the initiating entry during reauth would abort its flow.
-        return
-    if is_legacy_entry(entry):
+    if CONF_TOKEN not in entry.data:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,
             translation_key="legacy_migration_required",
@@ -81,57 +57,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: NuHeatConfigEntry) -> No
             await oauth_session.async_ensure_token_valid()
         except OAuth2TokenRequestReauthError as err:
             raise NuHeatAuthError("NuHeat authorization expired") from err
-        except (OAuth2TokenRequestTransientError, OAuth2TokenRequestError) as err:
+        except OAuth2TokenRequestBaseError as err:
             raise NuHeatApiError("Unable to refresh NuHeat authorization") from err
         return oauth_session.token["access_token"]
-
-    try:
-        async with timeout(30):
-            await oauth_session.async_ensure_token_valid()
-    except TimeoutError as err:
-        raise ConfigEntryNotReady("NuHeat token validation timed out") from err
-    except OAuth2TokenRequestReauthError as err:
-        raise ConfigEntryAuthFailed("NuHeat authorization expired") from err
-    except (OAuth2TokenRequestTransientError, OAuth2TokenRequestError) as err:
-        raise ConfigEntryNotReady("Unable to refresh NuHeat authorization") from err
 
     api = NuHeatClient(
         async_get_clientsession(hass), async_access_token, include_schedule_details=True
     )
     coordinator = NuHeatCoordinator(hass, entry, api)
-    try:
-        await coordinator.async_config_entry_first_refresh()
-    except ConfigEntryNotReady:
-        await coordinator.async_shutdown()
-        raise
+    await coordinator.async_config_entry_first_refresh()
 
-    entry.runtime_data = NuHeatRuntimeData(api, coordinator, oauth_session)
+    entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    if not migration_reload_active():
-        await async_resume_migration_cleanup(hass, entry)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: NuHeatConfigEntry) -> None:
     """Unload NuHeat."""
-    if is_pending_cleanup_entry(entry):
-        return
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: NuHeatConfigEntry) -> None:
-    """Retain legacy entries until their user-assisted OAuth conversion."""
-    if is_legacy_entry(entry):
-        # Legacy entries intentionally remain version 1 so their stored schema
-        # is distinguishable and reversible until OAuth validation succeeds.
-        return
-    if is_pending_cleanup_entry(entry):
-        if entry.version < OAUTH_CONFIG_ENTRY_VERSION:
-            hass.config_entries.async_update_entry(
-                entry, version=OAUTH_CONFIG_ENTRY_VERSION
-            )
-        return
-    if entry.version < OAUTH_CONFIG_ENTRY_VERSION:
-        raise ConfigEntryError(
-            translation_domain=DOMAIN,
-            translation_key="unsupported_configuration_version",
+    """Migrate a legacy thermostat entry to reauthentication."""
+    if entry.version == 1:
+        hass.config_entries.async_update_entry(
+            entry, data={CONF_SERIAL_NUMBER: entry.data[CONF_SERIAL_NUMBER]}, version=2
         )

@@ -1,10 +1,7 @@
 """Climate entities for NuHeat thermostats."""
 
-from asyncio import Lock, Task, current_task, gather, timeout
-from collections.abc import AsyncIterator, Awaitable
-from contextlib import asynccontextmanager
+from datetime import datetime
 from math import ceil
-from time import monotonic
 from typing import Any, override
 
 from chemelex_nuheat import (
@@ -16,6 +13,7 @@ from chemelex_nuheat import (
     ScheduleMode,
     Thermostat,
     ThermostatState,
+    encode_temperature,
 )
 
 from homeassistant.components.climate import (
@@ -35,18 +33,48 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import NuHeatConfigEntry
-from .behavior import (
-    api_mode_for_hvac_mode,
-    api_mode_for_preset,
-    hvac_mode_for_thermostat,
-    preset_for_thermostat,
-    setpoint_command_mode,
+from .const import (
+    DOMAIN,
+    PRESET_MODES,
+    PRESET_PERMANENT_HOLD,
+    PRESET_RUN,
+    PRESET_TEMPORARY_HOLD,
 )
-from .const import DOMAIN, PRESET_MODES
 from .coordinator import NuHeatCoordinator
 
-CONTROL_OPERATION_TIMEOUT = 30.0
-COMMAND_TARGET_MAX_AGE = 30.0
+PARALLEL_UPDATES = 1
+
+STATE_TO_MODE = {
+    ThermostatState.SCHEDULED: HVACMode.AUTO,
+    ThermostatState.STANDBY: HVACMode.OFF,
+    ThermostatState.MANUAL: HVACMode.HEAT,
+    ThermostatState.TIMED_HOLD: HVACMode.HEAT,
+    ThermostatState.PERMANENT_HOLD: HVACMode.HEAT,
+    ThermostatState.AMBIGUOUS_MANUAL_OR_PERMANENT_HOLD: HVACMode.HEAT,
+}
+STATE_TO_PRESET = {
+    ThermostatState.SCHEDULED: PRESET_RUN,
+    ThermostatState.TIMED_HOLD: PRESET_TEMPORARY_HOLD,
+    ThermostatState.PERMANENT_HOLD: PRESET_PERMANENT_HOLD,
+}
+PRESET_TO_COMMAND = {
+    PRESET_RUN: ScheduleMode.AUTO,
+    PRESET_TEMPORARY_HOLD: ScheduleMode.HOLD_UNTIL_NEXT_SCHEDULE,
+    PRESET_PERMANENT_HOLD: ScheduleMode.PERMANENT_HOLD,
+}
+COMMAND_TO_STATE = {
+    ScheduleMode.AUTO: ThermostatState.SCHEDULED,
+    ScheduleMode.HOLD_UNTIL_NEXT_SCHEDULE: ThermostatState.TIMED_HOLD,
+    ScheduleMode.PERMANENT_HOLD: ThermostatState.PERMANENT_HOLD,
+    ScheduleMode.MANUAL: ThermostatState.MANUAL,
+}
+SETPOINT_MODE = {
+    ThermostatState.SCHEDULED: ScheduleMode.HOLD_UNTIL_NEXT_SCHEDULE,
+    ThermostatState.TIMED_HOLD: ScheduleMode.HOLD_UNTIL_NEXT_SCHEDULE,
+    ThermostatState.PERMANENT_HOLD: ScheduleMode.PERMANENT_HOLD,
+    ThermostatState.STANDBY: ScheduleMode.PERMANENT_HOLD,
+    ThermostatState.MANUAL: ScheduleMode.MANUAL,
+}
 
 
 async def async_setup_entry(
@@ -55,7 +83,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Create the thermostats present during initial setup."""
-    coordinator = entry.runtime_data.coordinator
+    coordinator = entry.runtime_data
     async_add_entities(
         NuHeatClimateEntity(coordinator, serial) for serial in sorted(coordinator.data)
     )
@@ -81,132 +109,11 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
         """Initialize one serial-based climate entity."""
         super().__init__(coordinator)
         self._serial_number = serial_number
-        self._setpoint_lock = Lock()
-        self._control_tasks: set[Task[Any]] = set()
-        self._controls_unloading = False
         self._attr_unique_id = serial_number
-        # Command construction only; entity properties always use cloud data.
-        self._successful_target: tuple[float, float, Thermostat] | None = None
-        self._target_outcome_unknown = False
-        self._uncertain_target: (
-            tuple[float, Thermostat, ThermostatState | None] | None
+        self._unloading = False
+        self._pending: (
+            tuple[Thermostat, ThermostatState, int | None, datetime | None] | None
         ) = None
-        self._permanent_hold_reply: tuple[Thermostat, float, bool] | None = None
-
-    async def _async_write(
-        self,
-        request: Awaitable[Thermostat],
-        *,
-        target: float | None = None,
-        clear_target: bool = False,
-        hold_target: tuple[float, ThermostatState] | None = None,
-    ) -> Thermostat:
-        """Keep command safety separate from displayed thermostat state."""
-        sample = self.thermostat
-        uncertain = (
-            (target, sample, None)
-            if target is not None
-            else (hold_target[0], sample, hold_target[1])
-            if hold_target is not None
-            else None
-        )
-        try:
-            reply = await request
-        except (NuHeatRateLimitError, NuHeatPermissionError) as err:
-            if err.write_applied:
-                self._successful_target = None
-                self._target_outcome_unknown = True
-                self._uncertain_target = uncertain
-            raise
-        except BaseException:
-            # Includes cancellation after invoking the SDK. The outcome is unknown.
-            self._successful_target = None
-            self._target_outcome_unknown = True
-            self._uncertain_target = uncertain
-            raise
-        if clear_target:
-            self._permanent_hold_reply = None
-            self._successful_target = None
-            self._target_outcome_unknown = False
-            self._uncertain_target = None
-        elif target is not None:
-            self._successful_target = (target, monotonic(), sample)
-            self._target_outcome_unknown = False
-            self._uncertain_target = None
-            self._reconcile_successful_target()
-        return reply
-
-    def _check_control_available(self) -> None:
-        if self._controls_unloading or self.coordinator.shutdown_requested:
-            raise HomeAssistantError("NuHeat is unloading")
-        if remaining := self.coordinator.cooldown_remaining:
-            raise NuHeatRateLimitError(remaining)
-
-    @asynccontextmanager
-    async def _control_operation(self) -> AsyncIterator[None]:
-        """Serialize bounded controls without queuing writes through cooldown."""
-        task = current_task()
-        try:
-            self._check_control_available()
-            if task is not None:
-                self._control_tasks.add(task)
-            async with timeout(CONTROL_OPERATION_TIMEOUT):
-                async with self._setpoint_lock:
-                    self._check_control_available()
-                    try:
-                        yield
-                    finally:
-                        if not self._controls_unloading:
-                            self.coordinator.async_schedule_reconciliation()
-        except NuHeatRateLimitError as err:
-            if err.write_applied:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN, translation_key="write_unconfirmed"
-                ) from err
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="rate_limited",
-                translation_placeholders={"seconds": str(ceil(err.remaining))},
-            ) from err
-        except NuHeatPermissionError as err:
-            if err.write_applied:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN, translation_key="write_unconfirmed"
-                ) from err
-            raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="permission_denied"
-            ) from err
-        except NuHeatAuthError as err:
-            if entry := self.coordinator.config_entry:
-                entry.async_start_reauth(self.hass)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="authorization_expired"
-            ) from err
-        except (NuHeatApiError, NuHeatDataError) as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="request_failed"
-            ) from err
-        except TimeoutError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="request_timeout"
-            ) from err
-        finally:
-            if task is not None:
-                self._control_tasks.discard(task)
-
-    @override
-    async def async_will_remove_from_hass(self) -> None:
-        self._controls_unloading = True
-        tasks = self._control_tasks - {current_task()}
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await gather(*tasks, return_exceptions=True)
-        self._successful_target = None
-        self._target_outcome_unknown = False
-        self._uncertain_target = None
-        self._permanent_hold_reply = None
-        await super().async_will_remove_from_hass()
 
     @property
     def thermostat(self) -> Thermostat:
@@ -216,9 +123,7 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
     @property
     @override
     def available(self) -> bool:
-        return super().available and self.coordinator.is_thermostat_available(
-            self._serial_number
-        )
+        return self.coordinator.is_thermostat_available(self._serial_number)
 
     @property
     @override
@@ -235,12 +140,12 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
     @property
     @override
     def hvac_mode(self) -> HVACMode | None:
-        return hvac_mode_for_thermostat(self.thermostat)
+        return STATE_TO_MODE.get(self.thermostat.state)
 
     @property
     @override
     def preset_mode(self) -> str | None:
-        return preset_for_thermostat(self.thermostat)
+        return STATE_TO_PRESET.get(self.thermostat.state)
 
     @property
     @override
@@ -249,99 +154,133 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
             return HVACAction.OFF
         return HVACAction.HEATING if self.thermostat.heating else HVACAction.IDLE
 
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        self._unloading = True
+        await super().async_will_remove_from_hass()
+
     @callback
-    def _reconcile_successful_target(self) -> None:
-        if self._successful_target is None:
+    def _confirm_pending(self) -> None:
+        if not self.available or self._pending is None:
             return
-        target, _, previous_sample = self._successful_target
-        thermostat = self.thermostat
-        temperature = thermostat.target_temperature
+        previous, state, target, hold_until = self._pending
+        sample = self.thermostat
         if (
-            thermostat is not previous_sample
-            and self.coordinator.is_thermostat_available(self._serial_number)
-            and temperature is not None
-            and DEFAULT_MIN_TEMP <= temperature <= DEFAULT_MAX_TEMP
-            and round(temperature, 2) == round(target, 2)
+            sample is not previous
+            and sample.state is state
+            and (target is None or sample.raw_target_temperature == target)
+            and (hold_until is None or sample.hold_until == hold_until)
         ):
-            self._successful_target = None
+            self._pending = None
 
     @override
     @callback
     def _handle_coordinator_update(self) -> None:
-        self._reconcile_successful_target()
-        self._reconcile_permanent_hold()
-        self._reconcile_uncertain_target()
+        self._confirm_pending()
         super()._handle_coordinator_update()
 
-    @callback
-    def _reconcile_permanent_hold(self) -> None:
-        if self._permanent_hold_reply is None:
-            return
-        previous, written_at, _ = self._permanent_hold_reply
-        sample = self.thermostat
-        available = self.coordinator.is_thermostat_available(self._serial_number)
-        expired = monotonic() - written_at >= COMMAND_TARGET_MAX_AGE
-        if available and (
-            sample.state is ThermostatState.PERMANENT_HOLD
-            or (sample is not previous and expired)
-        ):
-            self._permanent_hold_reply = None
+    def _confirmed_sample(self) -> Thermostat:
+        """Read confirmed cloud inputs for a dependent write."""
+        self._confirm_pending()
+        if not self.available or self._pending is not None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="command_unconfirmed"
+            )
+        return self.thermostat
 
-    def _confirmed_permanent_hold(self) -> bool:
-        """Use a confirmed command reply until coordinator data catches up."""
-        self._reconcile_permanent_hold()
-        if self._permanent_hold_reply is None:
-            return False
-        _, written_at, confirmed = self._permanent_hold_reply
-        if (
-            confirmed
-            and self.coordinator.is_thermostat_available(self._serial_number)
-            and monotonic() - written_at < COMMAND_TARGET_MAX_AGE
-        ):
-            return True
-        raise ServiceValidationError(
-            translation_domain=DOMAIN, translation_key="hold_mode_unconfirmed"
+    async def _async_command(
+        self,
+        mode: ScheduleMode,
+        temperature: float | None = None,
+        hold_until: datetime | None = None,
+        *,
+        standby: bool = False,
+    ) -> None:
+        """Send one command and use coordinator readback to confirm its inputs."""
+        if self._unloading:
+            raise HomeAssistantError("NuHeat is unloading")
+
+        previous = self._pending
+        self._pending = (
+            self.thermostat,
+            ThermostatState.STANDBY if standby else COMMAND_TO_STATE[mode],
+            encode_temperature(temperature) if temperature is not None else None,
+            hold_until,
         )
-
-    @callback
-    def _reconcile_uncertain_target(self) -> None:
-        if self._target_outcome_unknown and self._uncertain_target is not None:
-            target, previous_sample, state = self._uncertain_target
-            sample = self.thermostat
-            temperature = sample.target_temperature
-            if (
-                self.coordinator.is_thermostat_available(self._serial_number)
-                and sample is not previous_sample
-                and (state is None or sample.state is state)
-                and temperature is not None
-                and round(temperature, 2) == round(target, 2)
-            ):
-                self._target_outcome_unknown = False
-                self._uncertain_target = None
-
-    def _command_temperature(self) -> float:
-        temperature = self.thermostat.target_temperature
-        self._reconcile_uncertain_target()
-        self._reconcile_successful_target()
-        if self._successful_target is not None and not self._target_outcome_unknown:
-            target, written_at, previous_sample = self._successful_target
-            if (
-                self.coordinator.is_thermostat_available(self._serial_number)
-                and self.thermostat is not previous_sample
-                and temperature is not None
-                and DEFAULT_MIN_TEMP <= temperature <= DEFAULT_MAX_TEMP
-                and monotonic() - written_at >= COMMAND_TARGET_MAX_AGE
-            ):
-                self._successful_target = None
-            elif (
-                self.coordinator.is_thermostat_available(self._serial_number)
-                and monotonic() - written_at < COMMAND_TARGET_MAX_AGE
-            ):
-                temperature = target
+        try:
+            if standby:
+                await self.coordinator.api.set_standby(self._serial_number)
             else:
-                temperature = None
-        if self._target_outcome_unknown:
-            temperature = None
+                await self.coordinator.api.set_schedule_mode(
+                    self._serial_number,
+                    mode,
+                    temperature=temperature,
+                    hold_until=hold_until,
+                )
+        except (NuHeatPermissionError, NuHeatRateLimitError) as err:
+            if err.write_applied:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="write_unconfirmed"
+                ) from err
+            self._pending = previous
+            if isinstance(err, NuHeatRateLimitError):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="rate_limited",
+                    translation_placeholders={"seconds": str(ceil(err.remaining))},
+                ) from err
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="permission_denied"
+            ) from err
+        except NuHeatAuthError as err:
+            if entry := self.coordinator.config_entry:
+                entry.async_start_reauth(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="authorization_expired"
+            ) from err
+        except (NuHeatApiError, NuHeatDataError) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="request_failed"
+            ) from err
+        finally:
+            if not self._unloading and self._pending is not None:
+                await self.coordinator.async_request_refresh()
+
+    @override
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
+            return
+        requested_mode = kwargs.get(ClimateServiceArgument.HVAC_MODE)
+        if requested_mode is HVACMode.OFF:
+            await self.async_turn_off()
+            return
+        if requested_mode is HVACMode.HEAT:
+            await self._async_command(ScheduleMode.PERMANENT_HOLD, temperature)
+            return
+
+        sample = self._confirmed_sample()
+        mode = SETPOINT_MODE.get(sample.state)
+        if requested_mode is HVACMode.AUTO and sample.state in (
+            ThermostatState.MANUAL,
+            ThermostatState.STANDBY,
+        ):
+            mode = ScheduleMode.HOLD_UNTIL_NEXT_SCHEDULE
+        if mode is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unsupported_state",
+                translation_placeholders={"state": sample.state},
+            )
+        hold_until = (
+            sample.hold_until if sample.state is ThermostatState.TIMED_HOLD else None
+        )
+        await self._async_command(mode, temperature, hold_until)
+
+    async def _async_set_mode(self, mode: ScheduleMode) -> None:
+        if mode is ScheduleMode.AUTO:
+            await self._async_command(mode)
+            return
+        temperature = self._confirmed_sample().target_temperature
         if (
             temperature is None
             or not DEFAULT_MIN_TEMP <= temperature <= DEFAULT_MAX_TEMP
@@ -349,107 +288,32 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="target_temperature_required"
             )
-        return temperature
-
-    @override
-    async def async_set_temperature(self, **kwargs: Any) -> None:
-        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
-            return
-        async with self._control_operation():
-            requested_mode = kwargs.get(ClimateServiceArgument.HVAC_MODE)
-            if requested_mode is HVACMode.OFF:
-                await self._async_write(
-                    self.coordinator.api.set_standby(self._serial_number),
-                    clear_target=True,
-                )
-                return
-            if requested_mode is None and (
-                self._confirmed_permanent_hold() or self.hvac_mode is HVACMode.OFF
-            ):
-                requested_mode = HVACMode.HEAT
-            try:
-                mode = setpoint_command_mode(self.thermostat, requested_mode)
-            except ValueError as err:
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="unsupported_state",
-                    translation_placeholders={"state": self.thermostat.state},
-                ) from err
-            command: dict[str, Any] = {"mode": mode}
-            if (
-                requested_mode is None
-                and mode is ScheduleMode.HOLD_UNTIL_NEXT_SCHEDULE
-                and self.thermostat.state is ThermostatState.TIMED_HOLD
-                and self.thermostat.hold_until is not None
-            ):
-                command["hold_until"] = self.thermostat.hold_until
-            await self._async_write(
-                self.coordinator.api.set_target_temperature(
-                    self._serial_number, float(temperature), **command
-                ),
-                target=float(temperature),
-            )
-
-    async def _async_set_mode(self, mode: ScheduleMode) -> None:
-        if mode is ScheduleMode.AUTO:
-            await self._async_write(
-                self.coordinator.api.set_schedule_mode(self._serial_number, mode),
-                clear_target=True,
-            )
-        else:
-            previous = self.thermostat
-            target = self._command_temperature()
-            state = (
-                ThermostatState.PERMANENT_HOLD
-                if mode is ScheduleMode.PERMANENT_HOLD
-                else ThermostatState.TIMED_HOLD
-            )
-            reply = await self._async_write(
-                self.coordinator.api.set_schedule_mode(
-                    self._serial_number, mode, temperature=target
-                ),
-                hold_target=(target, state),
-            )
-            self._reconcile_permanent_hold()
-            self._permanent_hold_reply = (
-                (previous, monotonic(), reply.state is ThermostatState.PERMANENT_HOLD)
-                if mode is ScheduleMode.PERMANENT_HOLD
-                else None
-            )
+        await self._async_command(mode, temperature)
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
-        async with self._control_operation():
-            if hvac_mode is HVACMode.OFF:
-                await self._async_write(
-                    self.coordinator.api.set_standby(self._serial_number),
-                    clear_target=True,
-                )
-            else:
-                await self._async_set_mode(api_mode_for_hvac_mode(hvac_mode))
+        if hvac_mode is HVACMode.OFF:
+            await self.async_turn_off()
+        else:
+            await self._async_set_mode(
+                ScheduleMode.AUTO
+                if hvac_mode is HVACMode.AUTO
+                else ScheduleMode.PERMANENT_HOLD
+            )
 
     @override
     async def async_turn_off(self) -> None:
-        """Enter frost-protected Standby, not electrical isolation."""
-        await self.async_set_hvac_mode(HVACMode.OFF)
+        """Enter frost-protected Standby."""
+        await self._async_command(ScheduleMode.MANUAL, standby=True)
 
     @override
     async def async_turn_on(self) -> None:
-        """Exit Standby and resume the schedule."""
-        await self.async_set_hvac_mode(HVACMode.AUTO)
+        """Resume the schedule."""
+        await self._async_command(ScheduleMode.AUTO)
 
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
-        async with self._control_operation():
-            try:
-                mode = api_mode_for_preset(preset_mode)
-            except ValueError as err:
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="unsupported_preset",
-                    translation_placeholders={"preset": preset_mode},
-                ) from err
-            await self._async_set_mode(mode)
+        await self._async_set_mode(PRESET_TO_COMMAND[preset_mode])
 
     @property
     @override

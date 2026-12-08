@@ -9,9 +9,17 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant import config_entries
+from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
+from homeassistant.components.nuheat.const import DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers import (
+    area_registry as ar,
+    config_entry_oauth2_flow,
+    device_registry as dr,
+    entity_registry as er,
+    label_registry as lr,
+)
 from homeassistant.helpers.config_entry_oauth2_flow import AbstractOAuth2Implementation
 
 
@@ -88,7 +96,6 @@ async def complete_oauth_flow(
     confirmation_step: str | None = None,
 ) -> config_entries.ConfigFlowResult:
     """Complete user setup or reauthentication through the public flow manager."""
-    hass.config.components.add("cloud")
     with patch(
         "homeassistant.helpers.config_entry_oauth2_flow.async_get_implementations",
         return_value={implementation.domain: implementation},
@@ -129,3 +136,51 @@ async def complete_oauth_flow(
         assert response.status == 200
         assert response.headers["content-type"] == "text/html; charset=utf-8"
         return await hass.config_entries.flow.async_configure(result["flow_id"])
+
+
+def create_customized_registry_records(
+    hass: HomeAssistant, entry: MockConfigEntry, serial_number: str
+) -> tuple[er.RegistryEntry, str]:
+    """Create realistic legacy entity and device records with custom metadata."""
+    entity_area = ar.async_get(hass).async_create(f"Entity {serial_number}")
+    device_area = ar.async_get(hass).async_create(f"Device {serial_number}")
+    label = lr.async_get(hass).async_create(f"Label {serial_number}")
+
+    device_registry = dr.async_get(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, serial_number)},
+        manufacturer="NuHeat",
+        model="nVent Signature",
+        name=f"Legacy {serial_number}",
+        serial_number=serial_number,
+    )
+    device_registry.async_update_device(
+        device.id,
+        area_id=device_area.id,
+        name_by_user=f"Custom device {serial_number}",
+    )
+
+    entity_registry = er.async_get(hass)
+    entity = entity_registry.async_get_or_create(
+        CLIMATE_DOMAIN,
+        DOMAIN,
+        serial_number,
+        config_entry=entry,
+        device_id=device.id,
+        suggested_object_id=f"legacy_{serial_number.lower()}",
+    )
+    entity = entity_registry.async_update_entity(
+        entity.entity_id,
+        area_id=entity_area.id,
+        disabled_by=er.RegistryEntryDisabler.USER,
+        icon="mdi:radiator",
+        labels={label.label_id},
+        name=f"Custom entity {serial_number}",
+        new_entity_id=(
+            "climate.synthetic_customized_heater"
+            if serial_number == "ABC123"
+            else f"climate.custom_{serial_number.lower()}"
+        ),
+    )
+    return entity, device.id
