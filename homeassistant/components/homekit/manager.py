@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Collection, Coroutine, Iterable, Mapping
+from contextlib import suppress
 from copy import deepcopy
 import logging
 from typing import Any
@@ -13,13 +14,13 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryChange,
     ConfigEntryDisabler,
+    UnknownEntry,
 )
 from homeassistant.const import (
     CONF_DEVICES,
     CONF_ENTITY_ID,
     CONF_IP_ADDRESS,
     CONF_NAME,
-    CONF_TYPE,
     MATCH_ALL,
     STATE_UNAVAILABLE,
 )
@@ -50,10 +51,10 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.helpers.start import async_at_started
 
-from .accessories import climate_supports_heater_cooler
 from .aidmanager import AccessoryAidStorage
 from .consolidation import Consolidation, plan_consolidation
 from .const import (
+    BRIDGE_NAME,
     CAMERA_MODE_SECURE_VIDEO,
     CONF_ADVERTISE_IP,
     CONF_CAMERA_MODE,
@@ -74,7 +75,6 @@ from .const import (
     SIGNAL_APPLE_HOME_UPDATED,
     SIGNAL_STATUS_CHANGED,
     STATUS_RUNNING,
-    TYPE_HEATER_COOLER,
     TYPE_THERMOSTAT,
     VIDEO_CODEC_COPY,
     SuggestionReason,
@@ -698,7 +698,7 @@ class AppleHomeManager:
             for entry_id in unused:
                 self._async_drop_bridge(entry_id)
         for entry_id in unused:
-            await self.hass.config_entries.async_remove(entry_id)
+            await self._async_remove_entry(entry_id)
         self.async_notify()
 
     def _unused_bridges(self) -> list[str]:
@@ -947,8 +947,15 @@ class AppleHomeManager:
             return
         self._creating_bridge = True
         self.hass.async_create_task(
-            self._async_add_overflow_bridge(), "homekit overflow bridge"
+            self._async_add_overflow_bridge_logged(), "homekit overflow bridge"
         )
+
+    async def _async_add_overflow_bridge_logged(self) -> None:
+        # The entities stay waiting, which the Apple Home page shows
+        try:
+            await self._async_add_overflow_bridge()
+        except Exception:
+            _LOGGER.exception("Could not add a bridge for the entities waiting for one")
 
     async def _async_add_overflow_bridge(self) -> None:
         network: dict[str, Any] = {}
@@ -974,9 +981,7 @@ class AppleHomeManager:
             self._creating_bridge = False
         # The user may have taken over, or paused Apple Home, while it was added
         if self.data.management != MANAGEMENT_AUTO or self.paused:
-            # Done starting first, so its start does not outlive the entry
-            await self.async_wait_running(entry.entry_id)
-            await self.hass.config_entries.async_remove(entry.entry_id)
+            await self._async_remove_entry(entry.entry_id)
             return
         if entry.entry_id not in self.data.bridges:
             # It did not set up; the waiting entities take it all the same,
@@ -997,18 +1002,21 @@ class AppleHomeManager:
         return f"{FIRST_BRIDGE_NAME} {len(taken) + 1}"
 
     @callback
-    def _async_name_main_bridge(self) -> None:
-        """Name the main bridge after Home Assistant as it starts managing them.
+    def _main_bridge_names(self) -> dict[str, str]:
+        """Return the names that give the main bridge Home Assistant's name.
 
-        Only then: a bridge that becomes the main one later keeps the name
-        Apple Home knows it by, and a rename reloads the bridge.
+        Only done as Home Assistant starts managing the bridges: a bridge that
+        becomes the main one later keeps the name Apple Home knows it by, and
+        a rename reloads the bridge.
         """
         if (main_bridge := self.data.main_bridge) is None:
-            return
+            return {}
         hass = self.hass
         main = hass.config_entries.async_get_entry(main_bridge)
-        if main is None or main.data[CONF_NAME] == FIRST_BRIDGE_NAME:
-            return
+        if main is None or (name := main.data.get(CONF_NAME, BRIDGE_NAME)) == (
+            FIRST_BRIDGE_NAME
+        ):
+            return {}
         holders = [
             other
             for other in hass.config_entries.async_entries(DOMAIN)
@@ -1016,19 +1024,37 @@ class AppleHomeManager:
         ]
         # An accessory paired on its own keeps its name
         if any(entry_is_accessory(other) for other in holders):
-            return
+            return {}
         # Names must stay unique, so the bridge that has the name takes the old one
-        for other in holders:
-            self._async_rename(other, main.data[CONF_NAME])
-        self._async_rename(main, FIRST_BRIDGE_NAME)
+        return {
+            **{other.entry_id: name for other in holders},
+            main.entry_id: FIRST_BRIDGE_NAME,
+        }
 
     @callback
-    def _async_rename(self, entry: HomeKitConfigEntry, name: str) -> None:
+    def _async_update_bridge(
+        self, entry_id: str, *, name: str | None, devices: list[str]
+    ) -> None:
+        """Rename a bridge and add buttons and doorbells, so it reloads once."""
+        if (entry := self.hass.config_entries.async_get_entry(entry_id)) is None:
+            return
+        title = entry.title
+        data: Mapping[str, Any] = entry.data
+        options: Mapping[str, Any] = entry.options
+        if name is not None:
+            title = name
+            data = with_yaml_identity(entry, {**entry.data, CONF_NAME: name})
+        if devices:
+            merged = [*entry_config(entry).get(CONF_DEVICES, []), *devices]
+            options = {**options, CONF_DEVICES: list(dict.fromkeys(merged))}
         self.hass.config_entries.async_update_entry(
-            entry,
-            title=name,
-            data=with_yaml_identity(entry, {**entry.data, CONF_NAME: name}),
+            entry, title=title, data=data, options=options
         )
+
+    async def _async_remove_entry(self, entry_id: str) -> None:
+        """Remove the entry of a bridge, unless the user just did."""
+        with suppress(UnknownEntry):
+            await self.hass.config_entries.async_remove(entry_id)
 
     async def _async_create_entry(
         self, source: str, data: dict[str, Any]
@@ -1310,27 +1336,31 @@ class AppleHomeManager:
             await self.async_reconcile(data.bridges)
             return
 
-        rules = self.rules_for(None)
-        rules = rules.with_always(self._merge_exceptions(rules))
-        plan = self._plan_consolidation(len(self.async_preview(None, rules).added))
+        # Nothing else changes the bridges while they are planned and moved
+        async with self._lock:
+            rules = self.rules_for(None)
+            rules = rules.with_always(self._merge_exceptions(rules))
+            plan = self._plan_consolidation(len(self.async_preview(None, rules).added))
+            await self._async_keep_climate_types(plan.moves)
+            for entry_id in plan.removed_bridges:
+                self._async_drop_bridge(entry_id)
+            for entry_id, entities in plan.entities.items():
+                data.bridges[entry_id] = entities
+            data.management = MANAGEMENT_AUTO
+            data.rules = rules
+            self._store.async_schedule_save()
+        for entry_id in plan.removed_bridges:
+            await self._async_remove_entry(entry_id)
         devices: dict[str, list[str]] = {}
         for device_id, target_id in plan.device_moves.items():
             devices.setdefault(target_id, []).append(device_id)
-        await self._async_keep_climate_types(plan.moves)
-        for entry_id in plan.removed_bridges:
-            self._async_drop_bridge(entry_id)
-        for entry_id, entities in plan.entities.items():
-            data.bridges[entry_id] = entities
-        data.management = MANAGEMENT_AUTO
-        data.rules = rules
-        # Before reconcile, so new entities leave room for them
-        for entry_id, moved_devices in devices.items():
-            self._async_add_trigger_devices(entry_id, moved_devices)
-        self._store.async_schedule_save()
-        for entry_id in plan.removed_bridges:
-            await self.hass.config_entries.async_remove(entry_id)
-        # Before reconcile, which can add a bridge that would take the name
-        self._async_name_main_bridge()
+        # Before reconcile, so new entities leave room for the moved buttons
+        # and doorbells, and no bridge it adds takes Home Assistant's name
+        names = self._main_bridge_names()
+        for entry_id in devices.keys() | names.keys():
+            self._async_update_bridge(
+                entry_id, name=names.get(entry_id), devices=devices.get(entry_id, [])
+            )
         await self.async_reconcile(data.bridges)
 
     async def _async_keep_climate_types(
@@ -1338,38 +1368,35 @@ class AppleHomeManager:
     ) -> None:
         """Keep moved climate entities on the accessory they have.
 
-        One from before the HeaterCooler is a Thermostat as its bridge has it
-        already, which the bridge it goes to does not know.
+        Each bridge stores which one a climate entity uses, and one from
+        before the HeaterCooler is a Thermostat as its bridge has it already;
+        the bridge it goes to takes that over.
         """
-        changed = False
-        for entity_id, (source_id, _) in moves.items():
-            config = self.data.entity_config.get(entity_id, {})
-            if (
-                split_entity_id(entity_id)[0] != CLIMATE_DOMAIN
-                or CONF_TYPE in config
-                or (state := self.hass.states.get(entity_id)) is None
-                or not climate_supports_heater_cooler(state)
-            ):
+        for entity_id, (source_id, target_id) in moves.items():
+            if split_entity_id(entity_id)[0] != CLIMATE_DOMAIN:
                 continue
-            if (entry_data := loaded_entry_data(self.hass, source_id)) and (
-                entry_data.homekit.aid_storage
-            ):
-                aid_storage = entry_data.homekit.aid_storage
-            else:
-                aid_storage = AccessoryAidStorage(self.hass, source_id)
-                await aid_storage.async_initialize()
-            if (
-                aid_storage.entity_is_allocated(entity_id)
-                and aid_storage.get_accessory_type(entity_id) != TYPE_HEATER_COOLER
-            ):
-                self.data.entity_config[entity_id] = {
-                    **config,
-                    CONF_TYPE: TYPE_THERMOSTAT,
-                }
-                changed = True
-        if changed:
-            self._store.async_schedule_save()
-            await self.async_push_entity_config()
+            source, _ = await self._async_aid_storage(source_id)
+            accessory_type = source.get_accessory_type(entity_id)
+            if accessory_type is None and source.entity_is_allocated(entity_id):
+                accessory_type = TYPE_THERMOSTAT
+            if accessory_type is None:
+                continue
+            target, loaded = await self._async_aid_storage(target_id)
+            target.async_set_accessory_type(entity_id, accessory_type)
+            if not loaded:
+                await target.async_save()
+
+    async def _async_aid_storage(
+        self, entry_id: str
+    ) -> tuple[AccessoryAidStorage, bool]:
+        """Return the accessory IDs a bridge stores, and if it runs with them."""
+        if (entry_data := loaded_entry_data(self.hass, entry_id)) and (
+            aid_storage := entry_data.homekit.aid_storage
+        ):
+            return aid_storage, True
+        aid_storage = AccessoryAidStorage(self.hass, entry_id)
+        await aid_storage.async_initialize()
+        return aid_storage, False
 
     def _trigger_devices(self, entry_id: str) -> list[str]:
         """Return the buttons and doorbells a bridge shares.
@@ -1385,19 +1412,6 @@ class AppleHomeManager:
                 if dev_reg.async_get(device_id, include_child_devices=False)
             ]
         return []
-
-    @callback
-    def _async_add_trigger_devices(self, entry_id: str, devices: list[str]) -> None:
-        """Add buttons and doorbells to a bridge, which reloads it."""
-        entry = self.hass.config_entries.async_get_entry(entry_id)
-        if entry is None:
-            return
-        merged = list(
-            dict.fromkeys([*entry_config(entry).get(CONF_DEVICES, []), *devices])
-        )
-        self.hass.config_entries.async_update_entry(
-            entry, options={**entry.options, CONF_DEVICES: merged}
-        )
 
     async def async_share_entity(self, entity_id: str, share: bool) -> None:
         """Turn sharing an entity on or off, as the entity dialog does.
