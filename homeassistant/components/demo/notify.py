@@ -13,8 +13,6 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 EVENT_NOTIFY = "notify"
-ATTR_MESSAGE = "message"
-ATTR_TITLE = "title"
 
 
 async def async_setup_entry(
@@ -48,7 +46,7 @@ class DemoNotifyEntity(NotifyEntity):
     @override
     async def async_send_message(self, message: str, title: str | None = None) -> None:
         """Send a message to a user."""
-        event_notification = {ATTR_MESSAGE: message}
+        event_notification = {"message": message}
         if title is not None:
-            event_notification[ATTR_TITLE] = title
+            event_notification["title"] = title
         self.hass.bus.async_fire(EVENT_NOTIFY, event_notification)
