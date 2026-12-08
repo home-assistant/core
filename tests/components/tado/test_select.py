@@ -169,3 +169,21 @@ async def test_unknown_when_circuit_is_not_listed(
         await setup_integration(hass, mock_config_entry)
 
     assert hass.states.get(ENTITY_ID).state == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_zone_without_type_is_ignored(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a zone without a type does not break the setup."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    zones = [*entry.runtime_data.zones, {"id": 99, "name": "No type zone"}]
+    await hass.config_entries.async_remove(entry.entry_id)
+
+    with patch("PyTado.interface.api.my_tado.Tado.get_zones", return_value=zones):
+        await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert "Ignoring Tado zones without a type" in caplog.text

@@ -112,6 +112,15 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise UpdateFailed(f"Tado API rate limit reached: {err}") from err
             raise UpdateFailed(f"Error during Tado setup: {err}") from err
 
+        if any("type" not in zone for zone in self.zones):
+            untyped = [
+                zone.get("name", zone.get("id"))
+                for zone in self.zones
+                if "type" not in zone
+            ]
+            _LOGGER.warning("Ignoring Tado zones without a type: %s", untyped)
+            self.zones = [zone for zone in self.zones if "type" in zone]
+
         tado_home = tado_home_call["homes"][0]
         # /me usually has no generation, but Tado X homes return rooms
         # (roomId) instead of zones.
