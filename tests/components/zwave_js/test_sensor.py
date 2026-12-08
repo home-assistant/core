@@ -208,6 +208,89 @@ async def test_battery_sensors(
     )
 
 
+@pytest.mark.parametrize(
+    ("value_property", "entity_id"),
+    [
+        ("level", "sensor.keypad_v2_battery_level"),
+        ("maximumCapacity", "sensor.keypad_v2_maximum_capacity"),
+        ("temperature", "sensor.keypad_v2_temperature"),
+        ("chargingStatus", "sensor.keypad_v2_chargingstatus"),
+        ("rechargeOrReplace", "sensor.keypad_v2_rechargeorreplace"),
+        ("backup", None),
+        ("disconnected", None),
+        ("isLow", None),
+        ("lowFluid", None),
+        ("overheating", None),
+        ("rechargeable", None),
+    ],
+)
+async def test_battery_sensor_discovery(
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+    value_property: str,
+    entity_id: str | None,
+) -> None:
+    """Test which Battery CC values get a sensor entity."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{ring_keypad.node_id}-128-0-"
+        f"{value_property}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
+        == entity_id
+    )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("value_property", "entity_id", "new_value", "expected_state"),
+    [
+        ("maximumCapacity", "sensor.keypad_v2_maximum_capacity", 80, "80.0"),
+        ("temperature", "sensor.keypad_v2_temperature", 21.5, "21.5"),
+    ],
+)
+async def test_battery_sensor_state_update(
+    hass: HomeAssistant,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+    value_property: str,
+    entity_id: str,
+    new_value: float,
+    expected_state: str,
+) -> None:
+    """Test Battery CC maximum capacity and temperature sensor state updates."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNKNOWN
+
+    ring_keypad.receive_event(
+        Event(
+            "value updated",
+            {
+                "source": "node",
+                "event": "value updated",
+                "nodeId": ring_keypad.node_id,
+                "args": {
+                    "commandClassName": "Battery",
+                    "commandClass": 128,
+                    "endpoint": 0,
+                    "property": value_property,
+                    "newValue": new_value,
+                    "prevValue": None,
+                    "propertyName": value_property,
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state
+
+
 async def test_numeric_sensor(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
