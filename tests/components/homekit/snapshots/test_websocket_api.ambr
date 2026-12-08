@@ -1,17 +1,13 @@
 # serializer version: 1
-# name: test_catalog_counts_types
+# name: test_catalog_counts_domains
   dict({
     'areas': dict({
     }),
-    'floors': dict({
-    }),
-    'labels': dict({
-    }),
-    'types': list([
+    'domains': list([
       dict({
         'count': 2,
         'default': True,
-        'id': 'lights',
+        'id': 'light',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -19,7 +15,15 @@
       dict({
         'count': 1,
         'default': True,
-        'id': 'switches',
+        'id': 'switch',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'input_boolean',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -27,7 +31,15 @@
       dict({
         'count': 0,
         'default': True,
-        'id': 'covers',
+        'id': 'remote',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': True,
+        'id': 'cover',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -43,7 +55,7 @@
       dict({
         'count': 0,
         'default': True,
-        'id': 'fans',
+        'id': 'fan',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -51,7 +63,7 @@
       dict({
         'count': 0,
         'default': True,
-        'id': 'humidifiers',
+        'id': 'humidifier',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -59,7 +71,7 @@
       dict({
         'count': 0,
         'default': True,
-        'id': 'water_heaters',
+        'id': 'water_heater',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -67,7 +79,7 @@
       dict({
         'count': 1,
         'default': True,
-        'id': 'media_players',
+        'id': 'media_player',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -75,7 +87,7 @@
       dict({
         'count': 0,
         'default': True,
-        'id': 'vacuums',
+        'id': 'vacuum',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -83,7 +95,7 @@
       dict({
         'count': 0,
         'default': True,
-        'id': 'lawn_mowers',
+        'id': 'lawn_mower',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -91,23 +103,15 @@
       dict({
         'count': 0,
         'default': True,
-        'id': 'valves',
+        'id': 'valve',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
       }),
       dict({
         'count': 0,
-        'default': True,
-        'id': 'door_window_motion',
-        'unsupported': 0,
-        'unsupported_entities': list([
-        ]),
-      }),
-      dict({
-        'count': 0,
-        'default': True,
-        'id': 'temperature_air_quality',
+        'default': False,
+        'id': 'binary_sensor',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -115,7 +119,7 @@
       dict({
         'count': 2,
         'default': False,
-        'id': 'other_sensors',
+        'id': 'sensor',
         'unsupported': 2,
         'unsupported_entities': list([
           'sensor.unsupported',
@@ -125,7 +129,7 @@
       dict({
         'count': 0,
         'default': False,
-        'id': 'people',
+        'id': 'person',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -133,7 +137,7 @@
       dict({
         'count': 0,
         'default': False,
-        'id': 'alarm_panels',
+        'id': 'device_tracker',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -141,7 +145,7 @@
       dict({
         'count': 0,
         'default': False,
-        'id': 'scenes',
+        'id': 'alarm_control_panel',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -149,7 +153,7 @@
       dict({
         'count': 0,
         'default': False,
-        'id': 'scripts',
+        'id': 'scene',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -157,7 +161,7 @@
       dict({
         'count': 0,
         'default': False,
-        'id': 'automations',
+        'id': 'script',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -165,7 +169,7 @@
       dict({
         'count': 0,
         'default': False,
-        'id': 'buttons',
+        'id': 'automation',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
@@ -173,12 +177,40 @@
       dict({
         'count': 0,
         'default': False,
-        'id': 'selects',
+        'id': 'button',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'input_button',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'select',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'input_select',
         'unsupported': 0,
         'unsupported_entities': list([
         ]),
       }),
     ]),
+    'floors': dict({
+    }),
+    'labels': dict({
+    }),
   })
 # ---
 # name: test_legacy_bridges_migrate_unchanged[entities]
@@ -191,7 +223,6 @@
       ]),
       'kind': 'bridge',
       'show_as': None,
-      'type': 'lights',
     }),
     'media_player.tv': dict({
       'entry_id': '<entry Second>',
@@ -200,7 +231,6 @@
       ]),
       'kind': 'bridge',
       'show_as': None,
-      'type': 'media_players',
     }),
   })
 # ---
@@ -233,13 +263,13 @@
           ]),
           'always_globs': list([
           ]),
+          'domains': list([
+            'light',
+          ]),
           'never': list([
             'light.porch',
           ]),
           'never_globs': list([
-          ]),
-          'types': list([
-            'lights',
           ]),
           'where': None,
         }),
@@ -275,11 +305,11 @@
           ]),
           'always_globs': list([
           ]),
+          'domains': list([
+          ]),
           'never': list([
           ]),
           'never_globs': list([
-          ]),
-          'types': list([
           ]),
           'where': None,
         }),
@@ -297,13 +327,13 @@
       ]),
       'always_globs': list([
       ]),
+      'domains': list([
+        'light',
+      ]),
       'never': list([
         'light.porch',
       ]),
       'never_globs': list([
-      ]),
-      'types': list([
-        'lights',
       ]),
       'where': None,
     }),
@@ -360,11 +390,11 @@
       ]),
       'always_globs': list([
       ]),
+      'domains': list([
+      ]),
       'never': list([
       ]),
       'never_globs': list([
-      ]),
-      'types': list([
       ]),
       'where': None,
     }),
@@ -387,7 +417,6 @@
       ]),
       'kind': 'bridge',
       'show_as': None,
-      'type': 'lights',
     }),
     'light.porch': dict({
       'entry_id': '<entry Home Assistant>',
@@ -396,7 +425,6 @@
       ]),
       'kind': 'bridge',
       'show_as': None,
-      'type': 'lights',
     }),
     'media_player.tv': dict({
       'entry_id': '<entry media player tv>',
@@ -405,7 +433,6 @@
       ]),
       'kind': 'accessory',
       'show_as': None,
-      'type': 'media_players',
     }),
     'switch.fountain': dict({
       'entry_id': '<entry Home Assistant>',
@@ -414,7 +441,6 @@
       ]),
       'kind': 'bridge',
       'show_as': None,
-      'type': 'switches',
     }),
   })
 # ---
@@ -472,11 +498,11 @@
       ]),
       'always_globs': list([
       ]),
+      'domains': None,
       'never': list([
       ]),
       'never_globs': list([
       ]),
-      'types': None,
       'where': None,
     }),
     'suggestions': list([
