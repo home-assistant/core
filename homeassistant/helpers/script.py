@@ -1599,9 +1599,7 @@ class _ScriptRun:
         if self._stop.done():
             return
         await self._async_run_wait_for_trigger_branch(
-            CONF_ON_COMPLETE
-            if self._variables["wait"]["completed"]
-            else CONF_ON_TIMEOUT
+            CONF_ON_COMPLETE if done.done() else CONF_ON_TIMEOUT
         )
 
     async def _async_run_wait_for_trigger_branch(
