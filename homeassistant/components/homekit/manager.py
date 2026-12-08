@@ -136,6 +136,8 @@ class AppleHomeManager:
         self._prune_missing = False
         # Set once legacy bridges are converted, which they wait for to start
         self._converted = asyncio.Event()
+        # Legacy bridges added while running, being converted
+        self._conversions: dict[str, asyncio.Task[None]] = {}
         # Entities removed from the registry since the last reconcile
         self._removed_entities: set[str] = set()
         self._debouncer = Debouncer(
@@ -298,14 +300,21 @@ class AppleHomeManager:
             await aid_storage.async_save()
 
     @callback
-    def async_take_entity_config(self, entry: HomeKitConfigEntry) -> bool:
+    def async_take_entity_config(
+        self, entry: HomeKitConfigEntry, *, replace: bool = False
+    ) -> bool:
         """Keep the entity options an entry has, as YAML and the options flow add them.
 
-        Returns whether it had any.
+        Replace when they are all of them, as the options flow saves. Returns
+        whether it had any.
         """
         if CONF_ENTITY_CONFIG not in entry.data | entry.options:
             return False
-        self.data.entity_config.update(entry_config(entry)[CONF_ENTITY_CONFIG])
+        config = entry_config(entry)[CONF_ENTITY_CONFIG]
+        if replace:
+            self.data.entity_config = dict(config)
+        else:
+            self.data.entity_config.update(config)
         self.hass.config_entries.async_update_entry(
             entry,
             data={k: v for k, v in entry.data.items() if k != CONF_ENTITY_CONFIG},
@@ -330,17 +339,7 @@ class AppleHomeManager:
         """Convert legacy bridges once every entity had the chance to load."""
         try:
             for entry in self._bridge_entries():
-                if CONF_RULES in entry.options:
-                    continue
-                try:
-                    paired = await self._async_paired(entry)
-                except Exception:
-                    # It then keeps what the filter shares now
-                    _LOGGER.exception(
-                        "Could not read what HomeKit bridge %s paired", entry.title
-                    )
-                    paired = []
-                self._async_convert_legacy(entry, paired)
+                await self._async_convert(entry)
         finally:
             # One bridge failing does not keep the others from starting
             self._store.async_schedule_save()
@@ -348,9 +347,26 @@ class AppleHomeManager:
         self._prune_missing = True
         await self.async_reconcile()
 
-    async def async_wait_converted(self) -> None:
-        """Wait until legacy bridges share by rules, so a bridge starts complete."""
+    async def async_wait_converted(self, entry_id: str) -> None:
+        """Wait until a legacy bridge shares by rules, so it starts complete."""
         await self._converted.wait()
+        if task := self._conversions.get(entry_id):
+            await task
+
+    async def _async_convert(self, entry: HomeKitConfigEntry) -> None:
+        """Give a legacy bridge rules, keeping the places of what it paired."""
+        if CONF_RULES in entry.options:
+            return
+        try:
+            paired = await self._async_paired(entry)
+        except Exception:
+            # It then keeps what the filter shares now
+            _LOGGER.exception(
+                "Could not read what HomeKit bridge %s paired", entry.title
+            )
+            paired = []
+        self._async_convert_legacy(entry, paired)
+        self._store.async_schedule_save()
 
     async def _async_paired(self, entry: HomeKitConfigEntry) -> list[str]:
         """Return the entities a legacy bridge had accessories for."""
@@ -497,11 +513,11 @@ class AppleHomeManager:
         if entry := self.hass.config_entries.async_get_entry(entry_id):
             dev_reg = dr.async_get(self.hass)
             # The bridge itself and each device with triggers take a slot; the
-            # bridge skips devices that are gone
+            # bridge skips devices that are gone, and child devices
             devices = [
                 device_id
                 for device_id in entry_config(entry).get(CONF_DEVICES, [])
-                if dev_reg.async_get(device_id)
+                if dev_reg.async_get(device_id, include_child_devices=False)
             ]
             return MAX_DEVICES - 1 - len(devices)
         return MAX_DEVICES - 1
@@ -539,8 +555,12 @@ class AppleHomeManager:
             # existed before Apple Home, so the user manages the bridges then
             if CONF_RULES not in entry.options and data.management == MANAGEMENT_AUTO:
                 self._async_manage_manually()
-        if self.hass.state is CoreState.running:
-            self._async_convert_legacy(entry)
+        if self.hass.state is CoreState.running and CONF_RULES not in entry.options:
+            task = self.hass.async_create_task(self._async_convert(entry))
+            self._conversions[entry.entry_id] = task
+            task.add_done_callback(
+                lambda _: self._conversions.pop(entry.entry_id, None)
+            )
         self._store.async_schedule_save()
         self.async_schedule_reconcile()
 

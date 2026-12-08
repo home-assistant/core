@@ -42,6 +42,7 @@ from homeassistant.helpers import (
 from homeassistant.loader import async_get_integrations
 
 from .const import (
+    BRIDGE_NAME,
     CAMERA_MODE_STANDARD,
     CAMERA_MODES,
     CONF_CAMERA_MODE,
@@ -54,8 +55,10 @@ from .const import (
     CONF_VIDEO_CODEC,
     CONF_YAML_NAME,
     CONF_YAML_PORT,
+    DATA_MANAGER,
     DEFAULT_CONFIG_FLOW_PORT,
     DEFAULT_HOMEKIT_MODE,
+    DEFAULT_PORT,
     DOMAIN,
     FIRST_BRIDGE_NAME,
     HOMEKIT_MODE_ACCESSORY,
@@ -364,7 +367,9 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
         name = user_input[CONF_NAME]
         port = user_input[CONF_PORT]
         return not any(
-            entry.data[CONF_NAME] == name or entry.data[CONF_PORT] == port
+            # Entries from before the migration, disabled since, have no data
+            entry.data.get(CONF_NAME, BRIDGE_NAME) == name
+            or entry.data.get(CONF_PORT, DEFAULT_PORT) == port
             for entry in self._async_current_entries(include_ignore=False)
         )
 
@@ -764,6 +769,11 @@ class OptionsFlowHandler(OptionsFlow):
             return await self.async_step_exclude()
 
         self.hk_options = deepcopy(dict(self.config_entry.options))
+        # Apple Home keeps the entity options; saving hands them all back
+        if (manager := self.hass.data.get(DATA_MANAGER)) and (
+            entity_config := manager.data.entity_config
+        ):
+            self.hk_options[CONF_ENTITY_CONFIG] = deepcopy(entity_config)
         homekit_mode = self.hk_options.get(CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE)
         entity_filter: EntityFilterDict = self.hk_options.get(CONF_FILTER, {})
         include_exclude_mode = MODE_INCLUDE
