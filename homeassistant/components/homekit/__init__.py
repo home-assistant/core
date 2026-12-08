@@ -288,7 +288,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) ->
 async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
     """Set up HomeKit from a config entry."""
     manager: AppleHomeManager = hass.data[DATA_MANAGER]
-    manager.async_take_entity_config(entry)
+    await manager.async_take_entity_config(entry)
     _async_import_options_from_data_if_missing(hass, entry)
 
     conf = entry.data
@@ -349,9 +349,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
         if entry_is_accessory(entry):
             if not _accessory_is_pinned(entry):
                 _async_pin_legacy_accessory(hass, entry)
-        else:
-            # A legacy bridge would otherwise start without its accessories
-            await hass.data[DATA_MANAGER].async_wait_converted(entry.entry_id)
+        # A legacy bridge would otherwise start without its accessories
+        elif not await hass.data[DATA_MANAGER].async_wait_ready(entry.entry_id):
+            return
         await homekit.async_start()
 
     entry.async_on_unload(async_at_started(hass, _async_start_homekit))
@@ -439,7 +439,7 @@ async def _async_update_listener(
     entry_data.saved_config = new
     # The options flow still edits entity options in the entry, all of them
     manager: AppleHomeManager = hass.data[DATA_MANAGER]
-    if manager.async_take_entity_config(entry, replace=True):
+    if await manager.async_take_entity_config(entry, replace=True):
         await manager.async_push_entity_config()
 
 

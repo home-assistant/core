@@ -1939,6 +1939,7 @@ async def test_paired_extra_bridge_stays_when_empty(
     ws_client: AppleHomeClient,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test an empty bridge Home Assistant added stays once it is paired.
 
@@ -1962,6 +1963,7 @@ async def test_paired_extra_bridge_stays_when_empty(
     await async_reconcile(hass, freezer)
 
     assert hass.config_entries.async_get_entry(extra) is entry
+    assert "no longer shares switch.fountain, which is gone" in caplog.text
 
 
 async def test_unregistered_entity_keeps_its_bridge_while_unloaded(
@@ -2894,10 +2896,21 @@ async def test_full_legacy_bridge_keeps_what_it_paired(
     assert bridged_entities(hass, bridge.entry_id) == {"light.porch"}
 
 
-async def test_unreadable_bridge_keeps_no_other_bridge_from_starting(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    "failing",
+    [
+        pytest.param("_async_paired", id="reading_what_it_paired"),
+        pytest.param("_async_convert_legacy", id="converting"),
+    ],
+)
+async def test_bridge_failing_to_convert_does_not_start(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, failing: str
 ) -> None:
-    """Test a bridge whose paired entities cannot be read still lets all start."""
+    """Test a bridge that fails to convert stays off, and the others start.
+
+    Started without its accessories, Apple Home would lose them; as it is,
+    the next start tries again.
+    """
     _set_states(hass)
     first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
@@ -2905,18 +2918,27 @@ async def test_unreadable_bridge_keeps_no_other_bridge_from_starting(
         "Second", 21070, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
     )
     second.add_to_hass(hass)
-    paired = AppleHomeManager._async_paired
+    original = getattr(AppleHomeManager, failing)
 
-    async def _paired(manager: AppleHomeManager, entry: MockConfigEntry) -> list[str]:
+    async def _async_failing(
+        manager: AppleHomeManager, entry: MockConfigEntry, *args: Any
+    ) -> Any:
         if entry is first:
             raise ValueError("Unsupported storage version")
-        return await paired(manager, entry)
+        return await original(manager, entry, *args)
 
-    with patch.object(AppleHomeManager, "_async_paired", _paired):
+    def _failing(manager: AppleHomeManager, entry: MockConfigEntry, *args: Any) -> Any:
+        if entry is first:
+            raise ValueError("Unsupported storage version")
+        return original(manager, entry, *args)
+
+    replacement = _async_failing if failing == "_async_paired" else _failing
+    with patch.object(AppleHomeManager, failing, replacement):
         await async_setup_homekit(hass)
 
-    assert "Could not read what HomeKit bridge First paired" in caplog.text
-    assert bridged_entities(hass, first.entry_id) == {"light.kitchen", "light.porch"}
+    assert "Could not move HomeKit bridge First to Apple Home" in caplog.text
+    assert CONF_RULES not in first.options
+    assert first.runtime_data.homekit.status == STATUS_READY
     assert bridged_entities(hass, second.entry_id) == {"switch.fountain"}
 
 
