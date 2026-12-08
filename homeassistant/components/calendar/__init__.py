@@ -2,6 +2,7 @@
 
 import dataclasses
 import datetime as dt
+from functools import partial
 from http import HTTPStatus
 import logging
 import re
@@ -25,13 +26,18 @@ from homeassistant.const import CONF_EVENT
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError, Unauthorized
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonValueType
 
 from .const import (
-    CREATE_EVENT_SERVICE,
+    _DEPRECATED_CREATE_EVENT_SERVICE as _DEPRECATED_CREATE_EVENT_SERVICE,
+    _DEPRECATED_SERVICE_GET_EVENTS as _DEPRECATED_SERVICE_GET_EVENTS,
     DATA_COMPONENT,
     DOMAIN,
     EVENT_DESCRIPTION,
@@ -54,7 +60,6 @@ from .const import (
     EVENT_TYPES,
     EVENT_UID,
     LIST_EVENT_FIELDS,
-    SERVICE_GET_EVENTS,
     CalendarEntityFeature,
     CalendarEntityStateAttribute,
     CalendarEventStatus,
@@ -497,3 +502,9 @@ async def handle_calendar_event_subscribe(
 
     # Push initial events only to the new subscriber
     entity.async_update_single_event_listener(start_date, end_date, event_listener)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

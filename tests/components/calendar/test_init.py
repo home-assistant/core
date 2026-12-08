@@ -4,15 +4,22 @@ from collections.abc import Generator
 from datetime import timedelta
 from http import HTTPStatus
 import re
+from types import ModuleType
 from typing import Any
 
 from freezegun import freeze_time
 import probatio
 import pytest
-from pytest_homeassistant.common import MockUser, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockUser,
+    async_fire_time_changed,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components import calendar
 from homeassistant.components.calendar import (
     DOMAIN,
     CalendarEntity,
@@ -1103,3 +1110,30 @@ async def test_websocket_subscribe_unauthorized(
     msg = await client.receive_json()
     assert not msg["success"]
     assert msg["error"]["code"] == "unauthorized"
+
+
+@pytest.mark.parametrize("module", [calendar, calendar.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, CalendarService.GET_EVENTS, "SERVICE_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize("module", [calendar, calendar.const])
+def test_deprecated_create_event_service(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+) -> None:
+    """Test the deprecated CREATE_EVENT_SERVICE constant."""
+    import_and_test_deprecated_constant(
+        caplog,
+        module,
+        "CREATE_EVENT_SERVICE",
+        "CalendarService.CREATE_EVENT",
+        CalendarService.CREATE_EVENT,
+        "2028.2.0",
+    )
