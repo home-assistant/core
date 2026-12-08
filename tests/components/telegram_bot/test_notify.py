@@ -6,14 +6,17 @@ import pytest
 from pytest_homeassistant.common import async_capture_events
 from telegram import Chat, Message
 from telegram.constants import ChatType, ParseMode
+from telegram.error import NetworkError, TimedOut
 
 from homeassistant.components.notify import (
     DOMAIN as NOTIFY_DOMAIN,
     NotifyService,
     NotifyServiceArgument,
 )
+from homeassistant.components.telegram_bot.const import DOMAIN
 from homeassistant.const import TargetKey
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 
@@ -67,3 +70,44 @@ async def test_send_message(
 
     assert len(events) == 1
     assert events[0].context == context
+
+
+@pytest.mark.usefixtures("webhook_bot")
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(
+            NetworkError("httpx.ConnectError: All connection attempts failed"),
+            id="network_error",
+        ),
+        pytest.param(TimedOut("Timed out"), id="timed_out"),
+    ],
+)
+async def test_send_message_telegram_error(
+    hass: HomeAssistant,
+    error: Exception,
+) -> None:
+    """Test a Telegram error is raised as HomeAssistantError."""
+
+    with (
+        patch(
+            "homeassistant.components.telegram_bot.bot.Bot.send_message",
+            AsyncMock(side_effect=error),
+        ) as mock_send_message,
+        pytest.raises(HomeAssistantError) as err,
+    ):
+        await hass.services.async_call(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {
+                TargetKey.ENTITY_ID: "notify.mock_chat",
+                NotifyServiceArgument.MESSAGE: "mock message",
+            },
+            blocking=True,
+        )
+
+    mock_send_message.assert_called_once()
+    assert err.value.__cause__ is error
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "action_failed"
+    assert err.value.translation_placeholders == {"error": str(error)}

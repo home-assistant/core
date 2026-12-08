@@ -2,6 +2,8 @@
 
 from typing import Any, override
 
+from telegram.error import TelegramError
+
 from homeassistant.components.notify import (
     NotifyEntity,
     NotifyEntityDescription,
@@ -9,6 +11,7 @@ from homeassistant.components.notify import (
 )
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -62,4 +65,13 @@ class TelegramBotNotifyEntity(TelegramBotEntity, NotifyEntity):
     async def async_send_message(self, message: str, title: str | None = None) -> None:
         """Send a message."""
         kwargs: dict[str, Any] = {TelegramBotServiceArgument.TITLE: title}
-        await self.service.send_message(message, self.chat_id, self._context, **kwargs)
+        try:
+            await self.service.send_message(
+                message, self.chat_id, self._context, **kwargs
+            )
+        except TelegramError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="action_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
