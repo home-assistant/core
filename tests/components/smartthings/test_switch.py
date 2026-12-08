@@ -369,6 +369,53 @@ async def test_ac_ocf_display_lighting_state_update(
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_000003"])
+async def test_ac_ocf_display_lighting_state_request_quota_exceeded(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a translated error on the startup state request is only logged."""
+    devices.execute_device_command.side_effect = SmartThingsQuotaExceededError(
+        "Quota exceeded"
+    )
+
+    await setup_integration(hass, mock_config_entry)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get("switch.clim_salon_display_lighting").state == STATE_ON
+    assert "Could not read display lighting state of Clim Salon" in caplog.text
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000003"])
+async def test_ac_ocf_display_lighting_command_quota_exceeded(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a translated command error is logged with the payload and raised."""
+    await setup_integration(hass, mock_config_entry)
+    devices.execute_device_command.side_effect = SmartThingsQuotaExceededError(
+        "Quota exceeded"
+    )
+
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: "switch.clim_salon_display_lighting"},
+            blocking=True,
+        )
+
+    assert (
+        "Display lighting command ['/mode/vs/0', {'x.com.samsung.da.options': "
+        "['Light_On']}] for Clim Salon failed"
+    ) in caplog.text
+    assert hass.states.get("switch.clim_salon_display_lighting").state == STATE_ON
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000003"])
 async def test_ac_ocf_display_lighting_restore_state(
     hass: HomeAssistant,
     devices: AsyncMock,

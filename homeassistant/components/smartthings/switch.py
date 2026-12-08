@@ -9,7 +9,7 @@ from pysmartthings import Attribute, Capability, Command, SmartThings, SmartThin
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
@@ -449,7 +449,7 @@ class SmartThingsOcfDisplayLightingSwitch(
             await self.execute_device_command(
                 Capability.EXECUTE, Command.EXECUTE, argument=[OCF_MODE_HREF]
             )
-        except SmartThingsError as err:
+        except (SmartThingsError, HomeAssistantError) as err:
             _LOGGER.warning(
                 "Could not read display lighting state of %s: %s",
                 self.device.device.label,
@@ -482,7 +482,7 @@ class SmartThingsOcfDisplayLightingSwitch(
             await self.execute_device_command(
                 Capability.EXECUTE, Command.EXECUTE, argument=argument
             )
-        except SmartThingsError as err:
+        except (SmartThingsError, HomeAssistantError) as err:
             _LOGGER.error(
                 "Display lighting command %s for %s failed: %s",
                 argument,
