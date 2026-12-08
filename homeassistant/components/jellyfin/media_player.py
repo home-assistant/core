@@ -4,11 +4,11 @@ import logging
 from typing import Any, override
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ENQUEUE,
     BrowseMedia,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     SearchMedia,
@@ -255,7 +255,7 @@ class JellyfinMediaPlayer(JellyfinClientEntity, MediaPlayerEntity):
     ) -> None:
         """Play a piece of media."""
         command = "PlayNow"
-        enqueue = kwargs.get(ATTR_MEDIA_ENQUEUE)
+        enqueue = kwargs.get(MediaPlayerServiceArgument.ENQUEUE)
         if enqueue == MediaPlayerEnqueue.NEXT:
             command = "PlayNext"
         elif enqueue == MediaPlayerEnqueue.ADD:

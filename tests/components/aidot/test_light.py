@@ -17,18 +17,16 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.aidot.coordinator import UPDATE_DEVICE_LIST_INTERVAL
 from homeassistant.components.light import (
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_RGBW_COLOR,
+    LightEntityCapabilityAttribute,
     LightEntityFeature,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -162,8 +160,15 @@ async def test_effect_list(
     await async_init_integration(hass, mock_config_entry)
 
     state = hass.states.get(ENTITY_LIGHT)
-    assert state.attributes[ATTR_EFFECT_LIST] == ["Sunrise", "Sunrise (2)", "Party"]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & LightEntityFeature.EFFECT
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] == [
+        "Sunrise",
+        "Sunrise (2)",
+        "Party",
+    ]
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & LightEntityFeature.EFFECT
+    )
 
 
 async def test_turn_on_with_effect(
@@ -184,7 +189,10 @@ async def test_turn_on_with_effect(
     )
 
     mocked_device_client.async_set_effect.assert_called_once_with("Party")
-    assert hass.states.get(ENTITY_LIGHT).attributes[ATTR_EFFECT] == "Party"
+    assert (
+        hass.states.get(ENTITY_LIGHT).attributes[LightEntityStateAttribute.EFFECT]
+        == "Party"
+    )
 
 
 async def test_turn_on_with_brightness_and_effect(
@@ -211,7 +219,10 @@ async def test_turn_on_with_brightness_and_effect(
     mocked_device_client.async_set_brightness.assert_called_once_with(100)
     mocked_device_client.async_set_effect.assert_called_once_with("Party")
     mocked_device_client.async_turn_on.assert_not_called()
-    assert hass.states.get(ENTITY_LIGHT).attributes[ATTR_EFFECT] == "Party"
+    assert (
+        hass.states.get(ENTITY_LIGHT).attributes[LightEntityStateAttribute.EFFECT]
+        == "Party"
+    )
 
 
 async def test_turn_on_with_color_clears_effect(
@@ -237,7 +248,10 @@ async def test_turn_on_with_color_clears_effect(
 
     mocked_device_client.async_set_rgbw.assert_called_once_with((0, 0, 255, 0))
     mocked_device_client.async_turn_on.assert_not_called()
-    assert hass.states.get(ENTITY_LIGHT).attributes[ATTR_EFFECT] is None
+    assert (
+        hass.states.get(ENTITY_LIGHT).attributes[LightEntityStateAttribute.EFFECT]
+        is None
+    )
 
 
 async def test_effect_state_update(
@@ -261,20 +275,23 @@ async def test_effect_state_update(
     coordinator.async_set_updated_data(status)
     await hass.async_block_till_done()
 
-    assert hass.states.get(ENTITY_LIGHT).attributes[ATTR_EFFECT] == "Party"
+    assert (
+        hass.states.get(ENTITY_LIGHT).attributes[LightEntityStateAttribute.EFFECT]
+        == "Party"
+    )
 
 
 @pytest.mark.parametrize(
     ("color_data", "applied_call", "ignored_call"),
     [
         pytest.param(
-            {ATTR_RGBW_COLOR: (0, 0, 255, 0)},
+            {LightServiceArgument.RGBW_COLOR: (0, 0, 255, 0)},
             "async_set_rgbw",
             "async_set_cct",
             id="rgbw",
         ),
         pytest.param(
-            {ATTR_COLOR_TEMP_KELVIN: 3000},
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 3000},
             "async_set_cct",
             "async_set_rgbw",
             id="color_temp",

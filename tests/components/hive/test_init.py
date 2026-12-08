@@ -13,9 +13,12 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.hive.const import DOMAIN
 from homeassistant.components.hive.services import HiveService
-from homeassistant.components.sensor import ATTR_STATE_CLASS, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
+)
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import ATTR_DEVICE_CLASS, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -268,7 +271,10 @@ async def test_glass_break_device_class(
     assert entity_id
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.GLASS_BREAK
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.GLASS_BREAK
+    )
 
 
 @pytest.mark.parametrize(
@@ -365,4 +371,7 @@ async def test_battery_sensor_has_measurement_state_class(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "87"
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )

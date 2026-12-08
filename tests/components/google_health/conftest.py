@@ -13,6 +13,7 @@ from google_health_api.model import (
     DAILY_RESPIRATORY_RATE,
     DAILY_RESTING_HEART_RATE,
     DAILY_VO2_MAX,
+    HEART_RATE,
     HEIGHT,
     SLEEP,
     WEIGHT,
@@ -25,6 +26,7 @@ from google_health_api.model import (
     DataType,
     DistanceRollupValue,
     FloorsRollupValue,
+    HeartRateRollupValue,
     HydrationLogRollupValue,
     Identity,
     ListDataPointResult,
@@ -229,6 +231,16 @@ def mock_google_health_client() -> Generator[AsyncMock]:
         client.daily_vo2_max.list.return_value = _list_fixture(
             "vo2_max.json", DAILY_VO2_MAX
         )
+        client.heart_rate = AsyncMock()
+        client.heart_rate.list.return_value = _list_fixture(
+            "heart_rate.json", HEART_RATE
+        )
+        client.heart_rate.today.return_value = _rollup_fixture(
+            "heart_rate_rollup.json", HeartRateRollupValue, "heartRate"
+        )
+        client.heart_rate.required_read_scopes = [
+            "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly"
+        ]
         client.paired_devices = AsyncMock()
         client.paired_devices.list.return_value = paired_devices_fixture(
             "paired_devices.json"

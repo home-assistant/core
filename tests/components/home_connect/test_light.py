@@ -25,18 +25,13 @@ from homeassistant.components.home_connect.const import (
     DOMAIN,
 )
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -239,7 +234,8 @@ async def test_light_availability(
         "entity_id",
         "set_settings_args",
         "service",
-        "exprected_attributes",
+        "service_data",
+        "expected_attributes",
         "state",
         "appliance",
     ),
@@ -249,7 +245,8 @@ async def test_light_availability(
             {
                 SettingKey.COOKING_COMMON_LIGHTING: True,
             },
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
+            {},
             {},
             STATE_ON,
             ApplianceType.HOOD,
@@ -260,8 +257,9 @@ async def test_light_availability(
                 SettingKey.COOKING_COMMON_LIGHTING: True,
                 SettingKey.COOKING_COMMON_LIGHTING_BRIGHTNESS: 80,
             },
-            SERVICE_TURN_ON,
-            {ATTR_BRIGHTNESS: 199},
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 199},
+            {LightEntityStateAttribute.BRIGHTNESS: 199},
             STATE_ON,
             ApplianceType.HOOD,
         ),
@@ -270,7 +268,8 @@ async def test_light_availability(
             {
                 SettingKey.COOKING_COMMON_LIGHTING: False,
             },
-            SERVICE_TURN_OFF,
+            LightService.TURN_OFF,
+            {},
             {},
             STATE_OFF,
             ApplianceType.HOOD,
@@ -281,8 +280,9 @@ async def test_light_availability(
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_ENABLED: True,
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_BRIGHTNESS: 80,
             },
-            SERVICE_TURN_ON,
-            {ATTR_BRIGHTNESS: 199},
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 199},
+            {LightEntityStateAttribute.BRIGHTNESS: 199},
             STATE_ON,
             ApplianceType.HOOD,
         ),
@@ -291,7 +291,8 @@ async def test_light_availability(
             {
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_ENABLED: False,
             },
-            SERVICE_TURN_OFF,
+            LightService.TURN_OFF,
+            {},
             {},
             STATE_OFF,
             ApplianceType.HOOD,
@@ -301,7 +302,8 @@ async def test_light_availability(
             {
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_ENABLED: True,
             },
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
+            {},
             {},
             STATE_ON,
             ApplianceType.HOOD,
@@ -315,9 +317,12 @@ async def test_light_availability(
                 ),
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_CUSTOM_COLOR: "#ffff00",
             },
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_RGB_COLOR: (255, 255, 0),
+                LightServiceArgument.RGB_COLOR: (255, 255, 0),
+            },
+            {
+                LightEntityStateAttribute.RGB_COLOR: (255, 255, 0),
             },
             STATE_ON,
             ApplianceType.HOOD,
@@ -331,10 +336,14 @@ async def test_light_availability(
                 ),
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_CUSTOM_COLOR: "#b5adcc",
             },
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_HS_COLOR: (255.484, 15.196),
-                ATTR_BRIGHTNESS: 199,
+                LightServiceArgument.HS_COLOR: (255.484, 15.196),
+                LightServiceArgument.BRIGHTNESS: 199,
+            },
+            {
+                LightEntityStateAttribute.HS_COLOR: (255.484, 15.196),
+                LightEntityStateAttribute.BRIGHTNESS: 199,
             },
             STATE_ON,
             ApplianceType.HOOD,
@@ -344,7 +353,8 @@ async def test_light_availability(
             {
                 SettingKey.REFRIGERATION_COMMON_LIGHT_EXTERNAL_POWER: True,
             },
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
+            {},
             {},
             STATE_ON,
             ApplianceType.FRIDGE_FREEZER,
@@ -360,7 +370,8 @@ async def test_light_functionality(
     entity_id: str,
     set_settings_args: dict[SettingKey, Any],
     service: str,
-    exprected_attributes: dict[str, Any],
+    service_data: dict[str, Any],
+    expected_attributes: dict[str, Any],
     state: str,
     appliance: HomeAppliance,
 ) -> None:
@@ -368,12 +379,11 @@ async def test_light_functionality(
     assert await integration_setup(client)
     assert config_entry.state is ConfigEntryState.LOADED
 
-    service_data = exprected_attributes.copy()
-    service_data[ATTR_ENTITY_ID] = entity_id
+    data = {**service_data, TargetKey.ENTITY_ID: entity_id}
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {key: value for key, value in service_data.items() if value is not None},
+        {key: value for key, value in data.items() if value is not None},
     )
     await hass.async_block_till_done()
     client.set_setting.assert_has_calls(
@@ -385,7 +395,7 @@ async def test_light_functionality(
     entity_state = hass.states.get(entity_id)
     assert entity_state is not None
     assert entity_state.state == state
-    for key, value in exprected_attributes.items():
+    for key, value in expected_attributes.items():
         assert entity_state.attributes[key] == value
 
 
@@ -432,8 +442,8 @@ async def test_light_color_different_than_custom(
     entity_state = hass.states.get(entity_id)
     assert entity_state is not None
     assert entity_state.state == STATE_ON
-    assert entity_state.attributes[ATTR_RGB_COLOR] is not None
-    assert entity_state.attributes[ATTR_HS_COLOR] is not None
+    assert entity_state.attributes[LightEntityStateAttribute.RGB_COLOR] is not None
+    assert entity_state.attributes[LightEntityStateAttribute.HS_COLOR] is not None
 
     await client.add_events(
         [
@@ -461,8 +471,8 @@ async def test_light_color_different_than_custom(
     entity_state = hass.states.get(entity_id)
     assert entity_state is not None
     assert entity_state.state == STATE_ON
-    assert entity_state.attributes[ATTR_RGB_COLOR] is None
-    assert entity_state.attributes[ATTR_HS_COLOR] is None
+    assert entity_state.attributes[LightEntityStateAttribute.RGB_COLOR] is None
+    assert entity_state.attributes[LightEntityStateAttribute.HS_COLOR] is None
 
 
 @pytest.mark.parametrize(
@@ -480,7 +490,7 @@ async def test_light_color_different_than_custom(
             {
                 SettingKey.COOKING_COMMON_LIGHTING: True,
             },
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {},
             [HomeConnectError, HomeConnectError],
             r"Error.*turn.*on.*",
@@ -491,8 +501,8 @@ async def test_light_color_different_than_custom(
                 SettingKey.COOKING_COMMON_LIGHTING: True,
                 SettingKey.COOKING_COMMON_LIGHTING_BRIGHTNESS: 70,
             },
-            SERVICE_TURN_ON,
-            {ATTR_BRIGHTNESS: 200},
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 200},
             [HomeConnectError, HomeConnectError],
             r"Error.*turn.*on.*",
         ),
@@ -501,7 +511,7 @@ async def test_light_color_different_than_custom(
             {
                 SettingKey.COOKING_COMMON_LIGHTING: False,
             },
-            SERVICE_TURN_OFF,
+            LightService.TURN_OFF,
             {},
             [HomeConnectError, HomeConnectError],
             r"Error.*turn.*off.*",
@@ -512,7 +522,7 @@ async def test_light_color_different_than_custom(
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_ENABLED: True,
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_BRIGHTNESS: 70,
             },
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {},
             [HomeConnectError, HomeConnectError],
             r"Error.*turn.*on.*",
@@ -523,8 +533,8 @@ async def test_light_color_different_than_custom(
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_ENABLED: True,
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_BRIGHTNESS: 70,
             },
-            SERVICE_TURN_ON,
-            {ATTR_BRIGHTNESS: 200},
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 200},
             [HomeConnectError, None, HomeConnectError],
             r"Error.*set.*brightness.*",
         ),
@@ -536,8 +546,8 @@ async def test_light_color_different_than_custom(
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_COLOR: 70,
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_CUSTOM_COLOR: "#ffff00",
             },
-            SERVICE_TURN_ON,
-            {ATTR_RGB_COLOR: (255, 255, 0)},
+            LightService.TURN_ON,
+            {LightServiceArgument.RGB_COLOR: (255, 255, 0)},
             [HomeConnectError, None, HomeConnectError],
             r"Error.*select.*custom color.*",
         ),
@@ -551,8 +561,8 @@ async def test_light_color_different_than_custom(
                 ),
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_CUSTOM_COLOR: "#ffff00",
             },
-            SERVICE_TURN_ON,
-            {ATTR_RGB_COLOR: (255, 255, 0)},
+            LightService.TURN_ON,
+            {LightServiceArgument.RGB_COLOR: (255, 255, 0)},
             [HomeConnectError, None, None, HomeConnectError],
             r"Error.*set.*color.*",
         ),
@@ -565,10 +575,10 @@ async def test_light_color_different_than_custom(
                 ),
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_CUSTOM_COLOR: "#b5adcc",
             },
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_HS_COLOR: (255.484, 15.196),
-                ATTR_BRIGHTNESS: 199,
+                LightServiceArgument.HS_COLOR: (255.484, 15.196),
+                LightServiceArgument.BRIGHTNESS: 199,
             },
             [HomeConnectError, None, None, HomeConnectError],
             r"Error.*set.*color.*",
@@ -609,7 +619,7 @@ async def test_light_exception_handling(
     with pytest.raises(HomeConnectError):
         await client_with_exception.set_setting()
 
-    service_data[ATTR_ENTITY_ID] = entity_id
+    service_data[TargetKey.ENTITY_ID] = entity_id
     with pytest.raises(HomeAssistantError, match=exception_match):
         await hass.services.async_call(
             LIGHT_DOMAIN, service, service_data, blocking=True
