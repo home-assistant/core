@@ -738,9 +738,11 @@ class AppleHomeManager:
             for suggestion in self.async_suggestions()
             if suggestion["reason"] == SuggestionReason.NOT_SHARED
         ]
+        # Shared ones are seen too, so stopping sharing them raises nothing
+        seen = {*suggested, *self._shared_needing_accessory_mode()}
         if data.known_suggestions is None:
             # The ones there when Apple Home was set up are not new
-            data.known_suggestions = set(suggested)
+            data.known_suggestions = seen
             self._store.async_schedule_save()
             return [], []
         pending = list(
@@ -754,13 +756,29 @@ class AppleHomeManager:
             )
         )
         cleared = [e for e in data.new_accessories if e not in pending]
-        if pending != data.new_accessories or not data.known_suggestions.issuperset(
-            suggested
+        # One whose state went, like during a reload, is new again when it returns
+        gone = {e for e in cleared if self.hass.states.get(e) is None}
+        if (
+            pending != data.new_accessories
+            or not data.known_suggestions.issuperset(seen)
+            or gone
         ):
             data.new_accessories = pending
-            data.known_suggestions.update(suggested)
+            data.known_suggestions.update(seen)
+            data.known_suggestions -= gone
             self._store.async_schedule_save()
         return pending, cleared
+
+    def _shared_needing_accessory_mode(self) -> set[str]:
+        """Return the TVs, cameras and locks shared, on a bridge or on their own."""
+        bridged = {
+            entity_id
+            for entities in self.data.bridges.values()
+            for entity_id in entities
+            if (state := self.hass.states.get(entity_id))
+            and state_needs_accessory_mode(state)
+        }
+        return bridged | set(self.accessory_entries())
 
     async def async_wait_running(self, entry_id: str) -> bool:
         """Wait until a bridge or accessory runs, returning whether it does."""
@@ -912,8 +930,15 @@ class AppleHomeManager:
             # accessory is not set up as a new one
             flow_data[CONF_ENTITY_CONFIG] = config or {}
         entry = await self._async_create_entry("accessory", flow_data)
-        # Only once it is paired on its own, so a failure changes nothing
         self.data.dismissed_suggestions.discard(entity_id)
+        # The bridged copy and its options stay until the accessory runs
+        if bridged_on and not await self.async_wait_running(entry.entry_id):
+            _LOGGER.warning(
+                "%s did not start on its own, so it stays on its bridge too",
+                entity_id,
+            )
+            self._store.async_schedule_save()
+            return entry
         for entry_id in self.data.bridges:
             rules = self.bridge_rules(entry_id)
             if entity_id in rules.always:
