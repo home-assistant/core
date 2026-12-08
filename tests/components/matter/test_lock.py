@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, call
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from chip.clusters import Objects as clusters
 from chip.clusters.Objects import NullValue
@@ -3119,6 +3119,73 @@ async def test_schedule_services_on_lock_without_wdsch_feature(
             },
             blocking=True,
         )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize(
+    ("service", "service_data"),
+    [
+        pytest.param(
+            "set_week_day_schedule",
+            {
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                MatterServiceArgument.DAYS: ["monday"],
+                MatterServiceArgument.START_TIME: "08:00:00",
+                MatterServiceArgument.END_TIME: "17:00:00",
+            },
+            id="wdsch",
+        ),
+        pytest.param(
+            "set_year_day_schedule",
+            {
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                MatterServiceArgument.START_DATE_TIME: datetime(2024, 1, 1, 8, 0, 0),
+                MatterServiceArgument.END_DATE_TIME: datetime(2024, 1, 2, 8, 0, 0),
+            },
+            id="ydsch",
+        ),
+        pytest.param(
+            "set_holiday_schedule",
+            {
+                MatterServiceArgument.HOLIDAY_INDEX: 1,
+                MatterServiceArgument.START_DATE_TIME: datetime(2024, 1, 1, 8, 0, 0),
+                MatterServiceArgument.END_DATE_TIME: datetime(2024, 1, 2, 8, 0, 0),
+                MatterServiceArgument.OPERATING_MODE: "normal",
+            },
+            id="hdsch",
+        ),
+    ],
+)
+async def test_schedule_services_on_lock_without_feature_map_attribute(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    service: str,
+    service_data: dict[str, Any],
+) -> None:
+    """Test schedule services raise when the lock reports no FeatureMap at all.
+
+    A lock always reports FeatureMap in practice (it's a mandatory global
+    attribute), but the integration still guards against a missing/uncached
+    value defensively; patch the read to exercise that branch.
+    """
+    with (
+        patch(
+            "homeassistant.components.matter.lock_helpers._get_feature_map",
+            return_value=None,
+        ),
+        pytest.raises(ServiceValidationError, match="does not support"),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {ATTR_ENTITY_ID: "lock.mock_door_lock", **service_data},
+            blocking=True,
+        )
+
+    matter_client.send_device_command.assert_not_called()
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
