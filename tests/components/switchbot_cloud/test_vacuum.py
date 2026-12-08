@@ -13,7 +13,6 @@ from switchbot_api import (
     VacuumCleanMode,
     VacuumCommands,
 )
-from switchbot_api.vacuum import RobotVacuumK11ProCommands
 
 from homeassistant.components.switchbot_cloud import SwitchBotAPI
 from homeassistant.components.switchbot_cloud.const import (
@@ -171,8 +170,8 @@ async def test_k11_plus_pro_offline_poll(
         pytest.param(
             VacuumService.SET_FAN_SPEED,
             {VacuumServiceArgument.FAN_SPEED: VACUUM_FAN_SPEED_STRONG},
-            RobotVacuumK11ProCommands.CHANGE_PARAMETERS,
-            {"fanLevel": 3},
+            VacuumCleanerV2Commands.CHANGE_PARAM,
+            {"fanLevel": 3, "waterLevel": 1, "times": 1},
             id="fan-speed",
         ),
     ],
@@ -181,7 +180,7 @@ async def test_k11_plus_pro_commands(
     hass: HomeAssistant,
     service: VacuumService,
     service_data: dict[VacuumServiceArgument, str],
-    command: VacuumCleanerV2Commands | RobotVacuumK11ProCommands,
+    command: VacuumCleanerV2Commands,
     parameters: dict[str, int | str | dict[str, int]] | str,
 ) -> None:
     """Send the expected SwitchBot Cloud command for each standard action."""
