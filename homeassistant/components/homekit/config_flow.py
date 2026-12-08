@@ -26,9 +26,11 @@ from homeassistant.const import (
     CONF_DEVICES,
     CONF_DOMAINS,
     CONF_ENTITIES,
+    CONF_ENTITY_ID,
     CONF_NAME,
     CONF_PORT,
     CONF_TYPE,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant, callback, split_entity_id
 from homeassistant.helpers import (
@@ -98,6 +100,9 @@ MODE_EXCLUDE = "exclude"
 
 
 INCLUDE_EXCLUDE_MODES = [MODE_EXCLUDE, MODE_INCLUDE]
+
+
+CAMERA_ENTITY_PREFIX = f"{CAMERA_DOMAIN}."
 
 
 SUPPORTED_DOMAINS = [
@@ -281,6 +286,34 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_UNIQUE_LINKED_SENSORS: True,
             },
             options={CONF_RULES: rules.as_dict()},
+        )
+
+    async def async_step_accessory(
+        self, accessory_input: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Handle creation a single accessory in accessory mode."""
+        entity_id = accessory_input[CONF_ENTITY_ID]
+        port = accessory_input[CONF_PORT]
+
+        state = self.hass.states.get(entity_id)
+        assert state is not None
+        name = (
+            state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) or state.entity_id
+        )
+
+        entry_data = {
+            CONF_PORT: port,
+            CONF_NAME: self._async_available_name(name),
+            CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
+            CONF_FILTER: _make_entity_filter(include_entities=[entity_id]),
+        }
+        if entity_id.startswith(CAMERA_ENTITY_PREFIX):
+            entry_data[CONF_ENTITY_CONFIG] = {
+                entity_id: {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY}
+            }
+
+        return self.async_create_entry(
+            title=f"{name}:{entry_data[CONF_PORT]}", data=entry_data
         )
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
