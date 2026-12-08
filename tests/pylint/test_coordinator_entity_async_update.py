@@ -75,6 +75,44 @@ class MyEntity(CoordinatorEntity):
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 class MyEntity(CoordinatorEntity):
+    async def async_update(self) -> None:
+        return
+""",
+            _MODULE,
+            id="return_only",
+        ),
+        pytest.param(
+            """
+import logging
+
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+_LOGGER = logging.getLogger(__name__)
+
+class MyEntity(CoordinatorEntity):
+    async def async_update(self) -> None:
+        \"\"\"Sleeping devices can't be updated on request.\"\"\"
+        _LOGGER.info("Entity %s is asleep, update is not possible", self.entity_id)
+""",
+            _MODULE,
+            id="log_only",
+        ),
+        pytest.param(
+            """
+from homeassistant.helpers.update_coordinator import BaseCoordinatorEntity
+
+class MyEntity(BaseCoordinatorEntity):
+    async def async_update(self) -> None:
+        await self._device.update()
+""",
+            _MODULE,
+            id="base_coordinator_entity",
+        ),
+        pytest.param(
+            """
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+class MyEntity(CoordinatorEntity):
     @property
     def should_poll(self) -> bool:
         return True
@@ -164,16 +202,6 @@ class MyEntity(CoordinatorEntity):
         ),
         pytest.param(
             """
-from homeassistant.helpers.update_coordinator import BaseCoordinatorEntity
-
-class MyEntity(BaseCoordinatorEntity):
-    async def async_update(self) -> None:
-        await self._device.update()
-""",
-            id="base_coordinator_entity",
-        ),
-        pytest.param(
-            """
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 class MyEntity(CoordinatorEntity):
@@ -182,6 +210,21 @@ class MyEntity(CoordinatorEntity):
         await self.other_coordinator.async_request_refresh()
 """,
             id="refresh_without_super",
+        ),
+        pytest.param(
+            """
+import logging
+
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+_LOGGER = logging.getLogger(__name__)
+
+class MyEntity(CoordinatorEntity):
+    async def async_update(self) -> None:
+        _LOGGER.debug("Updating %s", self.entity_id)
+        self._attr_native_value = await self.device.get_value()
+""",
+            id="log_and_fetch",
         ),
         pytest.param(
             """

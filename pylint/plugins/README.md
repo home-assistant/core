@@ -395,9 +395,12 @@ async def async_update(self) -> None:
     await self.firmware_coordinator.async_request_refresh()
 ```
 
-Overrides that do nothing (entities of a push coordinator, which can't refresh
-on request) are not flagged, and neither are entities that turn polling back
-on with `should_poll` or `_attr_should_poll = True`.
+Overrides that do nothing or only log (entities of a push coordinator or a
+sleeping device, which can't refresh on request) are not flagged, and neither
+are entities that turn polling back on with `should_poll` or
+`_attr_should_poll = True`. Only `CoordinatorEntity` subclasses are checked:
+`BaseCoordinatorEntity.async_update` is abstract, so its direct subclasses,
+such as passive Bluetooth entities, have no parent to call.
 
 
 ## `home_assistant_async_load_fixtures` checker

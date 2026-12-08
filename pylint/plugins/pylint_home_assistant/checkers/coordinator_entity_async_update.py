@@ -8,8 +8,11 @@ outside the coordinator, so the other entities don't get it and the
 coordinator's error handling and debouncing are skipped.
 
 Not flagged: overrides that call ``super().async_update()``, overrides that
-do nothing (entities of a push coordinator, which can't refresh on request),
-and entities of the integration that turn polling back on.
+do nothing or only log (entities of a push coordinator or a sleeping device,
+which can't refresh on request), and entities of the integration that turn
+polling back on. Only ``CoordinatorEntity`` is checked:
+``BaseCoordinatorEntity.async_update`` is abstract, so its direct subclasses
+(such as passive Bluetooth entities) have no parent to call.
 
 ``W7451`` (``home-assistant-coordinator-entity-async-update``)
 """
@@ -21,10 +24,8 @@ from pylint.lint import PyLinter
 from pylint_home_assistant.helpers.ast_utils import extended_ancestors
 from pylint_home_assistant.helpers.module_info import is_integration_module
 
-_COORDINATOR_ENTITY_QNAMES = {
-    "homeassistant.helpers.update_coordinator.BaseCoordinatorEntity",
-    "homeassistant.helpers.update_coordinator.CoordinatorEntity",
-}
+_COORDINATOR_ENTITY_QNAME = "homeassistant.helpers.update_coordinator.CoordinatorEntity"
+_LOG_METHODS = {"critical", "debug", "error", "exception", "info", "log", "warning"}
 
 
 def _calls_parent_update(function: nodes.FunctionDef) -> bool:
@@ -34,19 +35,29 @@ def _calls_parent_update(function: nodes.FunctionDef) -> bool:
             case nodes.Attribute(
                 attrname="async_update",
                 expr=nodes.Call(func=nodes.Name(name="super"))
-                | nodes.Name(name="BaseCoordinatorEntity" | "CoordinatorEntity"),
+                | nodes.Name(name="CoordinatorEntity"),
             ):
                 return True
     return False
 
 
+def _is_noop_statement(node: nodes.NodeNG) -> bool:
+    """Return True if the statement does nothing apart from logging."""
+    match node:
+        case nodes.Pass() | nodes.Return(value=None) | nodes.Expr(value=nodes.Const()):
+            return True
+        case nodes.Expr(
+            value=nodes.Call(
+                func=nodes.Attribute(attrname=method, expr=nodes.Name(name=name))
+            )
+        ) if method in _LOG_METHODS and name.lower().endswith("logger"):
+            return True
+    return False
+
+
 def _is_noop(function: nodes.FunctionDef) -> bool:
-    """Return True if the function body is empty apart from its docstring."""
-    return all(
-        isinstance(node, nodes.Pass)
-        or (isinstance(node, nodes.Expr) and isinstance(node.value, nodes.Const))
-        for node in function.body
-    )
+    """Return True if the function only has a docstring, ``pass`` or log calls."""
+    return all(_is_noop_statement(node) for node in function.body)
 
 
 def _returns_false(function: nodes.FunctionDef) -> bool:
@@ -115,7 +126,7 @@ class CoordinatorEntityAsyncUpdateChecker(BaseChecker):
             or _calls_parent_update(async_update)
             or _is_noop(async_update)
             or not any(
-                ancestor.qname() in _COORDINATOR_ENTITY_QNAMES
+                ancestor.qname() == _COORDINATOR_ENTITY_QNAME
                 for ancestor in extended_ancestors(node)
             )
             or _polls(node)
