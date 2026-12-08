@@ -17,7 +17,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.components.vesync.const import UPDATE_INTERVAL
 from homeassistant.components.vesync.sensor import SENSORS
-from homeassistant.const import EntityCategory, STATE_UNKNOWN, UnitOfRatio, UnitOfTime
+from homeassistant.const import STATE_UNKNOWN, EntityCategory, UnitOfRatio, UnitOfTime
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
