@@ -398,7 +398,6 @@ class NetatmoCamera(NetatmoBaseCamera):
                     event_type,
                 )
                 self._override_connection = False
-                self.device.mark_unreachable()
             elif event_type == EVENT_TYPE_OFF:
                 _LOGGER.debug(
                     "Camera %s has received %s event, turning monitoring off",
@@ -586,8 +585,6 @@ class NetatmoDoorbell(NetatmoBaseCamera):
                     event_type,
                 )
                 self._override_connection = False
-                self.device.mark_unreachable()
-
             elif event_type == EVENT_TYPE_CONNECTION:
                 _LOGGER.debug(
                     "Doorbell %s has received %s event, marking as available",
