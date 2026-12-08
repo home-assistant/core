@@ -2,7 +2,6 @@
 
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from fnmatch import fnmatchcase
 from typing import Any, Self
 
 import probatio
@@ -369,13 +368,6 @@ def async_merge_exceptions(
     return sorted(exceptions)
 
 
-def _glob_may_match_domain(glob: str, domain: str) -> bool:
-    """Return if an entity glob may match entities of a domain."""
-    # Without a dot, a wildcard may cover the domain and the dot alike
-    domain_glob, dot, _ = glob.partition(".")
-    return not dot or fnmatchcase(domain, domain_glob)
-
-
 def rules_from_filter(entity_filter: Mapping[str, list[str]]) -> Rules:
     """Convert a legacy include and exclude filter into rules."""
     include_domains = entity_filter.get(CONF_INCLUDE_DOMAINS, [])
@@ -393,14 +385,8 @@ def rules_from_filter(entity_filter: Mapping[str, list[str]]) -> Rules:
     else:
         domains = set()
     types = share_types_for_domains(domains)
-    # Types are wider than domains, so the domains the filter left out stay
-    # out, unless an include pattern may pick them
-    left_out = sorted(
-        domain
-        for domain in share_type_domains(types)
-        if domain not in domains
-        and not any(_glob_may_match_domain(glob, domain) for glob in include_globs)
-    )
+    # Types are wider than domains, so the domains the filter left out stay out
+    left_out = sorted(share_type_domains(types).difference(domains))
     return Rules(
         types=types,
         always=tuple(include_entities),
@@ -410,7 +396,10 @@ def rules_from_filter(entity_filter: Mapping[str, list[str]]) -> Rules:
             for entity_id in entity_filter.get(CONF_EXCLUDE_ENTITIES, [])
             if entity_id not in include_entities
         ),
-        always_globs=tuple(include_globs),
+        # Next to included domains, a pattern keeps only what it matched when
+        # converted, which the conversion adds by name; it cannot open the
+        # rest of its domain to a type
+        always_globs=() if include_domains else tuple(include_globs),
         never_globs=(
             *exclude_globs,
             *(f"{domain}.*" for domain in left_out),

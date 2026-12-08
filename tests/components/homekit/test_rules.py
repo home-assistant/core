@@ -214,10 +214,6 @@ async def test_rules_from_filter_share_the_same(
         pytest.param({"include_domains": ["switch"]}, id="include_domain"),
         pytest.param({"include_domains": ["binary_sensor"]}, id="include_sensors"),
         pytest.param({"exclude_domains": ["remote"]}, id="exclude_domain"),
-        pytest.param(
-            {"include_domains": ["switch"], "include_entity_globs": ["input_*.guest"]},
-            id="include_glob_of_left_out_domain",
-        ),
         # Included entities alone don't stop excluded domains sharing the rest
         pytest.param(
             {"include_entities": ["light.kitchen"], "exclude_domains": ["remote"]},
@@ -435,5 +431,36 @@ async def test_rules_from_legacy_config_over_the_limit(hass: HomeAssistant) -> N
     assert async_matching_states(hass, rules) == {
         "light.kitchen",
         "light.porch",
+        "switch.fountain",
+    }
+
+
+async def test_rules_from_legacy_config_pattern_next_to_domains(
+    hass: HomeAssistant,
+) -> None:
+    """Test a pattern next to included domains keeps what it matched by name.
+
+    The switches type also covers input booleans, which the filter did not
+    include as a whole, so one added later is only shared once added.
+    """
+    hass.states.async_set("switch.fountain", "off")
+    hass.states.async_set("input_boolean.guest_mode", "off")
+    hass.states.async_set("input_boolean.alarm_armed", "off")
+    config = {
+        "filter": {
+            "include_domains": ["switch"],
+            "include_entity_globs": ["input_boolean.guest*"],
+        }
+    }
+
+    rules, shared = async_rules_from_legacy_config(hass, config)
+    hass.states.async_set("input_boolean.guest_room", "off")
+    hass.states.async_set("input_boolean.vacation", "off")
+
+    assert sorted(shared) == ["input_boolean.guest_mode", "switch.fountain"]
+    assert rules.always == ("input_boolean.guest_mode",)
+    assert rules.always_globs == ()
+    assert async_matching_states(hass, rules) == {
+        "input_boolean.guest_mode",
         "switch.fountain",
     }
