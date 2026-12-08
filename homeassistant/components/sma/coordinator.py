@@ -144,11 +144,7 @@ class SMADataUpdateCoordinator(DataUpdateCoordinator[SMACoordinatorData]):
                     modbus_controls[control] = await self.sma_modbus.get_control(
                         control
                     )
-                except (
-                    SmaConnectionException,
-                    SmaReadException,
-                    SmaTimeoutException,
-                ) as err:
+                except SmaReadException as err:
                     _LOGGER.warning(
                         "Could not read SMA Modbus control %s: %s", control, err
                     )

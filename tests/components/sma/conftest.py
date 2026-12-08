@@ -16,7 +16,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.sma.const import DOMAIN
 from homeassistant.core import HomeAssistant
 
-from . import MOCK_DEVICE, MOCK_USER_INPUT, OPERATING_STATUS_ACTIVATED_TAG
+from . import MOCK_DEVICE, MOCK_USER_INPUT
 
 
 @pytest.fixture
@@ -70,13 +70,13 @@ def mock_sma_client(mock_sma_modbus: MagicMock) -> Generator[MagicMock]:
         sma_instance.device_info = AsyncMock(return_value=MOCK_DEVICE)
         sma_instance.new_session = AsyncMock(return_value=True)
         sma_instance.close_session = AsyncMock(return_value=True)
-        sensors = Sensors(
-            sensor_map[GENERIC_SENSORS]
-            + sensor_map[OPTIMIZERS_VIA_INVERTER]
-            + sensor_map[ENERGY_METER_VIA_INVERTER]
+        sma_instance.get_sensors = AsyncMock(
+            return_value=Sensors(
+                sensor_map[GENERIC_SENSORS]
+                + sensor_map[OPTIMIZERS_VIA_INVERTER]
+                + sensor_map[ENERGY_METER_VIA_INVERTER]
+            )
         )
-        sensors["operating_status_general"].raw_value = OPERATING_STATUS_ACTIVATED_TAG
-        sma_instance.get_sensors = AsyncMock(return_value=sensors)
 
         default_sensor_values = {
             "6100_00499100": 5000,

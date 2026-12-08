@@ -1,16 +1,9 @@
 """Switch platform for the SMA integration."""
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, override
 
-from pysma import (
-    ModbusControl,
-    SmaConnectionException,
-    SmaTimeoutException,
-    SmaWriteException,
-)
-from pysma.sensor import Sensor
+from pysma import ModbusControl, SmaWriteException
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import EntityCategory
@@ -32,8 +25,6 @@ class SMASwitchEntityDescription(SwitchEntityDescription):
     """Class to hold SMA Modbus switch description."""
 
     control: ModbusControl
-    status_sensor_key: str
-    is_on_fn: Callable[[Sensor], bool | None]
 
 
 SWITCH_DESCRIPTIONS: tuple[SMASwitchEntityDescription, ...] = (
@@ -42,10 +33,6 @@ SWITCH_DESCRIPTIONS: tuple[SMASwitchEntityDescription, ...] = (
         translation_key="inverter_enabled",
         control=ModbusControl.INVERTER_ENABLED,
         entity_category=EntityCategory.CONFIG,
-        status_sensor_key="operating_status_general",
-        is_on_fn=lambda sensor: (
-            None if sensor.raw_value is None else sensor.raw_value != 303
-        ),
     ),
 )
 
@@ -74,12 +61,6 @@ async def _perform_modbus_action(
         assert coordinator.sma_modbus is not None
     try:
         await coordinator.sma_modbus.set_control(control, value)
-    except (SmaConnectionException, SmaTimeoutException) as err:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="modbus_action_failed",
-            translation_placeholders={"control": control, "value": str(value)},
-        ) from err
     except SmaWriteException as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
@@ -117,8 +98,6 @@ class SMAModbusSwitch(CoordinatorEntity[SMADataUpdateCoordinator], SwitchEntity)
             sw_version=coordinator.data.sma_device_info.sw_version,
             serial_number=coordinator.data.sma_device_info.serial,
         )
-        if description.status_sensor_key in coordinator.data.sensors:
-            coordinator.data.sensors[description.status_sensor_key].enabled = True
 
     @property
     @override
@@ -134,15 +113,10 @@ class SMAModbusSwitch(CoordinatorEntity[SMADataUpdateCoordinator], SwitchEntity)
 
     @property
     @override
-    def is_on(self) -> bool | None:
-        """Return true if the entity description's status sensor reports on."""
-        if (
-            self.entity_description.status_sensor_key
-            not in self.coordinator.data.sensors
-        ):
-            return None
-        return self.entity_description.is_on_fn(
-            self.coordinator.data.sensors[self.entity_description.status_sensor_key]
+    def is_on(self) -> bool:
+        """Return true if the Modbus control is on."""
+        return (
+            self.coordinator.data.modbus_controls[self.entity_description.control] == 1
         )
 
     @override

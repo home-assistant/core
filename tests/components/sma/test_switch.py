@@ -4,13 +4,13 @@ from collections.abc import Generator
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from pysma import (
-    ModbusControl,
-    SmaConnectionException,
-    SmaTimeoutException,
-    SmaWriteException,
-)
+from pysma import ModbusControl, SmaReadException, SmaWriteException
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sma.const import DEFAULT_SCAN_INTERVAL, DOMAIN
@@ -28,15 +28,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from . import (
-    MOCK_DEVICE,
-    MOCK_MODBUS_OPTIONS,
-    MOCK_USER_INPUT,
-    OPERATING_STATUS_OFF_TAG,
-    setup_integration,
-)
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
+from . import MOCK_DEVICE, MOCK_MODBUS_OPTIONS, MOCK_USER_INPUT, setup_integration
 
 SWITCH_ENTITY_ID = "switch.sma_device_name_inverter_enabled"
 
@@ -115,10 +107,10 @@ async def test_no_switch_without_modbus(
 
 
 @pytest.mark.parametrize(
-    ("service_call", "control_value", "operating_status_raw_value", "state"),
+    ("initial_value", "service_call", "control_value", "state"),
     [
-        (SERVICE_TURN_ON, 1, 569, STATE_ON),  # 569 == Activated
-        (SERVICE_TURN_OFF, 0, OPERATING_STATUS_OFF_TAG, STATE_OFF),
+        pytest.param(0, SERVICE_TURN_ON, 1, STATE_ON, id="turn_on"),
+        pytest.param(1, SERVICE_TURN_OFF, 0, STATE_OFF, id="turn_off"),
     ],
 )
 async def test_turn_on_off(
@@ -126,16 +118,15 @@ async def test_turn_on_off(
     mock_sma_client: MagicMock,
     mock_sma_modbus: MagicMock,
     mock_config_entry: MockConfigEntry,
+    initial_value: int,
     service_call: str,
     control_value: int,
-    operating_status_raw_value: int,
     state: str,
 ) -> None:
     """Test turning the switch on and off."""
+    mock_sma_modbus.get_control.return_value = initial_value
     await setup_integration(hass, mock_config_entry)
-    mock_sma_client.get_sensors.return_value[
-        "operating_status_general"
-    ].raw_value = operating_status_raw_value
+    mock_sma_modbus.get_control.return_value = control_value
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
@@ -151,34 +142,53 @@ async def test_turn_on_off(
 
 
 @pytest.mark.parametrize("service_call", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
-@pytest.mark.parametrize(
-    ("raise_exception", "expected_exception"),
-    [
-        (SmaConnectionException, HomeAssistantError),
-        (SmaTimeoutException, HomeAssistantError),
-        (SmaWriteException, HomeAssistantError),
-    ],
-)
-async def test_turn_on_off_exceptions(
+async def test_turn_on_off_write_failed(
     hass: HomeAssistant,
     mock_sma_client: MagicMock,
     mock_sma_modbus: MagicMock,
     mock_config_entry: MockConfigEntry,
     service_call: str,
-    raise_exception: type[Exception],
-    expected_exception: type[Exception],
 ) -> None:
-    """Test switch actions raise a HomeAssistantError on Modbus errors."""
+    """Test switch actions raise a HomeAssistantError when the Modbus write fails."""
     await setup_integration(hass, mock_config_entry)
 
-    mock_sma_modbus.set_control.side_effect = raise_exception("boom")
-    with pytest.raises(expected_exception):
+    mock_sma_modbus.set_control.side_effect = SmaWriteException("boom")
+    with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service_call,
             {"entity_id": SWITCH_ENTITY_ID},
             blocking=True,
         )
+
+
+@pytest.mark.parametrize(
+    ("initial_value", "control_value", "state"),
+    [
+        pytest.param(0.0, 1.0, STATE_ON, id="connected"),
+        pytest.param(1.0, 0.0, STATE_OFF, id="disconnected"),
+    ],
+)
+async def test_state_follows_control(
+    hass: HomeAssistant,
+    mock_sma_client: MagicMock,
+    mock_sma_modbus: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    initial_value: float,
+    control_value: float,
+    state: str,
+) -> None:
+    """Test the switch state follows the Modbus control value on each poll."""
+    mock_sma_modbus.get_control.return_value = initial_value
+    await setup_integration(hass, mock_config_entry)
+
+    mock_sma_modbus.get_control.return_value = control_value
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SWITCH_ENTITY_ID).state == state
 
 
 async def test_unavailable_when_control_unreadable(
@@ -192,7 +202,7 @@ async def test_unavailable_when_control_unreadable(
     await setup_integration(hass, mock_config_entry)
     assert hass.states.get(SWITCH_ENTITY_ID).state == STATE_ON
 
-    mock_sma_modbus.get_control.side_effect = SmaConnectionException("boom")
+    mock_sma_modbus.get_control.side_effect = SmaReadException("boom")
     freezer.tick(DEFAULT_SCAN_INTERVAL)
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()

@@ -19,7 +19,6 @@ from pysma import (
 from yarl import URL
 
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
@@ -47,6 +46,7 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
+from . import SMAConfigEntry
 from .const import (
     CONF_GROUP,
     CONF_MODBUS,
@@ -181,7 +181,7 @@ class SmaConfigFlow(ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     @override
-    def async_get_options_flow(config_entry: ConfigEntry) -> SmaOptionsFlow:
+    def async_get_options_flow(config_entry: SMAConfigEntry) -> SmaOptionsFlow:
         """Get the options flow for this handler."""
         return SmaOptionsFlow()
 
