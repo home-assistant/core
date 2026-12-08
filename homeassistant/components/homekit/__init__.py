@@ -353,8 +353,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
         # A legacy bridge would otherwise start without its accessories
         elif not await hass.data[DATA_MANAGER].async_wait_ready(entry.entry_id):
             return
-        # It may have been unloaded while it waited
-        if entry.state in (ConfigEntryState.SETUP_IN_PROGRESS, ConfigEntryState.LOADED):
+        # It may have been unloaded, or reloaded, while it waited
+        if entry.runtime_data is entry_data and entry.state in (
+            ConfigEntryState.SETUP_IN_PROGRESS,
+            ConfigEntryState.LOADED,
+        ):
             await homekit.async_start()
 
     entry.async_on_unload(async_at_started(hass, _async_start_homekit))
@@ -531,6 +534,8 @@ class HomeKit:
         self.iid_storage: AccessoryIIDStorage | None = None
         self.status = STATUS_READY
         self._changed_while_starting: set[str] = set()
+        # Set once a start finished or gave up
+        self._starting: asyncio.Event | None = None
         self.driver: HomeDriver | None = None
         self.bridge: HomeBridge | None = None
         self._reset_lock = asyncio.Lock()
@@ -913,6 +918,13 @@ class HomeKit:
         """Load storage and start."""
         if self.status != STATUS_READY:
             return
+        self._starting = asyncio.Event()
+        try:
+            await self._async_start()
+        finally:
+            self._starting.set()
+
+    async def _async_start(self) -> None:
         self._async_set_status(STATUS_WAIT)
         self._cancel_reload_dispatcher = async_dispatcher_connect(
             self.hass,
@@ -921,11 +933,14 @@ class HomeKit:
         )
         async_zc_instance = await zeroconf.async_get_async_instance(self.hass)
         uuid = await instance_id.async_get(self.hass)
-        self.aid_storage = AccessoryAidStorage(self.hass, self._entry_id)
-        self.iid_storage = AccessoryIIDStorage(self.hass, self._entry_id)
+        aid_storage = AccessoryAidStorage(self.hass, self._entry_id)
+        iid_storage = AccessoryIIDStorage(self.hass, self._entry_id)
         # Avoid gather here since it will be I/O bound anyways
-        await self.aid_storage.async_initialize()
-        await self.iid_storage.async_initialize()
+        await aid_storage.async_initialize()
+        await iid_storage.async_initialize()
+        # Only loaded ones, which Apple Home reads and changes
+        self.aid_storage = aid_storage
+        self.iid_storage = iid_storage
         loaded_from_disk = await self.hass.async_add_executor_job(
             self.setup, async_zc_instance, uuid
         )
@@ -1186,9 +1201,12 @@ class HomeKit:
         if self._cancel_reload_dispatcher:
             self._cancel_reload_dispatcher()
             self._cancel_reload_dispatcher = None
-        # Starting checks for this and gives up
+        # Starting checks for this and gives up, before its storage is used
+        # by the next start
         if self.status == STATUS_WAIT:
             self._async_set_status(STATUS_STOPPED)
+            if self._starting is not None:
+                await self._starting.wait()
             return
         if self.status != STATUS_RUNNING:
             return
