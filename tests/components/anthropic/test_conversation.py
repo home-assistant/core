@@ -63,6 +63,7 @@ from homeassistant.components.anthropic.const import (
     CONF_CHAT_MODEL,
     CONF_CODE_EXECUTION,
     CONF_EFFORT,
+    CONF_FAST_MODE,
     CONF_PROMPT_CACHING,
     CONF_RECOMMENDED,
     CONF_THINKING_BUDGET,
@@ -1770,10 +1771,11 @@ async def test_missing_capabilities_preserve_saved_options(
     """Omit unavailable capabilities from requests without erasing saved settings."""
     subentry = next(iter(mock_config_entry.subentries.values()))
     subentry_data = {
-        CONF_CHAT_MODEL: "claude-sonnet-4-6",
+        CONF_CHAT_MODEL: "claude-opus-5-5",
         CONF_EFFORT: "medium",
         CONF_THINKING_TYPE: "enabled",
         CONF_THINKING_BUDGET: 1500,
+        CONF_FAST_MODE: True,
     }
     hass.config_entries.async_update_subentry(
         mock_config_entry, subentry, data=subentry_data
@@ -1793,6 +1795,58 @@ async def test_missing_capabilities_preserve_saved_options(
     request = mock_create_stream.call_args.kwargs
     assert "thinking" not in request
     assert "output_config" not in request
+    assert request["speed"] == "fast"
+    assert mock_config_entry.subentries[subentry.subentry_id].data == subentry_data
+
+
+@pytest.mark.parametrize(
+    ("subentry_data", "expected_speed"),
+    [
+        pytest.param(
+            {CONF_CHAT_MODEL: "claude-opus-5-5", CONF_FAST_MODE: True},
+            "fast",
+            id="enabled",
+        ),
+        pytest.param(
+            {CONF_CHAT_MODEL: "claude-opus-5-5", CONF_FAST_MODE: False},
+            None,
+            id="disabled",
+        ),
+        pytest.param({CONF_CHAT_MODEL: "claude-opus-5-5"}, None, id="unset"),
+        pytest.param(
+            {CONF_CHAT_MODEL: "claude-sonnet-5-5", CONF_FAST_MODE: True},
+            None,
+            id="unsupported_model",
+        ),
+        pytest.param(
+            {CONF_CHAT_MODEL: "claude-opus-5", CONF_FAST_MODE: True},
+            None,
+            id="research_preview_model",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_init_component")
+async def test_fast_mode_request(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_create_stream: AsyncMock,
+    subentry_data: dict[str, str | bool],
+    expected_speed: str | None,
+) -> None:
+    """Send the fast speed only when enabled on a supported model."""
+    subentry = next(iter(mock_config_entry.subentries.values()))
+    hass.config_entries.async_update_subentry(
+        mock_config_entry, subentry, data=subentry_data
+    )
+    await hass.async_block_till_done()
+    mock_create_stream.return_value = [create_content_block(0, ["Hello"])]
+
+    result = await conversation.async_converse(
+        hass, "hello", None, Context(), agent_id=ENTITY_ID
+    )
+
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert mock_create_stream.call_args.kwargs.get("speed") == expected_speed
     assert mock_config_entry.subentries[subentry.subentry_id].data == subentry_data
 
 

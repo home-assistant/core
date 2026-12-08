@@ -110,6 +110,7 @@ from .const import (
     CONF_CHAT_MODEL,
     CONF_CODE_EXECUTION,
     CONF_EFFORT,
+    CONF_FAST_MODE,
     CONF_MAX_TOKENS,
     CONF_PROMPT_CACHING,
     CONF_THINKING_BUDGET,
@@ -1013,6 +1014,9 @@ class AnthropicBaseLLMEntity(CoordinatorEntity[AnthropicCoordinator]):
 
         if effort := options.get(CONF_EFFORT):
             model_args["output_config"] = OutputConfigParam(effort=effort)
+
+        if options.get(CONF_FAST_MODE):
+            model_args["speed"] = "fast"
 
         tools: list[
             ToolParam
