@@ -3,13 +3,18 @@
 from collections.abc import Collection, Mapping
 from contextlib import suppress
 from enum import StrEnum
+import os
 from typing import Any, Literal
 
 import probatio
 
 from homeassistant.components import blueprint
 from homeassistant.components.trace import TRACE_CONFIG_SCHEMA
-from homeassistant.config import config_per_platform, config_without_domain
+from homeassistant.config import (
+    config_per_platform,
+    config_without_domain,
+    find_annotation,
+)
 from homeassistant.const import (
     CONF_ACTION,
     CONF_ACTIONS,
@@ -125,9 +130,19 @@ async def _async_validate_config_item(  # noqa: C901
 
     def _humanize(err: probatio.Invalid | HomeAssistantError) -> str:
         """Return the errors in err, with the values they are about as written."""
-        return humanize_validation_errors(
-            config if raw_config is None else raw_config, err
-        )
+        # The annotations of a config loaded from YAML are in the raw config
+        data: Any = config if raw_config is None else raw_config
+
+        def _locate(path: tuple[Any, ...]) -> tuple[str, int | str] | None:
+            """Return the file and the line the item at path is written at."""
+            if (annotation := find_annotation(data, list(path))) is None:
+                return None
+            return (
+                os.path.relpath(annotation[0], hass.config.config_dir),
+                annotation[1],
+            )
+
+        return humanize_validation_errors(data, err, locate=_locate)
 
     def _log_invalid_automation(
         err: probatio.Invalid | HomeAssistantError,
