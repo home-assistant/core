@@ -10,12 +10,12 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.renault.const import DOMAIN
 from homeassistant.components.select import (
-    ATTR_OPTION,
     DOMAIN as SELECT_DOMAIN,
     SelectService,
+    SelectServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -112,8 +112,8 @@ async def test_select_charge_mode(
     await hass.async_block_till_done()
 
     data = {
-        ATTR_ENTITY_ID: "select.reg_zoe_40_charge_mode",
-        ATTR_OPTION: "always",
+        TargetKey.ENTITY_ID: "select.reg_zoe_40_charge_mode",
+        SelectServiceArgument.OPTION: "always",
     }
 
     with patch(

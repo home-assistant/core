@@ -17,8 +17,13 @@ from freezegun import freeze_time
 from freezegun.api import FrozenDateTimeFactory
 from google_nest_sdm.event import EventMessage
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerator
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import camera, media_source
 from homeassistant.components.camera import (
@@ -35,7 +40,6 @@ from homeassistant.components.nest.camera import (
 )
 from homeassistant.components.nest.const import CONF_WEBRTC_SNAPSHOTS, DOMAIN
 from homeassistant.components.websocket_api import TYPE_RESULT
-from homeassistant.const import ATTR_FRIENDLY_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -242,22 +246,21 @@ async def test_camera_device(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
     setup_platform: PlatformSetup,
     camera_device: None,
 ) -> None:
     """Test a basic camera with a live stream."""
-    await setup_platform()
+    with patch(
+        "homeassistant.components.camera.entity.SystemRandom.getrandbits",
+        return_value=1,
+    ):
+        await setup_platform()
 
-    assert len(hass.states.async_all()) == 1
-    camera = hass.states.get("camera.my_camera")
-    assert camera is not None
-    assert camera.state == CameraState.STREAMING
-    assert camera.attributes.get(ATTR_FRIENDLY_NAME) == "My Camera"
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     entry = entity_registry.async_get("camera.my_camera")
-    assert entry.unique_id == f"{DEVICE_ID}-camera"
-    assert entry.domain == "camera"
-
     device = device_registry.async_get(entry.device_id)
     assert device.name == "My Camera"
     assert device.model == "Camera"

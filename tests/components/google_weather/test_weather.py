@@ -31,7 +31,7 @@ from homeassistant.components.google_weather.weather import (
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.weather import (
     ATTR_CONDITION_CLEAR_NIGHT,
@@ -43,9 +43,9 @@ from homeassistant.components.weather import (
     WeatherService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
+    CommonServiceArgument,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -133,8 +133,8 @@ async def test_manual_update_entity(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ["weather.home"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ["weather.home"]},
         blocking=True,
     )
 
@@ -638,7 +638,7 @@ async def test_supported_features_updated_on_response(
     )
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == expected_initial
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == expected_initial
     entry = entity_registry.async_get(entity_id)
     assert entry
     assert entry.supported_features == expected_initial
@@ -671,7 +671,7 @@ async def test_supported_features_updated_on_response(
     expected_updated = expected_initial | WeatherEntityFeature.FORECAST_TWICE_DAILY
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == expected_updated
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == expected_updated
     entry = entity_registry.async_get(entity_id)
     assert entry
     assert entry.supported_features == expected_updated
