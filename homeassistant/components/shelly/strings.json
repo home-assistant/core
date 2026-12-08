@@ -853,6 +853,9 @@
       },
       "water_temperature": {
         "name": "Water temperature"
+      },
+      "wifi_bssid": {
+        "name": "Wi-Fi BSSID"
       }
     },
     "switch": {
