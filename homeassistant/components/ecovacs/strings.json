@@ -378,6 +378,9 @@
       "move_up_warning": {
         "name": "Move up warning"
       },
+      "multi_map": {
+        "name": "Multi-map"
+      },
       "safe_protect": {
         "name": "Safe protect"
       },

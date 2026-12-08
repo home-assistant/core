@@ -114,6 +114,13 @@ ENTITY_DESCRIPTIONS: tuple[EcovacsSwitchEntityDescription, ...] = (
         entity_category=EntityCategory.CONFIG,
     ),
     EcovacsSwitchEntityDescription(
+        capability_fn=lambda c: c.map.multi_state if c.map else None,
+        key="multi_map",
+        translation_key="multi_map",
+        entity_registry_enabled_default=False,
+        entity_category=EntityCategory.CONFIG,
+    ),
+    EcovacsSwitchEntityDescription(
         capability_fn=lambda c: c.station.auto_empty if c.station else None,
         # Passing no frequency keeps the one set with the auto_empty select
         set_fn=lambda cap, enabled: cap.set(enabled, None),

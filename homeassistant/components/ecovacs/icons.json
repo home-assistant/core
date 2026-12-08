@@ -280,6 +280,9 @@
       "move_up_warning": {
         "default": "mdi:arrow-up-bold-box-outline"
       },
+      "multi_map": {
+        "default": "mdi:layers"
+      },
       "safe_protect": {
         "default": "mdi:shield-half-full"
       },
