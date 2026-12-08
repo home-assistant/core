@@ -1616,6 +1616,34 @@ async def test_working_dir_removed_on_failed_start(
     assert not server_dir.exists()
 
 
+@pytest.mark.usefixtures("mock_get_binary", "mock_is_docker_env", "server")
+async def test_working_dir_removed_on_cancelled_start(
+    hass: HomeAssistant, rest_client: AsyncMock, server_dir: Path
+) -> None:
+    """Test the working directory is removed when the server start is cancelled."""
+    validating = asyncio.Event()
+
+    async def validate_server_version() -> None:
+        validating.set()
+        await asyncio.Event().wait()
+
+    rest_client.validate_server_version.side_effect = validate_server_version
+
+    before = asyncio.all_tasks()
+    hass.async_create_task(async_setup_component(hass, DOMAIN, {DOMAIN: {}}))
+    async with asyncio.timeout(5):
+        await validating.wait()
+    assert server_dir.exists()
+    # The tasks of the setup, which the runner cancels with all others
+    tasks = asyncio.all_tasks() - before
+    assert tasks
+    for task in tasks:
+        task.cancel()
+    await asyncio.wait(tasks, timeout=5)
+
+    assert not server_dir.exists()
+
+
 @pytest.mark.usefixtures("rest_client", "server")
 async def test_unix_socket_not_used_for_custom_server(hass: HomeAssistant) -> None:
     """Test Unix socket is not used for custom go2rtc instances."""

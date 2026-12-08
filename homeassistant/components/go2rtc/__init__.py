@@ -1,5 +1,6 @@
 """The go2rtc component."""
 
+import asyncio
 from dataclasses import dataclass
 from functools import partial
 import logging
@@ -183,6 +184,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         remove_temp_dir = partial(shutil.rmtree, temp_dir, ignore_errors=True)
         try:
             await server.start()
+        except asyncio.CancelledError:
+            # The server is stopped or killed, but the working directory is
+            # not removed yet
+            await session.close()
+            await hass.loop.run_in_executor(None, remove_temp_dir)
+            raise
         except Exception:
             _LOGGER.warning("Could not start go2rtc server", exc_info=True)
             await session.close()
