@@ -1,6 +1,7 @@
 """Tests for the energy repairs."""
 
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import flush_store
@@ -10,7 +11,7 @@ from pytest_homeassistant.components.repairs import (
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant.components.energy import DOMAIN, async_get_manager
+from homeassistant.components.energy import DOMAIN, async_get_manager, repairs
 from homeassistant.components.energy.data import ENERGY_SOURCE_SCHEMA, EnergyManager
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
@@ -280,6 +281,30 @@ async def test_migrate_converts_price_to_kwh(
     assert manager.data["energy_sources"][0]["number_energy_price"] == pytest.approx(
         heat_price
     )
+
+
+async def test_migrate_preferences_changed_during_lookup(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    manager: EnergyManager,
+) -> None:
+    """Test the units are looked up again for preferences saved meanwhile."""
+    await manager.async_update({"energy_sources": [GAS_SOURCE]})
+    radiator = {"stat_consumption": "sensor.radiator"}
+    get_units = repairs._async_get_units
+
+    async def add_device_once(
+        hass: HomeAssistant, statistic_ids: set[str]
+    ) -> dict[str, str | None]:
+        if manager.data and not manager.data["device_consumption_gas"]:
+            manager.data = {**manager.data, "device_consumption_gas": [radiator]}
+        return await get_units(hass, statistic_ids)
+
+    with patch.object(repairs, "_async_get_units", add_device_once):
+        await _async_fix(hass, hass_client, "migrate")
+
+    assert manager.data is not None
+    assert manager.data["device_consumption_heat"] == [radiator]
 
 
 async def test_migrate_with_other_gas_source(

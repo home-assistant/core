@@ -134,23 +134,24 @@ async def async_migrate_gas_to_heat(hass: HomeAssistant, stat_energy_from: str) 
     the gas fixed costs along.
     """
     manager = await async_get_manager(hass)
-    all_gas_devices = (
-        manager.data.get("device_consumption_gas", []) if manager.data else []
-    )
-    stats = {
-        stat_energy_from,
-        *(device["stat_consumption"] for device in all_gas_devices),
-    }
-    stats.update(
-        stat_rate
-        for item in (*_gas_sources(manager), *all_gas_devices)
-        if (stat_rate := item.get("stat_rate")) is not None
-    )
-    units = await _async_get_units(hass, stats)
+    # Look the units up again if the preferences changed meanwhile
+    while True:
+        if (prefs := manager.data) is None:
+            return False
+        all_gas_devices = prefs.get("device_consumption_gas", [])
+        stats = {
+            stat_energy_from,
+            *(device["stat_consumption"] for device in all_gas_devices),
+        }
+        stats.update(
+            stat_rate
+            for item in (*_gas_sources(manager), *all_gas_devices)
+            if (stat_rate := item.get("stat_rate")) is not None
+        )
+        units = await _async_get_units(hass, stats)
+        if manager.data is prefs:
+            break
 
-    # Read the preferences after the last await, so a save meanwhile is kept
-    if (prefs := manager.data) is None:
-        return False
     gas_sources = _gas_sources(manager)
     source = next(
         (
