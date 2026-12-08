@@ -308,12 +308,7 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_NAME: name,
             CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
             CONF_UNIQUE_LINKED_SENSORS: True,
-            CONF_FILTER: {
-                CONF_INCLUDE_DOMAINS: [],
-                CONF_INCLUDE_ENTITIES: [entity_id],
-                CONF_EXCLUDE_DOMAINS: [],
-                CONF_EXCLUDE_ENTITIES: [],
-            },
+            CONF_FILTER: _make_entity_filter(include_entities=[entity_id]),
         }
         # The options the entity had on a bridge, also none, keep what it used
         previous: dict[str, Any] | None = accessory_input.get(CONF_ENTITY_CONFIG)
