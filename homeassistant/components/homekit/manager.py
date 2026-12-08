@@ -1375,28 +1375,26 @@ class AppleHomeManager:
         for entity_id, (source_id, target_id) in moves.items():
             if split_entity_id(entity_id)[0] != CLIMATE_DOMAIN:
                 continue
-            source, _ = await self._async_aid_storage(source_id)
+            source = await self._async_aid_storage(source_id)
             accessory_type = source.get_accessory_type(entity_id)
             if accessory_type is None and source.entity_is_allocated(entity_id):
                 accessory_type = TYPE_THERMOSTAT
             if accessory_type is None:
                 continue
-            target, loaded = await self._async_aid_storage(target_id)
+            target = await self._async_aid_storage(target_id)
             target.async_set_accessory_type(entity_id, accessory_type)
-            if not loaded:
-                await target.async_save()
+            # Saved now, as renaming the bridge reloads it before a later save
+            await target.async_save()
 
-    async def _async_aid_storage(
-        self, entry_id: str
-    ) -> tuple[AccessoryAidStorage, bool]:
-        """Return the accessory IDs a bridge stores, and if it runs with them."""
+    async def _async_aid_storage(self, entry_id: str) -> AccessoryAidStorage:
+        """Return the accessory IDs a bridge stores, the ones it runs with if any."""
         if (entry_data := loaded_entry_data(self.hass, entry_id)) and (
             aid_storage := entry_data.homekit.aid_storage
         ):
-            return aid_storage, True
+            return aid_storage
         aid_storage = AccessoryAidStorage(self.hass, entry_id)
         await aid_storage.async_initialize()
-        return aid_storage, False
+        return aid_storage
 
     def _trigger_devices(self, entry_id: str) -> list[str]:
         """Return the buttons and doorbells a bridge shares.
