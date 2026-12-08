@@ -371,7 +371,8 @@ async def test_early_reading_of_newest_hour_is_fetched_again(
     await seed_compiled_hour(hass, window()[-1])
     await setup_platform(hass, config_entry, Platform.SENSOR)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert mock_sense.get_trend_data.call_count == WINDOW_HOURS
+    # All six hours are on one day, which one request covers.
+    assert mock_sense.get_hourly_trends.call_count == 1
 
     # The hour's final figures, which only the :10 refresh reads.
     mock_trends.energy = HOURLY_ENERGY | {"usage": 2.0}
@@ -379,7 +380,7 @@ async def test_early_reading_of_newest_hour_is_fetched_again(
     await trigger_trend_refresh(hass, freezer)
     await async_wait_recording_done(hass)
 
-    assert mock_sense.get_trend_data.call_count == WINDOW_HOURS + 1
+    assert mock_sense.get_hourly_trends.call_count == 2
     rows = (await get_stats(hass, [USAGE]))[USAGE]
     assert rows[-1]["sum"] == pytest.approx(
         HOURLY_ENERGY["usage"] * (WINDOW_HOURS - 1) + 2.0
@@ -499,8 +500,8 @@ async def test_recovers_after_missed_refreshes(
 ) -> None:
     """Test failed attempts of the hour still leave it correct once one succeeds."""
     freezer.move_to(NOW)
-    hour_fetch = mock_sense.get_trend_data.side_effect
-    mock_sense.get_trend_data.side_effect = SenseAPIException("boom")
+    hour_fetch = mock_sense.get_hourly_trends.side_effect
+    mock_sense.get_hourly_trends.side_effect = SenseAPIException("boom")
     # The attempts at :10 and :25 both fail.
     await setup_and_import(hass, config_entry, freezer)
     await trigger_trend_refresh(hass, freezer)
@@ -508,7 +509,7 @@ async def test_recovers_after_missed_refreshes(
     assert await get_sums(hass, USAGE) == [SEED_VALUE]
 
     # The attempt at :40 rewrites the whole window.
-    mock_sense.get_trend_data.side_effect = hour_fetch
+    mock_sense.get_hourly_trends.side_effect = hour_fetch
     await trigger_trend_refresh(hass, freezer)
     await async_wait_recording_done(hass)
 
@@ -758,7 +759,7 @@ async def test_statistics_failure_does_not_break_the_sensors(
 ) -> None:
     """Test the trend sensors keep updating when the hourly fetch fails."""
     freezer.move_to(NOW)
-    mock_sense.get_trend_data.side_effect = exception
+    mock_sense.get_hourly_trends.side_effect = exception
     await setup_and_import(hass, config_entry, freezer)
 
     assert await get_sums(hass, USAGE) == [SEED_VALUE]
@@ -802,11 +803,11 @@ async def test_provisional_import_replaces_recorder_row(
     # The hour's final figures, which only the :10 refresh reads.
     mock_trends.energy = HOURLY_ENERGY | {"usage": 2.0}
     mock_trends.netted = {newest: 3.0}
-    fetches = mock_sense.get_trend_data.call_count
+    fetches = mock_sense.get_hourly_trends.call_count
 
     await fire_provisional_import(hass, freezer, "2026-01-15 10:01:00+00:00")
 
-    assert mock_sense.get_trend_data.call_count == fetches
+    assert mock_sense.get_hourly_trends.call_count == fetches
     rows = (await get_stats(hass, [USAGE]))[USAGE]
     assert rows[-1]["start"] == newest.timestamp()
     assert rows[-1]["sum"] == pytest.approx(HOURLY_ENERGY["usage"] * (WINDOW_HOURS + 1))
@@ -1200,3 +1201,32 @@ async def test_hours_read_together_share_the_day_snapshot(
     await setup_and_import(hass, config_entry, freezer)
 
     assert await get_hourly(hass, TO_GRID) == pytest.approx([0.25] * WINDOW_HOURS)
+
+
+async def test_window_across_midnight_fetches_each_day_once(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    mock_trends: MockTrends,
+) -> None:
+    """Test each day of the window is fetched with one request and keeps its reading.
+
+    Hours of a day share its netted reading, which is spread over that day only.
+    """
+    now = "2026-01-15 02:01:00+00:00"
+    freezer.move_to(now)
+    hours = window(now)
+    mock_trends.netted = dict.fromkeys(hours, 2.5)
+    await setup_and_import(hass, config_entry, freezer)
+
+    # The setup refresh reads both days, and the :10 refresh the 15th again for the
+    # newest hour, which was still unsettled at 02:01.
+    assert [call.args[0] for call in mock_sense.get_hourly_trends.call_args_list] == [
+        hours[0],
+        hours[4],
+        hours[5],
+    ]
+    # 20:00 to 23:00 share the 14th's reading across its 24 hours, and 00:00 and
+    # 01:00 share the 15th's across two.
+    assert await get_hourly(hass, TO_GRID) == pytest.approx([2.5 / 24] * 4 + [1.25] * 2)

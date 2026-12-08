@@ -1,12 +1,11 @@
 """Import correctly timestamped hourly statistics for the Sense trend sensors."""
 
 import asyncio
-from collections.abc import Mapping
 from datetime import datetime, timedelta
 import logging
 from typing import Any
 
-from sense_energy import ASyncSenseable, Scale
+from sense_energy import ASyncSenseable, HourlyGridFlow, HourTrend, Scale
 
 from homeassistant.components.recorder import (
     DOMAIN as RECORDER_DOMAIN,
@@ -37,7 +36,6 @@ from .const import (
     CONSUMPTION_ID,
     DOMAIN,
     FROM_GRID_ID,
-    NET_PRODUCTION_ID,
     PRODUCTION_ID,
     TO_GRID_ID,
     TREND_UPDATE_MINUTES,
@@ -51,7 +49,6 @@ MAX_BACKFILL_HOURS = 24
 STORAGE_VERSION = 1
 
 STATISTIC_VARIANTS = (CONSUMPTION_ID, PRODUCTION_ID, FROM_GRID_ID, TO_GRID_ID)
-NETTED_VARIANTS = ("netted_to_grid", "netted_from_grid")
 NETTED_RETENTION = timedelta(days=2)
 
 
@@ -73,9 +70,15 @@ def _hours_between(first: datetime, end: datetime) -> list[datetime]:
     ]
 
 
-def _hours_since(day_start: datetime, hour: datetime) -> int:
-    """Return how many hours of the day there are up to and including hour."""
-    return round((hour - day_start) / timedelta(hours=1)) + 1
+def _values(trend: HourTrend, grid: tuple[float, float]) -> dict[str, float]:
+    """Return the energy of each imported variant of one hour."""
+    to_grid, from_grid = grid
+    return {
+        CONSUMPTION_ID: trend.consumption,
+        PRODUCTION_ID: trend.production,
+        TO_GRID_ID: to_grid,
+        FROM_GRID_ID: from_grid,
+    }
 
 
 def _metadata(entity_id: str, unit: str) -> StatisticMetaData:
@@ -99,12 +102,10 @@ class SenseStatistics:
     fetches each completed hour explicitly and imports it against the entities' own
     statistic IDs, which preserves their history and any Energy dashboard setup.
 
-    Sense has no hourly grid import or export, only the hourly net. Its day-to-date
-    totals do include grid energy that flowed both ways within an hour, which the net
-    cancels out. Each hour's grid values are its net plus the growth of that netted
-    energy since the previous hour was fetched, so every hour balances against its net
-    and the day adds up to Sense's own totals. They are worked out at import time, so
-    an hour filled in late takes its share from the hour after it.
+    Sense has no hourly grid import or export. HourlyGridFlow works them out from
+    the hourly net and the day's netted grid energy read with each hour, which is
+    kept across restarts. They are worked out at import time, so an hour filled in
+    late takes its share from the hour after it.
     """
 
     def __init__(
@@ -114,9 +115,11 @@ class SenseStatistics:
         self._hass = hass
         self._gateway = gateway
         self._store = statistics_store(hass, entry_id)
-        self._hourly: dict[datetime, dict[str, float]] = {}
-        # The day's netted grid energy as read when each hour was fetched.
-        self._netted: dict[datetime, float] = {}
+        self._time_zone = (
+            dt_util.get_time_zone(name) if (name := gateway.time_zone) else None
+        ) or dt_util.get_default_time_zone()
+        self._grid = HourlyGridFlow(self._time_zone)
+        self._hourly: dict[datetime, HourTrend] = {}
         self._provisional: tuple[datetime, dict[str, float]] | None = None
         self._loaded = False
         self._resume: datetime | None = None
@@ -133,11 +136,14 @@ class SenseStatistics:
         self._loaded = True
         if (data := await self._store.async_load()) is None:
             return
-        self._netted = {
-            hour: value
-            for key, value in data.get("netted", {}).items()
-            if (hour := dt_util.parse_datetime(key)) is not None
-        }
+        self._grid = HourlyGridFlow(
+            self._time_zone,
+            {
+                hour: value
+                for key, value in data.get("netted", {}).items()
+                if (hour := dt_util.parse_datetime(key)) is not None
+            },
+        )
         if (last_imported := dt_util.parse_datetime(data["last_imported"])) is None:
             return
         resume = last_imported + timedelta(hours=1)
@@ -165,35 +171,30 @@ class SenseStatistics:
                 min(first, self._resume),
                 window[0] - timedelta(hours=MAX_BACKFILL_HOURS),
             )
-        previous_hourly = self._hourly.copy()
-        previous_netted = self._netted.copy()
-        read: list[datetime] = []
-        try:
-            for hour in _hours_between(first, window_end):
-                if hour in self._hourly:
-                    continue
-                known = hour in self._netted
-                if values := await self._async_fetch(hour):
-                    self._hourly[hour] = values
-                    if not known:
-                        read.append(hour)
-            self._spread_day_snapshot(read)
-        except BaseException:
-            self._hourly = previous_hourly
-            self._netted = previous_netted
-            raise
+        missing = [
+            hour
+            for hour in _hours_between(first, window_end)
+            if hour not in self._hourly
+        ]
+        wanted = missing.copy()
+        if now.minute >= TREND_UPDATE_MINUTES[-1]:
+            wanted.append(window_end)
+        trends = await self._async_fetch(wanted) if wanted else {}
+        fetched = {hour: trends[hour] for hour in missing if hour in trends}
+        self._grid.record({hour: trend.netted_grid for hour, trend in fetched.items()})
+        self._hourly.update(fetched)
 
         if self._not_before is not None:
             first = max(first, self._not_before)
         hours = _hours_between(first, window_end)
         hourly = {
-            hour: self._with_grid(hour, values, self._netted)
-            for hour, values in self._hourly.items()
+            hour: _values(trend, self._grid.grid(hour, trend.net_production))
+            for hour, trend in self._hourly.items()
         }
         written_until = await self._async_import_hours(hours, hourly) if hours else None
         if now.minute < TREND_UPDATE_MINUTES[0]:
             self._hourly.pop(window[-1], None)
-            self._netted.pop(window[-1], None)
+            self._grid.discard(window[-1])
         if written_until is not None:
             self._resume = (
                 None
@@ -209,7 +210,7 @@ class SenseStatistics:
                         "last_imported": settled_hours[-1].isoformat(),
                         "netted": {
                             hour.isoformat(): value
-                            for hour, value in self._netted.items()
+                            for hour, value in self._grid.readings.items()
                         },
                     }
                 )
@@ -217,12 +218,12 @@ class SenseStatistics:
         cutoff = window[-1] - timedelta(hours=MAX_CACHED_HOURS)
         for hour in [hour for hour in self._hourly if hour < cutoff]:
             del self._hourly[hour]
-        for hour in [hour for hour in self._netted if hour < now - NETTED_RETENTION]:
-            del self._netted[hour]
-        if now.minute >= TREND_UPDATE_MINUTES[-1] and (
-            values := await self._async_fetch(window_end, settled=False)
-        ):
-            self._provisional = (window_end, values)
+        self._grid.prune(now - NETTED_RETENTION)
+        if now.minute >= TREND_UPDATE_MINUTES[-1] and (trend := trends.get(window_end)):
+            grid = self._grid.provisional(
+                window_end, trend.net_production, trend.netted_grid
+            )
+            self._provisional = (window_end, _values(trend, grid))
 
     async def async_import_provisional(self) -> None:
         """Import the newest completed hour from its last in-progress reading.
@@ -241,114 +242,17 @@ class SenseStatistics:
                 return
             await self._async_import_hours([hour], {hour: values})
 
-    async def _async_fetch(
-        self, hour: datetime, settled: bool = True
-    ) -> dict[str, float] | None:
-        """Fetch the energy of one hour, or None if Sense answered for another.
-
-        A settled hour's values hold its net, as its grid values depend on the
-        netted readings around it. An unsettled hour's netted reading is not kept, so
-        the next hour does not build on it, and its grid values are worked out now.
-        """
-        await self._gateway.get_trend_data(Scale.HOUR, hour)
-        start = self._gateway.trend_start(Scale.HOUR)
-        if start is None or _as_utc_hour(start) != hour:
-            _LOGGER.debug("Sense returned %s when asked for hour %s", start, hour)
-            return None
-        values = {
-            CONSUMPTION_ID: self._gateway.get_stat(Scale.HOUR, CONSUMPTION_ID),
-            PRODUCTION_ID: self._gateway.get_stat(Scale.HOUR, PRODUCTION_ID),
-            NET_PRODUCTION_ID: self._gateway.get_stat(Scale.HOUR, NET_PRODUCTION_ID),
-        }
-        reading = self._netted_reading(hour)
-        if settled:
-            self._netted[hour] = reading
-            return values
-        return self._with_grid(hour, values, {**self._netted, hour: reading})
-
-    def _netted_reading(self, hour: datetime) -> float:
-        """Return the day's netted grid energy as of the hour just fetched."""
-        if (reading := self._netted.get(hour)) is not None:
-            return reading
-        reading = sum(
-            self._gateway.get_stat(Scale.HOUR, variant) for variant in NETTED_VARIANTS
-        ) / len(NETTED_VARIANTS)
-        day_start = self._day_start(hour)
-        same_day = [
-            other for other in self._netted if self._day_start(other) == day_start
-        ]
-        # Rounding can make the reading dip, and an hour backfilled late must not
-        # take energy the hours after it already have.
-        if earlier := [other for other in same_day if other < hour]:
-            reading = max(reading, self._netted[max(earlier)])
-        if later := [other for other in same_day if other > hour]:
-            reading = min(reading, self._netted[min(later)])
-        return reading
-
-    def _spread_day_snapshot(self, read: list[datetime]) -> None:
-        """Spread a day's first netted reading over the hours that share it.
-
-        Sense reports the day's netted energy as of the fetch, so hours fetched
-        together read the same value. Without an earlier reading from that day, it is
-        shared evenly by every hour of the day up to the last of them.
-        """
-        fresh = set(read)
-        for hour in read:
-            day_start = self._day_start(hour)
-            same_day = sorted(
-                other for other in self._netted if self._day_start(other) == day_start
-            )
-            if same_day[0] != hour:
-                continue
-            reading = self._netted[hour]
-            shared: list[datetime] = []
-            for other in same_day:
-                if other not in fresh or self._netted[other] != reading:
-                    break
-                shared.append(other)
-            hours_through = _hours_since(day_start, shared[-1])
-            for other in shared:
-                self._netted[other] = (
-                    reading * _hours_since(day_start, other) / hours_through
-                )
-
-    def _with_grid(
-        self, hour: datetime, values: dict[str, float], netted: Mapping[datetime, float]
-    ) -> dict[str, float]:
-        """Return the hour's values with its grid import and export added."""
-        net = values[NET_PRODUCTION_ID]
-        hidden = self._hidden_grid_energy(hour, netted)
-        return {
-            **values,
-            TO_GRID_ID: max(0.0, net) + hidden,
-            FROM_GRID_ID: max(0.0, -net) + hidden,
-        }
-
-    def _hidden_grid_energy(
-        self, hour: datetime, netted: Mapping[datetime, float]
-    ) -> float:
-        """Return the grid energy that flowed each way within the hour.
-
-        That is how much the day's netted energy grew since the hour before it was
-        fetched. Without an earlier reading from the same day, the hour gets an even
-        share of the day so far.
-        """
-        day_start = self._day_start(hour)
-        reading = netted[hour]
-        if earlier := [
-            other
-            for other in netted
-            if other < hour and self._day_start(other) == day_start
-        ]:
-            return max(0.0, reading - netted[max(earlier)])
-        return reading / _hours_since(day_start, hour)
-
-    def _day_start(self, hour: datetime) -> datetime:
-        """Return the start of the monitor's local day containing hour."""
-        time_zone = (
-            dt_util.get_time_zone(name) if (name := self._gateway.time_zone) else None
-        ) or dt_util.get_default_time_zone()
-        return dt_util.as_utc(hour.astimezone(time_zone).replace(hour=0))
+    async def _async_fetch(self, hours: list[datetime]) -> dict[datetime, HourTrend]:
+        """Fetch the given hours, with one request for each day they fall on."""
+        days: dict[datetime, datetime] = {}
+        for hour in hours:
+            days.setdefault(self._grid.day_start(hour), hour)
+        trends: dict[datetime, HourTrend] = {}
+        for hour in days.values():
+            trends.update(await self._gateway.get_hourly_trends(hour))
+        if absent := [hour for hour in hours if hour not in trends]:
+            _LOGGER.debug("Sense has no data for hours %s", absent)
+        return trends
 
     async def _async_import_hours(
         self, hours: list[datetime], hourly: dict[datetime, dict[str, float]]

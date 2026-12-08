@@ -8,11 +8,12 @@ from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import RecorderInstanceContextManager
-from sense_energy import Scale
+from sense_energy import HourlyGridFlow, HourTrend, Scale
 
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.sense.binary_sensor import SenseDevice
 from homeassistant.components.sense.const import DOMAIN
+from homeassistant.util import dt as dt_util
 
 from .const import (
     DEVICE_1_DAY_ENERGY,
@@ -34,10 +35,7 @@ from .const import (
 class MockTrends:
     """The hourly trend data the mocked gateway serves."""
 
-    # The hour the gateway last successfully fetched, as trend_start() reports it.
-    start: dt.datetime | None = None
-    # Hours the monitor has no data for. Fetching one is a no-op, which leaves the
-    # previously fetched hour in place, exactly as the library behaves.
+    # Hours the monitor has no data for, which a day's response leaves out.
     missing: set[dt.datetime] = field(default_factory=set)
     energy: dict[str, float] = field(default_factory=lambda: dict(HOURLY_ENERGY))
     # The start of the period the trend sensors report on.
@@ -47,13 +45,22 @@ class MockTrends:
     netted_per_hour: float = 0.25
     netted: dict[dt.datetime, float] = field(default_factory=dict)
 
-    def netted_reading(self) -> float:
-        """Return the day's netted grid energy as read with the fetched hour."""
-        assert self.start is not None
-        if self.start in self.netted:
-            return self.netted[self.start]
-        day_start = self.start.replace(hour=0)
-        return self.netted_per_hour * ((self.start - day_start).seconds // 3600 + 1)
+    def netted_reading(self, hour: dt.datetime) -> float:
+        """Return the day's netted grid energy as read with the hour."""
+        if hour in self.netted:
+            return self.netted[hour]
+        day_start = hour.replace(hour=0)
+        return self.netted_per_hour * ((hour - day_start).seconds // 3600 + 1)
+
+    def hour_trend(self, hour: dt.datetime) -> HourTrend:
+        """Return what the monitor reports for the hour."""
+        return HourTrend(
+            start=hour,
+            consumption=self.energy["usage"],
+            production=self.energy["production"],
+            net_production=self.energy["net_production"],
+            netted_grid=self.netted_reading(hour),
+        )
 
 
 @pytest.fixture
@@ -106,25 +113,24 @@ def mock_sense(
         type(gateway).active_voltage = PropertyMock(return_value=[120, 240])
         type(gateway).time_zone = PropertyMock(return_value="UTC")
 
-        async def get_trend_data(scale: Scale, hour: dt.datetime) -> None:
-            if scale is Scale.HOUR and hour not in mock_trends.missing:
-                mock_trends.start = hour
+        async def get_hourly_trends(
+            day: dt.datetime | None = None,
+        ) -> dict[dt.datetime, HourTrend]:
+            now = dt_util.utcnow()
+            flow = HourlyGridFlow(gateway.time_zone)
+            hour = day_start = flow.day_start(
+                (day or now).replace(minute=0, second=0, microsecond=0)
+            )
+            trends: dict[dt.datetime, HourTrend] = {}
+            while hour < now and flow.day_start(hour) == day_start:
+                if hour not in mock_trends.missing:
+                    trends[hour] = mock_trends.hour_trend(hour)
+                hour += dt.timedelta(hours=1)
+            return trends
 
-        def trend_start(scale: Scale) -> dt.datetime | None:
-            if scale is Scale.HOUR:
-                return mock_trends.start
-            return mock_trends.period_start
-
-        def get_stat(scale: Scale, variant: str) -> float:
-            if scale is Scale.HOUR:
-                if variant in ("netted_to_grid", "netted_from_grid"):
-                    return mock_trends.netted_reading()
-                return mock_trends.energy[variant]
-            return PERIOD_TO_DATE
-
-        gateway.get_trend_data.side_effect = get_trend_data
-        gateway.trend_start.side_effect = trend_start
-        gateway.get_stat.side_effect = get_stat
+        gateway.get_hourly_trends.side_effect = get_hourly_trends
+        gateway.trend_start.side_effect = lambda scale: mock_trends.period_start
+        gateway.get_stat.return_value = PERIOD_TO_DATE
 
         device_1 = SenseDevice(DEVICE_1_ID)
         device_1.name = DEVICE_1_NAME
