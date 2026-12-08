@@ -432,6 +432,7 @@ async def test_net_playback(
         query.NetAlbum(),
         query.NetTrack(),
         query.NetTime(),
+        query.NetJacketArt(),
     ]
 
     await receive_messages(read_queue, *NET_TRACK_MESSAGES)
