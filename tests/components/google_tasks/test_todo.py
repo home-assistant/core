@@ -15,12 +15,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.google_tasks.coordinator import UPDATE_INTERVAL
 from homeassistant.components.todo import (
-    ATTR_DESCRIPTION,
-    ATTR_DUE_DATE,
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
+    TodoServiceArgument,
     TodoServices,
 )
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
@@ -354,8 +350,8 @@ async def test_task_items_error_response(
     ("api_responses", "item_data"),
     [
         (CREATE_API_RESPONSES, {}),
-        (CREATE_API_RESPONSES, {ATTR_DUE_DATE: "2023-11-18"}),
-        (CREATE_API_RESPONSES, {ATTR_DESCRIPTION: "6-pack"}),
+        (CREATE_API_RESPONSES, {TodoServiceArgument.DUE_DATE: "2023-11-18"}),
+        (CREATE_API_RESPONSES, {TodoServiceArgument.DESCRIPTION: "6-pack"}),
     ],
     ids=["summary", "due", "description"],
 )
@@ -378,7 +374,7 @@ async def test_create_todo_list_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "Soda", **item_data},
+        {TodoServiceArgument.ITEM: "Soda", **item_data},
         target={TargetKey.ENTITY_ID: "todo.my_tasks"},
         blocking=True,
     )
@@ -418,7 +414,7 @@ async def test_create_todo_list_item_error(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.ADD_ITEM,
-            {ATTR_ITEM: "Soda"},
+            {TodoServiceArgument.ITEM: "Soda"},
             target={TargetKey.ENTITY_ID: "todo.my_tasks"},
             blocking=True,
         )
@@ -443,7 +439,11 @@ async def test_update_todo_list_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "some-task-id", ATTR_RENAME: "Soda", ATTR_STATUS: "completed"},
+        {
+            TodoServiceArgument.ITEM: "some-task-id",
+            TodoServiceArgument.RENAME: "Soda",
+            TodoServiceArgument.STATUS: "completed",
+        },
         target={TargetKey.ENTITY_ID: "todo.my_tasks"},
         blocking=True,
     )
@@ -476,7 +476,10 @@ async def test_update_due_date(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "some-task-id", ATTR_DUE_DATE: "2024-12-5"},
+        {
+            TodoServiceArgument.ITEM: "some-task-id",
+            TodoServiceArgument.DUE_DATE: "2024-12-5",
+        },
         target={TargetKey.ENTITY_ID: "todo.my_tasks"},
         blocking=True,
     )
@@ -516,7 +519,11 @@ async def test_update_todo_list_item_error(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "some-task-id", ATTR_RENAME: "Soda", ATTR_STATUS: "completed"},
+            {
+                TodoServiceArgument.ITEM: "some-task-id",
+                TodoServiceArgument.RENAME: "Soda",
+                TodoServiceArgument.STATUS: "completed",
+            },
             target={TargetKey.ENTITY_ID: "todo.my_tasks"},
             blocking=True,
         )
@@ -525,12 +532,15 @@ async def test_update_todo_list_item_error(
 @pytest.mark.parametrize(
     ("api_responses", "item_data"),
     [
-        (UPDATE_API_RESPONSES, {ATTR_RENAME: "Soda"}),
-        (UPDATE_API_RESPONSES, {ATTR_DUE_DATE: "2023-11-18"}),
-        (UPDATE_API_RESPONSES, {ATTR_DUE_DATE: None}),
-        (UPDATE_API_RESPONSES, {ATTR_DESCRIPTION: "At least one gallon"}),
-        (UPDATE_API_RESPONSES, {ATTR_DESCRIPTION: ""}),
-        (UPDATE_API_RESPONSES, {ATTR_DESCRIPTION: None}),
+        (UPDATE_API_RESPONSES, {TodoServiceArgument.RENAME: "Soda"}),
+        (UPDATE_API_RESPONSES, {TodoServiceArgument.DUE_DATE: "2023-11-18"}),
+        (UPDATE_API_RESPONSES, {TodoServiceArgument.DUE_DATE: None}),
+        (
+            UPDATE_API_RESPONSES,
+            {TodoServiceArgument.DESCRIPTION: "At least one gallon"},
+        ),
+        (UPDATE_API_RESPONSES, {TodoServiceArgument.DESCRIPTION: ""}),
+        (UPDATE_API_RESPONSES, {TodoServiceArgument.DESCRIPTION: None}),
     ],
     ids=(
         "rename",
@@ -560,7 +570,7 @@ async def test_partial_update(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "some-task-id", **item_data},
+        {TodoServiceArgument.ITEM: "some-task-id", **item_data},
         target={TargetKey.ENTITY_ID: "todo.my_tasks"},
         blocking=True,
     )
@@ -590,7 +600,10 @@ async def test_partial_update_status(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "some-task-id", ATTR_STATUS: "needs_action"},
+        {
+            TodoServiceArgument.ITEM: "some-task-id",
+            TodoServiceArgument.STATUS: "needs_action",
+        },
         target={TargetKey.ENTITY_ID: "todo.my_tasks"},
         blocking=True,
     )
@@ -634,7 +647,13 @@ async def test_delete_todo_list_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: ["some-task-id-1", "some-task-id-2", "some-task-id-3"]},
+        {
+            TodoServiceArgument.ITEM: [
+                "some-task-id-1",
+                "some-task-id-2",
+                "some-task-id-3",
+            ]
+        },
         target={TargetKey.ENTITY_ID: "todo.my_tasks"},
         blocking=True,
     )
@@ -682,7 +701,13 @@ async def test_delete_partial_failure(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: ["some-task-id-1", "some-task-id-2", "some-task-id-3"]},
+            {
+                TodoServiceArgument.ITEM: [
+                    "some-task-id-1",
+                    "some-task-id-2",
+                    "some-task-id-3",
+                ]
+            },
             target={TargetKey.ENTITY_ID: "todo.my_tasks"},
             blocking=True,
         )
@@ -723,7 +748,7 @@ async def test_delete_invalid_json_response(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: ["some-task-id-1"]},
+            {TodoServiceArgument.ITEM: ["some-task-id-1"]},
             target={TargetKey.ENTITY_ID: "todo.my_tasks"},
             blocking=True,
         )
@@ -762,7 +787,7 @@ async def test_delete_server_error(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: ["some-task-id-1"]},
+            {TodoServiceArgument.ITEM: ["some-task-id-1"]},
             target={TargetKey.ENTITY_ID: "todo.my_tasks"},
             blocking=True,
         )
@@ -954,7 +979,7 @@ async def test_susbcribe(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: uid, ATTR_RENAME: "Milk"},
+        {TodoServiceArgument.ITEM: uid, TodoServiceArgument.RENAME: "Milk"},
         target={TargetKey.ENTITY_ID: "todo.my_tasks"},
         blocking=True,
     )

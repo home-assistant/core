@@ -7,11 +7,14 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from pytest_homeassistant.common import snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.ecobee.switch import DATE_FORMAT
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import GENERIC_THERMOSTAT_INFO_WITH_HEATPUMP
@@ -32,12 +35,15 @@ def data_fixture():
     return data
 
 
-async def test_ventilator_20min_attributes(hass: HomeAssistant) -> None:
+async def test_ventilator_20min_attributes(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test the ventilator switch on home attributes are correct."""
-    await setup_platform(hass, SWITCH_DOMAIN)
+    config_entry = await setup_platform(hass, SWITCH_DOMAIN)
 
-    state = hass.states.get(VENTILATOR_20MIN_ID)
-    assert state.state == "off"
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_ventilator_20min_when_on(hass: HomeAssistant, data) -> None:

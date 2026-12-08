@@ -186,6 +186,9 @@ Every check has a code following the
 | `W7464` | [`home-assistant-use-typed-config-entry`](#w7464-home-assistant-use-typed-config-entry) | Use the integration's typed config entry instead of `ConfigEntry` |
 | `W7465` | [`home-assistant-tests-setup-component-config-entry`](#w7465-home-assistant-tests-setup-component-config-entry) | Tests should set up the config entry of an integration that is only set up through config entries |
 | `W7466` | [`home-assistant-action-exceptions-exempt`](#w7466-home-assistant-action-exceptions-exempt) | `action-exceptions` should not be exempt when a platform provides entity actions |
+| `W7467` | [`home-assistant-device-automation-static-schema-first`](#w7467-home-assistant-device-automation-static-schema-first) | Dynamic device automation validator should start with the static schema |
+| `W7468` | [`home-assistant-device-automation-validated-twice`](#w7468-home-assistant-device-automation-validated-twice) | Dynamic device automation validator should not validate the result of the static schema again |
+| `W7469` | [`home-assistant-device-automation-revalidated-config`](#w7469-home-assistant-device-automation-revalidated-config) | Device automation platform should not apply the static schema to an already validated config |
 
 ## `home_assistant_logger` checker
 
@@ -1885,4 +1888,105 @@ result = await hass.config_entries.flow.async_init(
 
 # Good
 result = await entry.start_reauth_flow(hass)
+```
+
+
+## `home_assistant_device_automation_static_schema` checker
+
+Checks that the dynamic validator of a device automation platform starts with
+the platform's static schema, and that a config is validated only once.
+
+### `W7467`: `home-assistant-device-automation-static-schema-first`
+
+For a device automation platform with a dynamic validator
+(`async_validate_trigger_config`, `async_validate_condition_config` or
+`async_validate_action_config`), every config the dynamic validator accepts
+must also be accepted by the static schema (`TRIGGER_SCHEMA`,
+`CONDITION_SCHEMA` or `ACTION_SCHEMA`). Home Assistant validates with the
+static schema alone when the config entry of the device is not loaded, so a
+config the static schema rejects disables the automation.
+
+The static schema holds only checks that don't need runtime data. The simplest
+way to keep the rule is to start the dynamic validator with the static schema,
+which is what this checker enforces in `device_trigger.py`,
+`device_condition.py` and `device_action.py` modules which define both:
+
+```python
+async def async_validate_trigger_config(
+    hass: HomeAssistant, config: ConfigType
+) -> ConfigType:
+    """Validate config."""
+    config = TRIGGER_SCHEMA(config)
+    # Checks which need the device or the config entry go here
+    return config
+```
+
+`return TRIGGER_SCHEMA(config)` as the first statement is also accepted. A
+platform whose automations can't be described without runtime data can leave
+out the static schema.
+Apply the static schema once. If the validator needs another schema, see
+[`W7468`](#w7468-home-assistant-device-automation-validated-twice).
+
+### `W7468`: `home-assistant-device-automation-validated-twice`
+
+A schema is applied once. The result of the static schema holds converted
+values, for example `variables` as `ScriptVariables` and a templated `enabled`
+as a `Template`, and a schema rejects them when it sees them again. A dynamic
+validator which passes the result of the static schema to another schema or
+validator fails for automations with those keys.
+
+If the validator needs a second schema, for example one for the device, keep
+the result of the static schema in another name for reads and early returns,
+and apply the second schema to the config as passed in:
+
+```python
+# Bad
+config = TRIGGER_SCHEMA(config)
+if not (schema := get_device_schema(hass, config[CONF_DEVICE_ID])):
+    return config
+return schema(config)
+
+# Good
+validated = TRIGGER_SCHEMA(config)
+if not (schema := get_device_schema(hass, validated[CONF_DEVICE_ID])):
+    return validated
+return schema(config)
+```
+
+The checker reports a call in the dynamic validator which has the result of
+the static schema as an argument, when the name of the called function
+contains `schema` or starts with `async_validate_` or `validate_`. It also
+reports a call with the result as its only argument, when a variable, a
+constant or the result of a lookup is called, as in `schema(config)` and
+`VALIDATORS[key](config)`.
+
+### `W7469`: `home-assistant-device-automation-revalidated-config`
+
+`async_attach_trigger`, `async_condition_from_config` and
+`async_call_action_from_config` get a config which is already validated. They
+must not apply the static schema of the platform to it, for the same reason as
+`W7468`.
+
+```python
+# Bad
+async def async_attach_trigger(
+    hass: HomeAssistant,
+    config: ConfigType,
+    action: TriggerActionType,
+    trigger_info: TriggerInfo,
+) -> CALLBACK_TYPE:
+    """Attach a trigger."""
+    config = TRIGGER_SCHEMA(config)
+    event_data = {ATTR_DEVICE_ID: config[CONF_DEVICE_ID]}
+
+
+# Good
+async def async_attach_trigger(
+    hass: HomeAssistant,
+    config: ConfigType,
+    action: TriggerActionType,
+    trigger_info: TriggerInfo,
+) -> CALLBACK_TYPE:
+    """Attach a trigger."""
+    event_data = {ATTR_DEVICE_ID: config[CONF_DEVICE_ID]}
 ```
