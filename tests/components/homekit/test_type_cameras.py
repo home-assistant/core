@@ -2508,9 +2508,9 @@ async def test_camera_session_removed_while_starting(
 ) -> None:
     """Test a stream whose session disappeared while starting stops ffmpeg."""
     acc = await _live_camera(hass, run_driver)
+    session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
 
     async def open_and_remove_session(**kwargs: Any) -> bool:
-        session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
         await acc.stop_stream(session_info)
         acc.sessions.pop(MOCK_START_STREAM_SESSION_UUID, None)
         return True
