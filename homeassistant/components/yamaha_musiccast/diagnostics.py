@@ -44,11 +44,18 @@ async def async_get_config_entry_diagnostics(
             "model_name": data.model_name,
             "system_version": data.system_version,
             "api_version": data.api_version,
+            "category": data.category.name,
+            "web_control_url": data.web_control_url,
             "features": _feature_names(musiccast.features),
             "capabilities": [capability.id for capability in data.capabilities],
         },
         "zones": {
             zone_id: _zone_diagnostics(zone) for zone_id, zone in data.zones.items()
+        },
+        "network": {
+            "connection": data.network_connection,
+            "wlan_channel": data.wlan_channel,
+            "wlan_strength": data.wlan_strength,
         },
         "input_names": data.input_names,
         "sound_program_names": data.sound_program_names,
@@ -58,7 +65,14 @@ async def async_get_config_entry_diagnostics(
             "repeat": data.netusb_repeat,
             "shuffle": data.netusb_shuffle,
         },
-        "tuner": {"band": data.band},
+        "tuner": {
+            "band": data.band,
+            "fm_preset": data.fm_preset,
+            "dab_preset": data.dab_preset,
+            "dab_bit_rate": data.dab_bit_rate,
+            "dab_quality": data.dab_quality,
+            "dab_plus": data.dab_plus,
+        },
         "group": {
             "role": data.group_role,
             "server_zone": data.group_server_zone,
@@ -71,6 +85,8 @@ async def async_get_config_entry_diagnostics(
         ),
         "speaker_a": data.speaker_a,
         "speaker_b": data.speaker_b,
+        "speaker_pattern": data.speaker_pattern,
+        "speaker_pattern_list": data.speaker_pattern_list,
         "party_enable": data.party_enable,
         "alarm": {
             "on": data.alarm_on,

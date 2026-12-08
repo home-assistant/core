@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from aiomusiccast.capabilities import BinarySetter, EntityType
 from aiomusiccast.features import DeviceFeature, ZoneFeature
 from aiomusiccast.musiccast_data import (
+    Category,
     Dimmer,
     MusicCastAlarmDetails,
     MusicCastData,
@@ -120,8 +121,13 @@ def mock_musiccast_device() -> Generator[MagicMock]:
     data.model_name = "MC20"
     data.system_version = "1.0"
     data.api_version = "2.11"
+    data.category = Category.AV_RECEIVER
+    data.web_control_url = "/AdvancedSettings.html?mc=true"
     data.mac_addresses = {"main": "001122334455"}
     data.network_name = "MusicCast"
+    data.network_connection = "wireless_lan"
+    data.wlan_channel = 6
+    data.wlan_strength = 74
     data.input_names = {"net_radio": "NET RADIO", "bluetooth": "Bluetooth"}
     data.sound_program_names = {"music": "Music", "movie": "Movie"}
     data.netusb_input = "net_radio"

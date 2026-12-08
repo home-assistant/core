@@ -29,12 +29,14 @@
       'api_version': '2.11',
       'capabilities': list([
       ]),
+      'category': 'AV_RECEIVER',
       'features': list([
         'PARTY_MODE',
         'WIRED_LAN',
       ]),
       'model_name': 'MC20',
       'system_version': '1.0',
+      'web_control_url': '/AdvancedSettings.html?mc=true',
     }),
     'dimmer': dict({
       'current': 5,
@@ -57,6 +59,11 @@
       'repeat': 'off',
       'shuffle': 'off',
     }),
+    'network': dict({
+      'connection': 'wireless_lan',
+      'wlan_channel': 6,
+      'wlan_strength': 74,
+    }),
     'party_enable': False,
     'sound_program_names': dict({
       'movie': 'Movie',
@@ -64,8 +71,16 @@
     }),
     'speaker_a': None,
     'speaker_b': None,
+    'speaker_pattern': None,
+    'speaker_pattern_list': list([
+    ]),
     'tuner': dict({
       'band': None,
+      'dab_bit_rate': None,
+      'dab_plus': None,
+      'dab_preset': None,
+      'dab_quality': None,
+      'fm_preset': None,
     }),
     'zones': dict({
       'main': dict({
