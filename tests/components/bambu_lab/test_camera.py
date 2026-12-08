@@ -17,7 +17,7 @@ from homeassistant.components.camera import (
     async_get_stream_source,
 )
 from homeassistant.components.stream import CONF_USE_WALLCLOCK_AS_TIMESTAMPS
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -101,7 +101,9 @@ async def test_image(
     image = await async_get_image(hass, CAMERA)
 
     assert image.content == b"image"
-    assert not hass.states.get(CAMERA).attributes[ATTR_SUPPORTED_FEATURES]
+    assert not hass.states.get(CAMERA).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
 
 
 async def test_image_error(
@@ -124,7 +126,7 @@ async def test_stream(hass: HomeAssistant, mock_config_entry: MockConfigEntry) -
 
     assert await async_get_stream_source(hass, CAMERA) == STREAM_URL
     assert (
-        hass.states.get(CAMERA).attributes[ATTR_SUPPORTED_FEATURES]
+        hass.states.get(CAMERA).attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == CameraEntityFeature.STREAM
     )
 

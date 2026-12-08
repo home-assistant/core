@@ -52,9 +52,9 @@ from homeassistant.components.mqtt.schemas import MQTT_ENTITY_DEVICE_INFO_SCHEMA
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     __version__ as HA_VERSION,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -149,7 +149,7 @@ async def test_command_template_variables(
 
     state = hass.states.get("select.test_select")
     assert state and state.state == "milk"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await hass.services.async_call(
         "select",

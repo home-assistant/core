@@ -7,13 +7,9 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.tado import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -39,7 +35,8 @@ async def test_entities(
 
 
 @pytest.mark.parametrize(
-    ("method", "expected"), [(SERVICE_TURN_ON, True), (SERVICE_TURN_OFF, False)]
+    ("method", "expected"),
+    [(SwitchService.TURN_ON, True), (SwitchService.TURN_OFF, False)],
 )
 @pytest.mark.usefixtures("init_integration")
 async def test_set_child_lock(hass: HomeAssistant, method, expected) -> None:
@@ -51,7 +48,7 @@ async def test_set_child_lock(hass: HomeAssistant, method, expected) -> None:
         await hass.services.async_call(
             SWITCH_DOMAIN,
             method,
-            {ATTR_ENTITY_ID: CHILD_LOCK_SWITCH_ENTITY},
+            {TargetKey.ENTITY_ID: CHILD_LOCK_SWITCH_ENTITY},
             blocking=True,
         )
 

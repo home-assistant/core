@@ -6,28 +6,29 @@ from unittest.mock import patch
 
 from bluetooth_data_tools import monotonic_time_coarse
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.components.bluetooth import (
     inject_bluetooth_service_info,
     patch_all_discovered_devices,
     patch_bluetooth_time,
 )
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bluetooth import (
     FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS,
 )
-from homeassistant.components.sensor import ATTR_STATE_CLASS
 from homeassistant.components.sensorpush.const import DOMAIN
 from homeassistant.components.sensorpush.coordinator import (
     STALE_AFTER,
     STALE_CHECK_INTERVAL,
 )
-from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import (
@@ -39,7 +40,12 @@ from . import (
 )
 
 
-async def test_sensors(hass: HomeAssistant) -> None:
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test setting up creates the sensors."""
     start_monotonic = time.monotonic()
     entry = MockConfigEntry(
@@ -54,14 +60,8 @@ async def test_sensors(hass: HomeAssistant) -> None:
     assert len(hass.states.async_all()) == 0
     inject_bluetooth_service_info(hass, HTPWX_SERVICE_INFO)
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 3
 
-    temp_sensor = hass.states.get("sensor.htp_xw_f4d_temperature")
-    temp_sensor_attributes = temp_sensor.attributes
-    assert temp_sensor.state == "20.11"
-    assert temp_sensor_attributes[ATTR_FRIENDLY_NAME] == "HTP.xw F4D Temperature"
-    assert temp_sensor_attributes[ATTR_UNIT_OF_MEASUREMENT] == "°C"
-    assert temp_sensor_attributes[ATTR_STATE_CLASS] == "measurement"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

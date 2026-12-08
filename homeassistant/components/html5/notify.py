@@ -180,9 +180,9 @@ class HTML5NotifyEntity(HTML5Entity, NotifyEntity):
                     await self.hass.async_add_executor_job(
                         save_json, self.json_path, self.registrations
                     )
-                except HomeAssistantError:
+                except HomeAssistantError as err:
                     self.registrations[self.target] = reg
-                    _LOGGER.error("Error saving registration")
+                    _LOGGER.error("Error saving registration: %s", err)
 
                 self.async_write_ha_state()
                 raise HomeAssistantError(

@@ -6,7 +6,6 @@ import logging
 DOMAIN = "script"
 
 ATTR_LAST_TRIGGERED = "last_triggered"
-ATTR_VARIABLES = "variables"
 
 CONF_ADVANCED = "advanced"
 CONF_EXAMPLE = "example"
@@ -38,3 +37,9 @@ class ScriptService(StrEnum):
     TOGGLE = "toggle"
     TURN_OFF = "turn_off"
     TURN_ON = "turn_on"
+
+
+class ScriptServiceArgument(StrEnum):
+    """Store keys for script service arguments."""
+
+    VARIABLES = "variables"

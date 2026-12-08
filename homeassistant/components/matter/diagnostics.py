@@ -12,7 +12,11 @@ from homeassistant.helpers import device_registry as dr
 
 from .helpers import MatterConfigEntry, get_matter, get_node_from_device_entry
 
-ATTRIBUTES_TO_REDACT = {Objects.BasicInformation.Attributes.Location}
+ATTRIBUTES_TO_REDACT = {
+    Objects.BasicInformation.Attributes.Location,
+    Objects.MeterIdentification.Attributes.PointOfDelivery,
+    Objects.MeterIdentification.Attributes.MeterSerialNumber,
+}
 SERVER_INFO_TO_REDACT = {"wifi_ssid"}
 
 

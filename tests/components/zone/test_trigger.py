@@ -21,13 +21,13 @@ from pytest_homeassistant.components.common import (
 )
 
 from homeassistant.components import automation, zone
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.zone.trigger import TRIGGERS
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ENTITY_MATCH_ALL,
-    SERVICE_TURN_OFF,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import Context, HomeAssistant, ServiceCall
 from homeassistant.helpers import entity_registry as er
@@ -114,8 +114,8 @@ async def test_if_fires_on_zone_enter(
 
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
         blocking=True,
     )
     assert len(service_calls) == 2
@@ -338,8 +338,8 @@ async def test_if_fires_on_zone_enter_uuid(
 
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
         blocking=True,
     )
     assert len(service_calls) == 2
@@ -1018,6 +1018,21 @@ async def test_zone_occupancy_trigger_for_duration(
                 )
             ],
             id="options",
+        ),
+        pytest.param(
+            {"platform": "zone", "entity_id": "person.a"},
+            [([0, "zone"], "required key not provided at '[0].zone'")],
+            id="top_level_missing_field",
+        ),
+        pytest.param(
+            {"platform": "zone", "options": {"entity_id": "person.a"}},
+            [
+                (
+                    [0, "options", "zone"],
+                    "required key not provided at '[0].options.zone'",
+                )
+            ],
+            id="options_missing_field",
         ),
     ],
 )
