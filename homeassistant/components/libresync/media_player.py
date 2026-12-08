@@ -331,6 +331,11 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
             # Written here: a hub already at zero pushes nothing.
             self.async_write_ha_state()
             return
+        if self._restored_muted_volume is not None:
+            # A restored mute waits for the hub's first volume report.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="volume_unknown"
+            )
         if self.snapshot.muted:
             # Muted by the remote or the vendor's app: no command clears it.
             raise ServiceValidationError(

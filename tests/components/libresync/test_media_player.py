@@ -596,3 +596,25 @@ async def test_mute_decided_on_first_volume_report_after_reload(
     push(mock_client, STATE.evolve(volume=reported))
     await hass.async_block_till_done()
     assert muted_shown(hass) is muted
+
+
+@pytest.mark.usefixtures("hub_volume")
+async def test_unmute_refused_until_restored_mute_is_decided(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """Test unmute waits for the hub's first volume report after a reload."""
+    await mute(hass, True)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    mock_client.state = STATE.evolve(volume=None)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_client.async_set_volume.reset_mock()
+    with pytest.raises(ServiceValidationError) as err:
+        await mute(hass, False)
+    assert err.value.translation_key == "volume_unknown"
+    mock_client.async_set_volume.assert_not_awaited()
+
+    push(mock_client, STATE.evolve(volume=0))
+    await hass.async_block_till_done()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(STATE.volume)

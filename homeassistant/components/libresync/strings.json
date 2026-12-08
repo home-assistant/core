@@ -86,7 +86,7 @@
       "message": "The hub at {host} is built on Libre's newer {module} module, which this integration does not support yet."
     },
     "volume_unknown": {
-      "message": "The hub has not reported its volume yet, so it cannot be muted."
+      "message": "The hub has not reported its volume yet. Try again in a moment."
     }
   }
 }
