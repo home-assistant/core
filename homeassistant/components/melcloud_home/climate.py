@@ -222,6 +222,8 @@ class ATAClimateEntity(MelCloudHomeATAUnitEntity, ClimateEntity):
             else len(ATA_FAN_SPEED_TO_HA) - 1
         )
         all_speeds = list(ATA_FAN_SPEED_TO_HA.values())
+        if capabilities is not None and capabilities.has_automatic_fan_speed is False:
+            return all_speeds[1 : number + 1]
         return [all_speeds[0], *all_speeds[1 : number + 1]]
 
     @property
