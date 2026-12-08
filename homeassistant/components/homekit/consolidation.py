@@ -12,8 +12,8 @@ class Consolidation:
     removed_bridges: list[str]
     # Moved entity: the bridge it leaves, and the bridge it goes to
     moves: dict[str, tuple[str, str]] = field(default_factory=dict)
-    # Entity shared by an earlier bridge too: the bridge it leaves
-    dropped: dict[str, str] = field(default_factory=dict)
+    # Entities an earlier bridge shares too, whose extra copy goes away
+    dropped: set[str] = field(default_factory=set)
     # Removed bridge: the bridge its buttons and doorbells go to
     device_moves: dict[str, str] = field(default_factory=dict)
 
@@ -38,13 +38,13 @@ def plan_consolidation(
     `devices` counts.
     """
     seen: set[str] = set()
-    dropped: dict[str, str] = {}
+    dropped: set[str] = set()
     current: dict[str, list[str]] = {}
     for entry_id in order:
         current[entry_id] = []
         for entity_id in bridges[entry_id]:
             if entity_id in seen:
-                dropped[entity_id] = entry_id
+                dropped.add(entity_id)
                 continue
             seen.add(entity_id)
             current[entry_id].append(entity_id)
