@@ -36,6 +36,12 @@ def binary_sensor_platform() -> Generator[None]:
         yield
 
 
+@pytest.fixture
+def platform() -> Platform:
+    """Return the platform under test."""
+    return Platform.BINARY_SENSOR
+
+
 @pytest.mark.usefixtures("matter_devices")
 async def test_binary_sensors(
     hass: HomeAssistant,
@@ -75,7 +81,7 @@ async def test_occupancy_sensor(
 @pytest.mark.parametrize(
     ("node_fixture", "entity_id"),
     [
-        ("eve_contact_sensor", "binary_sensor.eve_door_door"),
+        ("eve_contact_sensor", "binary_sensor.eve_door"),
         ("mock_leak_sensor", "binary_sensor.water_leak_detector_water_leak"),
     ],
 )

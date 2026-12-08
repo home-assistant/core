@@ -10,6 +10,7 @@ from uiprotect.data import (
     NVR,
     Camera,
     DeviceState,
+    DoorbellMessageType,
     Event,
     EventType,
     Light,
@@ -17,9 +18,11 @@ from uiprotect.data import (
     LightModeType,
     ModelType,
     Permission,
+    PublicLcdMessage,
     Sensor,
     WSAction,
 )
+from uiprotect.data.devices import Hotplug
 from uiprotect.data.nvr import EventMetadata
 from uiprotect.data.public_devices import SensorFeatureCapability
 from uiprotect.utils import convert_to_datetime, to_js_time
@@ -40,9 +43,9 @@ from homeassistant.components.unifiprotect.sensor import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -63,6 +66,7 @@ from .utils import (
     registered_keys,
     remove_entities,
     reset_objects,
+    setup_public_camera,
     setup_public_light,
     setup_public_sensor,
     time_changed,
@@ -198,7 +202,7 @@ async def test_sensor_setup_sensor(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Signal strength
     unique_id, entity_id = await ids_from_device_description(
@@ -223,7 +227,7 @@ async def test_sensor_setup_sensor(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "-71"
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Signal quality
     _, entity_id = await ids_from_device_description(
@@ -275,7 +279,7 @@ async def test_sensor_setup_sensor_none(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_sensor_battery_public_ws_update(
@@ -439,7 +443,7 @@ async def test_sensor_setup_nvr(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     expected_values = ("50.0", "50.0", "50.0")
     for index, description in enumerate(NVR_DISABLED_SENSORS):
@@ -457,7 +461,7 @@ async def test_sensor_setup_nvr(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_sensor_nvr_missing_values(
@@ -492,7 +496,7 @@ async def test_sensor_nvr_missing_values(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Recording capacity
     description = get_sensor_by_key(NVR_SENSORS, "record_capacity")
@@ -507,7 +511,7 @@ async def test_sensor_nvr_missing_values(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "0"
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Memory utilization
     description = get_sensor_by_key(NVR_DISABLED_SENSORS, "memory_utilization")
@@ -525,7 +529,7 @@ async def test_sensor_nvr_missing_values(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_sensor_setup_camera(
@@ -561,7 +565,7 @@ async def test_sensor_setup_camera(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     expected_values = ("0.0001", "0.0001")
     for index, description in enumerate(CAMERA_DISABLED_SENSORS):
@@ -579,7 +583,7 @@ async def test_sensor_setup_camera(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Wired signal (phy_rate / link speed)
     unique_id, entity_id = await ids_from_device_description(
@@ -599,7 +603,7 @@ async def test_sensor_setup_camera(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "1000"
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Wi-Fi signal
     unique_id, entity_id = await ids_from_device_description(
@@ -619,7 +623,7 @@ async def test_sensor_setup_camera(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "-50"
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -658,7 +662,7 @@ async def test_sensor_setup_camera_with_last_trip_time(
         state.state
         == (fixed_now - timedelta(hours=1)).replace(microsecond=0).isoformat()
     )
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_sensor_camera_without_doorbell_has_no_last_ring(
@@ -767,7 +771,7 @@ async def test_sensor_update_alarm_with_last_trip_time(
         state.state
         == (fixed_now - timedelta(hours=2)).replace(microsecond=0).isoformat()
     )
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Door and motion map to different public fields; asserting both with
     # different offsets is what catches a swapped path.
@@ -1003,3 +1007,69 @@ async def test_public_only_sensor_added_after_setup(
 
     assert len(hass.states.async_entity_ids(Platform.SENSOR.value)) == count
     assert "already exists" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("key", "public", "expected"),
+    [
+        pytest.param("mic_level", {"mic_volume": 17}, "17", id="mic_level"),
+        pytest.param(
+            "doorbell_text",
+            {
+                "lcd_message": PublicLcdMessage(
+                    type=DoorbellMessageType.CUSTOM_MESSAGE, text="Hi"
+                )
+            },
+            "Hi",
+            id="doorbell_text",
+        ),
+    ],
+)
+async def test_sensor_camera_mirror_reads_public(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ufp: MockUFPFixture,
+    doorbell: Camera,
+    key: str,
+    public: dict[str, Any],
+    expected: str,
+) -> None:
+    """A read-only user's camera setting mirror shows the public value."""
+    ufp.api.bootstrap.auth_user.all_permissions = [
+        Permission.unifi_dict_to_dict({"rawPermission": "camera:read:*"})
+    ]
+    setup_public_camera(ufp, **public)
+
+    await init_entry(hass, ufp, [doorbell])
+
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, f"{doorbell.mac}_{key}"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == expected
+
+
+async def test_sensor_camera_mic_mirror_unavailable_with_module_only(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ufp: MockUFPFixture,
+    doorbell: Camera,
+) -> None:
+    """A hot-plugged module alone leaves the microphone mirror unavailable.
+
+    The number it is deprecated for is gated on the built-in microphone.
+    """
+    doorbell.feature_flags.has_mic = False
+    doorbell.feature_flags.hotplug = Hotplug(audio=True)
+    ufp.api.bootstrap.auth_user.all_permissions = [
+        Permission.unifi_dict_to_dict({"rawPermission": "camera:read:*"})
+    ]
+    setup_public_camera(ufp)
+
+    await init_entry(hass, ufp, [doorbell])
+
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, f"{doorbell.mac}_mic_level"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE

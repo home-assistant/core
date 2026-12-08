@@ -15,8 +15,13 @@ from uiprotect.data import (
     Light,
     ModelType,
     MountType,
+    Permission,
+    PublicHdrMode,
+    RecordingMode,
     Sensor,
     SmartDetectAudioType,
+    SmartDetectObjectType,
+    VideoMode,
     WSAction,
 )
 from uiprotect.data.public_devices import SensorFeatureCapability
@@ -34,12 +39,11 @@ from homeassistant.components.unifiprotect.binary_sensor import (
 from homeassistant.components.unifiprotect.const import DEFAULT_ATTRIBUTION, DOMAIN
 from homeassistant.components.unifiprotect.number import CAMERA_NUMBERS
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    ATTR_DEVICE_CLASS,
     EVENT_STATE_CHANGED,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -159,7 +163,7 @@ async def test_binary_sensor_setup_light(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == STATE_OFF
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_binary_sensor_setup_camera_all(
@@ -188,7 +192,7 @@ async def test_binary_sensor_setup_camera_all(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Is Dark
     description = CAMERA_SENSORS[0]
@@ -203,7 +207,7 @@ async def test_binary_sensor_setup_camera_all(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Motion (migrated to the public path, available via setup_public_camera)
     description = next(d for d in CAMERA_SENSORS if d.key == "motion")
@@ -218,7 +222,7 @@ async def test_binary_sensor_setup_camera_all(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_binary_sensor_setup_camera_none(
@@ -246,7 +250,7 @@ async def test_binary_sensor_setup_camera_none(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_binary_sensor_setup_sensor(
@@ -279,7 +283,7 @@ async def test_binary_sensor_setup_sensor(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_binary_sensor_setup_sensor_leak(
@@ -319,7 +323,7 @@ async def test_binary_sensor_setup_sensor_leak(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_binary_sensor_battery_low_public_ws_update(
@@ -474,14 +478,20 @@ async def test_binary_sensor_sense_door_device_class_follows_public_mount(
         hass, Platform.BINARY_SENSOR, sensor_all, SENSE_DOOR
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.DOOR.value
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.DOOR.value
+    )
 
     public = make_public_sensor(sensor_all, mount_type=MountType.WINDOW)
     ufp.devices_ws_subscription(public_device_ws_message(public))
     await hass.async_block_till_done()
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.WINDOW.value
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.WINDOW.value
+    )
 
 
 async def test_binary_sensor_sense_leak_public_value(
@@ -725,7 +735,7 @@ async def test_binary_sensor_update_motion(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     ufp.devices_ws_subscription(
         public_device_ws_message(make_public_camera(doorbell, is_motion_detected=True))
@@ -828,7 +838,10 @@ async def test_binary_sensor_update_mount_type_window(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.DOOR.value
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.DOOR.value
+    )
 
     new_sensor = sensor_all.model_copy()
     new_sensor.mount_type = MountType.WINDOW
@@ -843,7 +856,10 @@ async def test_binary_sensor_update_mount_type_window(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.WINDOW.value
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.WINDOW.value
+    )
 
 
 async def test_binary_sensor_update_mount_type_garage(
@@ -860,7 +876,10 @@ async def test_binary_sensor_update_mount_type_garage(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.DOOR.value
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.DOOR.value
+    )
 
     new_sensor = sensor_all.model_copy()
     new_sensor.mount_type = MountType.GARAGE
@@ -876,7 +895,8 @@ async def test_binary_sensor_update_mount_type_garage(
     state = hass.states.get(entity_id)
     assert state
     assert (
-        state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.GARAGE_DOOR.value
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.GARAGE_DOOR.value
     )
 
 
@@ -1240,3 +1260,90 @@ async def test_object_detected_needs_advertised_types(
     keys = registered_keys(entity_registry, Platform.BINARY_SENSOR, doorbell.mac)
     assert "motion" in keys
     assert "smart_obj_any" not in keys
+
+
+_CAMERA_BINARY_MIRRORS = (
+    "status_light",
+    "hdr_mode",
+    "high_fps",
+    "osd_name",
+    "osd_date",
+    "osd_logo",
+    "osd_bitrate",
+    "smart_person",
+    "smart_vehicle",
+    "smart_animal",
+    "smart_package",
+    "smart_licenseplate",
+    "smart_smoke",
+    "smart_cmonx",
+    "smart_siren",
+    "smart_baby_cry",
+    "smart_speak",
+    "smart_bark",
+    "smart_car_alarm",
+    "smart_car_horn",
+    "smart_glass_break",
+)
+
+
+def _set_private_mirrors_on(camera: Camera) -> None:
+    """Turn every mirrored setting on in the private camera."""
+    object_types = [t for t in SmartDetectObjectType if t.audio_type is None]
+    audio_types = list(SmartDetectAudioType)
+    camera.feature_flags.smart_detect_types = object_types
+    camera.feature_flags.smart_detect_audio_types = audio_types
+    camera.smart_detect_settings.object_types = object_types
+    camera.smart_detect_settings.audio_types = audio_types
+    camera.recording_settings.mode = RecordingMode.ALWAYS
+    camera.led_settings.is_enabled = True
+
+
+@pytest.mark.parametrize("key", _CAMERA_BINARY_MIRRORS)
+async def test_binary_sensor_camera_mirror_reads_public(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ufp: MockUFPFixture,
+    doorbell: Camera,
+    key: str,
+) -> None:
+    """A read-only user's camera setting mirror shows the public value."""
+    _set_private_mirrors_on(doorbell)
+    ufp.api.bootstrap.auth_user.all_permissions = [
+        Permission.unifi_dict_to_dict({"rawPermission": "camera:read:*"})
+    ]
+    setup_public_camera(
+        ufp,
+        hdr_type=PublicHdrMode.OFF,
+        video_mode=VideoMode.DEFAULT,
+        object_types=[],
+        audio_types=[],
+    )
+
+    await init_entry(hass, ufp, [doorbell])
+
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.BINARY_SENSOR, DOMAIN, f"{doorbell.mac}_{key}"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+
+async def test_binary_sensor_camera_hdr_mirror_on_for_auto(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ufp: MockUFPFixture,
+    doorbell: Camera,
+) -> None:
+    """The HDR mirror is on for the auto mode as well."""
+    ufp.api.bootstrap.auth_user.all_permissions = [
+        Permission.unifi_dict_to_dict({"rawPermission": "camera:read:*"})
+    ]
+    setup_public_camera(ufp, hdr_type=PublicHdrMode.AUTO)
+
+    await init_entry(hass, ufp, [doorbell])
+
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.BINARY_SENSOR, DOMAIN, f"{doorbell.mac}_hdr_mode"
+    )
+    assert hass.states.get(entity_id).state == STATE_ON

@@ -27,6 +27,7 @@ from .entity import YotoPlayerEntity
 URI_SCHEME = "yoto"
 URI_CARD = "card"
 URI_GROUP = "group"
+LOGO_URL = "/api/brands/integration/yoto/logo.png"
 
 PARALLEL_UPDATES = 0
 
@@ -235,7 +236,6 @@ class YotoMediaPlayer(YotoPlayerEntity, MediaPlayerEntity):
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
                         translation_key="card_detail_failed",
-                        translation_placeholders={"error": str(err)},
                     ) from err
 
             chapter = card.chapters.get(chapter_key)
@@ -275,7 +275,6 @@ class YotoMediaPlayer(YotoPlayerEntity, MediaPlayerEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="play_failed",
-                translation_placeholders={"error": str(err)},
             ) from err
 
     @override
@@ -331,7 +330,6 @@ class YotoMediaPlayer(YotoPlayerEntity, MediaPlayerEntity):
                 raise BrowseError(
                     translation_domain=DOMAIN,
                     translation_key="card_detail_failed",
-                    translation_placeholders={"error": str(err)},
                 ) from err
 
         if chapter_key is not None:
@@ -417,7 +415,7 @@ class YotoMediaPlayer(YotoPlayerEntity, MediaPlayerEntity):
             title=card.title or card.id,
             can_play=True,
             can_expand=True,
-            thumbnail=card.cover_image_large,
+            thumbnail=card.cover_image_large or LOGO_URL,
         )
 
     def _group_node(self, group: Group) -> BrowseMedia:
@@ -429,7 +427,7 @@ class YotoMediaPlayer(YotoPlayerEntity, MediaPlayerEntity):
             title=group.name or group.id,
             can_play=False,
             can_expand=True,
-            thumbnail=group.image_url,
+            thumbnail=group.image_url or LOGO_URL,
         )
 
     def _chapter_node(
@@ -471,7 +469,6 @@ class YotoMediaPlayer(YotoPlayerEntity, MediaPlayerEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="command_failed",
-                translation_placeholders={"error": str(err)},
             ) from err
 
 

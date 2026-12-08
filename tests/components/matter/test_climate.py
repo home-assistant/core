@@ -32,6 +32,12 @@ THERMOSTAT_ENTITY_ID = "climate.longan_link_hvac"
 ROOM_AC_ENTITY_ID = "climate.room_airconditioner"
 
 
+@pytest.fixture
+def platform() -> Platform:
+    """Return the platform under test."""
+    return Platform.CLIMATE
+
+
 @pytest.mark.usefixtures("matter_devices")
 async def test_climates(
     hass: HomeAssistant,
@@ -802,6 +808,18 @@ async def test_thermostat_with_null_local_temperature(
     state = hass.states.get("climate.longan_link_hvac")
     assert state
     assert state.attributes["current_temperature"] is None
+
+
+@pytest.mark.parametrize("node_fixture", ["longan_link_thermostat"])
+@pytest.mark.parametrize("attributes", [{"1/513/0": 0, "1/513/5": 0, "1/513/17": 0}])
+@pytest.mark.usefixtures("matter_node")
+async def test_thermostat_with_zero_temperatures(hass: HomeAssistant) -> None:
+    """Test a temperature of 0 °C is not treated as unknown."""
+    state = hass.states.get(THERMOSTAT_ENTITY_ID)
+    assert state
+    assert state.attributes["current_temperature"] == 0
+    assert state.attributes["temperature"] == 0
+    assert state.attributes["min_temp"] == 0
 
 
 @pytest.mark.parametrize("node_fixture", ["longan_link_thermostat"])

@@ -1,20 +1,30 @@
 """Support to keep track of user controlled buttons which can be used in automations."""
 
 from dataclasses import dataclass
+from functools import partial
 import logging
 from typing import cast, override
 
 import probatio
 
-from homeassistant.components.button import SERVICE_PRESS
 from homeassistant.const import CONF_ICON, CONF_ID, CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import collection, config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType, VolDictType
 
-from .const import DATA_INPUT_BUTTON, DOMAIN, InputButtonService
+from .const import (
+    DATA_INPUT_BUTTON,
+    DOMAIN,
+    InputButtonEntityStateAttribute,
+    InputButtonService,
+)
 from .entity import InputButton
 from .services import async_setup_services
 
@@ -43,10 +53,13 @@ CONFIG_SCHEMA = probatio.Schema(
 STORAGE_KEY = DOMAIN
 STORAGE_VERSION = 1
 
+_DEPRECATED_SERVICE_PRESS = DeprecatedConstantEnum(InputButtonService.PRESS, "2028.2.0")
+
 __all__ = [
     "DOMAIN",
     "SERVICE_PRESS",
     "STORAGE_FIELDS",
+    "InputButtonEntityStateAttribute",
     "InputButtonService",
 ]
 
@@ -116,3 +129,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async_setup_services(hass)
     return True
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

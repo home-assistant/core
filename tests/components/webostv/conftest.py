@@ -1,7 +1,7 @@
 """Common fixtures and objects for the LG webOS TV integration tests."""
 
 from collections.abc import Generator
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from aiowebostv import WebOsTvInfo, WebOsTvState
 import pytest
@@ -19,6 +19,23 @@ from .const import (
 )
 
 
+@pytest.fixture(autouse=True)
+def ssdp_scanner_mock() -> Generator[MagicMock]:
+    """Mock the SSDP scanner."""
+    with patch("homeassistant.components.ssdp.Scanner", autospec=True) as mock_scanner:
+        mock_scanner.return_value.async_register_callback.return_value = Mock(
+            return_value=None
+        )
+        yield mock_scanner.return_value
+
+
+@pytest.fixture(autouse=True)
+def ssdp_server_mock() -> Generator[None]:
+    """Mock the SSDP server."""
+    with patch("homeassistant.components.ssdp.Server", autospec=True):
+        yield
+
+
 @pytest.fixture
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
@@ -29,7 +46,7 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 
 @pytest.fixture(name="client")
-def client_fixture():
+def client_fixture() -> Generator[MagicMock]:
     """Patch of client library for tests."""
     with (
         patch(
@@ -45,7 +62,15 @@ def client_fixture():
             hello={"deviceUUID": FAKE_UUID},
             system={"modelName": TV_MODEL, "serialNumber": "1234567890"},
             software={"major_ver": "major", "minor_ver": "minor"},
+            connection={
+                "wiredInfo": {"macAddress": "AA:BB:CC:DD:EE:01"},
+                "wifiInfo": {"macAddress": "AA:BB:CC:DD:EE:02"},
+            },
         )
+        client.mac_addresses = {
+            "wired": "aa:bb:cc:dd:ee:01",
+            "wifi": "aa:bb:cc:dd:ee:02",
+        }
         client.client_key = CLIENT_KEY
         client.tv_state = WebOsTvState(
             apps=MOCK_APPS,
@@ -60,10 +85,11 @@ def client_fixture():
             media_state=[{"playState": ""}],
         )
 
+        client.screen_state_assumed = False
         client.is_registered = Mock(return_value=True)
         client.is_connected = Mock(return_value=True)
 
-        async def mock_state_update_callback():
+        async def mock_state_update_callback() -> None:
             await client.register_state_update_callback.call_args[0][0](client.tv_state)
 
         client.mock_state_update = AsyncMock(side_effect=mock_state_update_callback)

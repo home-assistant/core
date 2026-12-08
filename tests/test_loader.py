@@ -591,6 +591,7 @@ def test_integration_properties(hass: HomeAssistant) -> None:
             "version": "1.0.0",
             "quality_scale": "gold",
             "categories": ["lighting.bulbs_lamps", "hubs_protocols"],
+            "connectivity": ["zigbee", "network"],
         },
     )
     assert integration.name == "Philips Hue"
@@ -631,6 +632,7 @@ def test_integration_properties(hass: HomeAssistant) -> None:
     assert integration.version == "1.0.0"
     assert integration.quality_scale == "gold"
     assert integration.categories == ["lighting.bulbs_lamps", "hubs_protocols"]
+    assert integration.connectivity == ["zigbee", "network"]
 
     integration = loader.Integration(
         hass,
@@ -656,6 +658,7 @@ def test_integration_properties(hass: HomeAssistant) -> None:
     assert integration.version is None
     assert integration.quality_scale == "custom"
     assert integration.categories == []
+    assert integration.connectivity == []
 
     integration = loader.Integration(
         hass,
@@ -878,6 +881,63 @@ async def test_get_custom_components(hass: HomeAssistant) -> None:
         integrations = await loader.async_get_custom_components(hass)
         assert integrations == mock_get.return_value
         mock_get.assert_called_once_with(hass)
+
+
+async def test_integration_descriptions_custom_categories(
+    hass: HomeAssistant,
+) -> None:
+    """Test the descriptions give the categories of custom integrations."""
+    custom_components = {
+        domain: loader.Integration(
+            hass,
+            f"custom_components.{domain}",
+            None,
+            {"domain": domain, "name": domain, **manifest},
+        )
+        for domain, manifest in (
+            ("custom_solar", {"categories": ["energy.solar_batteries"]}),
+            ("custom_plain", {}),
+        )
+    }
+
+    with patch(
+        "homeassistant.loader.async_get_custom_components",
+        return_value=custom_components,
+    ):
+        descriptions = await loader.async_get_integration_descriptions(hass)
+
+    custom = descriptions["custom"]["integration"]
+    assert custom["custom_solar"]["categories"] == ["energy.solar_batteries"]
+    # Without categories it is an empty list, like the built-in integrations
+    assert custom["custom_plain"]["categories"] == []
+
+
+async def test_integration_descriptions_custom_connectivity(
+    hass: HomeAssistant,
+) -> None:
+    """Test the descriptions give the connectivity of custom integrations."""
+    custom_components = {
+        domain: loader.Integration(
+            hass,
+            f"custom_components.{domain}",
+            None,
+            {"domain": domain, "name": domain, **manifest},
+        )
+        for domain, manifest in (
+            ("custom_zigbee", {"connectivity": ["zigbee", "cloud"]}),
+            ("custom_plain", {}),
+        )
+    }
+
+    with patch(
+        "homeassistant.loader.async_get_custom_components",
+        return_value=custom_components,
+    ):
+        descriptions = await loader.async_get_integration_descriptions(hass)
+
+    custom = descriptions["custom"]["integration"]
+    assert custom["custom_zigbee"]["connectivity"] == ["zigbee", "cloud"]
+    assert custom["custom_plain"]["connectivity"] == []
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
@@ -2128,6 +2188,7 @@ async def test_async_get_platforms_loads_loop_if_already_in_sys_modules(
     modules_without_switch = {
         k: v for k, v in sys.modules.items() if k not in switch_module_name
     }
+    load_platforms_spy = MagicMock(wraps=integration._load_platforms)
     with (
         patch.dict(
             "sys.modules",
@@ -2135,8 +2196,16 @@ async def test_async_get_platforms_loads_loop_if_already_in_sys_modules(
             clear=True,
         ),
         patch("homeassistant.loader.importlib.import_module", import_module),
+        patch.object(integration, "_load_platforms", load_platforms_spy),
     ):
         modules = await integration.async_get_platforms(["button", "switch", "light"])
+
+    # Only the platforms assigned to each path may be imported there; importing
+    # the full list in the event loop triggers blocking import warnings.
+    assert [call.args[0] for call in load_platforms_spy.call_args_list] == [
+        ["switch"],
+        ["light"],
+    ]
 
     # The button module is already in the cache so nothing happens
     # The switch module is loaded in the executor since its not in the cache
