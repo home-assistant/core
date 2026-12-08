@@ -40,24 +40,37 @@ def plan_consolidation(
     so the kept bridges leave room for them.
     """
 
-    def slots(entry_id: str) -> int:
-        return capacity(entry_id) + len(devices.get(entry_id, []))
-
     def load(entry_id: str) -> int:
         return len(bridges[entry_id]) + len(devices.get(entry_id, []))
 
-    total = (
+    entity_count = (
         len({entity_id for entry_id in order for entity_id in bridges[entry_id]})
-        + len({device for entry_id in order for device in devices.get(entry_id, [])})
         + extra
     )
+
+    def needed(keep: list[str]) -> int:
+        """Return the slots the kept bridges need beyond their own devices.
+
+        A button or doorbell stays on each kept bridge that has it, which its
+        capacity already leaves out; one that only removed bridges have takes
+        a slot where it moves.
+        """
+        kept = {device for entry_id in keep for device in devices.get(entry_id, [])}
+        moved = {
+            device
+            for entry_id in order
+            if entry_id not in keep
+            for device in devices.get(entry_id, [])
+        }
+        return entity_count + len(moved - kept)
+
     keep = order[:1]
-    room = slots(order[0]) if order else 0
+    room = capacity(order[0]) if order else 0
     for entry_id in sorted(order[1:], key=load, reverse=True):
-        if room >= total:
+        if room >= needed(keep):
             break
         keep.append(entry_id)
-        room += slots(entry_id)
+        room += capacity(entry_id)
     removed = [entry_id for entry_id in order if entry_id not in keep]
 
     # What two bridges share stays on a kept one, so it does not move

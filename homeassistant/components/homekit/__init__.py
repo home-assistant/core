@@ -920,9 +920,15 @@ class HomeKit:
 
         if not await self._async_create_accessories():
             return
+        # Stopped while starting, like when its entry is removed
+        if self.status != STATUS_WAIT:
+            return
         self._async_register_bridge()
         _LOGGER.debug("Driver start for %s", self._name)
         await self.driver.async_start()
+        if self.status != STATUS_WAIT:
+            await self.driver.async_stop()
+            return
         if not loaded_from_disk:
             # If the state was not loaded from disk, it means this is the
             # first time the bridge is ever starting up. In this case, we
@@ -1153,6 +1159,10 @@ class HomeKit:
         if self._cancel_reload_dispatcher:
             self._cancel_reload_dispatcher()
             self._cancel_reload_dispatcher = None
+        # Starting checks for this and gives up
+        if self.status == STATUS_WAIT:
+            self._async_set_status(STATUS_STOPPED)
+            return
         if self.status != STATUS_RUNNING:
             return
         async with self._reset_lock:
