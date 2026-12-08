@@ -238,7 +238,7 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Add a bridge that shares the default types, or nothing yet."""
+        """Add a bridge that shares the default domains, or nothing yet."""
         # More bridges are added on the Apple Home page, which manages them
         if any(
             not entry_is_accessory(entry)

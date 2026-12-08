@@ -17,9 +17,9 @@ from homeassistant.components.homekit.const import (
     CONF_STREAM_SOURCE,
     DOMAIN,
     HOMEKIT_MODE_ACCESSORY,
+    SHARED_DOMAINS,
 )
 from homeassistant.components.homekit.rules import Rules
-from homeassistant.components.homekit.share_types import ShareTypeId
 from homeassistant.const import (
     ATTR_CODE,
     CONF_NAME,
@@ -50,7 +50,7 @@ async def test_config_entry_not_running(
                 "unique_linked_sensors": False,
             },
             # A bridge from before Apple Home gets rules that share the same
-            "options": {"rules": Rules(types=frozenset(ShareTypeId)).as_dict()},
+            "options": {"rules": Rules(domains=frozenset(SHARED_DOMAINS)).as_dict()},
             "title": "Mock Title",
             "version": 1,
         },
@@ -203,7 +203,7 @@ async def test_config_entry_running(
                 "unique_linked_sensors": False,
             },
             # A bridge from before Apple Home gets rules that share the same
-            "options": {"rules": Rules(types=frozenset(ShareTypeId)).as_dict()},
+            "options": {"rules": Rules(domains=frozenset(SHARED_DOMAINS)).as_dict()},
             "title": "Mock Title",
             "version": 1,
         },
@@ -714,7 +714,7 @@ async def test_config_entry_with_trigger_accessory(
                     "include_domains": [],
                     "include_entities": ["light.none"],
                 },
-                "rules": Rules(types=frozenset(), always=("light.none",)).as_dict(),
+                "rules": Rules(domains=frozenset(), always=("light.none",)).as_dict(),
             },
             "title": "Mock Title",
             "version": 1,

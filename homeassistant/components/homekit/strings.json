@@ -172,7 +172,7 @@
     "share": {
       "options": {
         "empty": "Start empty: nothing is shared yet",
-        "recommended": "Recommended: the default types"
+        "recommended": "Recommended: lights, switches, climate and the other devices shared by default"
       }
     }
   },

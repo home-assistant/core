@@ -86,7 +86,7 @@ async def test_bridge_step_stores_rules(hass: HomeAssistant) -> None:
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": "bridge"},
-            data={CONF_NAME: "Tower", "rules": {"types": []}},
+            data={CONF_NAME: "Tower", "rules": {"domains": []}},
         )
         await hass.async_block_till_done()
 
@@ -97,7 +97,7 @@ async def test_bridge_step_stores_rules(hass: HomeAssistant) -> None:
         "mode": "bridge",
         "unique_linked_sensors": True,
     }
-    assert result["options"] == {"rules": Rules(types=frozenset()).as_dict()}
+    assert result["options"] == {"rules": Rules(domains=frozenset()).as_dict()}
 
 
 @pytest.mark.parametrize(
