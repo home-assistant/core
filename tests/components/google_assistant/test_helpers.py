@@ -649,3 +649,32 @@ async def test_camera_without_hls_not_cached_as_unsupported(
         helpers.async_get_google_entity_if_supported_cached(hass, config, state)
         is not None
     )
+
+
+async def test_camera_supported_then_removed_not_cached(hass: HomeAssistant) -> None:
+    """Test a camera that loses its camera entity is left out, with the same features."""
+    hass.states.async_set(
+        "camera.office", "idle", {"supported_features": CameraEntityFeature.STREAM}
+    )
+    state = hass.states.get("camera.office")
+    config = MockConfig()
+    _mock_camera(hass, {StreamType.HLS})
+
+    assert helpers.async_get_google_entity_if_supported_cached(hass, config, state)
+    assert [
+        entity.entity_id for entity in helpers.async_get_entities(hass, config)
+    ] == ["camera.office"]
+
+    # E.g. the camera's integration is unloaded and its state is unavailable
+    hass.data[DATA_INSTANCES].pop("camera")
+    hass.states.async_set(
+        "camera.office",
+        "unavailable",
+        {"supported_features": CameraEntityFeature.STREAM},
+    )
+    state = hass.states.get("camera.office")
+
+    assert (
+        helpers.async_get_google_entity_if_supported_cached(hass, config, state) is None
+    )
+    assert helpers.async_get_entities(hass, config) == []

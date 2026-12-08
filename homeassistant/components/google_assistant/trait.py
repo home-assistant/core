@@ -357,6 +357,9 @@ class _Trait(ABC):
         self.state = state
         self.config = config
 
+    # Set when supported_by_entity checks more than the state
+    depends_on_entity = False
+
     def supported_by_entity(self) -> bool:
         """Return if the entity behind the state supports the trait.
 
@@ -464,6 +467,8 @@ class CameraStreamTrait(_Trait):
             return features & CameraEntityFeature.STREAM
 
         return False
+
+    depends_on_entity = True
 
     @override
     def supported_by_entity(self) -> bool:

@@ -783,9 +783,9 @@ def async_get_google_entity_if_supported(
     features: int | None = state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
     entity = GoogleEntity(hass, config, state)
     is_supported = bool(entity.traits())
-    # A trait left out by its entity check (e.g. a camera without HLS yet) can
-    # become supported without the features changing, so that isn't cached
-    if is_supported or not supported_traits_for_state(state):
+    # Support that depends on the entity, not just the state (e.g. a camera's
+    # HLS stream), can change without the features changing, so isn't cached
+    if not any(Trait.depends_on_entity for Trait in supported_traits_for_state(state)):
         config.is_supported_cache[state.entity_id] = (features, is_supported)
     return entity if is_supported else None
 
