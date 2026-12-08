@@ -15,9 +15,8 @@ from homeassistant.components.sensor import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
-from homeassistant.util import dt as dt_util
 
-from .models import Forecast, ForecastPoint
+from .models import Forecast, ForecastPoint, ForecastSeries, NoForecastError
 
 _point_datetime = attrgetter("datetime")
 
@@ -39,34 +38,28 @@ class ForecastProviderEntity(Entity):
     """One configuration of a forecast source, asked for the forecasts of its sensors."""
 
     _attr_should_poll = False
-    _attr_updated_at: datetime | None = None
-
-    @property
-    def updated_at(self) -> datetime | None:
-        """Return when the forecast data of the provider last changed."""
-        return self._attr_updated_at
+    __created_at: datetime | None = None
 
     @property
     @final
     @override
     def state(self) -> str | None:
-        """Return when the forecast data of the provider last changed."""
-        if (updated_at := self.updated_at) is None:
+        """Return when the newest forecast the provider has delivered was created."""
+        if self.__created_at is None:
             return None
-        return dt_util.as_utc(updated_at).isoformat()
+        return self.__created_at.isoformat()
 
     @callback
     def has_forecast(self, target: er.RegistryEntry) -> bool:
         """Return if this provider forecasts the sensor, without building points."""
         raise NotImplementedError
 
-    async def async_get_forecast(
-        self, target: er.RegistryEntry
-    ) -> list[ForecastPoint] | None:
+    async def async_get_forecast(self, target: er.RegistryEntry) -> ForecastSeries:
         """Return the whole series of the sensor in its native unit.
 
-        The datetimes are in UTC and strictly increasing. Return an empty list when
-        there is no forecast now, and None when the provider does not forecast the
+        The datetimes are in UTC and strictly increasing. Return the same object
+        until the data changes, and a series without points when there is no
+        forecast now. Raise NoForecastError when the provider does not forecast the
         sensor.
         """
         raise NotImplementedError
@@ -77,15 +70,18 @@ class ForecastProviderEntity(Entity):
         target: er.RegistryEntry,
         start_time: datetime,
         end_time: datetime | None,
-    ) -> Forecast | None:
+    ) -> Forecast:
         """Return the points at or after start_time and before end_time.
 
         The points are converted to the unit of the sensor state.
         """
         if (sensor := async_get_target_sensor(self.hass, target)) is None:
-            return None
-        if (points := await self.async_get_forecast(target)) is None:
-            return None
+            raise NoForecastError(target.entity_id)
+        series = await self.async_get_forecast(target)
+        if self.__created_at is None or series.created_at > self.__created_at:
+            self.__created_at = series.created_at
+            self.async_write_ha_state()
+        points = series.points
 
         start = bisect_left(points, start_time, key=_point_datetime)
         end = (
@@ -101,13 +97,14 @@ class ForecastProviderEntity(Entity):
             converter := UNIT_CONVERTERS.get(sensor.device_class)
         ):
             convert = converter.converter_factory_allow_none(native_unit, unit)
-            points = [
+            points = tuple(
                 ForecastPoint(point.datetime, convert(point.value)) for point in points
-            ]
+            )
 
         return Forecast(
             entity_id=target.entity_id,
             provider=self.entity_id,
             unit_of_measurement=unit,
-            points=tuple(points),
+            created_at=series.created_at,
+            points=points,
         )

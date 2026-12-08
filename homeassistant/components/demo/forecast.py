@@ -4,7 +4,12 @@ from datetime import timedelta
 import math
 from typing import override
 
-from homeassistant.components.forecast import ForecastPoint, ForecastProviderEntity
+from homeassistant.components.forecast import (
+    ForecastPoint,
+    ForecastProviderEntity,
+    ForecastSeries,
+    NoForecastError,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
@@ -61,13 +66,12 @@ class DemoForecastProvider(ForecastProviderEntity):
             identifiers={(DOMAIN, device_id)},
             name=device_name,
         )
-        self._create_forecast()
+        self._series = self._create_series()
 
-    def _create_forecast(self) -> None:
+    def _create_series(self) -> ForecastSeries:
         """Create an hourly series that peaks in the afternoon."""
-        self._attr_updated_at = dt_util.utcnow()
-        start = self._attr_updated_at.replace(minute=0, second=0, microsecond=0)
-        self._points = [
+        start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+        points = [
             ForecastPoint(
                 time := start + timedelta(hours=hour),
                 round(
@@ -79,9 +83,8 @@ class DemoForecastProvider(ForecastProviderEntity):
             )
             for hour in range(FORECAST_HOURS)
         ]
-        self._points.append(
-            ForecastPoint(start + timedelta(hours=FORECAST_HOURS), None)
-        )
+        points.append(ForecastPoint(start + timedelta(hours=FORECAST_HOURS), None))
+        return ForecastSeries(tuple(points))
 
     @callback
     @override
@@ -90,13 +93,10 @@ class DemoForecastProvider(ForecastProviderEntity):
         return target.platform == DOMAIN and target.unique_id == self._target_unique_id
 
     @override
-    async def async_get_forecast(
-        self, target: er.RegistryEntry
-    ) -> list[ForecastPoint] | None:
+    async def async_get_forecast(self, target: er.RegistryEntry) -> ForecastSeries:
         """Return the forecast, created again when the hour has changed."""
         if not self.has_forecast(target):
-            return None
-        if dt_util.utcnow() - self._points[0].datetime >= timedelta(hours=1):
-            self._create_forecast()
-            self.async_write_ha_state()
-        return self._points
+            raise NoForecastError(target.entity_id)
+        if dt_util.utcnow() - self._series.points[0].datetime >= timedelta(hours=1):
+            self._series = self._create_series()
+        return self._series

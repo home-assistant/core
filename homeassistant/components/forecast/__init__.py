@@ -11,8 +11,8 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import DATA_COMPONENT, DOMAIN
 from .entity import ForecastProviderEntity
-from .helpers import NoForecastError, async_get_forecast, async_has_forecast
-from .models import Forecast, ForecastPoint
+from .helpers import async_get_forecast, async_has_forecast
+from .models import Forecast, ForecastPoint, ForecastSeries, NoForecastError
 
 __all__ = [
     "DATA_COMPONENT",
@@ -20,6 +20,7 @@ __all__ = [
     "Forecast",
     "ForecastPoint",
     "ForecastProviderEntity",
+    "ForecastSeries",
     "NoForecastError",
     "async_get_forecast",
     "async_has_forecast",

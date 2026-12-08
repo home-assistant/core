@@ -3,25 +3,12 @@
 from datetime import datetime
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .const import DATA_COMPONENT, DOMAIN
 from .entity import ForecastProviderEntity, async_get_target_sensor
-from .models import Forecast
-
-
-class NoForecastError(HomeAssistantError):
-    """No provider forecasts the sensor."""
-
-    def __init__(self, entity_id: str) -> None:
-        """Initialize the error."""
-        super().__init__(
-            translation_domain=DOMAIN,
-            translation_key="no_forecast",
-            translation_placeholders={"entity_id": entity_id},
-        )
+from .models import Forecast, NoForecastError
 
 
 @callback
@@ -70,9 +57,6 @@ async def async_get_forecast(
     if (found := _async_get_provider(hass, entity_id)) is None:
         raise NoForecastError(entity_id)
     provider, target = found
-    forecast = await provider.async_internal_get_forecast(
+    return await provider.async_internal_get_forecast(
         target, start_time or dt_util.utcnow(), end_time
     )
-    if forecast is None:
-        raise NoForecastError(entity_id)
-    return forecast

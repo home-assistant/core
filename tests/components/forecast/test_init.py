@@ -1,6 +1,6 @@
 """Tests for the Forecast integration."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from . import make_points
+from . import CREATED_AT, make_points, make_series
 from .conftest import (
     OTHER_ENTRY_SENSOR_ENTITY_ID,
     OTHER_SENSOR_ENTITY_ID,
@@ -39,7 +39,7 @@ def set_time(freezer: FrozenDateTimeFactory) -> None:
 
 async def test_get_forecast(hass: HomeAssistant, provider: MockProvider) -> None:
     """Test a forecast has the points from now on."""
-    provider.forecasts["temperature"] = make_points(START, [1, 2, 3, None])
+    provider.forecasts["temperature"] = make_series(START, [1, 2, 3, None])
 
     assert async_has_forecast(hass, SENSOR_ENTITY_ID)
     forecast = await async_get_forecast(hass, SENSOR_ENTITY_ID)
@@ -48,12 +48,14 @@ async def test_get_forecast(hass: HomeAssistant, provider: MockProvider) -> None
         entity_id=SENSOR_ENTITY_ID,
         provider=PROVIDER_ENTITY_ID,
         unit_of_measurement=UnitOfTemperature.CELSIUS,
+        created_at=CREATED_AT,
         points=tuple(make_points(START + timedelta(hours=2), [3, None])),
     )
     assert forecast.as_dict() == {
         "entity_id": SENSOR_ENTITY_ID,
         "provider": PROVIDER_ENTITY_ID,
         "unit_of_measurement": "°C",
+        "created_at": "2026-11-12T11:45:00+00:00",
         "points": [
             {"datetime": "2026-11-13T11:00:00+00:00", "value": 3},
             {"datetime": "2026-11-13T12:00:00+00:00", "value": None},
@@ -87,7 +89,7 @@ async def test_get_forecast_window(
     expected: list[float | None],
 ) -> None:
     """Test the window has the points at or after its start and before its end."""
-    provider.forecasts["temperature"] = make_points(START, [1, 2, 3, None])
+    provider.forecasts["temperature"] = make_series(START, [1, 2, 3, None])
 
     forecast = await async_get_forecast(
         hass, SENSOR_ENTITY_ID, start_time=start_time, end_time=end_time
@@ -100,19 +102,19 @@ async def test_get_forecast_returns_points_of_provider(
     hass: HomeAssistant, provider: MockProvider
 ) -> None:
     """Test the points of the provider are returned as they are."""
-    points = provider.forecasts["temperature"] = make_points(START, [1, 2])
+    series = provider.forecasts["temperature"] = make_series(START, [1, 2])
 
     forecast = await async_get_forecast(hass, SENSOR_ENTITY_ID, start_time=START)
 
-    assert forecast.points[0] is points[0]
-    assert forecast.points[1] is points[1]
+    assert forecast.points[0] is series.points[0]
+    assert forecast.points[1] is series.points[1]
 
 
 async def test_get_forecast_converts_to_state_unit(
     hass: HomeAssistant, entity_registry: er.EntityRegistry, provider: MockProvider
 ) -> None:
     """Test the points are converted to the unit of the sensor state."""
-    provider.forecasts["temperature"] = make_points(START, [0, 100, None])
+    provider.forecasts["temperature"] = make_series(START, [0, 100, None])
     entity_registry.async_update_entity_options(
         SENSOR_ENTITY_ID,
         "sensor",
@@ -127,16 +129,25 @@ async def test_get_forecast_converts_to_state_unit(
 
 
 async def test_provider_state(hass: HomeAssistant, provider: MockProvider) -> None:
-    """Test the state of the provider is when its forecast data last changed."""
-    provider.forecasts["temperature"] = make_points(START, [1])
+    """Test the state of the provider is the newest created_at it has delivered."""
+    newer = CREATED_AT + timedelta(hours=1)
+    provider.forecasts["temperature"] = make_series(START, [1])
+    provider.forecasts["humidity"] = make_series(START, [1], newer)
     assert hass.states.get(PROVIDER_ENTITY_ID).state == STATE_UNKNOWN
 
-    provider._attr_updated_at = START.astimezone(timezone(timedelta(hours=2)))
-    provider.async_write_ha_state()
-    assert hass.states.get(PROVIDER_ENTITY_ID).state == START.isoformat()
+    await async_get_forecast(hass, SENSOR_ENTITY_ID)
+    state = hass.states.get(PROVIDER_ENTITY_ID)
+    assert state.state == CREATED_AT.isoformat()
 
     await async_get_forecast(hass, SENSOR_ENTITY_ID)
-    assert hass.states.get(PROVIDER_ENTITY_ID).state == START.isoformat()
+    assert hass.states.get(PROVIDER_ENTITY_ID) is state
+
+    await async_get_forecast(hass, OTHER_SENSOR_ENTITY_ID)
+    assert hass.states.get(PROVIDER_ENTITY_ID).state == newer.isoformat()
+
+    # An older series of another sensor does not move the state back
+    await async_get_forecast(hass, SENSOR_ENTITY_ID)
+    assert hass.states.get(PROVIDER_ENTITY_ID).state == newer.isoformat()
 
 
 @pytest.mark.parametrize(
@@ -154,10 +165,10 @@ async def test_no_forecast(
 ) -> None:
     """Test entities without a forecast."""
     provider.forecasts |= {
-        "temperature": make_points(START, [1]),
-        "energy": make_points(START, [1]),
-        "outdoor temperature": make_points(START, [1]),
-        "provider": make_points(START, [1]),
+        "temperature": make_series(START, [1]),
+        "energy": make_series(START, [1]),
+        "outdoor temperature": make_series(START, [1]),
+        "provider": make_series(START, [1]),
     }
 
     assert not async_has_forecast(hass, entity_id)
@@ -172,13 +183,14 @@ async def test_provider_has_no_forecast_now(
     hass: HomeAssistant, provider: MockProvider
 ) -> None:
     """Test a provider that has no forecast now for a sensor it forecasts."""
-    provider.forecasts["temperature"] = []
+    provider.forecasts["temperature"] = make_series(START, [])
 
     assert async_has_forecast(hass, SENSOR_ENTITY_ID)
     assert await async_get_forecast(hass, SENSOR_ENTITY_ID) == Forecast(
         entity_id=SENSOR_ENTITY_ID,
         provider=PROVIDER_ENTITY_ID,
         unit_of_measurement=UnitOfTemperature.CELSIUS,
+        created_at=CREATED_AT,
         points=(),
     )
 
@@ -200,7 +212,7 @@ async def test_no_forecast_when_sensor_disabled(
     provider: MockProvider,
 ) -> None:
     """Test a sensor that is not loaded has no forecast."""
-    provider.forecasts["temperature"] = make_points(START, [1])
+    provider.forecasts["temperature"] = make_series(START, [1])
     entity_registry.async_update_entity(
         SENSOR_ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
     )
@@ -216,7 +228,7 @@ async def test_no_forecast_when_provider_disabled(
     provider: MockProvider,
 ) -> None:
     """Test disabling the provider leaves its sensors without a forecast."""
-    provider.forecasts["temperature"] = make_points(START, [1])
+    provider.forecasts["temperature"] = make_series(START, [1])
     entity_registry.async_update_entity(
         PROVIDER_ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
     )
@@ -229,7 +241,7 @@ async def test_no_forecast_after_unload(
     hass: HomeAssistant, config_entry: MockConfigEntry, provider: MockProvider
 ) -> None:
     """Test unloading the config entry leaves its sensors without a forecast."""
-    provider.forecasts["temperature"] = make_points(START, [1])
+    provider.forecasts["temperature"] = make_series(START, [1])
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     await hass.async_block_till_done()
