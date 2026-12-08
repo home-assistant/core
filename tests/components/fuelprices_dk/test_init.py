@@ -55,10 +55,12 @@ async def test_setup_and_unload_entry(
 
 
 @pytest.mark.parametrize(
-    ("setup_error", "initial_state"),
+    ("setup_error", "initial_state", "retry_delay"),
     [
-        pytest.param(None, ConfigEntryState.LOADED, id="loaded"),
-        pytest.param(client_error(500), ConfigEntryState.SETUP_RETRY, id="setup_retry"),
+        pytest.param(None, ConfigEntryState.LOADED, 0, id="loaded"),
+        pytest.param(
+            client_error(500), ConfigEntryState.SETUP_RETRY, 6, id="setup_retry"
+        ),
     ],
 )
 async def test_reload_once_on_subentry_added(
@@ -66,10 +68,12 @@ async def test_reload_once_on_subentry_added(
     mock_braendstofpriser: AsyncMock,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
     setup_error: Exception | None,
     initial_state: ConfigEntryState,
+    retry_delay: int,
 ) -> None:
-    """Test adding a station through the flow reloads prices once."""
+    """Test adding a station refreshes prices once on reload or setup retry."""
     mock_braendstofpriser.get_prices_bulk.side_effect = setup_error
     await setup_integration(hass, mock_config_entry)
     assert mock_config_entry.state is initial_state
@@ -93,6 +97,10 @@ async def test_reload_once_on_subentry_added(
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    freezer.tick(retry_delay)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
     assert mock_config_entry.state is ConfigEntryState.LOADED
     entities = er.async_entries_for_config_entry(
         entity_registry, mock_config_entry.entry_id
