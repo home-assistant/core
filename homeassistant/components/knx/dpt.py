@@ -166,6 +166,10 @@ _sensor_device_classes: Mapping[str, SensorDeviceClass] = {
     "14.1200": SensorDeviceClass.VOLUME_FLOW_RATE,
     "14.1201": SensorDeviceClass.VOLUME_FLOW_RATE,
     "19.001": SensorDeviceClass.TIMESTAMP,  # DPTDateTime
+    "20.102": SensorDeviceClass.ENUM,  # DPTHVACMode
+    "20.105": SensorDeviceClass.ENUM,  # DPTHVACContrMode
+    "20.107": SensorDeviceClass.ENUM,  # DPTChangeoverMode
+    "20.116": SensorDeviceClass.ENUM,  # DPTEnableHCStage
     "29.010": SensorDeviceClass.ENERGY,
     "29.012": SensorDeviceClass.REACTIVE_ENERGY,
 }

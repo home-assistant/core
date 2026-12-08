@@ -8,7 +8,7 @@ from typing import override
 
 from xknx.core.connection_state import XknxConnectionState, XknxConnectionType
 from xknx.devices import Device as XknxDevice, Sensor as XknxSensor
-from xknx.dpt import DPTDate, DPTDateTime
+from xknx.dpt import DPTDate, DPTDateTime, DPTEnum, DPTEnumData
 from xknx.dpt.dpt_11 import KNXDate
 from xknx.dpt.dpt_19 import KNXDateTime
 
@@ -41,7 +41,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.enum import try_parse_enum
 
 from .const import ATTR_SOURCE, CONF_SYNC_STATE, KNX_MODULE_KEY
-from .dpt import get_supported_dpts
+from .dpt import DPTInfo, get_supported_dpts
 from .entity import (
     KnxUiEntity,
     KnxUiEntityPlatformController,
@@ -196,9 +196,19 @@ def _datetime_value(device: XknxSensor) -> datetime | None:
         return None
 
 
+def _enum_value(device: XknxSensor) -> str | None:
+    """Return the value of a KNX enum sensor as listed in the DPTs options."""
+    value: DPTEnumData | None = device.resolve_state()
+    if value is None:
+        return None
+    return value.name.lower()
+
+
 def _get_value_fn(device: XknxSensor) -> Callable[[], StateType | date | datetime]:
     """Return the function resolving the sensor value of a device."""
     dpt_class = device.sensor_value.dpt_class
+    if issubclass(dpt_class, DPTEnum):
+        return partial(_enum_value, device)
     if issubclass(dpt_class, DPTDateTime):
         return partial(_datetime_value, device)
     if issubclass(dpt_class, DPTDate):
@@ -212,6 +222,12 @@ class _KnxSensor(RestoreSensor, _KnxEntityBase):
     _device: XknxSensor
     _value_fn: Callable[[], StateType | date | datetime]
 
+    def _set_enum_attributes(self, dpt_info: DPTInfo) -> None:
+        """Set options and state translations of an enum DPT."""
+        if dpt_info["sensor_device_class"] is SensorDeviceClass.ENUM:
+            self._attr_options = dpt_info["options"]
+            self._attr_translation_key = dpt_info["name"]
+
     @override
     async def async_added_to_hass(self) -> None:
         """Restore last state."""
@@ -223,7 +239,9 @@ class _KnxSensor(RestoreSensor, _KnxEntityBase):
                 is not None
             )
         ):
-            self._attr_native_value = last_sensor_data.native_value
+            native_value = last_sensor_data.native_value
+            if self.options is None or native_value in self.options:
+                self._attr_native_value = native_value
             # only restore KNX specific attributes - others may have changed
             if (source := last_state.attributes.get(ATTR_SOURCE)) is not None:
                 self._attr_extra_state_attributes[ATTR_SOURCE] = source
@@ -265,6 +283,7 @@ class KnxYamlSensor(_KnxSensor, KnxYamlEntity):
         dpt_string = self._device.sensor_value.dpt_class.dpt_number_str()
         dpt_info = get_supported_dpts()[dpt_string]
         self._value_fn = _get_value_fn(self._device)
+        self._set_enum_attributes(dpt_info)
 
         self._attr_device_class = config.get(
             CONF_DEVICE_CLASS,
@@ -313,6 +332,7 @@ class KnxUiSensor(_KnxSensor, KnxUiEntity):
             value_type=dpt_string,
         )
         self._value_fn = _get_value_fn(self._device)
+        self._set_enum_attributes(dpt_info)
 
         if knx_conf.device_class:
             self._attr_device_class = try_parse_enum(

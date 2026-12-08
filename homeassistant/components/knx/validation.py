@@ -7,7 +7,7 @@ import math
 from typing import Any, cast
 
 import probatio
-from xknx.dpt import DPTBase, DPTDate, DPTDateTime, DPTNumeric, DPTString
+from xknx.dpt import DPTBase, DPTDate, DPTDateTime, DPTEnum, DPTNumeric, DPTString
 from xknx.exceptions import CouldNotParseAddress
 from xknx.telegram.address import IndividualAddress, parse_device_group_address
 
@@ -64,11 +64,27 @@ dpt_base_type_validator = dpt_subclass_validator(DPTBase)  # type: ignore[type-a
 numeric_type_validator = dpt_subclass_validator(DPTNumeric)  # type: ignore[type-abstract]
 string_type_validator = dpt_subclass_validator(DPTString)
 sensor_type_validator = probatio.Any(numeric_type_validator, string_type_validator)
-# sensor entities additionally support date and datetime values
+
+
+def _sensor_enum_type_validator(value: Any) -> str | int:
+    """Validate that value is an enum DPT supported by sensor entities."""
+    if isinstance(value, (str, int)):
+        transcoder: type[DPTBase] | None = DPTEnum.parse_transcoder(value)
+        if (
+            transcoder is not None
+            and get_supported_dpts()[transcoder.dpt_number_str()]["sensor_device_class"]
+            is SensorDeviceClass.ENUM
+        ):
+            return value
+    raise probatio.Invalid(f"type '{value}' is not a valid enum DPT for sensors.")
+
+
+# sensor entities additionally support date, datetime and enum values
 sensor_entity_type_validator = probatio.Any(
     sensor_type_validator,
     dpt_subclass_validator(DPTDate),
     dpt_subclass_validator(DPTDateTime),
+    _sensor_enum_type_validator,
 )
 
 
@@ -367,9 +383,10 @@ def validate_sensor_attributes(
     """
     if (dpt_device_class := dpt_info["sensor_device_class"]) in (
         SensorDeviceClass.DATE,
+        SensorDeviceClass.ENUM,
         SensorDeviceClass.TIMESTAMP,
     ):
-        # the value type of date and datetime sensors is bound to their device class
+        # the value type of these sensors is bound to their device class
         for key, value in (
             (CONF_SENSOR_STATE_CLASS, state_class),
             (CONF_UNIT_OF_MEASUREMENT, unit_of_measurement),

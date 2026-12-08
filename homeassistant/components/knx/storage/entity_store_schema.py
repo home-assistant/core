@@ -1227,7 +1227,8 @@ class SensorKnxConfig:
             write=False,
             state_required=True,
             dpt=["numeric", "string"],
-            valid_dpt=["11.001", "19.001"],  # date and datetime
+            # date, datetime and DPT 20 enums
+            valid_dpt=["11.001", "19.001", "20.102", "20.105", "20.107", "20.116"],
             dpa_state=[
                 dpa.FB180.TEMP_DHW,
                 dpa.FB187.TEMP_COLLECTOR,
@@ -1299,15 +1300,19 @@ class SensorKnxConfig:
 def _sensor_attribute_sub_validator(config: SensorKnxConfig) -> SensorKnxConfig:
     """Validate state_class, device_class and unit compatibility."""
     assert config.ga_sensor.dpt is not None  # required by the selector
-    if config.device_class == SensorDeviceClass.ENUM:
-        # KNX sensors can not be configured with the options an enum sensor needs
+    dpt_info = get_supported_dpts()[config.ga_sensor.dpt]
+    if (
+        config.device_class == SensorDeviceClass.ENUM
+        and dpt_info["sensor_device_class"] is not SensorDeviceClass.ENUM
+    ):
+        # options of an enum sensor are only provided by enum DPTs
         raise probatio.Invalid(
-            "Device class 'enum' is not supported for KNX sensors",
+            "Device class 'enum' is only supported for enum DPTs",
             path=[CONF_DEVICE_CLASS],
             translation_key="sensor_enum_device_class_unsupported",
         )
     validate_sensor_attributes(
-        get_supported_dpts()[config.ga_sensor.dpt],
+        dpt_info,
         state_class=config.state_class,
         device_class=config.device_class,
         unit_of_measurement=config.unit_of_measurement,

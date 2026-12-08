@@ -1,7 +1,7 @@
 """Test KNX DPT default attributes."""
 
 import pytest
-from xknx.dpt import DPTBase
+from xknx.dpt import DPTBase, DPTNumeric
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.knx.dpt import (
@@ -38,8 +38,8 @@ def test_dpt_default_device_classes(dpt: str) -> None:
         # UI validation works the same way, but uses different schema for config
         {"type": dpt}
     )
-    if dpt in ("11.001", "19.001"):
-        # date and datetime are not numeric - only supported by sensor
+    if DPTNumeric.parse_transcoder(dpt) is None:
+        # date, datetime and enum DPTs are only supported by sensor
         return
     number_config = {"type": dpt}
     if dpt.startswith("14"):
