@@ -209,7 +209,8 @@ async def test_media_player_zero_values(
     assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0
     assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 0
 
-    # Raising the volume from muted must work
+    # Raising the volume from muted must send a non-zero volume to the car,
+    # i.e. a single step must not be truncated back to 0
     with patch(
         "tesla_fleet_api.tesla.VehicleFleet.adjust_volume",
         return_value=COMMAND_OK,
@@ -220,4 +221,5 @@ async def test_media_player_zero_values(
             {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
-    call.assert_called_once()
+    # One step up from 0 is exactly one increment (in notches) on the car's scale
+    call.assert_called_once_with(pytest.approx(media_info["audio_volume_increment"]))

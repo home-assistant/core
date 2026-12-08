@@ -115,9 +115,7 @@ class TeslaFleetMediaEntity(TeslaFleetVehicleEntity, MediaPlayerEntity):
     async def async_set_volume_level(self, volume: float) -> None:
         """Set volume level, range 0..1."""
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(
-            self.api.adjust_volume(int(volume * self._volume_max))
-        )
+        await handle_vehicle_command(self.api.adjust_volume(volume * self._volume_max))
         self._attr_volume_level = volume
         self.async_write_ha_state()
 
