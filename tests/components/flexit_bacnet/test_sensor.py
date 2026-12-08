@@ -67,6 +67,11 @@ async def test_extract_air_humidity_not_supported(
             "0000-0001-humidity_setpoint",
             id="humidity_setpoint",
         ),
+        pytest.param(
+            "dehumidification_slope",
+            "0000-0001-dehumidification_slope",
+            id="dehumidification_slope",
+        ),
     ],
 )
 async def test_sensor_not_supported(
