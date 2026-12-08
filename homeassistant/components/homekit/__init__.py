@@ -352,7 +352,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
         elif not await hass.data[DATA_MANAGER].async_wait_ready(entry.entry_id):
             return
         # It may have been unloaded, or reloaded, while it waited
-        if entry.runtime_data is entry_data and entry.state in (
+        if getattr(entry, "runtime_data", None) is entry_data and entry.state in (
             ConfigEntryState.SETUP_IN_PROGRESS,
             ConfigEntryState.LOADED,
         ):
