@@ -71,7 +71,7 @@ clear_week_day_schedule:
       selector:
         number:
           min: 1
-          max: 65534
+          max: 65533
           step: 1
           mode: box
       required: true
@@ -94,7 +94,7 @@ clear_year_day_schedule:
       selector:
         number:
           min: 1
-          max: 65534
+          max: 65533
           step: 1
           mode: box
       required: true
@@ -173,7 +173,7 @@ get_week_day_schedule:
       selector:
         number:
           min: 1
-          max: 254
+          max: 65533
           step: 1
           mode: box
       required: true
@@ -196,7 +196,7 @@ get_year_day_schedule:
       selector:
         number:
           min: 1
-          max: 254
+          max: 65533
           step: 1
           mode: box
       required: true
@@ -345,7 +345,7 @@ set_week_day_schedule:
       selector:
         number:
           min: 1
-          max: 254
+          max: 65533
           step: 1
           mode: box
       required: true
@@ -389,7 +389,7 @@ set_year_day_schedule:
       selector:
         number:
           min: 1
-          max: 254
+          max: 65533
           step: 1
           mode: box
       required: true

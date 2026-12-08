@@ -917,6 +917,9 @@
     "invalid_schedule_time": {
       "message": "Invalid schedule time: end time must be after start time."
     },
+    "schedule_date_out_of_range": {
+      "message": "Invalid schedule date: {field} time must be between 2000-01-01 00:00:00 and 2136-02-07 06:28:15."
+    },
     "set_credential_failed": {
       "message": "Failed to set credential: lock returned status `{status}`."
     }

@@ -23,6 +23,7 @@ from .const import (
     DOMAIN,
     OPERATING_MODE_REVERSE_MAP,
     SCHEDULE_CLEAR_ALL_INDEX,
+    SCHEDULE_USER_INDEX_MAX,
     SERVICE_CREDENTIAL_TYPES,
     USER_TYPE_REVERSE_MAP,
     WEEKDAY_MAP,
@@ -181,7 +182,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.Coerce(int), probatio.Range(min=1, max=253)
             ),
             probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
-                probatio.Coerce(int), probatio.Range(min=1, max=254)
+                probatio.Coerce(int), probatio.Range(min=1, max=SCHEDULE_USER_INDEX_MAX)
             ),
             probatio.Required(ATTR_DAYS): probatio.All(
                 probatio.EnsureList(),
@@ -204,7 +205,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.Coerce(int), probatio.Range(min=1, max=253)
             ),
             probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
-                probatio.Coerce(int), probatio.Range(min=1, max=254)
+                probatio.Coerce(int), probatio.Range(min=1, max=SCHEDULE_USER_INDEX_MAX)
             ),
         },
         func="async_get_week_day_schedule",
@@ -223,7 +224,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             ),
             probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
                 probatio.Coerce(int),
-                probatio.Any(probatio.Range(min=1, max=254), CLEAR_ALL_INDEX),
+                probatio.Range(min=1, max=SCHEDULE_USER_INDEX_MAX),
             ),
         },
         func="async_clear_week_day_schedule",
@@ -240,7 +241,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.Coerce(int), probatio.Range(min=1, max=253)
             ),
             probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
-                probatio.Coerce(int), probatio.Range(min=1, max=254)
+                probatio.Coerce(int), probatio.Range(min=1, max=SCHEDULE_USER_INDEX_MAX)
             ),
             probatio.Required(ATTR_START_DATE_TIME): cv.datetime,
             probatio.Required(ATTR_END_DATE_TIME): cv.datetime,
@@ -258,7 +259,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.Coerce(int), probatio.Range(min=1, max=253)
             ),
             probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
-                probatio.Coerce(int), probatio.Range(min=1, max=254)
+                probatio.Coerce(int), probatio.Range(min=1, max=SCHEDULE_USER_INDEX_MAX)
             ),
         },
         func="async_get_year_day_schedule",
@@ -277,7 +278,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             ),
             probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
                 probatio.Coerce(int),
-                probatio.Any(probatio.Range(min=1, max=254), CLEAR_ALL_INDEX),
+                probatio.Range(min=1, max=SCHEDULE_USER_INDEX_MAX),
             ),
         },
         func="async_clear_year_day_schedule",

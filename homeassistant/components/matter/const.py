@@ -166,6 +166,11 @@ ATTR_OPERATING_MODE = "operating_mode"
 # which is the 16-bit sentinel used for user/credential indices.
 SCHEDULE_CLEAR_ALL_INDEX = 0xFE
 
+# Matter spec: UserIndex for the WDSCH/YDSCH schedule commands is a plain
+# uint16 index with no "all users" sentinel defined. 0xFFFE and 0xFFFF are
+# reserved elsewhere (CLEAR_ALL_INDEX, Matter's Null), so they stay excluded.
+SCHEDULE_USER_INDEX_MAX = 0xFFFD
+
 # Day-of-week mapping (Matter DoorLock DaysMaskBitmap)
 _DaysMaskBitmap = clusters.DoorLock.Bitmaps.DaysMaskBitmap
 WEEKDAY_MAP: dict[str, int] = {

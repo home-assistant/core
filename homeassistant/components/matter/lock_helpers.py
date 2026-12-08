@@ -11,6 +11,7 @@ from chip.clusters import Objects as clusters
 from chip.clusters.Types import NullValue
 
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CRED_TYPE_FACE,
@@ -36,6 +37,7 @@ from .const import (
 ERR_CREDENTIAL_TYPE_NOT_SUPPORTED = "credential_type_not_supported"
 ERR_INVALID_CREDENTIAL_DATA = "invalid_credential_data"
 ERR_INVALID_SCHEDULE_TIME = "invalid_schedule_time"
+ERR_SCHEDULE_DATE_OUT_OF_RANGE = "schedule_date_out_of_range"
 
 # SetCredential response status mapping (Matter DlStatus)
 _DlStatus = clusters.DoorLock.Enums.DlStatus
@@ -64,6 +66,8 @@ GET_SCHEDULE_STATUS_MAP: dict[int, str] = {
 # rather than UTC. Distinct from matter_epoch_seconds_to_utc() in sensor.py,
 # which converts true UTC instants.
 _MATTER_LOCAL_EPOCH = datetime(2000, 1, 1)
+# Local{Start,End}Time are uint32 seconds since _MATTER_LOCAL_EPOCH.
+_MATTER_LOCAL_EPOCH_S_MAX = 0xFFFFFFFF
 
 
 # --- TypedDicts for service action responses ---
@@ -340,6 +344,10 @@ class HdschFeatureNotSupportedError(ServiceValidationError):
 
 class ScheduleTimeInvalidError(ServiceValidationError):
     """Schedule end time is not after start time."""
+
+
+class ScheduleDateOutOfRangeError(ServiceValidationError):
+    """Schedule date is outside the range Local{Start,End}Time can encode."""
 
 
 class GetScheduleFailedError(HomeAssistantError):
@@ -848,16 +856,54 @@ def _validate_schedule_times(start_time: time, end_time: time) -> None:
         )
 
 
-def _validate_schedule_datetimes(start: datetime, end: datetime) -> None:
-    """Validate that a year day schedule's end is after its start.
+def _normalize_local_datetime(value: datetime) -> datetime:
+    """Normalize a datetime to naive local wall-clock time.
 
-    Raises ScheduleTimeInvalidError on failure.
+    A naive value is already local wall-clock time, matching the Matter
+    spec's Local{Start,End}Time semantics, and is returned unchanged. A
+    timezone-aware value (e.g. from an automation rendering
+    `now() + timedelta(...)`) is converted to the local timezone first, so
+    it can be compared and encoded the same way as a naive one.
     """
+    if value.tzinfo is None:
+        return value
+    return dt_util.as_local(value).replace(tzinfo=None)
+
+
+def _validate_schedule_date_range(value: datetime, *, field: str) -> None:
+    """Validate that a local datetime fits in a Local{Start,End}Time uint32.
+
+    Raises ScheduleDateOutOfRangeError on failure.
+    """
+    epoch_s = (value - _MATTER_LOCAL_EPOCH).total_seconds()
+    if not 0 <= epoch_s <= _MATTER_LOCAL_EPOCH_S_MAX:
+        raise ScheduleDateOutOfRangeError(
+            translation_domain="matter",
+            translation_key=ERR_SCHEDULE_DATE_OUT_OF_RANGE,
+            translation_placeholders={"field": field},
+        )
+
+
+def _validate_schedule_datetimes(
+    start: datetime, end: datetime
+) -> tuple[datetime, datetime]:
+    """Normalize and validate a year day/holiday schedule's start and end.
+
+    Returns the (start, end) pair normalized to naive local wall-clock time.
+    Raises ScheduleDateOutOfRangeError if either value cannot be encoded in
+    a Local{Start,End}Time uint32, or ScheduleTimeInvalidError if end is not
+    after start.
+    """
+    start = _normalize_local_datetime(start)
+    end = _normalize_local_datetime(end)
+    _validate_schedule_date_range(start, field="start")
+    _validate_schedule_date_range(end, field="end")
     if end <= start:
         raise ScheduleTimeInvalidError(
             translation_domain="matter",
             translation_key=ERR_INVALID_SCHEDULE_TIME,
         )
+    return start, end
 
 
 def _local_datetime_to_epoch_s(value: datetime) -> int:
@@ -1189,7 +1235,9 @@ async def set_year_day_schedule(
     """
     lock_endpoint = _get_lock_endpoint_or_raise(node)
     _ensure_ydsch_support(lock_endpoint)
-    _validate_schedule_datetimes(start_date_time, end_date_time)
+    start_date_time, end_date_time = _validate_schedule_datetimes(
+        start_date_time, end_date_time
+    )
 
     await matter_client.send_device_command(
         node_id=node.node_id,
@@ -1299,7 +1347,9 @@ async def set_holiday_schedule(
     """
     lock_endpoint = _get_lock_endpoint_or_raise(node)
     _ensure_hdsch_support(lock_endpoint)
-    _validate_schedule_datetimes(start_date_time, end_date_time)
+    start_date_time, end_date_time = _validate_schedule_datetimes(
+        start_date_time, end_date_time
+    )
 
     await matter_client.send_device_command(
         node_id=node.node_id,

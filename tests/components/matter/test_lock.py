@@ -1,6 +1,7 @@
 """Test Matter locks."""
 
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call
 
@@ -9,6 +10,7 @@ from chip.clusters.Objects import NullValue
 from matter_server.client.models.node import MatterNode
 from matter_server.common.errors import MatterError
 from matter_server.common.models import EventType, MatterNodeEvent
+import probatio
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
@@ -41,6 +43,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from .common import (
     set_node_attribute,
@@ -3225,7 +3228,11 @@ async def test_clear_week_day_schedule_all_indices(
     matter_client: MagicMock,
     matter_node: MatterNode,
 ) -> None:
-    """Test clear_week_day_schedule with the clear-all sentinel indices."""
+    """Test clear_week_day_schedule with the clear-all-schedules sentinel index.
+
+    user_index is a plain index here: unlike ClearUser/ClearCredential, the
+    spec defines no "all users" sentinel for ClearWeekDaySchedule.
+    """
     matter_client.send_device_command = AsyncMock(return_value=None)
 
     await hass.services.async_call(
@@ -3234,7 +3241,7 @@ async def test_clear_week_day_schedule_all_indices(
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
             ATTR_WEEK_DAY_INDEX: 254,
-            MatterServiceArgument.USER_INDEX: CLEAR_ALL_INDEX,
+            MatterServiceArgument.USER_INDEX: 300,
         },
         blocking=True,
     )
@@ -3244,10 +3251,39 @@ async def test_clear_week_day_schedule_all_indices(
         endpoint_id=1,
         command=clusters.DoorLock.Commands.ClearWeekDaySchedule(
             weekDayIndex=254,
-            userIndex=CLEAR_ALL_INDEX,
+            userIndex=300,
         ),
         timed_request_timeout_ms=10000,
     )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_WDSCH}])
+async def test_clear_week_day_schedule_rejects_clear_all_users_sentinel(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test clear_week_day_schedule rejects CLEAR_ALL_INDEX as a user_index.
+
+    The spec defines CLEAR_ALL_INDEX as the "all users" sentinel for
+    ClearUser/ClearCredential only, not for ClearWeekDaySchedule.
+    """
+    matter_client.send_device_command = AsyncMock(return_value=None)
+
+    with pytest.raises(probatio.MultipleInvalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "clear_week_day_schedule",
+            {
+                ATTR_ENTITY_ID: "lock.mock_door_lock",
+                ATTR_WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: CLEAR_ALL_INDEX,
+            },
+            blocking=True,
+        )
+
+    matter_client.send_device_command.assert_not_called()
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -3307,6 +3343,123 @@ async def test_set_year_day_schedule_invalid_time(
                 MatterServiceArgument.USER_INDEX: 2,
                 ATTR_START_DATE_TIME: "2024-06-01 18:00:00",
                 ATTR_END_DATE_TIME: "2024-01-01 08:00:00",
+            },
+            blocking=True,
+        )
+
+    matter_client.send_device_command.assert_not_called()
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_YDSCH}])
+async def test_set_year_day_schedule_timezone_aware_datetimes(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test set_year_day_schedule normalizes timezone-aware datetimes.
+
+    A rendered template such as `{{ now() + timedelta(days=1) }}` produces a
+    timezone-aware datetime; it must be converted to local wall-clock time
+    instead of raising on the naive Local{Start,End}Time arithmetic.
+    """
+    matter_client.send_device_command = AsyncMock(return_value=None)
+    aware_start = datetime.fromisoformat("2024-01-01T09:00:00+01:00")
+    aware_end = datetime.fromisoformat("2024-06-01T19:00:00+01:00")
+
+    await hass.services.async_call(
+        DOMAIN,
+        "set_year_day_schedule",
+        {
+            ATTR_ENTITY_ID: "lock.mock_door_lock",
+            ATTR_YEAR_DAY_INDEX: 1,
+            MatterServiceArgument.USER_INDEX: 2,
+            ATTR_START_DATE_TIME: aware_start.isoformat(),
+            ATTR_END_DATE_TIME: aware_end.isoformat(),
+        },
+        blocking=True,
+    )
+
+    # Converted to naive local wall-clock time before being diffed from the
+    # Matter epoch, the same as a naive input would be.
+    local_epoch = datetime(2000, 1, 1)
+    expected_start = int(
+        (
+            dt_util.as_local(aware_start).replace(tzinfo=None) - local_epoch
+        ).total_seconds()
+    )
+    expected_end = int(
+        (dt_util.as_local(aware_end).replace(tzinfo=None) - local_epoch).total_seconds()
+    )
+
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.DoorLock.Commands.SetYearDaySchedule(
+            yearDayIndex=1,
+            userIndex=2,
+            localStartTime=expected_start,
+            localEndTime=expected_end,
+        ),
+        timed_request_timeout_ms=10000,
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_YDSCH}])
+async def test_set_year_day_schedule_mixed_aware_and_naive_datetimes(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test set_year_day_schedule accepts one aware and one naive datetime."""
+    matter_client.send_device_command = AsyncMock(return_value=None)
+
+    await hass.services.async_call(
+        DOMAIN,
+        "set_year_day_schedule",
+        {
+            ATTR_ENTITY_ID: "lock.mock_door_lock",
+            ATTR_YEAR_DAY_INDEX: 1,
+            MatterServiceArgument.USER_INDEX: 2,
+            ATTR_START_DATE_TIME: "2024-01-01 09:00:00+01:00",
+            ATTR_END_DATE_TIME: "2024-06-01 18:00:00",
+        },
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 1
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_YDSCH}])
+@pytest.mark.parametrize(
+    "start_date_time",
+    [
+        pytest.param("1999-12-31 23:59:59", id="before_epoch"),
+        pytest.param("2136-02-07 06:28:16", id="after_uint32_max"),
+    ],
+)
+async def test_set_year_day_schedule_date_out_of_range(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    start_date_time: str,
+) -> None:
+    """Test set_year_day_schedule rejects dates outside the uint32 range."""
+    matter_client.send_device_command = AsyncMock(return_value=None)
+
+    with pytest.raises(ServiceValidationError, match="must be between"):
+        await hass.services.async_call(
+            DOMAIN,
+            "set_year_day_schedule",
+            {
+                ATTR_ENTITY_ID: "lock.mock_door_lock",
+                ATTR_YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                ATTR_START_DATE_TIME: start_date_time,
+                ATTR_END_DATE_TIME: "2136-02-07 06:28:15",
             },
             blocking=True,
         )
@@ -3486,7 +3639,11 @@ async def test_clear_year_day_schedule_all_indices(
     matter_client: MagicMock,
     matter_node: MatterNode,
 ) -> None:
-    """Test clear_year_day_schedule with the clear-all sentinel indices."""
+    """Test clear_year_day_schedule with the clear-all-schedules sentinel index.
+
+    user_index is a plain index here: unlike ClearUser/ClearCredential, the
+    spec defines no "all users" sentinel for ClearYearDaySchedule.
+    """
     matter_client.send_device_command = AsyncMock(return_value=None)
 
     await hass.services.async_call(
@@ -3495,7 +3652,7 @@ async def test_clear_year_day_schedule_all_indices(
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
             ATTR_YEAR_DAY_INDEX: 254,
-            MatterServiceArgument.USER_INDEX: CLEAR_ALL_INDEX,
+            MatterServiceArgument.USER_INDEX: 300,
         },
         blocking=True,
     )
@@ -3505,10 +3662,39 @@ async def test_clear_year_day_schedule_all_indices(
         endpoint_id=1,
         command=clusters.DoorLock.Commands.ClearYearDaySchedule(
             yearDayIndex=254,
-            userIndex=CLEAR_ALL_INDEX,
+            userIndex=300,
         ),
         timed_request_timeout_ms=10000,
     )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_YDSCH}])
+async def test_clear_year_day_schedule_rejects_clear_all_users_sentinel(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test clear_year_day_schedule rejects CLEAR_ALL_INDEX as a user_index.
+
+    The spec defines CLEAR_ALL_INDEX as the "all users" sentinel for
+    ClearUser/ClearCredential only, not for ClearYearDaySchedule.
+    """
+    matter_client.send_device_command = AsyncMock(return_value=None)
+
+    with pytest.raises(probatio.MultipleInvalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "clear_year_day_schedule",
+            {
+                ATTR_ENTITY_ID: "lock.mock_door_lock",
+                ATTR_YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: CLEAR_ALL_INDEX,
+            },
+            blocking=True,
+        )
+
+    matter_client.send_device_command.assert_not_called()
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -3573,6 +3759,62 @@ async def test_set_holiday_schedule_invalid_time(
         )
 
     matter_client.send_device_command.assert_not_called()
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_HDSCH}])
+async def test_set_holiday_schedule_timezone_aware_datetimes(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test set_holiday_schedule normalizes timezone-aware datetimes.
+
+    A rendered template such as `{{ now() + timedelta(days=1) }}` produces a
+    timezone-aware datetime; it must be converted to local wall-clock time
+    instead of raising on the naive Local{Start,End}Time arithmetic.
+    """
+    matter_client.send_device_command = AsyncMock(return_value=None)
+    aware_start = datetime.fromisoformat("2024-01-01T09:00:00+01:00")
+    aware_end = datetime.fromisoformat("2024-06-01T19:00:00+01:00")
+
+    await hass.services.async_call(
+        DOMAIN,
+        "set_holiday_schedule",
+        {
+            ATTR_ENTITY_ID: "lock.mock_door_lock",
+            ATTR_HOLIDAY_INDEX: 1,
+            ATTR_START_DATE_TIME: aware_start.isoformat(),
+            ATTR_END_DATE_TIME: aware_end.isoformat(),
+            ATTR_OPERATING_MODE: "vacation",
+        },
+        blocking=True,
+    )
+
+    # Converted to naive local wall-clock time before being diffed from the
+    # Matter epoch, the same as a naive input would be.
+    local_epoch = datetime(2000, 1, 1)
+    expected_start = int(
+        (
+            dt_util.as_local(aware_start).replace(tzinfo=None) - local_epoch
+        ).total_seconds()
+    )
+    expected_end = int(
+        (dt_util.as_local(aware_end).replace(tzinfo=None) - local_epoch).total_seconds()
+    )
+
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.DoorLock.Commands.SetHolidaySchedule(
+            holidayIndex=1,
+            localStartTime=expected_start,
+            localEndTime=expected_end,
+            operatingMode=clusters.DoorLock.Enums.OperatingModeEnum.kVacation,
+        ),
+        timed_request_timeout_ms=10000,
+    )
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
