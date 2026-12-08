@@ -15,8 +15,8 @@ from homeassistant.components.goodwe.const import (
     DOMAIN,
 )
 from homeassistant.components.number import (
-    ATTR_MAX,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
@@ -261,4 +261,4 @@ async def test_grid_export_limit_max(
     assert entity_id
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_MAX] == expected_max
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == expected_max
