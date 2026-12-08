@@ -811,7 +811,9 @@ async def test_thermostat_with_null_local_temperature(
 
 
 @pytest.mark.parametrize("node_fixture", ["longan_link_thermostat"])
-@pytest.mark.parametrize("attributes", [{"1/513/0": 0, "1/513/5": 0, "1/513/17": 0}])
+@pytest.mark.parametrize(
+    "attributes", [{"1/513/0": 0, "1/513/5": 0, "1/513/17": 0, "1/513/23": 0}]
+)
 @pytest.mark.usefixtures("matter_node")
 async def test_thermostat_with_zero_temperatures(hass: HomeAssistant) -> None:
     """Test a temperature of 0 °C is not treated as unknown."""
@@ -1260,6 +1262,8 @@ async def test_failed_power_on_does_not_write_mode(
                 "1/513/28": 0,
                 "1/513/5": 1000,
                 "1/513/6": 3200,
+                "1/513/17": 2400,
+                "1/513/18": 2000,
                 "1/513/23": 1600,
                 "1/513/24": 3000,
             },
@@ -1272,6 +1276,8 @@ async def test_failed_power_on_does_not_write_mode(
                 "1/513/28": 3,
                 "1/513/5": 1000,
                 "1/513/6": 3200,
+                "1/513/17": 2400,
+                "1/513/18": 2000,
                 "1/513/23": 1600,
                 "1/513/24": 3000,
             },
@@ -1284,6 +1290,8 @@ async def test_failed_power_on_does_not_write_mode(
                 "1/513/28": 7,
                 "1/513/5": 1000,
                 "1/513/6": 3200,
+                "1/513/17": 2400,
+                "1/513/18": 2000,
                 "1/513/23": 1600,
                 "1/513/24": 3000,
             },
@@ -1296,6 +1304,8 @@ async def test_failed_power_on_does_not_write_mode(
                 "1/513/28": 8,
                 "1/513/5": 1000,
                 "1/513/6": 3200,
+                "1/513/17": 2400,
+                "1/513/18": 2000,
                 "1/513/23": 1600,
                 "1/513/24": 3000,
             },
@@ -1315,6 +1325,17 @@ async def test_cooling_only_setpoint_limits(
     assert state.state == expected_hvac_mode
     assert state.attributes["min_temp"] == 16
     assert state.attributes["max_temp"] == 30
+    assert state.attributes["temperature"] == 24
+
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {"entity_id": ROOM_AC_ENTITY_ID, "temperature": 22},
+        blocking=True,
+    )
+    matter_client.write_attribute.assert_called_once_with(
+        node_id=matter_node.node_id, attribute_path="1/513/17", value=2200
+    )
 
     # Verify fallback to AbsMin/AbsMaxCoolSetpointLimit when Min/Max are absent
     set_node_attribute(matter_node, 1, 513, 23, None)

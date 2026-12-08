@@ -303,7 +303,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         if target_temperature is not None:
             # single setpoint control
             if self.native_target_temperature != target_temperature:
-                if current_mode == HVACMode.COOL:
+                if self._uses_cooling_setpoint(current_mode):
                     matter_attribute = (
                         clusters.Thermostat.Attributes.OccupiedCoolingSetpoint
                     )
@@ -563,7 +563,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             self._attr_native_target_temperature_high = None
             self._attr_native_target_temperature_low = None
             # update target_temperature
-            if self._attr_hvac_mode == HVACMode.COOL:
+            if self._uses_cooling_setpoint(self._attr_hvac_mode):
                 self._attr_native_target_temperature = self._get_temperature_in_degrees(
                     clusters.Thermostat.Attributes.OccupiedCoolingSetpoint
                 )
@@ -573,18 +573,23 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
                 )
 
     @callback
+    def _uses_cooling_setpoint(self, hvac_mode: HVACMode | None) -> bool:
+        """Return if the single setpoint in this mode is the cooling one."""
+        if hvac_mode == HVACMode.COOL:
+            return True
+        if hvac_mode in (HVACMode.HEAT, HVACMode.HEAT_COOL):
+            return False
+        # The heating setpoint is only mandatory with the Heating feature
+        feature_map = self._feature_map or 0
+        return bool(feature_map & ThermostatFeature.kCooling) and not (
+            feature_map & ThermostatFeature.kHeating
+        )
+
+    @callback
     def _update_temperature_limits(self) -> None:
         """Update min and max temperature limits."""
-        feature_map = self._feature_map or 0
-        supports_cool = bool(feature_map & ThermostatFeature.kCooling)
-        supports_heat = bool(feature_map & ThermostatFeature.kHeating)
-        is_cool_only = supports_cool and not supports_heat
-
         # update min_temp
-        if self._attr_hvac_mode == HVACMode.COOL or (
-            is_cool_only
-            and self._attr_hvac_mode not in (HVACMode.HEAT, HVACMode.HEAT_COOL)
-        ):
+        if self._uses_cooling_setpoint(self._attr_hvac_mode):
             min_attrs = (
                 clusters.Thermostat.Attributes.MinCoolSetpointLimit,
                 clusters.Thermostat.Attributes.AbsMinCoolSetpointLimit,
@@ -602,8 +607,9 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             self._attr_min_temp = DEFAULT_MIN_TEMP
 
         # update max_temp
-        if self._attr_hvac_mode in (HVACMode.COOL, HVACMode.HEAT_COOL) or (
-            is_cool_only and self._attr_hvac_mode != HVACMode.HEAT
+        if (
+            self._uses_cooling_setpoint(self._attr_hvac_mode)
+            or self._attr_hvac_mode == HVACMode.HEAT_COOL
         ):
             max_attrs = (
                 clusters.Thermostat.Attributes.MaxCoolSetpointLimit,
