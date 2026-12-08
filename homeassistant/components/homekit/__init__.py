@@ -417,11 +417,7 @@ def _saved_config(entry: HomeKitConfigEntry) -> dict[str, Any]:
 
 def _static_config(config: dict[str, Any]) -> dict[str, Any]:
     """Return the config that needs a restart of the bridge to change."""
-    return {
-        key: value
-        for key, value in config.items()
-        if key not in (CONF_ENTITY_CONFIG, CONF_RULES)
-    }
+    return {key: value for key, value in config.items() if key != CONF_RULES}
 
 
 async def _async_update_listener(
@@ -434,10 +430,6 @@ async def _async_update_listener(
         await hass.config_entries.async_reload(entry.entry_id)
         return
     entry_data.saved_config = new
-    # The options flow still edits entity options in the entry
-    manager: AppleHomeManager = hass.data[DATA_MANAGER]
-    if manager.async_take_entity_config(entry):
-        await manager.async_push_entity_config()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
