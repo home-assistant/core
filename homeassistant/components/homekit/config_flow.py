@@ -145,10 +145,10 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Pair a single entity on its own."""
         entity_id = accessory_input[CONF_ENTITY_ID]
+        # It can go while a repair about it is open
+        if (state := self.hass.states.get(entity_id)) is None:
+            return self.async_abort(reason="not_found")
         port = async_find_next_available_port(self.hass, DEFAULT_CONFIG_FLOW_PORT)
-
-        state = self.hass.states.get(entity_id)
-        assert state is not None
         title = state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) or entity_id
         name = self._async_available_name(title)
         # A name in another script has no character mDNS takes

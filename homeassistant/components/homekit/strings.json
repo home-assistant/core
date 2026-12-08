@@ -2,6 +2,7 @@
   "config": {
     "abort": {
       "already_set_up": "Apple Home is already set up. Add more bridges on the Apple Home page under **Settings** > **Smart home platforms**.",
+      "not_found": "The entity to pair on its own no longer exists.",
       "port_name_in_use": "An accessory or bridge with the same name or port is already configured."
     },
     "step": {
