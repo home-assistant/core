@@ -165,6 +165,16 @@ async def test_accessory_step(
     }
 
 
+async def test_accessory_step_for_an_entity_gone(hass: HomeAssistant) -> None:
+    """Test pairing an entity on its own that is gone aborts."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "accessory"}, data={CONF_ENTITY_ID: DRIVEWAY}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_found"
+
+
 async def test_import(hass: HomeAssistant) -> None:
     """Test we can import instance."""
 
