@@ -24,11 +24,8 @@ def _entry_title(hass: HomeAssistant, entry_id: str) -> str:
     return entry.title if entry else entry_id
 
 
-def _entity_names(hass: HomeAssistant, entity_ids: Iterable[str]) -> list[str]:
-    return [
-        state.name if (state := hass.states.get(entity_id)) else entity_id
-        for entity_id in sorted(entity_ids)
-    ]
+def _entity_name(hass: HomeAssistant, entity_id: str) -> str:
+    return state.name if (state := hass.states.get(entity_id)) else entity_id
 
 
 @callback
@@ -51,10 +48,8 @@ def async_update_bridge_issues(hass: HomeAssistant, manager: AppleHomeManager) -
                 translation_placeholders={
                     "bridge": title,
                     "entities": "\n".join(
-                        f"- {name} ({entity_id})"
-                        for name, entity_id in zip(
-                            _entity_names(hass, entities), sorted(entities), strict=True
-                        )
+                        f"- {_entity_name(hass, entity_id)} ({entity_id})"
+                        for entity_id in sorted(entities)
                     ),
                 },
             )
