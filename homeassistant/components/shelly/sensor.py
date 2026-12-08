@@ -1180,8 +1180,7 @@ RPC_SENSORS: Final = (
         components=("wifi",),
         sub_key="bssid",
         translation_key="wifi_bssid",
-        # The device omits bssid while Wi-Fi is disconnected, and a device
-        # on Ethernet keeps updating in that state
+        # bssid is missing from status while Wi-Fi is disconnected
         value=lambda status, _: status,
         entity_registry_enabled_default=False,
         removal_condition=is_rpc_wifi_stations_disabled,
