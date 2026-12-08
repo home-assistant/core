@@ -31,9 +31,6 @@ DATA_CAMERA_PREFS: HassKey[CameraPreferences] = HassKey("camera_prefs")
 PREF_PRELOAD_STREAM: Final = "preload_stream"
 PREF_ORIENTATION: Final = "orientation"
 
-CONF_LOOKBACK: Final = "lookback"
-CONF_DURATION: Final = "duration"
-
 CAMERA_STREAM_SOURCE_TIMEOUT: Final = 10
 CAMERA_IMAGE_TIMEOUT: Final = 10
 
@@ -101,6 +98,12 @@ class CameraServiceArgument(StrEnum):
     MEDIA_PLAYER = "media_player"
 
 
+_DEPRECATED_CONF_DURATION = DeprecatedConstantEnum(
+    CameraServiceArgument.DURATION, "2028.2.0"
+)
+_DEPRECATED_CONF_LOOKBACK = DeprecatedConstantEnum(
+    CameraServiceArgument.LOOKBACK, "2028.2.0"
+)
 _DEPRECATED_ATTR_FILENAME = DeprecatedConstantEnum(
     CameraServiceArgument.FILENAME, "2028.2.0"
 )

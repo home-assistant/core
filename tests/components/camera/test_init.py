@@ -1510,6 +1510,8 @@ async def test_camera_prefs_update_provider_callback_error(
     ("replacement", "constant_prefix"),
     [
         pytest.param(CameraServiceArgument.FILENAME, "ATTR_", id="ATTR_FILENAME"),
+        pytest.param(CameraServiceArgument.DURATION, "CONF_", id="CONF_DURATION"),
+        pytest.param(CameraServiceArgument.LOOKBACK, "CONF_", id="CONF_LOOKBACK"),
         pytest.param(CameraServiceArgument.FORMAT, "ATTR_", id="ATTR_FORMAT"),
         pytest.param(
             CameraServiceArgument.MEDIA_PLAYER, "ATTR_", id="ATTR_MEDIA_PLAYER"
