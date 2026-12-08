@@ -315,10 +315,10 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_EXCLUDE_ENTITIES: [],
             },
         }
-        # The options the entity had on its bridge, which keep what it used
+        # The options the entity had on a bridge, also none, keep what it used
         previous: dict[str, Any] | None = accessory_input.get(CONF_ENTITY_CONFIG)
         entity_config: dict[str, Any] = {}
-        if not previous and split_entity_id(entity_id)[0] == CAMERA_DOMAIN:
+        if previous is None and split_entity_id(entity_id)[0] == CAMERA_DOMAIN:
             entity_config[CONF_VIDEO_CODEC] = VIDEO_CODEC_COPY
             # Kept, so adding a second motion sensor to the device later does
             # not leave recording without one
