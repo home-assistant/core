@@ -75,7 +75,7 @@ from .rules import (
     async_merge_exceptions,
     async_preview_rules,
     async_rules_from_legacy_config,
-    entry_is_hidden,
+    legacy_filter_shares,
 )
 from .store import AppleHomeData, AppleHomeStore
 from .util import with_yaml_identity
@@ -118,6 +118,14 @@ def accessory_entity_id(entry: HomeKitConfigEntry) -> str | None:
     """Return the entity an accessory entry pairs."""
     entity_ids = entry_config(entry).get(CONF_FILTER, {}).get(CONF_INCLUDE_ENTITIES)
     return entity_ids[0] if entity_ids else None
+
+
+def loaded_entry_data(hass: HomeAssistant, entry_id: str) -> HomeKitEntryData | None:
+    """Return the runtime data of a bridge or accessory that is loaded."""
+    entry: HomeKitConfigEntry | None = hass.config_entries.async_get_entry(entry_id)
+    if entry is None or entry.state is not ConfigEntryState.LOADED:
+        return None
+    return entry.runtime_data
 
 
 class AppleHomeManager:
@@ -254,26 +262,18 @@ class AppleHomeManager:
 
         Its accessory keeps its ID, so the Apple Home app sees no change.
         """
-        data = self.data
-        for entities in data.bridges.values():
+        for entry_id, entities in self.data.bridges.items():
             if old_entity_id in entities:
                 entities[entities.index(old_entity_id)] = new_entity_id
-        for entry_id in data.bridges:
             rules = self.bridge_rules(entry_id)
             if (renamed := rules.with_renamed(old_entity_id, new_entity_id)) != rules:
                 self._async_write_bridge_rules(entry_id, renamed)
-        self._async_rename_in_entries(old_entity_id, new_entity_id)
-        # Bridged before it had a unique ID, its accessory ID is keyed by entity
-        for entry_id in data.bridges:
-            if (
-                (entry_data := self._entry_data(entry_id))
-                and (aid_storage := entry_data.homekit.aid_storage)
-                and old_entity_id in aid_storage.allocations
+            # Bridged before it had a unique ID, its aid is kept by entity ID
+            if (entry_data := loaded_entry_data(self.hass, entry_id)) and (
+                aid_storage := entry_data.homekit.aid_storage
             ):
-                aid_storage.allocations[new_entity_id] = aid_storage.allocations.pop(
-                    old_entity_id
-                )
-                aid_storage.async_schedule_save()
+                aid_storage.async_rename_entity_id(old_entity_id, new_entity_id)
+        self._async_rename_in_entries(old_entity_id, new_entity_id)
         self._store.async_schedule_save()
 
     @callback
@@ -333,11 +333,7 @@ class AppleHomeManager:
             for entity in er.async_get(self.hass).entities.values()
             if entity.disabled_by is None
             and self.hass.states.get(entity.entity_id) is None
-            and entity_filter(entity.entity_id)
-            and (
-                not entry_is_hidden(entity)
-                or entity_filter.explicitly_included(entity.entity_id)
-            )
+            and legacy_filter_shares(entity_filter, entity.entity_id, entity)
             and aid_storage.entity_is_allocated(entity.entity_id)
         ]
 
@@ -369,11 +365,11 @@ class AppleHomeManager:
     @callback
     def _async_status_changed(self, entry_id: str) -> None:
         """Follow a bridge or accessory that started, stopped or paired."""
-        if entry_data := self._entry_data(entry_id):
+        if entry_data := loaded_entry_data(self.hass, entry_id):
             homekit = entry_data.homekit
             if homekit.status == STATUS_RUNNING and entry_id in self.data.bridges:
                 # Catch up with what Apple Home decided while the bridge started
-                self.hass.async_create_task(self.async_reconcile_bridges([entry_id]))
+                self.hass.async_create_task(self.async_reconcile([entry_id]))
             if (driver := homekit.driver) and driver.state.paired:
                 async_delete_new_bridge_issue(self.hass, entry_id)
         self.async_notify()
@@ -386,15 +382,6 @@ class AppleHomeManager:
     ) -> None:
         if entry.domain == DOMAIN:
             self.async_notify()
-
-    def _entry_data(self, entry_id: str) -> HomeKitEntryData | None:
-        """Return the runtime data of a bridge or accessory that is loaded."""
-        entry: HomeKitConfigEntry | None = self.hass.config_entries.async_get_entry(
-            entry_id
-        )
-        if entry is None or entry.state is not ConfigEntryState.LOADED:
-            return None
-        return entry.runtime_data
 
     def _bridge_entries(self) -> list[HomeKitConfigEntry]:
         return [
@@ -476,6 +463,14 @@ class AppleHomeManager:
             return MAX_DEVICES - 1 - len(devices)
         return MAX_DEVICES - 1
 
+    def bridges_sharing(self, entity_id: str) -> list[str]:
+        """Return the bridges an entity is on."""
+        return [
+            entry_id
+            for entry_id, entities in self.data.bridges.items()
+            if entity_id in entities
+        ]
+
     def bridge_entities(self, entry_id: str) -> list[str]:
         """Return the entities a bridge shares."""
         return list(self.data.bridges.get(entry_id, []))
@@ -541,8 +536,12 @@ class AppleHomeManager:
         self.data.bridges[entry.entry_id] = shared
         self._async_write_bridge_rules(entry.entry_id, rules)
 
-    async def async_reconcile(self) -> None:
-        """Assign new entities to bridges and update the bridges and repairs."""
+    async def async_reconcile(self, push: Iterable[str] = ()) -> None:
+        """Assign new entities to bridges and update the bridges and repairs.
+
+        The bridges to push to also when their entities did not change, like
+        after a rule change took some off.
+        """
         if self.hass.state is not CoreState.running:
             return
         async with self._lock:
@@ -550,7 +549,7 @@ class AppleHomeManager:
             self._async_update_issues()
             if changed:
                 self._store.async_schedule_save()
-            await self._async_push(changed)
+            await self._async_push(changed.union(push))
             # Dropped here, so no later reconcile assigns to them while they go
             unused = self._unused_bridges()
             for entry_id in unused:
@@ -577,16 +576,20 @@ class AppleHomeManager:
             and not entry_config(entry).get(CONF_DEVICES)
             # A paired one stays, or the Apple Home app keeps a bridge that
             # does not respond
-            and (entry_data := self._entry_data(entry_id)) is not None
+            and (entry_data := loaded_entry_data(self.hass, entry_id)) is not None
             and (driver := entry_data.homekit.driver) is not None
             and not driver.state.paired
         ]
 
     async def _async_push(self, entry_ids: Iterable[str]) -> None:
         """Bring running bridges in line with their entities."""
-        for entry_id in entry_ids:
-            if entry_data := self._entry_data(entry_id):
-                await entry_data.homekit.async_sync_bridged_entities()
+        await asyncio.gather(
+            *(
+                entry_data.homekit.async_sync_bridged_entities()
+                for entry_id in entry_ids
+                if (entry_data := loaded_entry_data(self.hass, entry_id))
+            )
+        )
 
     @callback
     def _async_assign(self) -> set[str]:
@@ -653,18 +656,21 @@ class AppleHomeManager:
         if not order:
             return changed
         new: dict[str, str] = {}
+        apple_home_rules = self.rules_for(None)
+        bridge_rules = {entry_id: self.rules_for(entry_id) for entry_id in order}
+        capacity = {entry_id: self.capacity(entry_id) for entry_id in order}
         for entity_id, state in states.items():
             if entity_id in assigned or entity_id in accessories:
                 continue
             if data.management == MANAGEMENT_AUTO:
-                if not async_match_state(self.rules_for(None), state, lookup):
+                if not async_match_state(apple_home_rules, state, lookup):
                     continue
                 candidates = order
             else:
                 candidates = [
                     entry_id
                     for entry_id in order
-                    if async_match_state(self.rules_for(entry_id), state, lookup)
+                    if async_match_state(bridge_rules[entry_id], state, lookup)
                 ]
                 if not candidates:
                     continue
@@ -672,7 +678,7 @@ class AppleHomeManager:
                 (
                     entry_id
                     for entry_id in candidates
-                    if len(data.bridges[entry_id]) < self.capacity(entry_id)
+                    if len(data.bridges[entry_id]) < capacity[entry_id]
                 ),
                 None,
             )
@@ -685,11 +691,14 @@ class AppleHomeManager:
             changed.add(target)
             new[entity_id] = target
 
+        holders = self._entity_config_holders() if new else {}
         self._async_move_entity_config(
             {
-                entity_id: (source, target)
+                entity_id: (entity_holders[0], target)
                 for entity_id, target in new.items()
-                if (source := self._entity_config_holder(entity_id, target))
+                # The bridge that takes it keeps the options it has
+                if (entity_holders := holders.get(entity_id))
+                and target not in entity_holders
             },
             drop_from_source=True,
         )
@@ -714,7 +723,7 @@ class AppleHomeManager:
         @callback
         def _check(*_args: Any) -> None:
             if (
-                entry_data := self._entry_data(entry_id)
+                entry_data := loaded_entry_data(self.hass, entry_id)
             ) and entry_data.homekit.status == STATUS_RUNNING:
                 running.set()
 
@@ -909,7 +918,7 @@ class AppleHomeManager:
             self._async_keep_off_bridges(preview.no_longer_matching, [entry_id])
         self._async_store_rules(entry_id, rules)
         self._store.async_schedule_save()
-        await self.async_reconcile_bridges(self.data.bridges)
+        await self.async_reconcile(self.data.bridges)
 
     async def async_resolve_no_longer_matching(
         self, entry_id: str, unmatched: Unmatched
@@ -925,14 +934,7 @@ class AppleHomeManager:
             self._async_unassign(entities, [entry_id])
             self._async_keep_off_bridges(entities, [entry_id])
         self._store.async_schedule_save()
-        await self.async_reconcile_bridges([entry_id])
-
-    async def async_reconcile_bridges(self, entry_ids: Iterable[str]) -> None:
-        """Reconcile now, and push to the given bridges even if nothing new came."""
-        entry_ids = list(entry_ids)
-        await self.async_reconcile()
-        async with self._lock:
-            await self._async_push(entry_ids)
+        await self.async_reconcile([entry_id])
 
     @callback
     def _async_keep_off_bridges(
@@ -1027,7 +1029,7 @@ class AppleHomeManager:
         if management == MANAGEMENT_MANUAL:
             self._async_manage_manually()
             self._store.async_schedule_save()
-            await self.async_reconcile_bridges(data.bridges)
+            await self.async_reconcile(data.bridges)
             return
 
         rules = self.rules_for(None)
@@ -1048,25 +1050,19 @@ class AppleHomeManager:
         for entry_id, moved_devices in devices.items():
             self._async_add_trigger_devices(entry_id, moved_devices)
         self._store.async_schedule_save()
-        await self.async_reconcile_bridges(data.bridges)
+        await self.async_reconcile(data.bridges)
         for entry_id in plan.removed_bridges:
             await self.hass.config_entries.async_remove(entry_id)
         self._async_name_main_bridge()
 
-    def _entity_config_holder(self, entity_id: str, target_id: str) -> str | None:
-        """Return another bridge that holds the HomeKit options of an entity.
-
-        None when the target has options for it already, which it keeps.
-        """
-        holders = [
-            entry_id
-            for entry_id in self.data.bridges
-            if (entry := self.hass.config_entries.async_get_entry(entry_id))
-            and entity_id in entry_config(entry).get(CONF_ENTITY_CONFIG, {})
-        ]
-        if target_id in holders:
-            return None
-        return next(iter(holders), None)
+    def _entity_config_holders(self) -> dict[str, list[str]]:
+        """Return the bridges that hold HomeKit options, by entity."""
+        holders: dict[str, list[str]] = {}
+        for entry_id in self.data.bridges:
+            if entry := self.hass.config_entries.async_get_entry(entry_id):
+                for entity_id in entry_config(entry).get(CONF_ENTITY_CONFIG, {}):
+                    holders.setdefault(entity_id, []).append(entry_id)
+        return holders
 
     @callback
     def _async_move_entity_config(
@@ -1145,12 +1141,7 @@ class AppleHomeManager:
     async def async_share_entity(self, entity_id: str, share: bool) -> None:
         """Turn sharing an entity on or off, as the entity dialog does."""
         state = self.hass.states.get(entity_id)
-        bridged_on = [
-            entry_id
-            for entry_id, entities in self.data.bridges.items()
-            if entity_id in entities
-        ]
-
+        bridged_on = self.bridges_sharing(entity_id)
         lookup = LocationLookup(self.hass)
         if share:
             rules = self.rules_for(None).without_exception(entity_id)
@@ -1174,12 +1165,7 @@ class AppleHomeManager:
                 self._async_store_rules(target, rules)
             self._async_unassign([entity_id])
         self._store.async_schedule_save()
-        await self.async_reconcile_bridges(bridged_on or self.data.bridges)
-
-    @property
-    def imported_yaml(self) -> set[str]:
-        """Return the YAML bridges imported once, by name and port."""
-        return self.data.imported_yaml
+        await self.async_reconcile(bridged_on or self.data.bridges)
 
     @callback
     def async_add_imported_yaml(self, keys: Iterable[str]) -> None:
@@ -1207,9 +1193,8 @@ class AppleHomeManager:
         """Return the entry that holds the options of an entity."""
         if entry := self.accessory_entries().get(entity_id):
             return entry
-        for entry_id, entities in self.data.bridges.items():
-            if entity_id in entities:
-                return self.hass.config_entries.async_get_entry(entry_id)
-        if self.data.main_bridge:
-            return self.hass.config_entries.async_get_entry(self.data.main_bridge)
+        if entry_id := next(
+            iter(self.bridges_sharing(entity_id)), self.data.main_bridge
+        ):
+            return self.hass.config_entries.async_get_entry(entry_id)
         return None

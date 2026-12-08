@@ -84,9 +84,13 @@ class Rules:
     always_globs: tuple[str, ...] = ()
     never_globs: tuple[str, ...] = ()
     _exceptions: EntityFilter = field(init=False, compare=False, repr=False)
+    _always: frozenset[str] = field(init=False, compare=False, repr=False)
+    _never: frozenset[str] = field(init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         """Compile the exceptions once."""
+        object.__setattr__(self, "_always", frozenset(self.always))
+        object.__setattr__(self, "_never", frozenset(self.never))
         object.__setattr__(
             self,
             "_exceptions",
@@ -183,6 +187,14 @@ class Rules:
             never=tuple(new_entity_id if e == old_entity_id else e for e in self.never),
         )
 
+    def names_always(self, entity_id: str) -> bool:
+        """Return if an always exception names the entity itself."""
+        return entity_id in self._always
+
+    def names_never(self, entity_id: str) -> bool:
+        """Return if a never exception names the entity itself."""
+        return entity_id in self._never
+
     def always_matches(self, entity_id: str) -> bool:
         """Return if an exception always shares the entity."""
         return self._exceptions.explicitly_included(entity_id)
@@ -269,10 +281,10 @@ def _rules_pick(rules: Rules, state: State, lookup: LocationLookup) -> bool:
 def async_match_state(rules: Rules, state: State, lookup: LocationLookup) -> bool:
     """Return if the rules share a state."""
     entity_id = state.entity_id
-    if entity_id in rules.never:
+    if rules.names_never(entity_id):
         return False
     # An exception keeps a TV, camera or lock on a bridge it was already on
-    if entity_id not in rules.always and (
+    if not rules.names_always(entity_id) and (
         state_needs_accessory_mode(state)
         or rules.never_matches(entity_id)
         or not (rules.always_matches(entity_id) or _rules_pick(rules, state, lookup))
@@ -398,6 +410,15 @@ def rules_from_filter(entity_filter: Mapping[str, list[str]]) -> Rules:
     )
 
 
+def legacy_filter_shares(
+    entity_filter: EntityFilter, entity_id: str, entry: er.RegistryEntry | None
+) -> bool:
+    """Return if a legacy filter shares an entity; hidden ones only when named."""
+    return entity_filter(entity_id) and (
+        not entry_is_hidden(entry) or entity_filter.explicitly_included(entity_id)
+    )
+
+
 @callback
 def async_rules_from_legacy_config(
     hass: HomeAssistant, config: Mapping[str, Any], unloaded: Collection[str] = ()
@@ -417,11 +438,9 @@ def async_rules_from_legacy_config(
     over_limit: set[str] = set()
     for state in hass.states.async_all():
         entity_id = state.entity_id
-        if not entity_filter(entity_id) or not async_state_is_bridgeable(state):
-            continue
-        if entry_is_hidden(
-            lookup.entry(entity_id)
-        ) and not entity_filter.explicitly_included(entity_id):
+        if not legacy_filter_shares(
+            entity_filter, entity_id, lookup.entry(entity_id)
+        ) or not async_state_is_bridgeable(state):
             continue
         if exclude_accessory_mode and state_needs_accessory_mode(state):
             continue
