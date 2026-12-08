@@ -40,7 +40,7 @@ from homeassistant.components.homekit.consolidation import (
             Consolidation(
                 entities={"main": ["light.a"], "other": ["light.b"]},
                 removed_bridges=[],
-                dropped={"light.a": "other"},
+                dropped={"light.a"},
             ),
             id="duplicates_count_once",
         ),

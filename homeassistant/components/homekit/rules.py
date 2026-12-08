@@ -358,12 +358,15 @@ def async_merge_exceptions(
     candidates = {entity_id for entities in bridges.values() for entity_id in entities}
     for other in other_rules:
         candidates |= async_matching_states(hass, other)
-    return sorted(
-        entity_id
-        for entity_id in candidates.difference(accessories)
-        if (state := hass.states.get(entity_id)) is not None
-        and not async_match_state(rules, state, lookup)
-    )
+    exceptions: list[str] = []
+    for entity_id in candidates.difference(accessories):
+        if (state := hass.states.get(entity_id)) is None:
+            # Not loaded yet, so nothing tells if the rules pick it
+            if lookup.entry(entity_id) is not None:
+                exceptions.append(entity_id)
+        elif not async_match_state(rules, state, lookup):
+            exceptions.append(entity_id)
+    return sorted(exceptions)
 
 
 def _glob_may_match_domain(glob: str, domain: str) -> bool:
@@ -401,7 +404,12 @@ def rules_from_filter(entity_filter: Mapping[str, list[str]]) -> Rules:
     return Rules(
         types=types,
         always=tuple(include_entities),
-        never=tuple(entity_filter.get(CONF_EXCLUDE_ENTITIES, [])),
+        # An entity the filter includes by name wins over excluding it
+        never=tuple(
+            entity_id
+            for entity_id in entity_filter.get(CONF_EXCLUDE_ENTITIES, [])
+            if entity_id not in include_entities
+        ),
         always_globs=tuple(include_globs),
         never_globs=(
             *exclude_globs,
