@@ -703,6 +703,10 @@ class AppleHomeManager:
             for entry_id in unused:
                 self._async_drop_bridge(entry_id)
         for entry_id in unused:
+            # One paired while another was being removed stays
+            if not self._unpaired(entry_id):
+                self.data.bridges.setdefault(entry_id, [])
+                continue
             await self._async_remove_entry(entry_id)
         self.async_notify()
 
@@ -722,12 +726,21 @@ class AppleHomeManager:
             and not entities
             and not self._trigger_devices(entry_id)
             # A paired one stays, or the Apple Home app keeps a bridge that
-            # does not respond; only a running one knows whether it is paired
-            and (entry_data := loaded_entry_data(self.hass, entry_id)) is not None
+            # does not respond
+            and self._unpaired(entry_id)
+        ]
+
+    def _unpaired(self, entry_id: str) -> bool:
+        """Return if a bridge runs, and is not paired.
+
+        Only a running one knows whether it is paired.
+        """
+        return (
+            (entry_data := loaded_entry_data(self.hass, entry_id)) is not None
             and entry_data.homekit.status == STATUS_RUNNING
             and (driver := entry_data.homekit.driver) is not None
             and not driver.state.paired
-        ]
+        )
 
     async def _async_push(self, entry_ids: Iterable[str]) -> None:
         """Bring running bridges in line with their entities."""
@@ -1335,42 +1348,52 @@ class AppleHomeManager:
     async def async_set_management(self, management: str) -> None:
         """Switch between Home Assistant and the user managing the bridges."""
         data = self.data
-        if management == data.management:
-            return
-        if management == MANAGEMENT_MANUAL:
-            self._async_manage_manually()
-            self._store.async_schedule_save()
-            await self.async_reconcile(data.bridges)
-            return
-
         # Nothing else changes the bridges while they are planned and moved
         async with self._lock:
-            rules = self.rules_for(None)
-            rules = rules.with_always(self._merge_exceptions(rules))
-            plan = self._plan_consolidation(len(self.async_preview(None, rules).added))
-            await self._async_keep_climate_types(plan.moves)
-            for entry_id in plan.removed_bridges:
-                self._async_drop_bridge(entry_id)
-            for entry_id, entities in plan.entities.items():
-                data.bridges[entry_id] = entities
-            data.management = MANAGEMENT_AUTO
-            data.rules = rules
-            self._store.async_schedule_save()
-            for entry_id in plan.removed_bridges:
-                await self._async_remove_entry(entry_id)
-            devices: dict[str, list[str]] = {}
-            for device_id, target_id in plan.device_moves.items():
-                devices.setdefault(target_id, []).append(device_id)
-            # Before reconcile, so new entities leave room for the moved buttons
-            # and doorbells, and no bridge it adds takes Home Assistant's name
-            names = self._main_bridge_names()
-            for entry_id in devices.keys() | names.keys():
-                self._async_update_bridge(
-                    entry_id,
-                    name=names.get(entry_id),
-                    devices=devices.get(entry_id, []),
-                )
+            if management == data.management:
+                return
+            if management == MANAGEMENT_MANUAL:
+                self._async_manage_manually()
+                self._store.async_schedule_save()
+            else:
+                await self._async_take_over()
         await self.async_reconcile(data.bridges)
+
+    def _plan_take_over(self) -> tuple[Rules, Consolidation]:
+        """Return Apple Home's rules once it manages the bridges, and the plan."""
+        rules = self.rules_for(None)
+        rules = rules.with_always(self._merge_exceptions(rules))
+        return rules, self._plan_consolidation(
+            len(self.async_preview(None, rules).added)
+        )
+
+    async def _async_take_over(self) -> None:
+        """Let Home Assistant manage the bridges, merging what fits."""
+        data = self.data
+        # Awaited before the plan is made, so what changes meanwhile, like a
+        # renamed entity, is in it
+        await self._async_keep_climate_types(self._plan_take_over()[1].moves)
+        rules, plan = self._plan_take_over()
+        for entry_id in plan.removed_bridges:
+            self._async_drop_bridge(entry_id)
+        for entry_id, entities in plan.entities.items():
+            data.bridges[entry_id] = entities
+        data.management = MANAGEMENT_AUTO
+        data.rules = rules
+        # Saved before the merged bridges and their pairings go
+        await self._store.async_save()
+        for entry_id in plan.removed_bridges:
+            await self._async_remove_entry(entry_id)
+        devices: dict[str, list[str]] = {}
+        for device_id, target_id in plan.device_moves.items():
+            devices.setdefault(target_id, []).append(device_id)
+        # Before reconcile, so new entities leave room for the moved buttons
+        # and doorbells, and no bridge it adds takes Home Assistant's name
+        names = self._main_bridge_names()
+        for entry_id in devices.keys() | names.keys():
+            self._async_update_bridge(
+                entry_id, name=names.get(entry_id), devices=devices.get(entry_id, [])
+            )
 
     async def _async_keep_climate_types(
         self, moves: Mapping[str, tuple[str, str]]
@@ -1553,9 +1576,11 @@ class AppleHomeManager:
         self._pausing = not enabled
         try:
             for entry in targets:
-                await self.hass.config_entries.async_set_disabled_by(
-                    entry.entry_id, disabled_by
-                )
+                # It may have been removed meanwhile
+                with suppress(UnknownEntry):
+                    await self.hass.config_entries.async_set_disabled_by(
+                        entry.entry_id, disabled_by
+                    )
         finally:
             self._pausing = False
         if enabled:
