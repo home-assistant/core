@@ -17,8 +17,6 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverEntityFeature,
     CoverEntityStateAttribute,
@@ -27,9 +25,11 @@ from homeassistant.components.cover import (
     CoverState,
 )
 from homeassistant.components.overkiz import DOMAIN
-from homeassistant.components.overkiz.const import UPDATE_INTERVAL_ALL_ASSUMED_STATE
+from homeassistant.components.overkiz.const import (
+    UPDATE_INTERVAL_ALL_ASSUMED_STATE,
+    OverkizServiceArgument,
+)
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     EVENT_HOMEASSISTANT_STARTED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -1956,9 +1956,9 @@ async def test_set_cover_position_and_tilt_executes_single_command(
         DOMAIN,
         "set_cover_position_and_tilt",
         {
-            ATTR_ENTITY_ID: DYNAMIC_EXTERIOR_VENETIAN_BLIND.entity_id,
-            ATTR_POSITION: 30,
-            ATTR_TILT_POSITION: 80,
+            TargetKey.ENTITY_ID: DYNAMIC_EXTERIOR_VENETIAN_BLIND.entity_id,
+            OverkizServiceArgument.POSITION: 30,
+            OverkizServiceArgument.TILT_POSITION: 80,
         },
         blocking=True,
     )
@@ -1997,9 +1997,9 @@ async def test_set_cover_position_and_tilt_inverts_boundaries(
         DOMAIN,
         "set_cover_position_and_tilt",
         {
-            ATTR_ENTITY_ID: DYNAMIC_EXTERIOR_VENETIAN_BLIND.entity_id,
-            ATTR_POSITION: position,
-            ATTR_TILT_POSITION: tilt_position,
+            TargetKey.ENTITY_ID: DYNAMIC_EXTERIOR_VENETIAN_BLIND.entity_id,
+            OverkizServiceArgument.POSITION: position,
+            OverkizServiceArgument.TILT_POSITION: tilt_position,
         },
         blocking=True,
     )
@@ -2034,9 +2034,9 @@ async def test_set_cover_position_and_tilt_unsupported_command_raises(
             DOMAIN,
             "set_cover_position_and_tilt",
             {
-                ATTR_ENTITY_ID: DYNAMIC_VENETIAN_BLIND.entity_id,
-                ATTR_POSITION: 50,
-                ATTR_TILT_POSITION: 50,
+                TargetKey.ENTITY_ID: DYNAMIC_VENETIAN_BLIND.entity_id,
+                OverkizServiceArgument.POSITION: 50,
+                OverkizServiceArgument.TILT_POSITION: 50,
             },
             blocking=True,
         )
