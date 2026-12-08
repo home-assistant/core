@@ -150,11 +150,15 @@ class AccessoryAidStorage:
         return self.get_or_allocate_aid(sys_unique_id, entity_id)
 
     @callback
-    def async_rename_entity_id(self, old_entity_id: str, new_entity_id: str) -> None:
-        """Keep the aid of an entity allocated by its entity id when renamed."""
-        if old_entity_id in self.allocations:
-            self.allocations[new_entity_id] = self.allocations.pop(old_entity_id)
-            self.async_schedule_save()
+    def async_rename_entity_id(self, old_entity_id: str, new_entity_id: str) -> bool:
+        """Keep the aid of an entity allocated by its entity id when renamed.
+
+        Returns whether there was one, which leaves saving to the caller.
+        """
+        if old_entity_id not in self.allocations:
+            return False
+        self.allocations[new_entity_id] = self.allocations.pop(old_entity_id)
+        return True
 
     def entity_is_allocated(self, entity_id: str) -> bool:
         """Return True when the entity already has an allocated aid.

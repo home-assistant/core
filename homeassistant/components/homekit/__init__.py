@@ -308,6 +308,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
     devices: list[str] = options.get(CONF_DEVICES, [])
     entity_ids: Callable[[], list[str]]
     if entry_is_accessory(entry):
+        # The options flow can still switch a bridge to accessory mode
+        if entry.entry_id in manager.data.bridges:
+            manager.async_remove_bridge(entry)
         entity_ids = partial(_accessory_entity_ids, entry)
     else:
         # Apple Home decides what a bridge shares
@@ -831,10 +834,21 @@ class HomeKit:
                 self._async_set_not_added(entity_id, False)
             current: set[str] = set()
             changed = False
+            dev_reg = dr.async_get(self.hass)
             # By the aid it runs under: the registry no longer knows a renamed
             # or removed entity by its old id
             for aid, acc in list(self.bridge.accessories.items()):
-                if not isinstance(acc, HomeAccessory) or not acc.entity_id:
+                if not isinstance(acc, HomeAccessory):
+                    continue
+                if not acc.entity_id:
+                    # A deleted device with triggers frees its slot
+                    if (
+                        acc.device_id
+                        and dev_reg.async_get(acc.device_id) is None
+                        and (removed := self.async_remove_bridge_accessory(aid))
+                    ):
+                        self._async_shutdown_accessory(removed)
+                        changed = True
                     continue
                 if acc.entity_id in desired:
                     current.add(acc.entity_id)
