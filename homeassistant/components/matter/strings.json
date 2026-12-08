@@ -1149,7 +1149,7 @@
       "name": "Set lock user"
     },
     "set_week_day_schedule": {
-      "description": "Adds or replaces a week day schedule for a lock user.",
+      "description": "Adds or replaces a week day schedule for a lock user. Only restricts access for a user whose type supports a week day schedule; the lock may change the user's type to apply it.",
       "fields": {
         "days": {
           "description": "The days of the week the schedule applies to.",
@@ -1175,7 +1175,7 @@
       "name": "Set week day schedule"
     },
     "set_year_day_schedule": {
-      "description": "Adds or replaces a year day schedule for a lock user.",
+      "description": "Adds or replaces a year day schedule for a lock user. Only restricts access for a user whose type supports a year day schedule; the lock may change the user's type to apply it.",
       "fields": {
         "end_date_time": {
           "description": "The date and time the access window ends.",
