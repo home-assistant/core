@@ -8,7 +8,11 @@ from typing import Any
 
 from awesomeversion import AwesomeVersion
 from zwave_js_server.client import Client as ZwaveClient
-from zwave_js_server.const import CommandClass, RemoveNodeReason
+from zwave_js_server.const import (
+    MAX_SERVER_SCHEMA_VERSION,
+    CommandClass,
+    RemoveNodeReason,
+)
 from zwave_js_server.exceptions import (
     BaseZwaveJSServerError,
     InvalidServerVersion,
@@ -206,11 +210,36 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> N
     )
 
     invalid_server_version_issue_id = f"invalid_server_version.{entry.entry_id}"
+    server_version_too_new_issue_id = f"server_version_too_new.{entry.entry_id}"
     # connect and throw error if connection failed
     try:
         async with asyncio.timeout(CONNECT_TIMEOUT):
             await client.connect()
     except InvalidServerVersion as err:
+        if (
+            client.version is not None
+            and client.version.min_schema_version > MAX_SERVER_SCHEMA_VERSION
+        ):
+            # The server is too new for the client library. Updating the
+            # app can't help, so only Home Assistant can be updated.
+            translation_placeholders = {"server_version": err.server_version}
+            async_delete_issue(hass, DOMAIN, invalid_server_version_issue_id)
+            async_create_issue(
+                hass,
+                DOMAIN,
+                server_version_too_new_issue_id,
+                config_entry_id=entry.entry_id,
+                is_fixable=False,
+                severity=IssueSeverity.ERROR,
+                translation_key="server_version_too_new",
+                translation_placeholders=translation_placeholders,
+            )
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="server_version_too_new",
+                translation_placeholders=translation_placeholders,
+            ) from err
+        async_delete_issue(hass, DOMAIN, server_version_too_new_issue_id)
         if use_addon:
             addon_manager = _get_addon_manager(hass)
             addon_manager.async_schedule_update_addon(catch_error=True)
@@ -233,6 +262,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> N
         raise ConfigEntryNotReady(f"Failed to connect: {err}") from err
 
     async_delete_issue(hass, DOMAIN, invalid_server_version_issue_id)
+    async_delete_issue(hass, DOMAIN, server_version_too_new_issue_id)
     LOGGER.debug("Connected to Zwave JS Server")
 
     # Set up websocket API

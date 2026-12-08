@@ -29,6 +29,7 @@ from homeassistant.helpers import entity_registry as er
 from ...const import DOMAIN
 from ..const import CONF_GA_PASSIVE, CONF_GA_STATE, CONF_GA_WRITE
 from ..entity_store_schema import KNX_SCHEMA_FOR_PLATFORM
+from .areas import device_space_ids
 from .base import SuggestionProvider
 from .const import (
     PlatformSuggestion,
@@ -280,6 +281,7 @@ def _build_suggestions(
     that entity.
     """
     index = build_project_index(project)
+    device_spaces = device_space_ids(project.get("locations") or {})
     # channel -> platform -> the best configuration of that platform
     best: dict[tuple[str, str], dict[str, _Candidate]] = {}
     for platform, configs in entities.items():
@@ -329,6 +331,7 @@ def _build_suggestions(
                 suggested_name=default.name,
                 group_id=device,
                 group_name=default.mapping.device_name,
+                space_id=device_spaces.get(device),
                 secondary_info=default.mapping.channel_name,
                 platform_options=platforms,
                 suggestions={

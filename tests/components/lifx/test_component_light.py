@@ -770,6 +770,12 @@ async def test_set_state_ignores_zones(
             LIFXService.EFFECT_COLORSWEEP,
             id="color-sweep",
         ),
+        pytest.param(
+            create_mock_ceiling_light,
+            CEILING_KEYS,
+            LIFXService.EFFECT_SUNRISE,
+            id="sunrise",
+        ),
     ],
 )
 async def test_set_state_forwards_a_firmware_effect(

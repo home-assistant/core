@@ -7,6 +7,7 @@ from awesomeversion import AwesomeVersion
 from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass
 from zwave_js_server.const.command_class.lock import CURRENT_MODE_PROPERTY
 from zwave_js_server.const.command_class.sound_switch import TONE_ID_PROPERTY
+from zwave_js_server.const.command_class.thermostat import THERMOSTAT_MODE_PROPERTY
 from zwave_js_server.const.command_class.window_covering import (
     WindowCoveringPropertyKey,
 )
@@ -298,5 +299,11 @@ SIREN_TONE_SCHEMA = ZWaveValueDiscoverySchema(
 SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_MULTILEVEL},
     property={CURRENT_VALUE_PROPERTY},
+    type={ValueType.NUMBER},
+)
+
+THERMOSTAT_MODE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.THERMOSTAT_MODE},
+    property={THERMOSTAT_MODE_PROPERTY},
     type={ValueType.NUMBER},
 )
