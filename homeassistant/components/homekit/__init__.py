@@ -96,6 +96,7 @@ from .const import (
     HOMEKIT_MODE_ACCESSORY,
     HOMEKIT_MODES,
     MANUFACTURER,
+    MAX_DEVICES,
     PERSIST_LOCK_DATA,
     SHUTDOWN_TIMEOUT,
     SIGNAL_RELOAD_ENTITIES,
@@ -123,7 +124,6 @@ from .util import (
 
 _LOGGER = logging.getLogger(__name__)
 
-MAX_DEVICES = 150  # includes the bridge
 
 PORT_CLEANUP_CHECK_INTERVAL_SECS = 1
 
