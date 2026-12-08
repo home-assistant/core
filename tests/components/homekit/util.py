@@ -11,8 +11,9 @@ from pytest_homeassistant.typing import MockHAClientWebSocket
 from syrupy.types import PropertyMatcher, PropertyPath, SerializableData
 
 from homeassistant.components.homekit.accessories import HomeAccessory
-from homeassistant.components.homekit.const import DOMAIN
+from homeassistant.components.homekit.const import DOMAIN, MANAGEMENT_AUTO
 from homeassistant.components.homekit.manager import NOTIFY_COOLDOWN
+from homeassistant.components.homekit.store import STORAGE_KEY
 from homeassistant.const import CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -177,3 +178,24 @@ def apple_home_matcher(hass: HomeAssistant) -> PropertyMatcher:
         return titles.get(data, data)
 
     return _matcher
+
+
+def stored_apple_home(
+    main_bridge: str, bridges: dict[str, list[str]], **data: Any
+) -> dict[str, Any]:
+    """Return what the Apple Home store saves, with the defaults of a new setup."""
+    return {
+        "version": 1,
+        "minor_version": 1,
+        "key": STORAGE_KEY,
+        "data": {
+            "management": MANAGEMENT_AUTO,
+            "main_bridge": main_bridge,
+            "bridges": bridges,
+            "dismissed_suggestions": [],
+            "known_suggestions": None,
+            "new_accessories": [],
+            "imported_yaml": [],
+            **data,
+        },
+    }

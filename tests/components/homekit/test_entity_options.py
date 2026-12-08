@@ -27,7 +27,12 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .util import AppleHomeClient, async_set_up_apple_home, async_setup_homekit
+from .util import (
+    AppleHomeClient,
+    async_set_up_apple_home,
+    async_setup_homekit,
+    stored_apple_home,
+)
 
 pytestmark = pytest.mark.usefixtures("mock_homekit_runtime")
 
@@ -253,20 +258,11 @@ async def test_editing_keeps_options_of_a_bridge_not_loaded(
         disabled_by=ConfigEntryDisabler.USER,
     )
     bridge.add_to_hass(hass)
-    hass_storage[STORAGE_KEY] = {
-        "version": 1,
-        "minor_version": 1,
-        "key": STORAGE_KEY,
-        "data": {
-            "management": MANAGEMENT_MANUAL,
-            "main_bridge": bridge.entry_id,
-            "bridges": {bridge.entry_id: ["light.kitchen"]},
-            "dismissed_suggestions": [],
-            "known_suggestions": None,
-            "new_accessories": [],
-            "imported_yaml": [],
-        },
-    }
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        bridge.entry_id,
+        {bridge.entry_id: ["light.kitchen"]},
+        management=MANAGEMENT_MANUAL,
+    )
     await async_setup_homekit(hass)
 
     await ws_client.command(

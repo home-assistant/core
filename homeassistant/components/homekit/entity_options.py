@@ -276,7 +276,7 @@ def entity_option_defaults(state: State) -> dict[str, Any]:
     if state.domain == MEDIA_PLAYER_DOMAIN and state.attributes.get(
         EntityStateAttribute.DEVICE_CLASS
     ) in (MediaPlayerDeviceClass.TV, MediaPlayerDeviceClass.PROJECTOR):
-        defaults.setdefault(CONF_TYPE, TYPE_TELEVISION)
+        defaults[CONF_TYPE] = TYPE_TELEVISION
     return defaults
 
 

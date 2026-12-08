@@ -69,6 +69,7 @@ from .util import (
     async_set_up_apple_home,
     async_setup_homekit,
     bridged_entities,
+    stored_apple_home,
 )
 
 pytestmark = pytest.mark.usefixtures("mock_homekit_runtime")
@@ -1141,20 +1142,12 @@ async def test_store_survives_restart(
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     bridge.add_to_hass(hass)
-    hass_storage[STORAGE_KEY] = {
-        "version": 1,
-        "minor_version": 1,
-        "key": STORAGE_KEY,
-        "data": {
-            "management": MANAGEMENT_MANUAL,
-            "main_bridge": bridge.entry_id,
-            "bridges": {bridge.entry_id: ["light.kitchen"]},
-            "dismissed_suggestions": ["media_player.tv"],
-            "known_suggestions": None,
-            "new_accessories": [],
-            "imported_yaml": [],
-        },
-    }
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        bridge.entry_id,
+        {bridge.entry_id: ["light.kitchen"]},
+        management=MANAGEMENT_MANUAL,
+        dismissed_suggestions=["media_player.tv"],
+    )
     await async_setup_homekit(hass)
 
     overview = await ws_client.overview()
@@ -1176,20 +1169,9 @@ async def test_main_bridge_keeps_its_name_at_start(
         options={CONF_RULES: Rules().as_dict()},
     )
     bridge.add_to_hass(hass)
-    hass_storage[STORAGE_KEY] = {
-        "version": 1,
-        "minor_version": 1,
-        "key": STORAGE_KEY,
-        "data": {
-            "management": MANAGEMENT_AUTO,
-            "main_bridge": bridge.entry_id,
-            "bridges": {bridge.entry_id: []},
-            "dismissed_suggestions": [],
-            "known_suggestions": None,
-            "new_accessories": [],
-            "imported_yaml": [],
-        },
-    }
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        bridge.entry_id, {bridge.entry_id: []}
+    )
     hass.set_state(CoreState.not_running)
     with patch.object(
         hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
@@ -1826,20 +1808,11 @@ async def test_entity_with_late_state_joins_its_bridge(
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     bridge.add_to_hass(hass)
-    hass_storage[STORAGE_KEY] = {
-        "version": 1,
-        "minor_version": 1,
-        "key": STORAGE_KEY,
-        "data": {
-            "management": MANAGEMENT_AUTO,
-            "main_bridge": bridge.entry_id,
-            "bridges": {bridge.entry_id: ["light.kitchen", "light.late"]},
-            "dismissed_suggestions": [],
-            "known_suggestions": [],
-            "new_accessories": [],
-            "imported_yaml": [],
-        },
-    }
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        bridge.entry_id,
+        {bridge.entry_id: ["light.kitchen", "light.late"]},
+        known_suggestions=[],
+    )
     await async_setup_homekit(hass)
     assert bridged_entities(hass, bridge.entry_id) == {"light.kitchen"}
 
@@ -2620,20 +2593,9 @@ async def test_yaml_added_to_a_managed_setup_keeps_its_rules(
         options={CONF_RULES: Rules().as_dict()},
     )
     main.add_to_hass(hass)
-    hass_storage[STORAGE_KEY] = {
-        "version": 1,
-        "minor_version": 1,
-        "key": STORAGE_KEY,
-        "data": {
-            "management": MANAGEMENT_AUTO,
-            "main_bridge": main.entry_id,
-            "bridges": {main.entry_id: ["light.kitchen", "light.porch"]},
-            "dismissed_suggestions": [],
-            "known_suggestions": None,
-            "new_accessories": [],
-            "imported_yaml": [],
-        },
-    }
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        main.entry_id, {main.entry_id: ["light.kitchen", "light.porch"]}
+    )
     await async_setup_homekit(hass)
 
     await async_import_new_bridges_from_yaml(
