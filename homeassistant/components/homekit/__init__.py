@@ -1190,12 +1190,12 @@ class HomeKit:
         if self._cancel_reload_dispatcher:
             self._cancel_reload_dispatcher()
             self._cancel_reload_dispatcher = None
-        # Starting checks for this and gives up, before its storage is used
-        # by the next start
-        if self.status == STATUS_WAIT:
-            self._async_set_status(STATUS_STOPPED)
-            if self._starting is not None:
-                await self._starting.wait()
+        # Starting checks for this and gives up, and whoever stops it waits
+        # for that, before its storage is used by the next start
+        if self._starting is not None and not self._starting.is_set():
+            if self.status == STATUS_WAIT:
+                self._async_set_status(STATUS_STOPPED)
+            await self._starting.wait()
             return
         if self.status != STATUS_RUNNING:
             return
