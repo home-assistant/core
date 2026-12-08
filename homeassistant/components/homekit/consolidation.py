@@ -64,44 +64,30 @@ def plan_consolidation(
         keep.append(entry_id)
         room += slots(entry_id)
 
-    free = {entry_id: capacity(entry_id) - len(current[entry_id]) for entry_id in keep}
-    device_moves: dict[str, str] = {}
-    # Buttons and doorbells first: unlike entities, no new bridge takes them.
-    # Each is its own accessory, so they spread over the bridges with room.
-    for entry_id in order:
-        if entry_id in keep or not (bridge_devices := devices.get(entry_id)):
-            continue
-        left = dict(free)
-        targets: dict[str, str] = {}
-        for device_id in bridge_devices:
-            if (target := next((k for k in keep if left[k] > 0), None)) is None:
-                break
-            left[target] -= 1
-            targets[device_id] = target
-        if len(targets) < len(bridge_devices):
-            # The bridge stays rather than leave a button without one
-            keep.append(entry_id)
-            free[entry_id] = capacity(entry_id) - len(current[entry_id])
-            continue
-        free = left
-        device_moves.update(targets)
-
+    # The kept bridges have room for all that the others hold, so each of
+    # those takes the next free slot: buttons and doorbells first, as unlike
+    # entities no new bridge would take them
+    free_slots = (
+        entry_id
+        for entry_id in keep
+        for _ in range(capacity(entry_id) - len(current[entry_id]))
+    )
+    removed = [entry_id for entry_id in order if entry_id not in keep]
+    device_moves = {
+        device_id: next(free_slots)
+        for entry_id in removed
+        for device_id in devices.get(entry_id, [])
+    }
     entities = {entry_id: list(current[entry_id]) for entry_id in keep}
     moves: dict[str, tuple[str, str]] = {}
-    for entry_id in order:
-        if entry_id in keep:
-            continue
+    for entry_id in removed:
         for entity_id in current[entry_id]:
-            target = next((k for k in keep if free[k] > 0), None)
-            if target is None:
-                # More shared than fits; reconcile adds a bridge for the rest
-                continue
-            free[target] -= 1
+            target = next(free_slots)
             entities[target].append(entity_id)
             moves[entity_id] = (entry_id, target)
     return Consolidation(
         entities=entities,
-        removed_bridges=[entry_id for entry_id in order if entry_id not in keep],
+        removed_bridges=removed,
         moves=moves,
         dropped=dropped,
         device_moves=device_moves,
