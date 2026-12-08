@@ -118,6 +118,35 @@ async def test_indexed_phase_child_devices(
     )
 
 
+@pytest.mark.usefixtures("no_quirk")
+@pytest.mark.parametrize("mock_device_code", ["zndb_qxlwffgv8avf5rrw"])
+async def test_indexed_energy_child_devices(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that imported and exported energy join their phase channels."""
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    for index in range(1, 21):
+        channel = device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, f"{mock_device.id}_channel_{index}"), mock_config_entry.entry_id
+        )
+        assert channel is not None
+        unique_ids = {
+            entry.unique_id
+            for entry in er.async_entries_for_device(entity_registry, channel.id)
+        }
+        assert {
+            f"tuya.{mock_device.id}phase_s{index}power",
+            f"tuya.{mock_device.id}forward_energy_{index}",
+            f"tuya.{mock_device.id}reverse_energy_{index}",
+        } <= unique_ids
+
+
 @pytest.mark.parametrize(
     "mock_device_code",
     ["mcs_8yhypbo7"],

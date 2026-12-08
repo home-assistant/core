@@ -930,6 +930,9 @@
       "formaldehyde": {
         "name": "[%key:component::tuya::entity::binary_sensor::formaldehyde::name%]"
       },
+      "forward_energy": {
+        "name": "Imported energy"
+      },
       "gas": {
         "name": "Gas"
       },
@@ -1129,6 +1132,9 @@
       },
       "remaining_time": {
         "name": "Remaining time"
+      },
+      "reverse_energy": {
+        "name": "Exported energy"
       },
       "rolling_brush_life": {
         "name": "Rolling brush lifetime"
