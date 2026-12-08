@@ -143,6 +143,49 @@ async def test_accessory_step(
     }
 
 
+@pytest.mark.parametrize(
+    ("entity_config", "expected"),
+    [
+        pytest.param(
+            {},
+            {
+                "video_codec": "copy",
+                "linked_motion_sensor": "binary_sensor.driveway_motion",
+                "camera_mode": "secure_video",
+            },
+            id="new_camera",
+        ),
+        # Standard mode is stored by leaving it out, so it is not detected
+        pytest.param({"name": "Front"}, {"name": "Front"}, id="options_from_bridge"),
+    ],
+)
+async def test_accessory_step_camera_mode(
+    hass: HomeAssistant, entity_config: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """Test a camera with a motion sensor records only if it did not run before."""
+    hass.states.async_set("camera.driveway", "idle", {"friendly_name": "Driveway"})
+    with (
+        patch(
+            "homeassistant.components.homekit.config_flow.async_find_next_available_port",
+            return_value=21070,
+        ),
+        patch(
+            "homeassistant.components.homekit.config_flow.async_detect_linked_sensors",
+            return_value={"linked_motion_sensor": "binary_sensor.driveway_motion"},
+        ),
+        patch("homeassistant.components.homekit.async_setup", return_value=True),
+        patch("homeassistant.components.homekit.async_setup_entry", return_value=None),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": "accessory"},
+            data={"entity_id": "camera.driveway", "entity_config": entity_config},
+        )
+        await hass.async_block_till_done()
+
+    assert result["data"]["entity_config"] == {"camera.driveway": expected}
+
+
 async def test_import(hass: HomeAssistant) -> None:
     """Test we can import instance."""
 

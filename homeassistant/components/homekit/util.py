@@ -102,6 +102,7 @@ from .const import (
     CONF_VIDEO_PROFILE_NAMES,
     CONF_YAML_NAME,
     CONF_YAML_PORT,
+    DATA_MANAGER,
     DEFAULT_AUDIO_CODEC,
     DEFAULT_AUDIO_MAP,
     DEFAULT_AUDIO_PACKET_SIZE,
@@ -843,14 +844,28 @@ async def async_import_new_bridges_from_yaml(
         entry.data.get(CONF_YAML_PORT, entry.data.get(CONF_PORT, DEFAULT_PORT)): entry
         for entry in entries
     }
+    manager = hass.data[DATA_MANAGER]
     unmatched: list[tuple[int, dict[str, Any]]] = []
     claimed: set[str] = set()
+    known: list[str] = []
     for index, conf in enumerate(config[DOMAIN]):
-        if entry := by_name.get(conf.get(CONF_NAME, BRIDGE_NAME)) or by_port.get(
-            conf.get(CONF_PORT, DEFAULT_PORT)
-        ):
+        name = conf.get(CONF_NAME, BRIDGE_NAME)
+        port = conf.get(CONF_PORT, DEFAULT_PORT)
+        # An entry stands for one YAML bridge; another one that matches it is
+        # new, and its import reports the clash
+        entry = next(
+            (
+                candidate
+                for candidate in (by_name.get(name), by_port.get(port))
+                if candidate is not None and candidate.entry_id not in claimed
+            ),
+            None,
+        )
+        if entry is not None:
             claimed.add(entry.entry_id)
-        else:
+            known.append(_yaml_key(conf))
+        # Imported before, and its entry deleted since
+        elif _yaml_key(conf) not in manager.imported_yaml:
             unmatched.append((index, conf))
     # A bridge whose YAML changed both name and port since is still known by
     # its place, unless another bridge's name or port claimed that entry
@@ -862,6 +877,7 @@ async def async_import_new_bridges_from_yaml(
     imports: list[dict[str, Any]] = []
     for index, conf in unmatched:
         if index in by_index:
+            known.append(_yaml_key(conf))
             continue
         conf[CONF_ENTRY_INDEX] = index
         imports.append(conf)
@@ -888,7 +904,15 @@ async def async_import_new_bridges_from_yaml(
             reasons.add("unknown")
         elif result["type"] is FlowResultType.ABORT:
             reasons.add(result["reason"])
+        else:
+            known.append(_yaml_key(conf))
+    manager.async_add_imported_yaml(known)
     return reasons
+
+
+def _yaml_key(conf: dict[str, Any]) -> str:
+    """Return how a YAML bridge is remembered as imported."""
+    return f"{conf.get(CONF_NAME, BRIDGE_NAME)}:{conf.get(CONF_PORT, DEFAULT_PORT)}"
 
 
 async def async_get_trigger_devices(hass: HomeAssistant) -> dict[str, str]:

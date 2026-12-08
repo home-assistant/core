@@ -144,8 +144,10 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_EXCLUDE_ENTITIES: [],
             },
         }
+        # The options the entity had on its bridge, which keep what it used
+        previous: dict[str, Any] | None = accessory_input.get(CONF_ENTITY_CONFIG)
         entity_config: dict[str, Any] = {}
-        if split_entity_id(entity_id)[0] == CAMERA_DOMAIN:
+        if not previous and split_entity_id(entity_id)[0] == CAMERA_DOMAIN:
             entity_config[CONF_VIDEO_CODEC] = VIDEO_CODEC_COPY
             # Kept, so adding a second motion sensor to the device later does
             # not leave recording without one
@@ -154,8 +156,7 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
             ):
                 entity_config[CONF_LINKED_MOTION_SENSOR] = motion
                 entity_config[CONF_CAMERA_MODE] = CAMERA_MODE_SECURE_VIDEO
-        # The options the entity had on its bridge
-        entity_config.update(accessory_input.get(CONF_ENTITY_CONFIG, {}))
+        entity_config.update(previous or {})
         if entity_config:
             entry_data[CONF_ENTITY_CONFIG] = {entity_id: entity_config}
 
