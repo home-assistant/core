@@ -278,6 +278,7 @@ async def test_spin_step(
     assert result["title"] == "Škoda Octavia"
     assert result["data"] == {CONF_VIN: VIN, CONF_API_KEY: API_KEY}
     assert result["options"] == expected_options
+    assert result["result"].unique_id == VIN
     assert len(mock_setup_entry.mock_calls) == 1
 
 

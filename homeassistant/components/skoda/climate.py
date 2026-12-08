@@ -383,8 +383,8 @@ class SkodaAuxiliaryHeating(SkodaEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature, applying a requested HVAC mode as well."""
-        temperature: float = kwargs[ATTR_TEMPERATURE]
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is None:
+        temperature: float = kwargs[ClimateServiceArgument.TEMPERATURE]
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is None:
             hvac_mode = self.hvac_mode
         elif hvac_mode not in self.hvac_modes:
             raise ServiceValidationError(
