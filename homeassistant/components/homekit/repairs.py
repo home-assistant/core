@@ -86,7 +86,6 @@ def async_update_new_accessory_issues(
     for entity_id in cleared:
         ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_NEW_ACCESSORY}_{entity_id}")
     for entity_id in pending:
-        state = hass.states.get(entity_id)
         ir.async_create_issue(
             hass,
             DOMAIN,
@@ -96,7 +95,7 @@ def async_update_new_accessory_issues(
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_NEW_ACCESSORY,
-            translation_placeholders={"name": state.name if state else entity_id},
+            translation_placeholders={"name": _entity_name(hass, entity_id)},
         )
 
 

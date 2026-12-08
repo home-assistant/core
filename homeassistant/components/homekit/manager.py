@@ -756,8 +756,9 @@ class AppleHomeManager:
             for suggestion in self.async_suggestions()
             if suggestion["reason"] == SuggestionReason.NOT_SHARED
         ]
+        suggested_ids = set(suggested)
         # Shared ones are seen too, so stopping sharing them raises nothing
-        seen = {*suggested, *self._shared_needing_accessory_mode()}
+        seen = suggested_ids | self._shared_needing_accessory_mode()
         if data.known_suggestions is None:
             # The ones there when Apple Home was set up are not new
             data.known_suggestions = seen
@@ -770,7 +771,7 @@ class AppleHomeManager:
                     *data.new_accessories,
                     *(e for e in suggested if e not in data.known_suggestions),
                 )
-                if entity_id in suggested
+                if entity_id in suggested_ids
             )
         )
         cleared = [e for e in data.new_accessories if e not in pending]
@@ -931,11 +932,7 @@ class AppleHomeManager:
             return entry
         flow_data: dict[str, Any] = {CONF_ENTITY_ID: entity_id}
         source = self.entry_for_entity_config(entity_id)
-        bridged_on = [
-            entry_id
-            for entry_id, entities in self.data.bridges.items()
-            if entity_id in entities
-        ]
+        bridged_on = self.bridges_sharing(entity_id)
         config = (
             entry_config(source).get(CONF_ENTITY_CONFIG, {}).get(entity_id)
             if source
