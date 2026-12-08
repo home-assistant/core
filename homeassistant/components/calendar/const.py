@@ -72,22 +72,9 @@ EVENT_RRULE = "rrule"
 EVENT_STATUS = "status"
 
 # Service call fields
-EVENT_START_DATE = "start_date"
-EVENT_END_DATE = "end_date"
-EVENT_START_DATETIME = "start_date_time"
-EVENT_END_DATETIME = "end_date_time"
-EVENT_IN = "in"
 EVENT_IN_DAYS = "days"
 EVENT_IN_WEEKS = "weeks"
-EVENT_TIME_FIELDS = {
-    EVENT_START_DATE,
-    EVENT_END_DATE,
-    EVENT_START_DATETIME,
-    EVENT_END_DATETIME,
-    EVENT_IN,
-}
 EVENT_TYPES = "event_types"
-EVENT_DURATION = "duration"
 
 # Fields for the list events service
 LIST_EVENT_FIELDS = {
@@ -121,6 +108,30 @@ class CalendarServiceArgument(StrEnum):
     SUMMARY = "summary"
 
 
+EVENT_TIME_FIELDS = {
+    CalendarServiceArgument.START_DATE,
+    CalendarServiceArgument.END_DATE,
+    CalendarServiceArgument.START_DATE_TIME,
+    CalendarServiceArgument.END_DATE_TIME,
+    CalendarServiceArgument.IN,
+}
+
+_DEPRECATED_EVENT_DURATION = DeprecatedConstantEnum(
+    CalendarServiceArgument.DURATION, "2028.2.0"
+)
+_DEPRECATED_EVENT_END_DATE = DeprecatedConstantEnum(
+    CalendarServiceArgument.END_DATE, "2028.2.0"
+)
+_DEPRECATED_EVENT_END_DATETIME = DeprecatedConstantEnum(
+    CalendarServiceArgument.END_DATE_TIME, "2028.2.0"
+)
+_DEPRECATED_EVENT_IN = DeprecatedConstantEnum(CalendarServiceArgument.IN, "2028.2.0")
+_DEPRECATED_EVENT_START_DATE = DeprecatedConstantEnum(
+    CalendarServiceArgument.START_DATE, "2028.2.0"
+)
+_DEPRECATED_EVENT_START_DATETIME = DeprecatedConstantEnum(
+    CalendarServiceArgument.START_DATE_TIME, "2028.2.0"
+)
 _DEPRECATED_CREATE_EVENT_SERVICE = DeprecatedConstantEnum(
     CalendarService.CREATE_EVENT, "2028.2.0"
 )
