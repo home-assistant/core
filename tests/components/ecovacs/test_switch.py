@@ -13,6 +13,7 @@ from deebot_client.commands.json import (
     SetCrossMapBorderWarning,
     SetMoveUpWarning,
     SetSafeProtect,
+    SetSweepMode,
     SetTrueDetect,
 )
 from deebot_client.commands.json.auto_empty import SetAutoEmpty
@@ -27,6 +28,7 @@ from deebot_client.events import (
     Event,
     MoveUpWarningEvent,
     SafeProtectEvent,
+    SweepModeEvent,
     TrueDetectEvent,
     auto_empty,
 )
@@ -148,6 +150,11 @@ class SwitchTestCase:
                     SetChildLock,
                 ),
                 SwitchTestCase(
+                    "switch.dbmini_mop_only",
+                    SweepModeEvent(True),
+                    SetSweepMode,
+                ),
+                SwitchTestCase(
                     "switch.dbmini_border_spin",
                     BorderSpinEvent(True),
                     SetBorderSpin,
@@ -239,6 +246,7 @@ async def test_switch_entities(
         (
             "55uoqe",
             [
+                "switch.dbmini_mop_only",
                 "switch.dbmini_border_spin",
             ],
         ),
