@@ -438,3 +438,16 @@ async def test_rules_from_legacy_config_over_the_limit(hass: HomeAssistant) -> N
         "light.porch",
         "switch.fountain",
     }
+
+
+@pytest.mark.usefixtures("legacy_states")
+async def test_rules_from_legacy_config_unloaded_keep_their_slots(
+    hass: HomeAssistant,
+) -> None:
+    """Test entities not loaded yet keep their place, and loaded ones over the limit wait."""
+    config = {"filter": {"include_domains": ["light", "lock"]}}
+
+    with patch("homeassistant.components.homekit.rules.MAX_DEVICES", 3):
+        _, shared = async_rules_from_legacy_config(hass, config, ["lock.front_door"])
+
+    assert shared == ["lock.front_door", "light.kitchen"]

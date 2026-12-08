@@ -2301,3 +2301,87 @@ async def test_yaml_bridge_imported_once_also_when_deleted(hass: HomeAssistant) 
 
     assert await async_import_new_bridges_from_yaml(hass, config) == set()
     assert hass.config_entries.async_entries(DOMAIN) == []
+
+
+async def test_bridged_camera_keeps_its_stream_on_its_own(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a camera that was bridged without options keeps them when paired alone.
+
+    New cameras copy their stream instead; this one did not before.
+    """
+    hass.states.async_set("camera.porch", "idle")
+    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["camera.porch"]})
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    accessory = (
+        await ws_client.command(
+            type="homekit/accessory/create", entity_id="camera.porch"
+        )
+    )["entry_id"]
+
+    entry = hass.config_entries.async_get_entry(accessory)
+    assert entry is not None
+    assert "entity_config" not in {**entry.data, **entry.options}
+
+
+async def test_entity_leaves_its_bridge_once_its_state_goes(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an entity removed from the registry leaves once its state is gone too.
+
+    Its state is removed after the registry entry, so a reconcile can run between.
+    """
+    entity_registry.async_get_or_create(
+        "light", "demo", "porch", suggested_object_id="porch"
+    )
+    _set_states(hass)
+    main = await _set_up_recommended(hass, ws_client)
+    entity_registry.async_remove("light.porch")
+    await async_reconcile(hass, freezer)
+
+    hass.states.async_remove("light.porch")
+    await async_reconcile(hass, freezer)
+
+    assert "light.porch" not in hass.data[DATA_MANAGER].data.bridges[main]
+
+
+async def test_stop_sharing_removes_every_copy(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test switching off a TV that is paired on its own and bridged removes both."""
+    _set_states(hass)
+    bridge = _legacy_bridge(
+        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
+    )
+    bridge.add_to_hass(hass)
+    accessory = MockConfigEntry(
+        domain=DOMAIN,
+        title="TV",
+        data={CONF_NAME: "TV", CONF_PORT: 21080},
+        options={
+            CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
+            CONF_FILTER: {
+                CONF_INCLUDE_DOMAINS: [],
+                CONF_INCLUDE_ENTITIES: ["media_player.tv"],
+                CONF_EXCLUDE_DOMAINS: [],
+                CONF_EXCLUDE_ENTITIES: [],
+            },
+        },
+    )
+    accessory.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    await ws_client.command(
+        type="homekit/entity/share", entity_id="media_player.tv", share=False
+    )
+    await async_reconcile(hass, freezer)
+
+    assert hass.config_entries.async_get_entry(accessory.entry_id) is None
+    assert bridged_entities(hass, bridge.entry_id) == set()
