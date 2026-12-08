@@ -1309,11 +1309,49 @@ async def test_commands_need_admin(
     assert response["error"]["code"] == "unauthorized"
 
 
-async def test_yaml_accessory_by_domain_pairs_first_match(
-    hass: HomeAssistant, ws_client: AppleHomeClient
+@pytest.mark.parametrize(
+    ("entity_filter", "paired"),
+    [
+        pytest.param(
+            {CONF_INCLUDE_DOMAINS: ["media_player"]}, "media_player.tv", id="domain"
+        ),
+        # The first state the filter takes, not the first entity it names
+        pytest.param(
+            {CONF_INCLUDE_ENTITIES: ["media_player.bedroom_tv", "media_player.tv"]},
+            "media_player.tv",
+            id="several_named",
+        ),
+        pytest.param(
+            {
+                CONF_INCLUDE_DOMAINS: ["media_player"],
+                CONF_INCLUDE_ENTITIES: ["media_player.bedroom_tv"],
+            },
+            "media_player.tv",
+            id="named_and_domain",
+        ),
+        pytest.param(
+            {CONF_INCLUDE_ENTITIES: ["media_player.old_tv", "media_player.bedroom_tv"]},
+            "media_player.bedroom_tv",
+            id="first_named_gone",
+        ),
+    ],
+)
+async def test_yaml_accessory_pairs_what_it_paired_before(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_filter: dict[str, list[str]],
+    paired: str,
 ) -> None:
-    """Test a YAML accessory that picks its entity by domain keeps pairing it."""
+    """Test a YAML accessory keeps pairing the entity it picked at every start."""
     _set_states(hass)
+    hass.states.async_set(
+        "media_player.bedroom_tv",
+        "on",
+        {
+            EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
+            EntityStateAttribute.SUPPORTED_FEATURES: 1,
+        },
+    )
     entry = MockConfigEntry(
         domain=DOMAIN,
         source=SOURCE_IMPORT,
@@ -1322,10 +1360,11 @@ async def test_yaml_accessory_by_domain_pairs_first_match(
         options={
             CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
             CONF_FILTER: {
-                CONF_INCLUDE_DOMAINS: ["media_player"],
+                CONF_INCLUDE_DOMAINS: [],
                 CONF_INCLUDE_ENTITIES: [],
                 CONF_EXCLUDE_DOMAINS: [],
                 CONF_EXCLUDE_ENTITIES: [],
+                **entity_filter,
             },
         },
     )
@@ -1337,12 +1376,17 @@ async def test_yaml_accessory_by_domain_pairs_first_match(
     ) as reload:
         await async_setup_homekit(hass)
 
-    assert entry.options[CONF_FILTER][CONF_INCLUDE_ENTITIES] == ["media_player.tv"]
+    assert entry.options[CONF_FILTER] == {
+        CONF_INCLUDE_DOMAINS: [],
+        CONF_INCLUDE_ENTITIES: [paired],
+        CONF_EXCLUDE_DOMAINS: [],
+        CONF_EXCLUDE_ENTITIES: [],
+    }
     # It starts with the entity it pinned, without restarting
     reload.assert_not_called()
     driver = entry.runtime_data.homekit.driver
     assert driver is not None
-    assert driver.accessory.entity_id == "media_player.tv"
+    assert driver.accessory.entity_id == paired
     overview = await ws_client.overview()
     assert overview["accessories"][0]["entry_id"] == entry.entry_id
 
