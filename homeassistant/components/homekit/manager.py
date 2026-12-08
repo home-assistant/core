@@ -1284,10 +1284,12 @@ class AppleHomeManager:
                 accessory_type = TYPE_THERMOSTAT
             if accessory_type is None:
                 continue
-            target = await self._async_aid_storage(target_id)
-            target.async_set_accessory_type(entity_id, accessory_type)
-            # Saved now, as renaming the bridge reloads it before a later save
-            await target.async_save()
+            # One at a time with renames, so neither saves over the other
+            async with self._aid_locks.setdefault(target_id, asyncio.Lock()):
+                target = await self._async_aid_storage(target_id)
+                target.async_set_accessory_type(entity_id, accessory_type)
+                # Saved now, as renaming the bridge reloads it before a later save
+                await target.async_save()
 
     async def _async_aid_storage(self, entry_id: str) -> AccessoryAidStorage:
         """Return the accessory IDs a bridge stores, the ones it runs with if any."""
