@@ -27,12 +27,19 @@ from homeassistant.components.cover import DOMAIN as COVER_DOMAIN
 from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
-from homeassistant.components.select import DOMAIN as SELECT_DOMAIN, SERVICE_SELECT_NEXT
+from homeassistant.components.select import (
+    ATTR_OPTION,
+    ATTR_OPTIONS,
+    DOMAIN as SELECT_DOMAIN,
+    SERVICE_SELECT_NEXT,
+    SERVICE_SELECT_OPTION,
+)
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from .common import SCHLAGE_BE469_LOCK_ENTITY, replace_value_of_zwave_value
@@ -532,6 +539,7 @@ async def test_lock_popp_electric_strike_lock_control_select(
 
 
 SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY = "select.touchscreen_deadbolt_current_lock_mode"
+HOME_CONNECT_620_LOCK_MODE_SELECT_ENTITY = "select.shed_door_lock_current_lock_mode"
 
 
 @pytest.mark.parametrize(
@@ -563,7 +571,7 @@ SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY = "select.touchscreen_deadbolt_current_loc
         ),
         pytest.param(
             "lock_home_connect_620",
-            "select.shed_door_lock_current_lock_mode",
+            HOME_CONNECT_620_LOCK_MODE_SELECT_ENTITY,
             "lock.shed_door_lock",
             id="home_connect_620",
         ),
@@ -642,6 +650,137 @@ def select_node_fixture(request: pytest.FixtureRequest) -> Node:
     return request.getfixturevalue(request.param)
 
 
+ALL_DOOR_LOCK_MODE_OPTIONS = [
+    "Unsecured",
+    "UnsecuredWithTimeout",
+    "InsideUnsecured",
+    "InsideUnsecuredWithTimeout",
+    "OutsideUnsecured",
+    "OutsideUnsecuredWithTimeout",
+    "Secured",
+]
+
+
+@pytest.mark.parametrize(
+    ("select_node", "entity_id", "expected_options"),
+    [
+        pytest.param(
+            "lock_schlage_be469",
+            SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY,
+            ALL_DOOR_LOCK_MODE_OPTIONS,
+            id="schlage_be469",
+        ),
+        pytest.param(
+            "lock_august_pro",
+            "select.august_smart_lock_pro_3rd_gen_current_lock_mode",
+            ALL_DOOR_LOCK_MODE_OPTIONS,
+            id="august_pro",
+        ),
+        pytest.param(
+            "lock_id_lock_as_id150",
+            "select.z_wave_module_for_id_lock_150_and_101_current_lock_mode",
+            ALL_DOOR_LOCK_MODE_OPTIONS,
+            id="id_lock_as_id150",
+        ),
+        pytest.param(
+            "lock_popp_electric_strike_lock_control",
+            "select.node_62_current_lock_mode",
+            ALL_DOOR_LOCK_MODE_OPTIONS,
+            id="popp_electric_strike",
+        ),
+        pytest.param(
+            "lock_home_connect_620",
+            HOME_CONNECT_620_LOCK_MODE_SELECT_ENTITY,
+            ["Unsecured", "UnsecuredWithTimeout", "Secured"],
+            id="home_connect_620",
+        ),
+    ],
+    indirect=["select_node"],
+)
+async def test_door_lock_mode_select_options(
+    hass: HomeAssistant,
+    select_node: Node,
+    integration: MockConfigEntry,
+    entity_id: str,
+    expected_options: list[str],
+) -> None:
+    """Test the lock mode select offers the settable target modes except Unknown."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes[ATTR_OPTIONS] == expected_options
+
+
+@pytest.mark.parametrize(
+    ("select_node", "entity_id", "option", "expected_value"),
+    [
+        pytest.param(
+            "lock_schlage_be469",
+            SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY,
+            "InsideUnsecured",
+            16,
+            id="schlage_be469",
+        ),
+        pytest.param(
+            "lock_home_connect_620",
+            HOME_CONNECT_620_LOCK_MODE_SELECT_ENTITY,
+            "Secured",
+            255,
+            id="home_connect_620",
+        ),
+    ],
+    indirect=["select_node"],
+)
+async def test_door_lock_mode_select_option(
+    hass: HomeAssistant,
+    client: MagicMock,
+    select_node: Node,
+    integration: MockConfigEntry,
+    entity_id: str,
+    option: str,
+    expected_value: int,
+) -> None:
+    """Test selecting a lock mode sets the target mode key."""
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SERVICE_SELECT_OPTION,
+        {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: option},
+        blocking=True,
+    )
+
+    assert len(client.async_send_command.call_args_list) == 1
+    args = client.async_send_command.call_args[0][0]
+    assert args["command"] == "node.set_value"
+    assert args["nodeId"] == select_node.node_id
+    assert args["valueId"] == {
+        "commandClass": CommandClass.DOOR_LOCK,
+        "endpoint": 0,
+        "property": TARGET_MODE_PROPERTY,
+    }
+    assert args["value"] == expected_value
+
+
+async def test_door_lock_mode_select_unknown_option(
+    hass: HomeAssistant,
+    client: MagicMock,
+    lock_schlage_be469: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test selecting the Unknown lock mode is rejected and sends no command."""
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            SELECT_DOMAIN,
+            SERVICE_SELECT_OPTION,
+            {
+                ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY,
+                ATTR_OPTION: "Unknown",
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "not_valid_option"
+    client.async_send_command.assert_not_called()
+
+
 @pytest.mark.parametrize(
     (
         "select_node",
@@ -690,6 +829,30 @@ def select_node_fixture(request: pytest.FixtureRequest) -> Node:
             TARGET_MODE_PROPERTY,
             0,
             id="door_lock_mode_unknown",
+        ),
+        pytest.param(
+            "lock_schlage_be469",
+            SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY,
+            CommandClass.DOOR_LOCK,
+            0,
+            CURRENT_MODE_PROPERTY,
+            254,
+            STATE_UNKNOWN,
+            TARGET_MODE_PROPERTY,
+            0,
+            id="door_lock_mode_unknown_mode",
+        ),
+        pytest.param(
+            "lock_home_connect_620",
+            HOME_CONNECT_620_LOCK_MODE_SELECT_ENTITY,
+            CommandClass.DOOR_LOCK,
+            0,
+            CURRENT_MODE_PROPERTY,
+            16,
+            STATE_UNKNOWN,
+            TARGET_MODE_PROPERTY,
+            0,
+            id="door_lock_mode_not_settable",
         ),
         pytest.param(
             "lock_schlage_be469",
