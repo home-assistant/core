@@ -337,6 +337,79 @@ async def test_reauth(
 
 
 @pytest.mark.usefixtures("current_request_with_host")
+@pytest.mark.parametrize(
+    "webhook_data",
+    [
+        pytest.param({"webhook_id": "mock-webhook-id"}, id="local_webhook"),
+        pytest.param(
+            {
+                "webhook_id": "mock-webhook-id",
+                "cloudhook_url": "https://hooks.nabu.casa/mock-webhook-id",
+            },
+            id="cloudhook",
+        ),
+    ],
+)
+async def test_reauth_keeps_the_webhook(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    webhook_data: dict[str, str],
+) -> None:
+    """Test that a reauth keeps the webhook the entry registered."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        data={
+            "auth_implementation": DOMAIN,
+            "token": {"access_token": "old-access-token"},
+            **webhook_data,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    with (
+        patch("homeassistant.components.netatmo.async_setup_entry", return_value=None),
+        patch("homeassistant.components.netatmo.async_unload_entry", return_value=None),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        result = await start_reauth_flow(hass, entry)
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+        state = config_entry_oauth2_flow._encode_jwt(
+            hass,
+            {
+                "flow_id": result["flow_id"],
+                "redirect_uri": "https://example.com/auth/external/callback",
+            },
+        )
+        client = await hass_client_no_auth()
+        resp = await client.get(f"/auth/external/callback?code=abcd&state={state}")
+        assert resp.status == 200
+
+        aioclient_mock.post(
+            OAUTH2_TOKEN,
+            json={
+                "refresh_token": "new-refresh-token",
+                "access_token": "new-access-token",
+                "type": "Bearer",
+                "expires_in": 60,
+            },
+        )
+
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data["token"]["access_token"] == "new-access-token"
+    assert {key: entry.data[key] for key in webhook_data} == webhook_data
+    assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.usefixtures("current_request_with_host")
 async def test_reconfigure(
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
