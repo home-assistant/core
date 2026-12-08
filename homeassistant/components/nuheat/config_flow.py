@@ -78,6 +78,7 @@ class NuHeatConfigFlow(
 
         account_title = account.username or "NuHeat"
         account_entry = await self.async_set_unique_id(unique_id)
+        serials = {thermostat.serial_number for thermostat in thermostats}
 
         if self.source == SOURCE_REAUTH:
             entry = self._get_reauth_entry()
@@ -85,7 +86,7 @@ class NuHeatConfigFlow(
                 return await self._async_migrate_legacy_entries(
                     entry,
                     account_entry=account_entry,
-                    serials={thermostat.serial_number for thermostat in thermostats},
+                    serials=serials,
                     unique_id=unique_id,
                     title=account_title,
                     data=data,
@@ -97,6 +98,12 @@ class NuHeatConfigFlow(
             )
 
         self._abort_if_unique_id_configured()
+        if any(
+            CONF_TOKEN not in entry.data
+            and entry.data.get(CONF_SERIAL_NUMBER) in serials
+            for entry in self.hass.config_entries.async_entries(DOMAIN)
+        ):
+            return self.async_abort(reason="reconnect_legacy")
         return self.async_create_entry(title=account_title, data=data)
 
     async def _async_migrate_legacy_entries(

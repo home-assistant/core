@@ -13,7 +13,8 @@
       "missing_configuration": "[%key:common::config_flow::abort::oauth2_missing_configuration%]",
       "permission_denied": "NuHeat denied application permission. Verify the application has access.",
       "rate_limited": "NuHeat is temporarily rate-limited. Wait for the cooldown and retry linking the existing entry.",
-      "reauth_account_mismatch": "The linked NuHeat account does not match the existing account."
+      "reauth_account_mismatch": "The linked NuHeat account does not match the existing account.",
+      "reconnect_legacy": "This account contains a thermostat already configured in Home Assistant. Reconnect the existing NuHeat entry in Settings > Devices & services to keep its device and entity settings."
     },
     "step": {
       "migration_confirm": {

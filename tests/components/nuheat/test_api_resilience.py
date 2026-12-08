@@ -1,15 +1,19 @@
 """Cooldown, deadline and permission behavior with synthetic requests only."""
 
 from copy import deepcopy
+import time
 from unittest.mock import AsyncMock, patch
 
 from chemelex_nuheat import NuHeatPermissionError, NuHeatRateLimitError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.nuheat.climate import NuHeatClimateEntity
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
@@ -28,6 +32,39 @@ from .test_integration import (
     oauth_implementation,
 )
 from .test_permanent_hold import permanent
+
+
+async def test_initial_poll_honors_retry_after(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Wait for the vendor cooldown before setting up the account again."""
+    data = oauth_data()
+    data[CONF_TOKEN]["expires_at"] = time.time() + 3600
+    entry = MockConfigEntry(domain="nuheat", version=2, data=data)
+    entry.add_to_hass(hass)
+    url = "https://api.nam.mynuheat.com/api/v2/Thermostat"
+    aioclient_mock.get(url, status=429, headers={"Retry-After": "60"})
+    with patch(
+        "homeassistant.components.nuheat.async_get_config_entry_implementation",
+        return_value=oauth_implementation(),
+    ):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.state is ConfigEntryState.SETUP_RETRY
+        assert aioclient_mock.call_count == 1
+        aioclient_mock.clear_requests()
+        aioclient_mock.get(url, json=[])
+
+        await advance(hass, freezer, 59)
+        assert aioclient_mock.call_count == 0
+        assert entry.state is ConfigEntryState.SETUP_RETRY
+
+        await advance(hass, freezer, 2)
+        assert aioclient_mock.call_count == 1
+        loaded_entry = hass.config_entries.async_get_entry(entry.entry_id)
+        assert loaded_entry is not None
+        assert loaded_entry.state is ConfigEntryState.LOADED
 
 
 @pytest.mark.parametrize("provider", ["community", "custom"])

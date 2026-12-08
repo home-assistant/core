@@ -50,10 +50,10 @@ def add_legacy_entry(hass: HomeAssistant, serial: str) -> MockConfigEntry:
     return entry
 
 
-async def reconnect(
+async def authorize_account(
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
-    entry: MockConfigEntry,
+    entry: MockConfigEntry | None,
     serials: tuple[str, ...],
     *,
     existing_account: MockConfigEntry | None = None,
@@ -84,14 +84,44 @@ async def reconnect(
             hass_client_no_auth,
             implementation,
             entry=entry,
-            confirmation_step="migration_confirm",
+            confirmation_step="migration_confirm" if entry is not None else None,
         )
         await hass.async_block_till_done()
         if enable_after_reauth:
+            assert entry is not None
             assert entry.disabled_by is ConfigEntryDisabler.USER
             await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
             await hass.async_block_till_done()
     return result
+
+
+async def test_add_account_with_matching_legacy_entry_requires_reconnect(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Direct account setup to reconnect before it can replace the legacy device."""
+    serial = "ABC123"
+    entry = add_legacy_entry(hass, serial)
+    entity, device_id = create_customized_registry_records(hass, entry, serial)
+    device = device_registry.async_get(device_id)
+
+    result = await authorize_account(hass, hass_client_no_auth, None, (serial,))
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconnect_legacy"
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    assert entity_registry.async_get(entity.entity_id) == entity
+    assert device_registry.async_get(device_id) == device
+
+    result = await authorize_account(hass, hass_client_no_auth, entry, (serial,))
+    assert result["reason"] == "reauth_successful"
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    assert entry.state is ConfigEntryState.LOADED
+    migrated = entity_registry.async_get(entity.entity_id)
+    assert migrated is not None and migrated.id == entity.id
+    assert migrated.device_id == device_id
 
 
 async def test_reconnect_disabled_v1_before_setup(
@@ -118,7 +148,7 @@ async def test_reconnect_disabled_v1_before_setup(
     assert not await hass.config_entries.async_setup(entry.entry_id)
     assert entry.version == 1
 
-    result = await reconnect(
+    result = await authorize_account(
         hass, hass_client_no_auth, entry, (serial,), enable_after_reauth=True
     )
 
@@ -159,7 +189,7 @@ async def test_reconnect_legacy_thermostats(
     unrelated = add_legacy_entry(hass, "OTHER")
     target = entries[0]
 
-    result = await reconnect(hass, hass_client_no_auth, target, serials)
+    result = await authorize_account(hass, hass_client_no_auth, target, serials)
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
@@ -197,7 +227,7 @@ async def test_reconnect_rejects_account_without_thermostat(
     entity, device_id = create_customized_registry_records(hass, entry, "ABC123")
     device = device_registry.async_get(device_id)
 
-    result = await reconnect(hass, hass_client_no_auth, entry, ("XYZ789",))
+    result = await authorize_account(hass, hass_client_no_auth, entry, ("XYZ789",))
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "migration_account_mismatch"
@@ -226,7 +256,7 @@ async def test_reconnect_into_existing_account(
     entry = add_legacy_entry(hass, "ABC123")
     entity, device_id = create_customized_registry_records(hass, entry, "ABC123")
 
-    result = await reconnect(
+    result = await authorize_account(
         hass,
         hass_client_no_auth,
         entry,
@@ -278,7 +308,7 @@ async def test_reconnect_device_conflict_preserves_all_entries(
         config_entry_id=owner.entry_id, identifiers={(DOMAIN, "ABC123")}
     )
 
-    result = await reconnect(
+    result = await authorize_account(
         hass,
         hass_client_no_auth,
         legacy,

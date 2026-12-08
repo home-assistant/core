@@ -8,6 +8,7 @@ from chemelex_nuheat import (
     NuHeatAuthError,
     NuHeatClient,
     NuHeatDataError,
+    NuHeatRateLimitError,
     Thermostat,
 )
 
@@ -50,6 +51,10 @@ class NuHeatCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
             thermostats = await self.api.list_thermostats()
         except NuHeatAuthError as err:
             raise ConfigEntryAuthFailed("NuHeat authorization expired") from err
+        except NuHeatRateLimitError as err:
+            raise UpdateFailed(
+                "NuHeat is rate-limited", retry_after=err.remaining
+            ) from err
         except (NuHeatApiError, NuHeatDataError) as err:
             raise UpdateFailed("Unable to update NuHeat thermostats") from err
         fresh = {item.serial_number: item for item in thermostats}
