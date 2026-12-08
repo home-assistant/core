@@ -12,7 +12,11 @@ from homeassistant.components import homeassistant as ha_component
 from homeassistant.components.any_list.const import CONF_REFRESH_TOKEN, CONF_USER_LOCALE
 from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, CONF_ACCESS_TOKEN, STATE_UNAVAILABLE
+from homeassistant.const import (
+    CONF_ACCESS_TOKEN,
+    STATE_UNAVAILABLE,
+    CommonServiceArgument,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -290,7 +294,7 @@ async def test_update_entity_does_not_restore_availability_before_catchup(
     await hass.services.async_call(
         ha_component.DOMAIN,
         HomeAssistantService.UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: entity_id},
+        {CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
     )
     await hass.async_block_till_done()
