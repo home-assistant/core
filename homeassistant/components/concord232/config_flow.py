@@ -9,7 +9,6 @@ import requests
 
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlow,
@@ -25,7 +24,7 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util.hass_dict import HassKey
 
-from . import build_url
+from . import Concord232ConfigEntry, build_url
 from .const import (
     CONF_EXCLUDE_ZONES,
     CONF_ZONE_TYPES,
@@ -93,7 +92,7 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_options_flow(
-        config_entry: ConfigEntry,
+        config_entry: Concord232ConfigEntry,
     ) -> Concord232OptionsFlow:
         """Create the options flow."""
         return Concord232OptionsFlow()
