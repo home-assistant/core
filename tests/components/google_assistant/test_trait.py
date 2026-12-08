@@ -1,6 +1,7 @@
 """Tests for the Google Assistant traits."""
 
 from datetime import datetime, timedelta
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
@@ -41,6 +42,7 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelService,
     AlarmControlPanelState,
 )
+from homeassistant.components.button import ButtonService
 from homeassistant.components.camera import CameraEntityFeature
 from homeassistant.components.climate import (
     ClimateEntityCapabilityAttribute,
@@ -67,6 +69,7 @@ from homeassistant.components.humidifier import (
     HumidifierServiceArgument,
 )
 from homeassistant.components.input_boolean import InputBooleanService
+from homeassistant.components.input_button import InputButtonService
 from homeassistant.components.input_select import InputSelectService
 from homeassistant.components.lawn_mower import LawnMowerEntityFeature
 from homeassistant.components.light import (
@@ -1289,10 +1292,17 @@ async def test_light_modes(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
-    "component",
-    [button, input_button],
+    ("component", "press_service"),
+    [
+        (button, ButtonService.PRESS),
+        (input_button, InputButtonService.PRESS),
+    ],
 )
-async def test_scene_button(hass: HomeAssistant, component) -> None:
+async def test_scene_button(
+    hass: HomeAssistant,
+    component: ModuleType,
+    press_service: ButtonService | InputButtonService,
+) -> None:
     """Test Scene trait support for the (input) button domain."""
     assert helpers.get_google_type(component.DOMAIN, None) is not None
     assert trait.SceneTrait.supported(component.DOMAIN, 0, None, None)
@@ -1304,7 +1314,7 @@ async def test_scene_button(hass: HomeAssistant, component) -> None:
     assert trt.query_attributes() == {}
     assert trt.can_execute(trait.COMMAND_ACTIVATE_SCENE, {})
 
-    calls = async_mock_service(hass, component.DOMAIN, component.SERVICE_PRESS)
+    calls = async_mock_service(hass, component.DOMAIN, press_service)
     await trt.execute(trait.COMMAND_ACTIVATE_SCENE, BASIC_DATA, {}, {})
 
     # We don't wait till button press is done.
@@ -2975,7 +2985,7 @@ async def test_modes_input_select(hass: HomeAssistant) -> None:
         State(
             "input_select.bla",
             "abc",
-            attributes={input_select.ATTR_OPTIONS: ["abc", "123", "xyz"]},
+            attributes={SelectEntityCapabilityAttribute.OPTIONS: ["abc", "123", "xyz"]},
         ),
         BASIC_CONFIG,
     )

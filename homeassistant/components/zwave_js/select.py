@@ -40,6 +40,9 @@ from .models import (
 
 PARALLEL_UPDATES = 0
 
+# Tone IDs the default tone select doesn't offer as options
+EXCLUDED_DEFAULT_TONE_IDS = (ToneID.DEFAULT, ToneID.OFF)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -94,13 +97,9 @@ class ZwaveSelectEntity(ZWaveBaseEntity, SelectEntity):
     @override
     def current_option(self) -> str | None:
         """Return the selected entity option to represent the entity state."""
-        if self.info.primary_value.value is None:
+        if (value := self.info.primary_value.value) is None:
             return None
-        return str(
-            self.info.primary_value.metadata.states.get(
-                str(self.info.primary_value.value), self.info.primary_value.value
-            )
-        )
+        return self.info.primary_value.metadata.states.get(str(value))
 
     @override
     async def async_select_option(self, option: str) -> None:
@@ -186,7 +185,7 @@ class ZwaveDefaultToneSelectEntity(ZWaveBaseEntity, SelectEntity):
         return [
             val
             for key, val in self._tones_value.metadata.states.items()
-            if int(key) not in (ToneID.DEFAULT, ToneID.OFF)
+            if int(key) not in EXCLUDED_DEFAULT_TONE_IDS
         ]
 
     @property
@@ -195,11 +194,10 @@ class ZwaveDefaultToneSelectEntity(ZWaveBaseEntity, SelectEntity):
         """Return the selected entity option to represent the entity state."""
         # We know we can assert because this value is part of the discovery schema
         assert self._tones_value
-        return str(
-            self._tones_value.metadata.states.get(
-                str(self.info.primary_value.value), self.info.primary_value.value
-            )
-        )
+        value = self.info.primary_value.value
+        if value is None or int(value) in EXCLUDED_DEFAULT_TONE_IDS:
+            return None
+        return self._tones_value.metadata.states.get(str(value))
 
     @override
     async def async_select_option(self, option: str) -> None:
@@ -238,13 +236,9 @@ class ZwaveMultilevelSwitchSelectEntity(ZWaveBaseEntity, SelectEntity):
     @override
     def current_option(self) -> str | None:
         """Return the selected entity option to represent the entity state."""
-        if self.info.primary_value.value is None:
+        if (value := self.info.primary_value.value) is None:
             return None
-        return str(
-            self._lookup_map.get(
-                int(self.info.primary_value.value), self.info.primary_value.value
-            )
-        )
+        return self._lookup_map.get(int(value))
 
     @override
     async def async_select_option(self, option: str) -> None:
