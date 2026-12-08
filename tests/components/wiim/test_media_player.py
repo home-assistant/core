@@ -82,7 +82,10 @@ async def test_geq_setup_retries(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == MediaPlayerState.IDLE
-    assert state.attributes.get(ATTR_SOUND_MODE_LIST) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST)
+        is None
+    )
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         MediaPlayerService.MEDIA_PLAY,
@@ -99,7 +102,7 @@ async def test_geq_setup_retries(
     await fire_general_update(hass, mock_wiim_device)
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SOUND_MODE] == "flat"
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "flat"
     assert mock_wiim_device.async_refresh_equalizer.await_count == 2
     await fire_general_update(hass, mock_wiim_device)
     assert mock_wiim_device.async_refresh_equalizer.await_count == 2
@@ -135,7 +138,10 @@ async def test_geq_initialization_retries_after_reconnect(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == MediaPlayerState.IDLE
-    assert state.attributes.get(ATTR_SOUND_MODE_LIST) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST)
+        is None
+    )
     assert not (
         state.attributes["supported_features"]
         & MediaPlayerEntityFeature.SELECT_SOUND_MODE
@@ -169,8 +175,11 @@ async def test_geq_initialization_retries_after_reconnect(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == MediaPlayerState.IDLE
-    assert state.attributes[ATTR_SOUND_MODE_LIST] == ["flat", "deep"]
-    assert state.attributes[ATTR_SOUND_MODE] == "deep"
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST] == [
+        "flat",
+        "deep",
+    ]
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "deep"
     assert (
         state.attributes["supported_features"]
         & MediaPlayerEntityFeature.SELECT_SOUND_MODE
@@ -216,22 +225,29 @@ async def test_geq_setup_and_selection(
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SOUND_MODE_LIST] == ["flat", "deep", "Custom EQ"]
-    assert state.attributes.get(ATTR_SOUND_MODE) == expected
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST] == [
+        "flat",
+        "deep",
+        "Custom EQ",
+    ]
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.SOUND_MODE) == expected
     assert (
         state.attributes["supported_features"]
         & MediaPlayerEntityFeature.SELECT_SOUND_MODE
     )
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOUND_MODE,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, ATTR_SOUND_MODE: option},
+        MediaPlayerService.SELECT_SOUND_MODE,
+        {
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.SOUND_MODE: option,
+        },
         blocking=True,
     )
     mock_wiim_device.async_set_equalizer_mode.assert_awaited_once_with(requested_name)
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SOUND_MODE] == option
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == option
     mock_wiim_device.async_refresh_equalizer.assert_awaited_once_with()
 
 
@@ -247,8 +263,11 @@ async def test_geq_translation_key_collision(
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SOUND_MODE_LIST] == ["Flat", "flat"]
-    assert state.attributes[ATTR_SOUND_MODE] == "Flat"
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST] == [
+        "Flat",
+        "flat",
+    ]
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "Flat"
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         MediaPlayerService.SELECT_SOUND_MODE,
@@ -293,26 +312,32 @@ async def test_geq_follows_selected_input(
     mock_wiim_device.async_get_equalizer_mode.side_effect = refresh
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, ATTR_INPUT_SOURCE: source},
+        MediaPlayerService.SELECT_SOURCE,
+        {
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.SOURCE: source,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == source
-    assert state.attributes[ATTR_SOUND_MODE] == expected
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == source
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == expected
     mock_wiim_device.async_get_equalizer_mode.assert_awaited_once_with()
     mock_wiim_device.async_get_equalizer_mode.side_effect = None
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOUND_MODE,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, ATTR_SOUND_MODE: "deep"},
+        MediaPlayerService.SELECT_SOUND_MODE,
+        {
+            TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            MediaPlayerServiceArgument.SOUND_MODE: "deep",
+        },
         blocking=True,
     )
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SOUND_MODE] == "deep"
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "deep"
     mock_wiim_device.async_set_equalizer_mode.assert_awaited_once_with("Deep")
     mock_wiim_device.async_get_equalizer_mode.assert_awaited_once_with()
     mock_wiim_device.async_refresh_equalizer.assert_awaited_once_with()
@@ -337,8 +362,8 @@ async def test_geq_follows_external_input_change(
     await hass.async_block_till_done()
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Bluetooth"
-    assert state.attributes[ATTR_SOUND_MODE] == "deep"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Bluetooth"
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "deep"
     await fire_general_update(hass, mock_wiim_device)
     mock_wiim_device.async_get_equalizer_mode.assert_awaited_once_with()
     mock_wiim_device.async_refresh_equalizer.assert_awaited_once_with()
@@ -367,8 +392,12 @@ async def test_geq_events_do_not_refetch(
     await hass.async_block_till_done()
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SOUND_MODE_LIST] == ["flat", "deep", "Custom EQ"]
-    assert state.attributes[ATTR_SOUND_MODE] == "flat"
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST] == [
+        "flat",
+        "deep",
+        "Custom EQ",
+    ]
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "flat"
     mock_wiim_device.async_refresh_equalizer.assert_awaited_once_with()
     mock_wiim_device.async_get_equalizer_mode.assert_not_awaited()
 
@@ -394,8 +423,12 @@ async def test_geq_change_notification(
     await hass.async_block_till_done()
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_SOUND_MODE) == expected
-    assert state.attributes[ATTR_SOUND_MODE_LIST] == ["flat", "deep", "Custom EQ"]
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.SOUND_MODE) == expected
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST] == [
+        "flat",
+        "deep",
+        "Custom EQ",
+    ]
     mock_wiim_device.async_get_equalizer_mode.assert_awaited_once_with()
     mock_wiim_device.async_refresh_equalizer.assert_awaited_once_with()
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
@@ -465,8 +498,8 @@ async def test_geq_input_change_during_initialization(
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Bluetooth"
-    assert state.attributes[ATTR_SOUND_MODE] == "deep"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Bluetooth"
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "deep"
     mock_wiim_device.async_refresh_equalizer.assert_awaited_once_with()
     mock_wiim_device.async_get_equalizer_mode.assert_awaited_once_with()
 
@@ -496,7 +529,7 @@ async def test_geq_refresh_coalesces_notifications(
     await hass.async_block_till_done()
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SOUND_MODE] == "deep"
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "deep"
     assert mock_wiim_device.async_get_equalizer_mode.await_count == 2
     mock_wiim_device.async_refresh_equalizer.assert_awaited_once_with()
 
@@ -518,8 +551,8 @@ async def test_geq_change_read_failure(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == MediaPlayerState.IDLE
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Bluetooth"
-    assert state.attributes[ATTR_SOUND_MODE] == "flat"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Bluetooth"
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "flat"
     mock_wiim_device.async_get_equalizer_mode.assert_awaited_once_with()
     mock_wiim_device.async_refresh_equalizer.assert_awaited_once_with()
 
@@ -531,7 +564,7 @@ async def test_geq_change_read_failure(
     await fire_general_update(hass, mock_wiim_device)
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SOUND_MODE] == "deep"
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "deep"
     assert mock_wiim_device.async_get_equalizer_mode.await_count == 2
     await fire_general_update(hass, mock_wiim_device)
     assert mock_wiim_device.async_get_equalizer_mode.await_count == 2
@@ -559,7 +592,10 @@ async def test_geq_not_supported(
         not state.attributes["supported_features"]
         & MediaPlayerEntityFeature.SELECT_SOUND_MODE
     )
-    assert state.attributes.get(ATTR_SOUND_MODE_LIST) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST)
+        is None
+    )
     await fire_general_update(hass, mock_wiim_device)
     mock_wiim_device.equalizer_event_callback(mock_wiim_device)
     await hass.async_block_till_done()
@@ -583,8 +619,11 @@ async def test_geq_invalid_selection(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_SELECT_SOUND_MODE,
-            {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, ATTR_SOUND_MODE: "Missing"},
+            MediaPlayerService.SELECT_SOUND_MODE,
+            {
+                TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+                MediaPlayerServiceArgument.SOUND_MODE: "Missing",
+            },
             blocking=True,
         )
     mock_wiim_device.async_set_equalizer_mode.assert_not_awaited()
@@ -612,15 +651,18 @@ async def test_geq_select_failure(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_SELECT_SOUND_MODE,
-            {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, ATTR_SOUND_MODE: "deep"},
+            MediaPlayerService.SELECT_SOUND_MODE,
+            {
+                TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+                MediaPlayerServiceArgument.SOUND_MODE: "deep",
+            },
             blocking=True,
         )
     assert exc_info.value.translation_key == "command_failed"
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == MediaPlayerState.IDLE
-    assert state.attributes[ATTR_SOUND_MODE] == "flat"
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "flat"
     assert mock_wiim_device.equalizer_mode == "Flat"
     mock_wiim_device.async_refresh_equalizer.assert_awaited_once_with()
 
@@ -1283,6 +1325,41 @@ async def test_group_refresh_dispatcher_sends_to_followers_and_refreshes_member(
     assert (
         follower_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 33
     )
+    assert (
+        follower_state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "flat"
+    )
+    follower_device.async_get_equalizer_mode.assert_not_awaited()
+
+    async def refresh() -> str:
+        follower_device.equalizer_mode = "Deep"
+        return "Deep"
+
+    follower_device.async_get_equalizer_mode.side_effect = refresh
+    follower_device.equalizer_event_callback(follower_device)
+    await hass.async_block_till_done()
+    follower_state = hass.states.get("media_player.follower_wiim_device")
+    assert follower_state is not None
+    assert (
+        follower_state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE]
+        == "Network"
+    )
+    assert (
+        follower_state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "deep"
+    )
+    follower_device.async_get_equalizer_mode.assert_awaited_once_with()
+    mock_wiim_device.async_get_equalizer_mode.assert_not_awaited()
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.SELECT_SOUND_MODE,
+        {
+            TargetKey.ENTITY_ID: "media_player.follower_wiim_device",
+            MediaPlayerServiceArgument.SOUND_MODE: "deep",
+        },
+        blocking=True,
+    )
+    follower_device.async_set_equalizer_mode.assert_awaited_once_with("Deep")
+    mock_wiim_device.async_set_equalizer_mode.assert_not_awaited()
 
 
 async def test_follower_routes_repeat_shuffle_but_keeps_source_local(
