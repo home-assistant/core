@@ -293,9 +293,7 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Pair a single entity on its own."""
         entity_id = accessory_input[CONF_ENTITY_ID]
-        port = accessory_input.get(CONF_PORT) or async_find_next_available_port(
-            self.hass, DEFAULT_CONFIG_FLOW_PORT
-        )
+        port = async_find_next_available_port(self.hass, DEFAULT_CONFIG_FLOW_PORT)
 
         state = self.hass.states.get(entity_id)
         assert state is not None

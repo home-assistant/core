@@ -865,7 +865,7 @@ async def async_import_new_bridges_from_yaml(
             claimed.add(entry.entry_id)
             known.append(_yaml_key(conf))
         # Imported before, and its entry deleted since
-        elif _yaml_key(conf) not in manager.imported_yaml:
+        elif _yaml_key(conf) not in manager.data.imported_yaml:
             unmatched.append((index, conf))
     # Only the place of a bridge whose name and port both changed matches an
     # entry: it can be that bridge, or a new one where one was removed
