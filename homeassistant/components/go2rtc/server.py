@@ -272,8 +272,16 @@ class Server:
                 except asyncio.CancelledError:
                     cancelled = True
             if cleanup.cancelled():
-                # As when every task is cancelled on a second SIGINT
+                # As when every task is cancelled on a second SIGINT. The
+                # working directory is removed once this returns, so wait for
+                # a config write in progress, or it could be written after the
+                # directory is removed
                 self._kill()
+                while not write_config_file.done():
+                    try:
+                        await asyncio.wait([write_config_file])
+                    except asyncio.CancelledError:
+                        cancelled = True
             if cancelled and not isinstance(err, asyncio.CancelledError):
                 raise asyncio.CancelledError from err
             raise

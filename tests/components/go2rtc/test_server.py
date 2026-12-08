@@ -394,6 +394,52 @@ async def test_server_start_cancelled_again_while_writing_config(
 
 
 @pytest.mark.usefixtures("rest_client", "mock_create_subprocess")
+async def test_server_start_waits_for_config_write_when_cleanup_cancelled(
+    hass: HomeAssistant, server: Server
+) -> None:
+    """Test a start whose cleanup is cancelled still waits for the config write.
+
+    A second SIGINT during shutdown cancels the start and its cleanup, and the
+    working directory is removed once the start returns.
+    """
+    writing = threading.Event()
+    resume = threading.Event()
+
+    def write_config_file(*args: Any, **kwargs: Any) -> None:
+        writing.set()
+        resume.wait(5)
+        write_utf8_file(*args, **kwargs)
+
+    # Not a mock, so it runs in the executor
+    with patch(
+        "homeassistant.components.go2rtc.server.write_utf8_file",
+        new=write_config_file,
+    ):
+        before = asyncio.all_tasks()
+        start = asyncio.create_task(server.start())
+        assert await hass.async_add_executor_job(writing.wait, 5)
+        start.cancel()
+        # Let the cleanup start waiting for the write
+        await asyncio.sleep(0)
+        tasks = asyncio.all_tasks() - before
+        assert len(tasks) == 2
+        for task in tasks:
+            task.cancel()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        # The write is still blocked, so the start must still be waiting for
+        # it, also when cancelled again
+        assert not start.done()
+        start.cancel()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert not start.done()
+        resume.set()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+
+
+@pytest.mark.usefixtures("rest_client", "mock_create_subprocess")
 async def test_server_start_cancelled_again_while_removing_config(
     hass: HomeAssistant, server: Server, config_file: str
 ) -> None:
