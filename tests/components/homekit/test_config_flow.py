@@ -5,7 +5,11 @@ from unittest.mock import patch
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
-from homeassistant.components.homekit.const import DOMAIN, FIRST_BRIDGE_NAME
+from homeassistant.components.homekit.const import (
+    DEFAULT_PORT,
+    DOMAIN,
+    FIRST_BRIDGE_NAME,
+)
 from homeassistant.components.homekit.rules import Rules
 from homeassistant.config_entries import SOURCE_IGNORE
 from homeassistant.const import CONF_NAME, CONF_PORT
@@ -173,3 +177,25 @@ async def test_import(hass: HomeAssistant) -> None:
     }
     assert len(mock_setup.mock_calls) == 1
     assert len(mock_setup_entry.mock_calls) == 2
+
+
+async def test_import_next_to_an_entry_without_data(hass: HomeAssistant) -> None:
+    """Test importing next to an entry from before, disabled since, with no data.
+
+    Its name and port are the defaults.
+    """
+    MockConfigEntry(
+        domain=DOMAIN,
+        source=config_entries.SOURCE_IMPORT,
+        data={},
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_IMPORT},
+        data={CONF_NAME: "Other", CONF_PORT: DEFAULT_PORT},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "port_name_in_use"
