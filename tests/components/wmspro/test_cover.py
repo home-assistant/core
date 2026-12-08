@@ -375,6 +375,50 @@ async def test_cover_open_and_stop(
 
 
 @pytest.mark.parametrize(
+    ("mock_hub_configuration", "mock_hub_status"),
+    [("config_prod_awning_dimmer.json", "status_prod_awning.json")],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    ("service", "service_data", "expected_percentage"),
+    [
+        pytest.param(CoverService.OPEN, {}, 100, id="open"),
+        pytest.param(CoverService.CLOSE, {}, 0, id="close"),
+        pytest.param(
+            CoverService.SET_POSITION,
+            {CoverServiceArgument.POSITION: 30},
+            30,
+            id="set_position",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_hub_ping", "mock_hub_configuration", "mock_hub_status")
+async def test_cover_awning_percentage(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_action_call: AsyncMock,
+    service: CoverService,
+    service_data: dict[str, int],
+    expected_percentage: int,
+) -> None:
+    """Test that awning positions are sent to WMS without inversion."""
+    assert await setup_config_entry(hass, mock_config_entry)
+
+    with patch(
+        "wmspro.destination.Destination.refresh",
+        return_value=True,
+    ):
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: "cover.terrasse_markise", **service_data},
+            blocking=True,
+        )
+
+    assert mock_action_call.mock_calls[-1].kwargs == {"percentage": expected_percentage}
+
+
+@pytest.mark.parametrize(
     ("mock_hub_configuration", "mock_hub_status", "entity_id"),
     [
         (
