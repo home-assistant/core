@@ -3439,8 +3439,12 @@ async def test_bridge_removed_while_it_starts(hass: HomeAssistant) -> None:
         homekit = entry.runtime_data.homekit
         assert homekit.status == STATUS_WAIT
 
-        await homekit.async_stop()
+        # Stopping waits for the start to give up
+        stop = hass.async_create_task(homekit.async_stop())
+        await asyncio.sleep(0)
+        assert not stop.done()
         release.set()
+        await stop
         await hass.async_block_till_done()
 
     register.assert_not_called()
