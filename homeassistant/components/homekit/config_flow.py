@@ -428,7 +428,7 @@ class OptionsFlowHandler(OptionsFlow):
                 if not entity_config:
                     all_entity_config.pop(entity_id)
 
-            if not all_entity_config:
+            if not all_entity_config and DATA_MANAGER not in self.hass.data:
                 del hk_options[CONF_ENTITY_CONFIG]
 
             return await self.async_step_bridged_device_triggers()
@@ -780,11 +780,10 @@ class OptionsFlowHandler(OptionsFlow):
             return await self.async_step_exclude()
 
         self.hk_options = deepcopy(dict(self.config_entry.options))
-        # Apple Home keeps the entity options; saving hands them all back
-        if (manager := self.hass.data.get(DATA_MANAGER)) and (
-            entity_config := manager.data.entity_config
-        ):
-            self.hk_options[CONF_ENTITY_CONFIG] = deepcopy(entity_config)
+        # Apple Home keeps the entity options; saving hands them all back,
+        # also when none are left
+        if manager := self.hass.data.get(DATA_MANAGER):
+            self.hk_options[CONF_ENTITY_CONFIG] = deepcopy(manager.data.entity_config)
         homekit_mode = self.hk_options.get(CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE)
         entity_filter: EntityFilterDict = self.hk_options.get(CONF_FILTER, {})
         include_exclude_mode = MODE_INCLUDE
