@@ -32,7 +32,7 @@ from homeassistant.helpers.selector import (
 from homeassistant.util.hass_dict import HassKey
 
 from . import (
-    DATA_PENDING_IMPORTS,
+    DATA_YAML_IMPORTS,
     Concord232ConfigEntry,
     build_url,
     entry_platforms,
@@ -154,9 +154,10 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
         port: int = import_data[CONF_PORT]
         # The other YAML blocks of this server that wait to be imported are
         # imported with this one, so the entry is only written once
-        pending = self.hass.data.get(DATA_PENDING_IMPORTS, {}).get((host, port), [])
-        blocks = [import_data, *pending]
-        pending.clear()
+        blocks = [import_data]
+        if pending := self.hass.data.get(DATA_YAML_IMPORTS, {}).get((host, port)):
+            blocks += pending.blocks
+            pending.blocks.clear()
         result = await self._async_handle_import(host, port, blocks)
 
         if (

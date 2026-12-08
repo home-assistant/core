@@ -1,29 +1,40 @@
 """The Concord232 integration."""
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 
 from concord232 import client as concord232_client
 import requests
 from yarl import URL
 
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
-from homeassistant.const import CONF_HOST, CONF_PORT, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_HOST, CONF_PORT, EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from .const import CONF_PLATFORMS, DOMAIN
 
-DATA_IMPORT_LOCKS: HassKey[dict[tuple[str, int], asyncio.Lock]] = HassKey(
-    f"{DOMAIN}_import_locks"
-)
+# Seconds without a new YAML block of a server before its blocks are imported
+IMPORT_DEBOUNCE = 1.5
 
-# YAML blocks of a server that wait for the import flow, see async_import_yaml
-DATA_PENDING_IMPORTS: HassKey[dict[tuple[str, int], list[ConfigType]]] = HassKey(
-    f"{DOMAIN}_pending_imports"
+
+@dataclass
+class YamlImport:
+    """The YAML blocks of one server that wait to be imported."""
+
+    blocks: list[ConfigType] = field(default_factory=list)
+    # Serializes the import flows of the server, see _async_import_pending
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    cancel_timer: CALLBACK_TYPE | None = None
+
+
+DATA_YAML_IMPORTS: HassKey[dict[tuple[str, int], YamlImport]] = HassKey(
+    f"{DOMAIN}_yaml_imports"
 )
 
 PLATFORMS = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR]
@@ -66,39 +77,65 @@ def build_url(host: str, port: int) -> str:
     return str(URL.build(scheme="http", host=host, port=port))
 
 
-async def async_import_yaml(hass: HomeAssistant, config: ConfigType) -> None:
-    """Import a platform's YAML configuration through the config flow.
+@callback
+def async_import_yaml(hass: HomeAssistant, config: ConfigType) -> None:
+    """Queue a platform's YAML configuration for import through the config flow.
 
-    The alarm and binary sensor platforms set up concurrently and import
-    the same server. The lock spans the entire flow, including entry
-    registration, so the first import creates the entry and the second
-    sees it and merges into it instead of creating a duplicate. It is
-    scoped to the server, so a server that is slow to answer does not hold
-    up the import of another one.
+    The alarm and binary sensor platforms each set up one or more YAML
+    blocks of the same server, at moments that depend on how long the setup
+    of each platform takes. The blocks are collected per server and imported
+    together once no new block arrived for IMPORT_DEBOUNCE seconds. The
+    entry is then created or updated once with the combined configuration,
+    so it does not reload once per block on every start.
 
-    Home Assistant starts the setup of all YAML blocks of a platform
-    together. Each block queues itself and yields once, so the first import
-    flow finds the other blocks of its server in the queue and imports them
-    with its own. The entry is then written once with the combined options
-    and does not reload once per block on every start.
+    The platform setup does not wait for the import, so the debounce does
+    not delay the startup of Home Assistant.
     """
     server = (normalize_host(config[CONF_HOST]), config[CONF_PORT])
-    pending = hass.data.setdefault(DATA_PENDING_IMPORTS, {}).setdefault(server, [])
-    pending.append(config)
-    await asyncio.sleep(0)
-    lock = hass.data.setdefault(DATA_IMPORT_LOCKS, {}).setdefault(
-        server, asyncio.Lock()
-    )
-    async with lock:
-        for index, block in enumerate(pending):
-            if block is config:
-                del pending[index]
-                break
-        else:
-            # The import flow of an earlier block already imported this one
+    imports = hass.data.get(DATA_YAML_IMPORTS)
+    if imports is None:
+        imports = hass.data[DATA_YAML_IMPORTS] = {}
+
+        @callback
+        def _async_cancel_timers(_event: Event) -> None:
+            for pending in imports.values():
+                if pending.cancel_timer is not None:
+                    pending.cancel_timer()
+                    pending.cancel_timer = None
+
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_cancel_timers)
+
+    pending = imports.setdefault(server, YamlImport())
+    pending.blocks.append(config)
+
+    async def _async_import(_now: datetime) -> None:
+        pending.cancel_timer = None
+        await _async_import_pending(hass, server, pending)
+
+    # Every new block restarts the wait
+    if pending.cancel_timer is not None:
+        pending.cancel_timer()
+    pending.cancel_timer = async_call_later(hass, IMPORT_DEBOUNCE, _async_import)
+
+
+async def _async_import_pending(
+    hass: HomeAssistant, server: tuple[str, int], pending: YamlImport
+) -> None:
+    """Import the collected YAML blocks of a server with one import flow.
+
+    The lock spans the entire flow, including entry registration. Blocks
+    that arrive while a flow is still waiting for a slow server are
+    imported by a second flow, which then sees the entry of the first and
+    merges into it instead of creating a duplicate. The lock is scoped to
+    the server, so a slow server does not hold up the import of another.
+    """
+    async with pending.lock:
+        if not pending.blocks:
+            # The flow of an earlier timer already imported these blocks
             return
+        # The flow imports the blocks that remain queued with this one
         await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_IMPORT}, data=config
+            DOMAIN, context={"source": SOURCE_IMPORT}, data=pending.blocks.pop(0)
         )
 
 

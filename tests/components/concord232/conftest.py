@@ -1,15 +1,19 @@
 """Fixtures for the Concord232 integration."""
 
 from collections.abc import Generator
+from datetime import timedelta
+from typing import Any
 from unittest.mock import MagicMock, create_autospec, patch
 
 from concord232 import client as concord232_client
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from homeassistant.components.concord232 import IMPORT_DEBOUNCE, async_import_yaml
 from homeassistant.components.concord232.const import DEFAULT_PORT, DOMAIN
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 
 @pytest.fixture
@@ -52,3 +56,19 @@ async def setup_integration(hass: HomeAssistant, config_entry: MockConfigEntry) 
     config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def finish_yaml_import(hass: HomeAssistant) -> None:
+    """Wait until the YAML blocks queued so far are imported."""
+    await hass.async_block_till_done()
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=IMPORT_DEBOUNCE + 1)
+    )
+    await hass.async_block_till_done()
+
+
+async def import_yaml(hass: HomeAssistant, *blocks: dict[str, Any]) -> None:
+    """Queue YAML blocks the way the platforms do and wait for their import."""
+    for block in blocks:
+        async_import_yaml(hass, block)
+    await finish_yaml_import(hass)

@@ -54,8 +54,8 @@ async def async_setup_platform(
     async_add_entities: AddEntitiesCallback,
     discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
-    """Import the YAML platform configuration and create a config entry."""
-    await async_import_yaml(hass, config)
+    """Queue the YAML platform configuration for import into a config entry."""
+    async_import_yaml(hass, config)
 
 
 async def async_setup_entry(
