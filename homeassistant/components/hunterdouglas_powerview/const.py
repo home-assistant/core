@@ -12,8 +12,6 @@ DOMAIN = "hunterdouglas_powerview"
 MANUFACTURER = "Hunter Douglas"
 
 STATE_ATTRIBUTE_ROOM_NAME = "room_name"
-STATE_ATTRIBUTE_EXECUTION_TIME = "execution_time"
-STATE_ATTRIBUTE_EXECUTION_DAYS = "execution_days"
 
 HUB_EXCEPTIONS = (
     ServerDisconnectedError,

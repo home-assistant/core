@@ -64,7 +64,7 @@
     },
     "switch": {
       "schedule": {
-        "name": "{schedule_name} schedule"
+        "name": "{schedule_name} on {schedule_days} {schedule_time}"
       }
     }
   },

@@ -12,11 +12,6 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    STATE_ATTRIBUTE_EXECUTION_DAYS,
-    STATE_ATTRIBUTE_EXECUTION_TIME,
-    STATE_ATTRIBUTE_ROOM_NAME,
-)
 from .coordinator import PowerviewShadeUpdateCoordinator
 from .entity import HDEntity
 from .model import PowerviewConfigEntry, PowerviewDeviceInfo
@@ -24,7 +19,7 @@ from .model import PowerviewConfigEntry, PowerviewDeviceInfo
 
 @dataclass(frozen=True, kw_only=True)
 class PowerviewSwitchDescription(SwitchEntityDescription):
-    """Class to describe a Switch entity."""
+    """Describe a PowerView switch entity."""
 
     entity_category: EntityCategory = EntityCategory.CONFIG
     fn_create_entity: Callable[[Automation], bool]
@@ -91,11 +86,6 @@ class PowerViewSwitch(HDEntity, SwitchEntity):
         super().__init__(coordinator, device_info, room_name, str(automation.id))
         self._automation: Automation = automation
         self._attr_translation_placeholders = {"schedule_name": str(automation.name)}
-        self._attr_extra_state_attributes = {
-            STATE_ATTRIBUTE_ROOM_NAME: room_name,
-            STATE_ATTRIBUTE_EXECUTION_TIME: automation.get_execution_time(),
-            STATE_ATTRIBUTE_EXECUTION_DAYS: automation.get_execution_days(),
-        }
         self.entity_description = description
 
     @property
