@@ -272,10 +272,9 @@ class Server:
                 except asyncio.CancelledError:
                     cancelled = True
             if cleanup.cancelled():
-                # As when every task is cancelled on a second SIGINT. The
-                # working directory is removed once this returns, so wait for
-                # a config write in progress, or it could be written after the
-                # directory is removed
+                # The cleanup task itself was cancelled. The working directory
+                # is removed once this returns, so a config write in progress
+                # must finish first
                 self._kill()
                 while not write_config_file.done():
                     try:
