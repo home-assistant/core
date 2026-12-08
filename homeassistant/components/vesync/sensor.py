@@ -16,6 +16,7 @@ from pyvesync.const import (
     TimeUnits,
 )
 from pyvesync.device_container import DeviceContainer
+from pyvesync.devices.vesyncpurifier import VeSyncAirEleva
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -126,8 +127,11 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         key="aqi",
         device_class=SensorDeviceClass.AQI,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda device: device.state.aqi,
-        exists_fn=lambda device: rgetattr(device, "state.aqi") is not None,
+        value_fn=lambda device: device.state.aq_percent,
+        exists_fn=lambda device: (
+            isinstance(device, VeSyncAirEleva)
+            and rgetattr(device, "state.aq_percent") is not None
+        ),
     ),
     VeSyncSensorEntityDescription(
         key="carbon-filter-life",

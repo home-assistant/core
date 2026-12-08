@@ -155,7 +155,7 @@ def fan_fixture():
         device_name="Test Fan",
         product_type="fan",
         state=Mock(
-            aqi=None,
+            aq_percent=None,
             carbon_filter_life=None,
             pre_filter_life=None,
             filter_remain_day=None,

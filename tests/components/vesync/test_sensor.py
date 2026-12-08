@@ -2,12 +2,14 @@
 
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pyvesync.const import AirQualityLevel
+from pyvesync.devices.vesyncpurifier import VeSyncAirEleva, VeSyncAirEleva500
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sensor import (
@@ -240,7 +242,7 @@ async def test_humidity(
 @pytest.mark.parametrize(
     ("key", "attribute", "value", "device_class", "unit", "category"),
     [
-        ("aqi", "aqi", 20, SensorDeviceClass.AQI, None, None),
+        ("aqi", "aq_percent", 20, SensorDeviceClass.AQI, None, None),
         (
             "carbon-filter-life",
             "carbon_filter_life",
@@ -273,7 +275,8 @@ def test_eleva_300x_sensor_descriptions(
     """Test Eleva 300X sensor values and availability."""
     description = next(sensor for sensor in SENSORS if sensor.key == key)
 
-    eleva = SimpleNamespace(
+    eleva = Mock(
+        spec=VeSyncAirEleva,
         device_type="LAP-C341S-WEU",
         state=SimpleNamespace(**{attribute: value}),
     )
@@ -284,17 +287,34 @@ def test_eleva_300x_sensor_descriptions(
 
     assert description.exists_fn(eleva)
     assert description.value_fn(eleva) == value
-    assert description.exists_fn(other)
+    if key == "aqi":
+        assert not description.exists_fn(other)
+    else:
+        assert description.exists_fn(other)
     assert description.device_class == device_class
     assert description.native_unit_of_measurement == unit
     assert description.entity_category == category
     assert description.state_class == SensorStateClass.MEASUREMENT
 
-    missing = SimpleNamespace(
+    missing = Mock(
+        spec=VeSyncAirEleva,
         device_type="LAP-C341S-WEU",
         state=SimpleNamespace(**{attribute: None}),
     )
     assert not description.exists_fn(missing)
+
+
+def test_eleva_500x_aqi_sensor_description() -> None:
+    """Test the Eleva 500X inherits the AQI state contract."""
+    description = next(sensor for sensor in SENSORS if sensor.key == "aqi")
+    eleva = Mock(
+        spec=VeSyncAirEleva500,
+        device_type="LAP-C511S-WUS",
+        state=SimpleNamespace(aq_percent=35),
+    )
+
+    assert description.exists_fn(eleva)
+    assert description.value_fn(eleva) == 35
 
 
 async def test_eleva_300x_entity_registration(
@@ -305,6 +325,7 @@ async def test_eleva_300x_entity_registration(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test Eleva 300X sensors are registered through config entry setup."""
+    fan.__class__ = VeSyncAirEleva
     fan.cid = "eleva300x"
     fan.sub_device_no = 0
     fan.device_name = "Levoit Eleva 300X"
@@ -315,7 +336,7 @@ async def test_eleva_300x_entity_registration(
         device_status="on",
         fan_level=1,
         mode="manual",
-        aqi=20,
+        aq_percent=20,
         carbon_filter_life=95,
         pre_filter_life=90,
         filter_remain_day=720,
@@ -369,7 +390,7 @@ async def test_air_quality_sensors_registered_for_other_models(
         device_status="on",
         fan_level=1,
         mode="manual",
-        aqi=20,
+        aq_percent=20,
         carbon_filter_life=95,
         pre_filter_life=90,
         filter_remain_day=720,
@@ -386,7 +407,6 @@ async def test_air_quality_sensors_registered_for_other_models(
     await hass.async_block_till_done()
 
     for key in (
-        "aqi",
         "carbon-filter-life",
         "pre-filter-life",
         "filter-remaining-days",
@@ -398,6 +418,13 @@ async def test_air_quality_sensors_registered_for_other_models(
             is not None
         ), f"Sensor not registered for device with supported attributes: {key}"
 
+    assert (
+        entity_registry.async_get_entity_id(
+            SENSOR_DOMAIN, "vesync", "otherpurifier0-aqi"
+        )
+        is None
+    )
+
 
 async def test_optional_air_quality_sensors_absent_when_values_missing(
     hass: HomeAssistant,
@@ -407,6 +434,7 @@ async def test_optional_air_quality_sensors_absent_when_values_missing(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test optional sensors are not created when device values are missing."""
+    fan.__class__ = VeSyncAirEleva
     fan.cid = "missingvalues"
     fan.sub_device_no = 0
     fan.device_name = "Purifier Without Optional Values"
@@ -417,7 +445,7 @@ async def test_optional_air_quality_sensors_absent_when_values_missing(
         device_status="on",
         fan_level=1,
         mode="manual",
-        aqi=None,
+        aq_percent=None,
         carbon_filter_life=None,
         pre_filter_life=None,
         filter_remain_day=None,
