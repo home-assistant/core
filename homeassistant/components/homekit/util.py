@@ -867,11 +867,22 @@ async def async_import_new_bridges_from_yaml(
                 )
             )
             for conf in imports
-        )
+        ),
+        # One failing import must not lose what the others report
+        return_exceptions=True,
     )
-    return {
-        result["reason"] for result in results if result["type"] is FlowResultType.ABORT
-    }
+    reasons: set[str] = set()
+    for conf, result in zip(imports, results, strict=True):
+        if isinstance(result, BaseException):
+            _LOGGER.error(
+                "Could not import the bridge %s from YAML",
+                conf.get(CONF_NAME, BRIDGE_NAME),
+                exc_info=result,
+            )
+            reasons.add("unknown")
+        elif result["type"] is FlowResultType.ABORT:
+            reasons.add(result["reason"])
+    return reasons
 
 
 async def async_get_trigger_devices(hass: HomeAssistant) -> dict[str, str]:

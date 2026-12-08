@@ -30,6 +30,7 @@ from homeassistant.components.homekit import (
     HomeKit,
 )
 from homeassistant.components.homekit.accessories import HomeBridge, HomeDriver
+from homeassistant.components.homekit.config_flow import HomeKitConfigFlow
 from homeassistant.components.homekit.const import (
     BRIDGE_NAME,
     BRIDGE_SERIAL_NUMBER,
@@ -59,6 +60,7 @@ from homeassistant.config_entries import (
     SOURCE_USER,
     SOURCE_ZEROCONF,
     ConfigEntryState,
+    ConfigFlowResult,
 )
 from homeassistant.const import (
     CONF_NAME,
@@ -1846,6 +1848,53 @@ async def test_yaml_adds_no_second_entry(
 
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
     assert issue_registry.async_get_issue(*issue)
+
+
+async def test_yaml_import_error_keeps_the_other_imports(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test a YAML bridge whose import raises leaves the others, and asks to keep the YAML."""
+    import_step = HomeKitConfigFlow.async_step_import
+
+    async def _import(
+        flow: HomeKitConfigFlow, import_data: dict[str, Any]
+    ) -> ConfigFlowResult:
+        if import_data[CONF_NAME] == "Broken":
+            raise ValueError("Cannot import")
+        return await import_step(flow, import_data)
+
+    with (
+        patch(f"{PATH_HOMEKIT}.HomeKit") as mock_homekit,
+        patch(
+            "homeassistant.components.network.async_get_source_ip",
+            return_value="1.2.3.4",
+        ),
+        patch.object(HomeKitConfigFlow, "async_step_import", _import),
+    ):
+        mock_homekit.return_value = homekit = Mock()
+        type(homekit).async_start = AsyncMock()
+        type(homekit).async_stop = AsyncMock()
+        assert await async_setup_component(
+            hass,
+            DOMAIN,
+            {
+                "homekit": [
+                    {CONF_NAME: "Living room", CONF_PORT: 12345},
+                    {CONF_NAME: "Broken", CONF_PORT: 12346},
+                ]
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert [entry.title for entry in hass.config_entries.async_entries(DOMAIN)] == [
+        "Living room:12345"
+    ]
+    assert issue_registry.async_get_issue(
+        DOMAIN, "deprecated_yaml_import_issue_unknown"
+    )
+    assert not issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")

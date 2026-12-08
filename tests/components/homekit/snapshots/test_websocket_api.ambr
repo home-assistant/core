@@ -223,6 +223,8 @@
         'name': 'First',
         'no_longer_matching': list([
         ]),
+        'not_added': list([
+        ]),
         'paired': False,
         'pairing_qr_url': '<pairing_qr_url>',
         'port': 21063,
@@ -260,6 +262,8 @@
         'main': False,
         'name': 'Second',
         'no_longer_matching': list([
+        ]),
+        'not_added': list([
         ]),
         'paired': False,
         'pairing_qr_url': '<pairing_qr_url>',
@@ -335,6 +339,8 @@
         'main': True,
         'name': 'Home Assistant',
         'no_longer_matching': list([
+        ]),
+        'not_added': list([
         ]),
         'paired': False,
         'pairing_qr_url': '<pairing_qr_url>',
@@ -445,6 +451,8 @@
         'main': True,
         'name': 'Home Assistant',
         'no_longer_matching': list([
+        ]),
+        'not_added': list([
         ]),
         'paired': False,
         'pairing_qr_url': '<pairing_qr_url>',

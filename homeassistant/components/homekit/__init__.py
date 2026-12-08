@@ -488,6 +488,8 @@ class HomeKit:
         self.driver: HomeDriver | None = None
         self.bridge: HomeBridge | None = None
         self._reset_lock = asyncio.Lock()
+        # Entities the bridge should share but could not add, already logged
+        self.not_added: set[str] = set()
         self._cancel_reload_dispatcher: CALLBACK_TYPE | None = None
         # True while running the first ever start of this entry (no
         # persisted pairing state yet); accessory mode uses it to tell a
@@ -653,6 +655,7 @@ class HomeKit:
         assert self.driver is not None
 
         if self._would_exceed_max_devices(state.entity_id):
+            self._async_set_not_added(state.entity_id, True)
             return None
 
         assert self.aid_storage is not None
@@ -676,6 +679,7 @@ class HomeKit:
                     self.aid_storage.async_set_accessory_type(
                         state.entity_id, pending_type
                     )
+                self._async_set_not_added(state.entity_id, False)
                 return acc
         except Exception:
             _LOGGER.exception(
@@ -685,7 +689,20 @@ class HomeKit:
             # A failed first attempt must not classify the entity as
             # existing on the next try.
             self.aid_storage.async_delete_aid_for_entity_id(state.entity_id)
+        self._async_set_not_added(state.entity_id, True)
         return None
+
+    @callback
+    def _async_set_not_added(self, entity_id: str, not_added: bool) -> None:
+        """Track an entity the bridge could not add, so the page shows it."""
+        if (entity_id in self.not_added) == not_added:
+            return
+        if not_added:
+            self.not_added.add(entity_id)
+        else:
+            self.not_added.discard(entity_id)
+        if (manager := self.hass.data.get(DATA_MANAGER)) is not None:
+            manager.async_notify()
 
     def _would_exceed_max_devices(self, name: str | None) -> bool:
         """Check if adding another devices would reach the limit and log."""
@@ -779,6 +796,8 @@ class HomeKit:
                 return
             entity_ids = self._entity_ids()
             desired = set(entity_ids)
+            for entity_id in self.not_added - desired:
+                self._async_set_not_added(entity_id, False)
             current: set[str] = set()
             changed = False
             # By the aid it runs under: the registry no longer knows a renamed

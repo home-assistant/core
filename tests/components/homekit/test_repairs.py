@@ -11,7 +11,7 @@ from pytest_homeassistant.components.repairs import (
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant.components.homekit.const import DOMAIN
+from homeassistant.components.homekit.const import DOMAIN, STATUS_STOPPED
 from homeassistant.components.homekit.manager import AppleHomeManager
 from homeassistant.components.homekit.rules import Rules
 from homeassistant.core import HomeAssistant
@@ -124,6 +124,35 @@ async def test_new_bridge_repair_shows_code(
     assert data["type"] == "create_entry"
 
 
+@pytest.mark.usefixtures("bridge_size")
+async def test_new_bridge_repair_while_bridge_not_running(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    ws_client: AppleHomeClient,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the repair says so when the added bridge has no code, and stays."""
+    for index in range(3):
+        hass.states.async_set(f"light.lamp_{index}", "on")
+    assert await async_setup_component(hass, "repairs", {})
+    await async_setup_homekit(hass)
+    await async_set_up_apple_home(hass, "recommended")
+    await async_reconcile(hass, freezer)
+    new_bridge = (await ws_client.overview())["bridges"][1]["entry_id"]
+    entry = hass.config_entries.async_get_entry(new_bridge)
+    assert entry is not None
+    entry.runtime_data.homekit.status = STATUS_STOPPED
+    issue_id = f"new_bridge_to_pair_{new_bridge}"
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "not_running"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+
 async def _setup_with_new_lock(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> str:
@@ -187,6 +216,28 @@ async def test_new_accessory_repair_adds_it(
     overview = await ws_client.overview()
     assert [acc["entity_id"] for acc in overview["accessories"]] == ["lock.back_door"]
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_new_accessory_repair_when_it_does_not_start(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the repair says so when the accessory did not start in time."""
+    issue_id = await _setup_with_new_lock(hass, freezer)
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+
+    with (
+        patch("homeassistant.components.homekit.HomeKit.async_start"),
+        patch.object(AppleHomeManager, "async_wait_running"),
+    ):
+        data = await process_repair_fix_flow(
+            client, data["flow_id"], json={"next_step_id": "add"}
+        )
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "not_running"
 
 
 async def test_new_accessory_repair_while_switched_off(

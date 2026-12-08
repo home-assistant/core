@@ -10,6 +10,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.homekit.accessories import HomeAccessory, get_accessory
 from homeassistant.components.homekit.config_flow import HomeKitConfigFlow
 from homeassistant.components.homekit.const import (
     CONF_FILTER,
@@ -1490,6 +1491,28 @@ async def test_accessory_not_added_changes_nothing(
 
     assert Rules.from_dict(bridge.options[CONF_RULES]).always == ("media_player.tv",)
     assert bridged_entities(hass, bridge.entry_id) == {"media_player.tv"}
+
+
+async def test_entity_the_bridge_cannot_add(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test an entity the bridge fails to add is not reported as shared."""
+    _set_states(hass)
+
+    def _get_accessory(*args: Any) -> HomeAccessory | None:
+        if args[2].entity_id == "light.porch":
+            raise ValueError("No accessory")
+        return get_accessory(*args)
+
+    with patch("homeassistant.components.homekit.get_accessory", _get_accessory):
+        main = await async_set_up_apple_home(hass, "recommended")
+
+    overview = await ws_client.overview()
+    assert overview["bridges"][0]["not_added"] == ["light.porch"]
+    entities = await ws_client.command(type="homekit/entities")
+    assert entities["light.porch"]["kind"] == "not_added"
+    assert entities["light.kitchen"]["kind"] == "bridge"
+    assert bridged_entities(hass, main) == {"light.kitchen", "switch.fountain"}
 
 
 async def test_merging_reports_duplicates(

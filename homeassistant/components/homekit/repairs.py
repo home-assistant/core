@@ -10,7 +10,7 @@ from homeassistant.const import CONF_ENTITY_ID
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import issue_registry as ir
 
-from .const import DATA_MANAGER, DOMAIN, MANAGEMENT_MANUAL, Unmatched
+from .const import DATA_MANAGER, DOMAIN, MANAGEMENT_MANUAL, STATUS_RUNNING, Unmatched
 from .models import EntryNotCreated, HomeKitConfigEntry
 
 if TYPE_CHECKING:
@@ -138,15 +138,19 @@ def async_delete_bridge_issues(hass: HomeAssistant, entry_id: str) -> None:
         ir.async_delete_issue(hass, DOMAIN, f"{issue}_{entry_id}")
 
 
-def _pairing_placeholders(hass: HomeAssistant, entry_id: str) -> dict[str, str]:
-    """Return the pairing code and QR code of a running bridge or accessory."""
+def _pairing_placeholders(hass: HomeAssistant, entry_id: str) -> dict[str, str] | None:
+    """Return the pairing code and QR code of a bridge or accessory.
+
+    None while it does not run, as it has no code to pair with then.
+    """
     entry: HomeKitConfigEntry | None = hass.config_entries.async_get_entry(entry_id)
     if (
         entry is None
         or entry.state is not ConfigEntryState.LOADED
+        or entry.runtime_data.homekit.status != STATUS_RUNNING
         or (code := entry.runtime_data.setup_code()) is None
     ):
-        return {"code": "-", "qr_code": ""}
+        return None
     url = entry.runtime_data.pairing_qr_url(entry_id)
     return {"code": code, "qr_code": f"![QR code]({url})" if url else ""}
 
@@ -216,12 +220,15 @@ class NewBridgeRepairFlow(RepairsFlow):
         """Show how to pair the new bridge."""
         if user_input is not None:
             return self.async_create_entry(data={})
+        bridge = _entry_title(self.hass, self._entry_id)
+        # The repair stays, so it can be opened again once the bridge runs
+        if (pairing := _pairing_placeholders(self.hass, self._entry_id)) is None:
+            return self.async_abort(
+                reason="not_running", description_placeholders={"bridge": bridge}
+            )
         return self.async_show_form(
             step_id="confirm",
-            description_placeholders={
-                "bridge": _entry_title(self.hass, self._entry_id),
-                **_pairing_placeholders(self.hass, self._entry_id),
-            },
+            description_placeholders={"bridge": bridge, **pairing},
         )
 
 
@@ -302,12 +309,14 @@ class NewAccessoryRepairFlow(RepairsFlow):
         """Show how to pair it."""
         if user_input is not None or self._entry_id is None:
             return self.async_create_entry(data={})
+        # It did not start in time, or failed to
+        if (pairing := _pairing_placeholders(self.hass, self._entry_id)) is None:
+            return self.async_abort(
+                reason="not_running", description_placeholders={"name": self._name}
+            )
         return self.async_show_form(
             step_id="pair",
-            description_placeholders={
-                "name": self._name,
-                **_pairing_placeholders(self.hass, self._entry_id),
-            },
+            description_placeholders={"name": self._name, **pairing},
         )
 
     async def async_step_ignore(

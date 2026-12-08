@@ -163,6 +163,7 @@ def _overview(hass: HomeAssistant, manager: AppleHomeManager) -> dict[str, Any]:
                     manager.no_longer_matching.get(entry_id, set())
                 ),
                 "waiting": sorted(manager.waiting.get(entry_id, set())),
+                "not_added": sorted(_not_added(entry).intersection(entities)),
             }
         )
     entries = hass.config_entries.async_entries(DOMAIN, include_ignore=False)
@@ -184,6 +185,13 @@ def _overview(hass: HomeAssistant, manager: AppleHomeManager) -> dict[str, Any]:
     }
 
 
+def _not_added(entry: HomeKitConfigEntry) -> set[str]:
+    """Return the entities a running bridge could not add."""
+    if entry.state is not ConfigEntryState.LOADED:
+        return set()
+    return entry.runtime_data.homekit.not_added
+
+
 def _entity_type(hass: HomeAssistant, entity_id: str) -> str | None:
     state = hass.states.get(entity_id)
     return state_share_type(state) if state else None
@@ -201,6 +209,7 @@ def _entity_info(
     for entry_id, entities in manager.data.bridges.items():
         entry = hass.config_entries.async_get_entry(entry_id)
         entity_config = entry_config(entry).get(CONF_ENTITY_CONFIG, {}) if entry else {}
+        not_added = _not_added(entry) if entry else set()
         for entity_id in entities:
             if wanted is not None and entity_id not in wanted:
                 continue
@@ -211,7 +220,8 @@ def _entity_info(
             info[entity_id] = {
                 "entry_id": entry_id,
                 "entry_ids": [entry_id],
-                "kind": "bridge",
+                # The bridge failed to add it, so Apple Home does not have it
+                "kind": "not_added" if entity_id in not_added else "bridge",
                 "type": _entity_type(hass, entity_id),
                 "show_as": entity_config.get(entity_id, {}).get(CONF_TYPE),
             }
