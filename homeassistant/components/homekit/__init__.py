@@ -55,7 +55,11 @@ from homeassistant.helpers.dispatcher import (
 )
 from homeassistant.helpers.entityfilter import (
     BASE_FILTER_SCHEMA,
+    CONF_EXCLUDE_DOMAINS,
+    CONF_EXCLUDE_ENTITIES,
+    CONF_INCLUDE_DOMAINS,
     CONF_INCLUDE_ENTITIES,
+    CONF_INCLUDE_ENTITY_GLOBS,
     FILTER_SCHEMA,
 )
 from homeassistant.helpers.start import async_at_started
@@ -326,16 +330,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
     entry.runtime_data = entry_data
 
     async def _async_start_homekit(hass: HomeAssistant) -> None:
-        if entry_is_accessory(entry) and accessory_entity_id(entry) is None:
+        if entry_is_accessory(entry) and not _accessory_is_pinned(entry):
             _async_pin_legacy_accessory(hass, entry)
         await homekit.async_start()
 
     entry.async_on_unload(async_at_started(hass, _async_start_homekit))
 
 
+def _accessory_is_pinned(entry: HomeKitConfigEntry) -> bool:
+    """Return if an accessory's filter names just the one entity it pairs."""
+    entity_filter = {**entry.data, **entry.options}.get(CONF_FILTER, {})
+    return len(entity_filter.get(CONF_INCLUDE_ENTITIES, [])) == 1 and not (
+        entity_filter.get(CONF_INCLUDE_DOMAINS)
+        or entity_filter.get(CONF_INCLUDE_ENTITY_GLOBS)
+    )
+
+
 @callback
 def _async_pin_legacy_accessory(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
-    """Store the entity a YAML accessory picks by domain or pattern, as it did."""
+    """Store the entity a YAML accessory pairs, picked as it was at every start.
+
+    That is the first state its filter takes, not the first entity it names.
+    """
     config = {**entry.data, **entry.options}
     entity_filter = FILTER_SCHEMA(config.get(CONF_FILTER, {}))
     ent_reg = er.async_get(hass)
@@ -361,8 +377,10 @@ def _async_pin_legacy_accessory(hass: HomeAssistant, entry: HomeKitConfigEntry) 
     options = {
         **entry.options,
         CONF_FILTER: {
-            **config.get(CONF_FILTER, {}),
+            CONF_INCLUDE_DOMAINS: [],
             CONF_INCLUDE_ENTITIES: [entity_id],
+            CONF_EXCLUDE_DOMAINS: [],
+            CONF_EXCLUDE_ENTITIES: [],
         },
     }
     # The accessory starts with it right away, so saved first to keep the
