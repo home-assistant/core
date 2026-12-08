@@ -1452,7 +1452,10 @@ async def test_meter_identification_attributes(
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_meter_identification"])
-@pytest.mark.parametrize("attributes", [{"1/2822/1": None, "1/2822/0": None}])
+@pytest.mark.parametrize(
+    "attributes",
+    [{"1/2822/0": None, "1/2822/1": None, "1/2822/2": None, "1/2822/3": None}],
+)
 async def test_meter_identification_discovered_with_null_value_at_startup(
     hass: HomeAssistant,
     matter_client: MagicMock,
@@ -1460,23 +1463,41 @@ async def test_meter_identification_discovered_with_null_value_at_startup(
 ) -> None:
     """Test meter identification sensors are still discovered when null at startup.
 
-    MeterType and PointOfDelivery are nullable per the Matter spec. This test
-    helps prevent regressions if allow_none_value=True is removed from their
-    discovery schemas.
+    All four MeterIdentification attributes are nullable per the Matter spec.
+    This test helps prevent regressions if allow_none_value=True is removed
+    from their discovery schemas.
     """
+    meter_type_state = hass.states.get("sensor.mock_meter_identification_meter_type")
+    assert meter_type_state
+    assert meter_type_state.state == "unknown"
+
     point_of_delivery_state = hass.states.get(
         "sensor.mock_meter_identification_point_of_delivery"
     )
     assert point_of_delivery_state
     assert point_of_delivery_state.state == "unknown"
 
+    meter_serial_number_state = hass.states.get(
+        "sensor.mock_meter_identification_meter_serial_number"
+    )
+    assert meter_serial_number_state
+    assert meter_serial_number_state.state == "unknown"
+
+    protocol_version_state = hass.states.get(
+        "sensor.mock_meter_identification_meter_protocol_version"
+    )
+    assert protocol_version_state
+    assert protocol_version_state.state == "unknown"
+
+    set_node_attribute(matter_node, 1, 2822, 0, 0)
+    set_node_attribute(matter_node, 1, 2822, 1, "12345678901234")
+    set_node_attribute(matter_node, 1, 2822, 2, "METER_001")
+    set_node_attribute(matter_node, 1, 2822, 3, "IEC 62056-21")
+    await trigger_subscription_callback(hass, matter_client)
+
     meter_type_state = hass.states.get("sensor.mock_meter_identification_meter_type")
     assert meter_type_state
-    assert meter_type_state.state == "unknown"
-
-    set_node_attribute(matter_node, 1, 2822, 1, "12345678901234")
-    set_node_attribute(matter_node, 1, 2822, 0, 0)
-    await trigger_subscription_callback(hass, matter_client)
+    assert meter_type_state.state == "utility"
 
     point_of_delivery_state = hass.states.get(
         "sensor.mock_meter_identification_point_of_delivery"
@@ -1484,9 +1505,17 @@ async def test_meter_identification_discovered_with_null_value_at_startup(
     assert point_of_delivery_state
     assert point_of_delivery_state.state == "12345678901234"
 
-    meter_type_state = hass.states.get("sensor.mock_meter_identification_meter_type")
-    assert meter_type_state
-    assert meter_type_state.state == "utility"
+    meter_serial_number_state = hass.states.get(
+        "sensor.mock_meter_identification_meter_serial_number"
+    )
+    assert meter_serial_number_state
+    assert meter_serial_number_state.state == "METER_001"
+
+    protocol_version_state = hass.states.get(
+        "sensor.mock_meter_identification_meter_protocol_version"
+    )
+    assert protocol_version_state
+    assert protocol_version_state.state == "IEC 62056-21"
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_electrical_utility_meter"])
