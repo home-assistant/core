@@ -1,24 +1,31 @@
 """Tests for the Hisense climate platform."""
 
+from datetime import timedelta
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from connectlife_cloud import DeviceInfo
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
+    DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_MEDIUM,
+    SERVICE_SET_FAN_MODE,
+    SERVICE_SET_TEMPERATURE,
     SWING_OFF,
     SWING_VERTICAL,
     ClimateEntityFeature,
     HVACMode,
 )
 from homeassistant.components.hisense_connectlife.climate import HisenseClimate
-from homeassistant.components.hisense_connectlife.const import StatusKey
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.components.hisense_connectlife.const import FAN_ULTRA_LOW, StatusKey
+from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.util import dt as dt_util
 
 from .const import DEVICE_ID, PUID
 
@@ -261,13 +268,15 @@ async def test_handle_coordinator_update_no_device_id(entity) -> None:
     entity._handle_coordinator_update()
 
 
-async def test_handle_coordinator_update_under_cooldown(entity) -> None:
-    """Test update skipped when under cooldown (wait time)."""
+async def test_handle_coordinator_update_under_cooldown(
+    hass: HomeAssistant, entity: HisenseClimate
+) -> None:
+    """Test a cloud update during the cooldown is published when it ends."""
     entity._device_id = "test_id"
     entity.coordinator.get_device.return_value = MagicMock()
-
-    entity._last_command_time = time.time()
+    entity._last_command_time = time.monotonic()
     entity.wait_time = 5
+    entity._cooldown_unsub = lambda: None
 
     with patch(
         "homeassistant.helpers.update_coordinator.CoordinatorEntity._handle_coordinator_update"
@@ -275,13 +284,21 @@ async def test_handle_coordinator_update_under_cooldown(entity) -> None:
         entity._handle_coordinator_update()
         mock_super.assert_not_called()
 
+        entity._cache_command_state(fan_mode=FAN_MEDIUM)
+        entity._handle_coordinator_update()
+        mock_super.assert_not_called()
+
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=6))
+        await hass.async_block_till_done()
+        mock_super.assert_called_once()
+
 
 async def test_handle_coordinator_update_after_cooldown(entity) -> None:
     """Test update runs after cooldown."""
     entity._device_id = "test_id"
     entity.coordinator.get_device.return_value = MagicMock()
 
-    entity._last_command_time = 0
+    entity._last_command_time = 0.0
     entity.wait_time = 5
 
     with patch(
@@ -289,3 +306,145 @@ async def test_handle_coordinator_update_after_cooldown(entity) -> None:
     ) as mock_super:
         entity._handle_coordinator_update()
         mock_super.assert_called_once()
+
+
+def _install_parser(mock_api_client: MagicMock) -> None:
+    """Attach a device parser so setup exposes climate modes."""
+    mode = MagicMock()
+    mode.value_map = {
+        "0": "cool",
+        "1": "heat",
+        "2": "dry",
+        "3": "fan_only",
+        "4": "auto",
+    }
+    fan = MagicMock()
+    fan.value_map = {
+        "0": "auto",
+        "1": "low",
+        "2": "medium",
+        "3": "high",
+        "4": "ultra_low",
+    }
+    swing = MagicMock()
+    swing.value_map = {"0": "off", "1": "vertical"}
+    temp = MagicMock()
+    temp.value_range = "16~30"
+    parser = MagicMock()
+    parser.attributes = {
+        StatusKey.MODE: mode,
+        StatusKey.FAN_SPEED: fan,
+        StatusKey.SWING: swing,
+        StatusKey.TARGET_TEMP: temp,
+    }
+    mock_api_client.parsers = {DEVICE_ID: parser}
+    mock_api_client.static_data = {
+        DEVICE_ID: {
+            "Mode_settings": "1",
+            "Wind_speed_gear_selection": "9",
+            "Left_and_right_damper_control": "1",
+            "Upper_and_lower_damper_control": "1",
+        }
+    }
+
+
+async def test_set_temperature_while_off_through_service(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_client: MagicMock,
+    mock_device: MagicMock,
+) -> None:
+    """Test the climate service can store a setpoint while the device is off."""
+    mock_device.status[StatusKey.POWER] = "0"
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_TEMPERATURE,
+        {ATTR_ENTITY_ID: "climate.test_ac", ATTR_TEMPERATURE: 22},
+        blocking=True,
+    )
+
+    mock_api_client.async_control_device.assert_awaited_with(
+        puid=PUID, properties={StatusKey.TARGET_TEMP: "22.0"}
+    )
+
+
+async def test_set_temperature_applies_hvac_mode(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_client: MagicMock,
+) -> None:
+    """Test set_temperature changes HVAC mode before the setpoint."""
+    _install_parser(mock_api_client)
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_TEMPERATURE,
+        {
+            ATTR_ENTITY_ID: "climate.test_ac",
+            ATTR_TEMPERATURE: 21,
+            ATTR_HVAC_MODE: HVACMode.HEAT,
+        },
+        blocking=True,
+    )
+
+    properties = [
+        call.kwargs["properties"]
+        for call in mock_api_client.async_control_device.await_args_list
+    ]
+    assert {StatusKey.MODE: "1"} in properties
+    assert {StatusKey.TARGET_TEMP: "21.0"} in properties
+
+
+async def test_set_fan_mode_rejected_without_modes(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_client: MagicMock,
+) -> None:
+    """Test fan actions are rejected when the device exposes no fan modes."""
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("climate.test_ac")
+    assert state is not None
+    assert ClimateEntityFeature.FAN_MODE not in ClimateEntityFeature(
+        state.attributes["supported_features"]
+    )
+
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_SET_FAN_MODE,
+            {ATTR_ENTITY_ID: "climate.test_ac", "fan_mode": FAN_MEDIUM},
+            blocking=True,
+        )
+
+
+async def test_ultra_low_fan_mode_stays_distinct(entity: HisenseClimate) -> None:
+    """Test ultra-low is not sent as medium-low."""
+    fan_attr = entity._parser.attributes[StatusKey.FAN_SPEED]
+    fan_attr.value_map = {**fan_attr.value_map, "5": "ultra low"}
+    entity._setup_fan_modes()
+
+    assert FAN_ULTRA_LOW in entity.fan_modes
+    await entity.async_set_fan_mode(FAN_ULTRA_LOW)
+
+    entity.coordinator.async_control_device.assert_awaited_with(
+        puid=PUID, properties={StatusKey.FAN_SPEED: "5"}
+    )
+
+
+async def test_set_temperature_rejects_fan_only(entity: HisenseClimate) -> None:
+    """Test a fan-only mode does not accept a temperature."""
+    entity._cached_hvac_mode = HVACMode.FAN_ONLY
+    entity._last_command_time = time.monotonic()
+
+    with pytest.raises(ServiceValidationError):
+        await entity.async_set_temperature(**{ATTR_TEMPERATURE: 26})

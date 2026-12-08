@@ -1,5 +1,7 @@
 """Platform for Hisense AC climate integration."""
 
+from collections.abc import Callable
+from datetime import datetime
 import logging
 import time
 from typing import Any, override
@@ -13,6 +15,7 @@ from connectlife_cloud.mode_converter import (
 )
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
@@ -28,15 +31,18 @@ from homeassistant.components.climate import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     DOMAIN,
     FAN_MEDIUM_HIGH,
     FAN_MEDIUM_LOW,
+    FAN_ULTRA_HIGH,
+    FAN_ULTRA_LOW,
     MAX_TEMP,
     MIN_TEMP,
     StatusKey,
@@ -54,9 +60,9 @@ HA_FAN_STR_TO_CONST = {
     "low": FAN_LOW,
     "medium": FAN_MEDIUM,
     "high": FAN_HIGH,
-    "ultra_low": FAN_MEDIUM_LOW,
+    "ultra_low": FAN_ULTRA_LOW,
     "medium_low": FAN_MEDIUM_LOW,
-    "ultra_high": FAN_MEDIUM_HIGH,
+    "ultra_high": FAN_ULTRA_HIGH,
     "medium_high": FAN_MEDIUM_HIGH,
 }
 
@@ -120,7 +126,8 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
 
         # State tracking
         self.has_auto = False
-        self._last_command_time: float = 0.0
+        self._last_command_time = 0.0
+        self._cooldown_unsub: Callable[[], None] | None = None
         self.wait_time = 3
         self._cached_target_temp: float | None = None
         self._cached_hvac_mode = HVACMode.OFF
@@ -346,7 +353,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
     @override
     def hvac_mode(self) -> HVACMode:
         """Return hvac operation mode."""
-        if time.time() - self._last_command_time < self.wait_time:
+        if self._command_pending():
             return self._cached_hvac_mode
         if not self._device:
             return HVACMode.OFF
@@ -385,10 +392,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
     @override
     def fan_mode(self) -> str | None:
         """Return the fan setting."""
-        if (
-            time.time() - self._last_command_time < self.wait_time
-            and self._cached_fan_mode is not None
-        ):
+        if self._command_pending() and self._cached_fan_mode is not None:
             return self._cached_fan_mode
         if not self._device:
             return None
@@ -425,10 +429,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
     @override
     def swing_mode(self) -> str | None:
         """Return the swing setting."""
-        if (
-            time.time() - self._last_command_time < self.wait_time
-            and self._cached_swing_mode is not None
-        ):
+        if self._command_pending() and self._cached_swing_mode is not None:
             return self._cached_swing_mode
         if not self._device:
             return None
@@ -462,42 +463,77 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
     @override
     def supported_features(self) -> ClimateEntityFeature:
         """Return the list of supported features."""
-        features = (
-            ClimateEntityFeature.TARGET_TEMPERATURE
-            | ClimateEntityFeature.FAN_MODE
-            | ClimateEntityFeature.SWING_MODE
-            | ClimateEntityFeature.TURN_ON
-            | ClimateEntityFeature.TURN_OFF
-        )
-
-        # Type check: only type 009 devices support swing functionality
-        if self._current_type_code != "009":
-            features &= ~ClimateEntityFeature.SWING_MODE
-
-        # If swing modes count <= 1 (only auto mode), hide swing setting
-        if self._attr_swing_modes and len(self._attr_swing_modes) <= 1:
-            features &= ~ClimateEntityFeature.SWING_MODE
-        # Decide whether to support target temperature setting based on current mode
+        features = ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
         current_mode = self.hvac_mode
-        if current_mode not in [HVACMode.COOL, HVACMode.HEAT]:
-            features &= ~ClimateEntityFeature.TARGET_TEMPERATURE
+        if current_mode not in (HVACMode.FAN_ONLY, HVACMode.DRY, HVACMode.AUTO):
+            features |= ClimateEntityFeature.TARGET_TEMPERATURE
+        if current_mode != HVACMode.DRY and self.fan_modes:
+            features |= ClimateEntityFeature.FAN_MODE
+        if (
+            self._current_type_code == "009"
+            and self._attr_swing_modes
+            and len(self._attr_swing_modes) > 1
+        ):
+            features |= ClimateEntityFeature.SWING_MODE
+        return features
 
-        # Disable fan mode setting in dehumidification mode
-        if current_mode == HVACMode.DRY:
-            features &= ~ClimateEntityFeature.FAN_MODE
+    def _command_pending(self) -> bool:
+        """Return whether a recent command should still mask device state."""
+        return time.monotonic() - self._last_command_time < self.wait_time
 
-        return ClimateEntityFeature(features)
+    def _cache_command_state(
+        self,
+        *,
+        hvac_mode: HVACMode | None = None,
+        fan_mode: str | None = None,
+        swing_mode: str | None = None,
+    ) -> None:
+        """Remember the state to show until the command cooldown ends."""
+        self._cached_hvac_mode = hvac_mode or self.hvac_mode
+        if fan_mode is None:
+            fan_mode = self.fan_mode
+        self._cached_fan_mode = fan_mode or None
+        if swing_mode is None:
+            swing_mode = self.swing_mode
+        self._cached_swing_mode = swing_mode or SWING_OFF
+        target_temp = self.native_target_temperature
+        self._cached_target_temp = target_temp if target_temp is not None else None
+        self._last_command_time = time.monotonic()
+        if self._cooldown_unsub is not None:
+            self._cooldown_unsub()
+        self._cooldown_unsub = async_call_later(
+            self.hass, self.wait_time, self._async_publish_after_cooldown
+        )
+        self.async_write_ha_state()
+
+    @callback
+    def _async_publish_after_cooldown(self, _now: datetime) -> None:
+        """Publish coordinator state once the command cooldown has elapsed."""
+        self._cooldown_unsub = None
+        self._last_command_time = 0.0
+        super()._handle_coordinator_update()
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Cancel the cooldown callback."""
+        if self._cooldown_unsub is not None:
+            self._cooldown_unsub()
+            self._cooldown_unsub = None
+        await super().async_will_remove_from_hass()
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        # Check if current mode allows temperature setting
-        current_mode = self.hvac_mode
-        if current_mode in [HVACMode.FAN_ONLY, HVACMode.DRY, HVACMode.AUTO]:
-            _LOGGER.debug(
-                "Temperature setting is not allowed in current mode: %s", current_mode
+        hvac_mode: HVACMode | None = kwargs.get(ATTR_HVAC_MODE)
+        if hvac_mode is not None:
+            await self.async_set_hvac_mode(hvac_mode)
+
+        mode = hvac_mode if hvac_mode is not None else self.hvac_mode
+        if mode in (HVACMode.FAN_ONLY, HVACMode.DRY, HVACMode.AUTO):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="temperature_not_allowed",
             )
-            return
 
         temperature = kwargs.get(ATTR_TEMPERATURE)
         _LOGGER.debug("Setting temperature: %s: %s", kwargs, temperature)
@@ -525,16 +561,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         """Set new target hvac mode."""
         if not self._device_id:
             return
-        # Update cache and timestamp
-        self._cached_hvac_mode = hvac_mode
-        fan_mode = self.fan_mode
-        self._cached_fan_mode = fan_mode or None
-        swing_mode = self.swing_mode
-        self._cached_swing_mode = swing_mode or SWING_OFF
-        target_temp = self.native_target_temperature
-        self._cached_target_temp = target_temp if target_temp is not None else None
-        self._last_command_time = time.time()
-        self.async_write_ha_state()
+        self._cache_command_state(hvac_mode=hvac_mode)
         if hvac_mode == HVACMode.OFF:
             await self.async_turn_off()
             return
@@ -599,17 +626,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         """Set new target fan mode."""
         if not self._device_id:
             return
-        # Update cache and timestamp
-        self._cached_fan_mode = fan_mode
-        self._cached_hvac_mode = self.hvac_mode
-        swing_mode_val = self.swing_mode
-        self._cached_swing_mode = swing_mode_val or SWING_OFF
-        target_temp_val = self.native_target_temperature
-        self._cached_target_temp = (
-            target_temp_val if target_temp_val is not None else None
-        )
-        self._last_command_time = time.time()
-        self.async_write_ha_state()
+        self._cache_command_state(fan_mode=fan_mode)
 
         try:
             # Map HA fan mode constant to standard string using the global mapping
@@ -650,17 +667,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         """Set new target swing operation."""
         if not self._device_id:
             return
-        # Update cache and timestamp
-        self._cached_swing_mode = swing_mode
-        self._cached_hvac_mode = self.hvac_mode
-        fan_mode_val = self.fan_mode
-        self._cached_fan_mode = fan_mode_val or None
-        target_temp_val = self.native_target_temperature
-        self._cached_target_temp = (
-            target_temp_val if target_temp_val is not None else None
-        )
-        self._last_command_time = time.time()
-        self.async_write_ha_state()
+        self._cache_command_state(swing_mode=swing_mode)
         try:
             properties: dict[str, str] = {}
 
@@ -765,6 +772,5 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         device = self._coordinator.get_device(device_id)
         if not device:
             _LOGGER.warning("Device %s not found during sensor update", device_id)
-        # Only handle coordinator update after timeout
-        if time.time() - self._last_command_time >= self.wait_time:
+        if not self._command_pending():
             super()._handle_coordinator_update()

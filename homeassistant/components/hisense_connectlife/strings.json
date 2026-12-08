@@ -32,6 +32,9 @@
     "oauth_implementation_unavailable": {
       "message": "OAuth2 implementation is temporarily unavailable."
     },
+    "temperature_not_allowed": {
+      "message": "This device cannot set a temperature in the current mode."
+    },
     "update_failed": {
       "message": "Error communicating with ConnectLife."
     }

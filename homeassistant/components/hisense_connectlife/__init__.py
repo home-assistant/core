@@ -1,13 +1,15 @@
 """The Hisense ConnectLife integration."""
 
-import logging
-
-from aiohttp import ClientError, ClientResponseError
+from aiohttp import ClientError
 from connectlife_cloud import HisenseApiClient
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    OAuth2TokenRequestReauthError,
+)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.config_entry_oauth2_flow import (
@@ -17,12 +19,8 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 )
 from homeassistant.helpers.typing import ConfigType
 
-from .config_flow import OAuth2FlowHandler
 from .const import DOMAIN
 from .coordinator import HisenseConnectLifeConfigEntry, HisenseDataUpdateCoordinator
-from .oauth2 import HisenseOAuth2Implementation
-
-_LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -31,11 +29,23 @@ PLATFORMS: list[Platform] = [Platform.CLIMATE]
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Hisense ConnectLife component."""
-    OAuth2FlowHandler.async_register_implementation(
-        hass,
-        HisenseOAuth2Implementation(hass),
-    )
     return True
+
+
+async def _async_ensure_token_valid(oauth_session: OAuth2Session) -> None:
+    """Refresh the token, treating rate limits as retryable."""
+    try:
+        await oauth_session.async_ensure_token_valid()
+    except OAuth2TokenRequestReauthError as err:
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key="config_entry_auth_failed",
+        ) from err
+    except ClientError as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="config_entry_not_ready",
+        ) from err
 
 
 async def async_setup_entry(
@@ -51,26 +61,10 @@ async def async_setup_entry(
         ) from err
 
     oauth_session = OAuth2Session(hass, entry, implementation)
-    try:
-        await oauth_session.async_ensure_token_valid()
-    except ClientResponseError as err:
-        if 400 <= err.status < 500:
-            raise ConfigEntryAuthFailed(
-                translation_domain=DOMAIN,
-                translation_key="config_entry_auth_failed",
-            ) from err
-        raise ConfigEntryNotReady(
-            translation_domain=DOMAIN,
-            translation_key="config_entry_not_ready",
-        ) from err
-    except ClientError as err:
-        raise ConfigEntryNotReady(
-            translation_domain=DOMAIN,
-            translation_key="config_entry_not_ready",
-        ) from err
+    await _async_ensure_token_valid(oauth_session)
 
     async def async_token_getter() -> str:
-        await oauth_session.async_ensure_token_valid()
+        await _async_ensure_token_valid(oauth_session)
         return oauth_session.token["access_token"]
 
     api_client = HisenseApiClient(

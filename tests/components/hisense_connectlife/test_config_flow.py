@@ -102,3 +102,44 @@ async def test_duplicate_flow(
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+@pytest.mark.parametrize("token_kind", ["malformed", "missing_sub"])
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_invalid_access_token(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    token_kind: str,
+) -> None:
+    """Abort when the access token is not a JWT or has no subject."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass,
+        {
+            "flow_id": result["flow_id"],
+            "redirect_uri": REDIRECT_URL,
+        },
+    )
+    client = await hass_client_no_auth()
+    await client.get(f"{REDIRECT_PATH}?code=abcd&state={state}")
+    if token_kind == "malformed":
+        access_token = "not-a-jwt"
+    else:
+        access_token = config_entry_oauth2_flow._encode_jwt(hass, {"name": "hisense"})
+    aioclient_mock.post(
+        OAUTH2_TOKEN,
+        json={
+            "refresh_token": "mock-refresh-token",
+            "access_token": access_token,
+            "token_type": "Bearer",
+            "expires_in": 60,
+        },
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "oauth_error"

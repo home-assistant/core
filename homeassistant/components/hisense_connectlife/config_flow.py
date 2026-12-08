@@ -37,7 +37,9 @@ class OAuth2FlowHandler(
                 options={"verify_signature": False},
             )["sub"]
         except InvalidTokenError, KeyError, TypeError:
-            return self.async_abort(reason="oauth_error")
+            return self.async_abort(
+                reason="oauth_error", translation_domain="homeassistant"
+            )
 
         await self.async_set_unique_id(unique_id)
         self._abort_if_unique_id_configured()
