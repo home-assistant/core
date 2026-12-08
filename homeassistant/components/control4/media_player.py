@@ -363,7 +363,7 @@ class Control4Room(Control4Entity, MediaPlayerEntity, RestoreEntity):
     @override
     def volume_level(self) -> float | None:
         """Get the volume level."""
-        # Rooms whose volume is not controlled by the director report a string
+        # A room with no device reporting its volume level returns a string
         try:
             return float(self.coordinator.data[self._idx][CONTROL4_VOLUME_STATE]) / 100
         except TypeError, ValueError:
