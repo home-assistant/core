@@ -136,6 +136,25 @@ def test_plan_consolidation_moves_devices(
             id="kept_bridge_keeps_the_shared_entity",
         ),
         pytest.param(
+            {
+                "main": ["light.a1", "light.a2", "light.a3"],
+                "big": ["light.b1", "light.b2", "light.b3"],
+                "small": ["light.c1"],
+            },
+            {"main": ["doorbell"], "big": ["doorbell"]},
+            3,
+            0,
+            Consolidation(
+                entities={
+                    "main": ["light.a1", "light.a2", "light.a3"],
+                    "big": ["light.b1", "light.b2", "light.b3"],
+                    "small": ["light.c1"],
+                },
+                removed_bridges=[],
+            ),
+            id="device_on_each_kept_bridge_takes_a_slot",
+        ),
+        pytest.param(
             {"main": ["light.a"], "other": []},
             {},
             1,
