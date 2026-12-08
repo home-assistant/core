@@ -1170,7 +1170,7 @@ async def test_tts_partial_format_from_media_player(
 @pytest.mark.parametrize(
     ("device_audio_settings", "expected_audio_settings"),
     [
-        (
+        pytest.param(
             VoiceAssistantAudioSettings(
                 noise_suppression_level=3, auto_gain=20, volume_multiplier=2.0
             ),
@@ -1180,17 +1180,34 @@ async def test_tts_partial_format_from_media_player(
                 volume_multiplier=2.0,
                 silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT),
             ),
+            id="device_settings",
         ),
-        (
+        # What aioesphomeapi decodes when a satellite leaves out audio settings
+        pytest.param(
             VoiceAssistantAudioSettings(
                 noise_suppression_level=0, auto_gain=0, volume_multiplier=0.0
             ),
             AudioSettings(
-                noise_suppression_level=0,
-                auto_gain_dbfs=0,
-                volume_multiplier=1.0,
+                silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT)
+            ),
+            id="unset",
+        ),
+        pytest.param(
+            VoiceAssistantAudioSettings(
+                noise_suppression_level=2, auto_gain=0, volume_multiplier=0.0
+            ),
+            AudioSettings(
+                noise_suppression_level=2,
                 silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT),
             ),
+            id="unset_volume_multiplier",
+        ),
+        pytest.param(
+            VoiceAssistantAudioSettings(volume_multiplier=-1.0),
+            AudioSettings(
+                silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT)
+            ),
+            id="negative_volume_multiplier",
         ),
     ],
 )

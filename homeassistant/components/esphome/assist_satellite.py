@@ -688,6 +688,13 @@ class EsphomeAssistSatellite(
             self._active_audio_channel,
         )
 
+        # Satellites that leave out audio settings send 0, which would silence them
+        volume_multiplier = (
+            audio_settings.volume_multiplier
+            if audio_settings.volume_multiplier > 0
+            else 1.0
+        )
+
         async def run_pipeline() -> None:
             task = asyncio.current_task()
             try:
@@ -703,7 +710,7 @@ class EsphomeAssistSatellite(
                         audio_settings=AudioSettings(
                             noise_suppression_level=audio_settings.noise_suppression_level,
                             auto_gain_dbfs=audio_settings.auto_gain,
-                            volume_multiplier=audio_settings.volume_multiplier or 1.0,
+                            volume_multiplier=volume_multiplier,
                         ),
                     )
                     # A legacy speaker receives the reply on the microphone's UDP socket.
