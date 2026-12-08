@@ -1,6 +1,6 @@
 """Support for KNX sensor entities."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -169,27 +169,40 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-def _to_native_value(value: Any) -> StateType | date | datetime:
-    """Convert a decoded KNX value to a sensor value.
-
-    Date and datetime values that do not form a valid date or point in time
-    (eg. fields flagged as invalid in DPT 19.001) resolve to `None`.
-    """
+def _date_value(value: KNXDate) -> date | None:
+    """Convert a KNX date to a date. `None` if it is no valid date."""
     try:
-        if isinstance(value, KNXDateTime):
-            # KNX transmits local time without timezone information
-            return value.as_datetime().replace(tzinfo=dt_util.get_default_time_zone())
-        if isinstance(value, KNXDate):
-            return value.as_date()
+        return value.as_date()
     except ValueError:
         return None
-    return value  # type: ignore[no-any-return]
+
+
+def _datetime_value(value: KNXDateTime) -> datetime | None:
+    """Convert a KNX datetime to a datetime.
+
+    `None` if it does not form a point in time (eg. fields flagged as invalid).
+    """
+    try:
+        # KNX transmits local time without timezone information
+        return value.as_datetime().replace(tzinfo=dt_util.get_default_time_zone())
+    except ValueError:
+        return None
+
+
+type _ValueConverter = Callable[[Any], date | datetime | None]
+
+# DPTs whose decoded value needs conversion to be used as sensor value
+_VALUE_CONVERTERS: Mapping[str, _ValueConverter] = {
+    "11.001": _date_value,
+    "19.001": _datetime_value,
+}
 
 
 class _KnxSensor(RestoreSensor, _KnxEntityBase):
     """Representation of a KNX sensor."""
 
     _device: XknxSensor
+    _value_converter: _ValueConverter | None = None
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -211,7 +224,10 @@ class _KnxSensor(RestoreSensor, _KnxEntityBase):
     @override
     def after_update_callback(self, device: XknxDevice) -> None:
         """Call after device was updated."""
-        self._attr_native_value = _to_native_value(self._device.resolve_state())
+        value = self._device.resolve_state()
+        if self._value_converter is not None and value is not None:
+            value = self._value_converter(value)
+        self._attr_native_value = value
         if telegram := self._device.last_telegram:
             self._attr_extra_state_attributes[ATTR_SOURCE] = str(
                 telegram.source_address
@@ -243,6 +259,7 @@ class KnxYamlSensor(_KnxSensor, KnxYamlEntity):
         )
         dpt_string = self._device.sensor_value.dpt_class.dpt_number_str()
         dpt_info = get_supported_dpts()[dpt_string]
+        self._value_converter = _VALUE_CONVERTERS.get(dpt_string)
 
         self._attr_device_class = config.get(
             CONF_DEVICE_CLASS,
@@ -281,6 +298,7 @@ class KnxUiSensor(_KnxSensor, KnxUiEntity):
         dpt_string = knx_conf.ga_sensor.dpt
         assert dpt_string is not None  # required for sensor
         dpt_info = get_supported_dpts()[dpt_string]
+        self._value_converter = _VALUE_CONVERTERS.get(dpt_string)
 
         self._device = XknxSensor(
             knx_module.xknx,
