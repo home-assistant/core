@@ -3,22 +3,21 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_FAN_MODE,
+    ClimateService,
+    ClimateServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -47,15 +46,15 @@ async def test_climate_entities(
         (
             "air_conditioner",
             "climate.test_air_conditioner",
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: "auto"},
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: "auto"},
             "auto",
         ),
         (
             "air_conditioner1",
             "climate.test_air_conditioner1",
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: "auto"},
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: "auto"},
             "nature",
         ),
     ],
@@ -80,7 +79,7 @@ async def test_fan_mode_service_calls(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id, **service_data},
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
         blocking=True,
     )
 
@@ -105,7 +104,7 @@ async def test_service_call_connection_error_raises_home_assistant_error(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_FAN_MODE,
-            {ATTR_ENTITY_ID: "climate.test_air_conditioner", "fan_mode": "low"},
+            ClimateService.SET_FAN_MODE,
+            {TargetKey.ENTITY_ID: "climate.test_air_conditioner", "fan_mode": "low"},
             blocking=True,
         )

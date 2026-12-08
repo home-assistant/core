@@ -1,5 +1,10 @@
 """Support for Tuya number."""
 
+# Tuya drops the device class at runtime when a device reports a unit that
+# doesn't fit it. The translation key then still gives the entity its name,
+# so it is not redundant here.
+# pylint: disable=home-assistant-redundant-translation-key
+
 from dataclasses import dataclass
 from typing import override
 
@@ -32,12 +37,34 @@ from .const import (
 )
 from .coordinator import TuyaConfigEntry
 from .entity import TuyaEntity, TuyaEntityDescription, get_child_device_info
-from .util import get_device_temp_unit_convert
+from .util import get_device_temp_unit_convert, has_multiple_switch_channels
 
 
 @dataclass(frozen=True)
 class TuyaNumberEntityDescription(TuyaEntityDescription, NumberEntityDescription):
     """Describes a Tuya number entity."""
+
+
+def _channel_countdowns(channels: int) -> tuple[TuyaNumberEntityDescription, ...]:
+    """Build countdown descriptions for indexed switch channels.
+
+    The device runs the countdown itself and toggles the channel when it reaches
+    zero, so it keeps working without Home Assistant. Setting it to 0 cancels it.
+    """
+    return tuple(
+        TuyaNumberEntityDescription(
+            key=f"countdown_{index}",
+            translation_key="countdown",
+            device_class=NumberDeviceClass.DURATION,
+            native_unit_of_measurement=UnitOfTime.SECONDS,
+            entity_category=EntityCategory.CONFIG,
+            channel_index=index,
+            channel_condition=lambda device: has_multiple_switch_channels(
+                device, channels
+            ),
+        )
+        for index in range(1, channels + 1)
+    )
 
 
 NUMBERS: dict[DeviceCategory, tuple[TuyaNumberEntityDescription, ...]] = {
@@ -102,16 +129,41 @@ NUMBERS: dict[DeviceCategory, tuple[TuyaNumberEntityDescription, ...]] = {
         # Two-channel current transformer meters warn above these thresholds
         TuyaNumberEntityDescription(
             key=DPCode.WARN_POWER1,
-            translation_key="indexed_power_warning_threshold",
-            translation_placeholders={"index": "1"},
+            translation_key="power_warning_threshold",
             device_class=NumberDeviceClass.POWER,
             entity_category=EntityCategory.CONFIG,
+            channel_index=1,
+            channel_condition=lambda device: DPCode.WARN_POWER2 in device.status_range,
         ),
         TuyaNumberEntityDescription(
             key=DPCode.WARN_POWER2,
-            translation_key="indexed_power_warning_threshold",
-            translation_placeholders={"index": "2"},
+            translation_key="power_warning_threshold",
             device_class=NumberDeviceClass.POWER,
+            entity_category=EntityCategory.CONFIG,
+            channel_index=2,
+            channel_condition=lambda device: DPCode.WARN_POWER2 in device.status_range,
+        ),
+        *_channel_countdowns(6),
+    ),
+    DeviceCategory.DGHSXJ: (
+        TuyaNumberEntityDescription(
+            key=DPCode.BASIC_DEVICE_VOLUME,
+            translation_key="volume",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        TuyaNumberEntityDescription(
+            key=DPCode.IPC_BRIGHT,
+            translation_key="video_brightness",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        TuyaNumberEntityDescription(
+            key=DPCode.IPC_CONTRAST,
+            translation_key="video_contrast",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        TuyaNumberEntityDescription(
+            key=DPCode.IPC_SHARP,
+            translation_key="video_sharpness",
             entity_category=EntityCategory.CONFIG,
         ),
     ),
@@ -151,6 +203,13 @@ NUMBERS: dict[DeviceCategory, tuple[TuyaNumberEntityDescription, ...]] = {
             key=DPCode.TARGET_DIS_CLOSEST,
             translation_key="target_dis_closest",
             device_class=NumberDeviceClass.DISTANCE,
+        ),
+    ),
+    DeviceCategory.HWSB: (
+        TuyaNumberEntityDescription(
+            key=DPCode.SPEED_SET,
+            translation_key="speed",
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         ),
     ),
     DeviceCategory.JSQ: (
@@ -291,6 +350,13 @@ NUMBERS: dict[DeviceCategory, tuple[TuyaNumberEntityDescription, ...]] = {
             key=DPCode.ALARM_TIME,
             translation_key="time",
             entity_category=EntityCategory.CONFIG,
+        ),
+    ),
+    DeviceCategory.SJZ: (
+        TuyaNumberEntityDescription(
+            key=DPCode.HEIGHT,
+            translation_key="height",
+            device_class=NumberDeviceClass.DISTANCE,
         ),
     ),
     DeviceCategory.SP: (
@@ -479,9 +545,6 @@ NUMBERS: dict[DeviceCategory, tuple[TuyaNumberEntityDescription, ...]] = {
         ),
     ),
 }
-
-# Smart Camera - Low power consumption camera (duplicate of `sp`)
-NUMBERS[DeviceCategory.DGHSXJ] = NUMBERS[DeviceCategory.SP]
 
 
 async def async_setup_entry(

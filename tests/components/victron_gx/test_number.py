@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock
 
+from pytest_homeassistant.common import MockConfigEntry
 from victron_mqtt import Hub as VictronVenusHub
 from victron_mqtt.testing import finalize_injection, inject_message
 
@@ -12,8 +13,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import MOCK_INSTALLATION_ID
-
-from tests.common import MockConfigEntry
 
 
 async def test_victron_number_with_step(
@@ -38,7 +37,7 @@ async def test_victron_number_with_step(
     )
     assert len(entities) == 1
     entity = entities[0]
-    assert entity.entity_id == "number.victron_venus_ess_max_charge_voltage"
+    assert entity.entity_id == "number.victron_venus_dvcc_maximum_charge_voltage"
     assert (
         entity.unique_id
         == f"{MOCK_INSTALLATION_ID}_system_0_system_ess_max_charge_voltage"

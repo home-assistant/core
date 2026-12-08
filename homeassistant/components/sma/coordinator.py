@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from pysma import (
     ModbusControl,
@@ -18,12 +18,18 @@ from pysma import (
 from pysma.helpers import DeviceInfo
 from pysma.sensor import Sensors
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import DEFAULT_SCAN_INTERVAL, DOMAIN
+
+if TYPE_CHECKING:
+    from . import SMAConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,12 +46,12 @@ class SMACoordinatorData:
 class SMADataUpdateCoordinator(DataUpdateCoordinator[SMACoordinatorData]):
     """Data Update Coordinator for SMA."""
 
-    config_entry: ConfigEntry
+    config_entry: SMAConfigEntry
 
     def __init__(
         self,
         hass: HomeAssistant,
-        config_entry: ConfigEntry,
+        config_entry: SMAConfigEntry,
         sma: SMAWebConnect,
         sma_modbus: SMAModbus | None,
     ) -> None:
@@ -115,10 +121,12 @@ class SMADataUpdateCoordinator(DataUpdateCoordinator[SMACoordinatorData]):
         """Update the used SMA sensors."""
         try:
             await self.sma.read(self._sensors)
-        except (
-            SmaReadException,
-            SmaConnectionException,
-        ) as err:
+        except SmaConnectionException as err:
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN,
+                translation_key="cannot_connect",
+            ) from err
+        except SmaReadException as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="cannot_connect",

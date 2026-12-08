@@ -7,24 +7,22 @@ from aioshelly.block_device import Block
 from aioshelly.const import MODEL_BULB, RPC_GENERATIONS
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_TRANSITION,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
     LightEntity,
     LightEntityDescription,
     LightEntityFeature,
+    LightServiceArgument,
     brightness_supported,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import color as color_util
 
 from .const import (
     BLOCK_MAX_TRANSITION_TIME_MS,
+    DOMAIN,
     DUAL_MODE_LIGHT_MODELS,
     KELVIN_MAX_VALUE,
     KELVIN_MIN_VALUE_COLOR,
@@ -44,6 +42,7 @@ from .entity import (
     ShellyRpcAttributeEntity,
     async_setup_entry_block,
     async_setup_entry_rpc,
+    rpc_call,
 )
 from .utils import (
     async_remove_orphaned_entities,
@@ -53,6 +52,7 @@ from .utils import (
     get_rpc_key_id,
     is_block_channel_type_light,
     is_rpc_channel_type_light,
+    is_rpc_ledstrip_control_available,
     percentage_to_brightness,
 )
 
@@ -279,24 +279,31 @@ class BlockShellyLight(ShellyBlockAttributeEntity, LightEntity):
         supported_color_modes = self._attr_supported_color_modes
         params: dict[str, Any] = {"turn": "on"}
 
-        if ATTR_TRANSITION in kwargs:
+        if LightServiceArgument.TRANSITION in kwargs:
             params["transition"] = min(
-                int(kwargs[ATTR_TRANSITION] * 1000), BLOCK_MAX_TRANSITION_TIME_MS
+                int(kwargs[LightServiceArgument.TRANSITION] * 1000),
+                BLOCK_MAX_TRANSITION_TIME_MS,
             )
 
-        if ATTR_BRIGHTNESS in kwargs and brightness_supported(supported_color_modes):
+        if LightServiceArgument.BRIGHTNESS in kwargs and brightness_supported(
+            supported_color_modes
+        ):
             if hasattr(self.block, "gain"):
-                params["gain"] = brightness_to_percentage(kwargs[ATTR_BRIGHTNESS])
+                params["gain"] = brightness_to_percentage(
+                    kwargs[LightServiceArgument.BRIGHTNESS]
+                )
             if hasattr(self.block, "brightness"):
-                params["brightness"] = brightness_to_percentage(kwargs[ATTR_BRIGHTNESS])
+                params["brightness"] = brightness_to_percentage(
+                    kwargs[LightServiceArgument.BRIGHTNESS]
+                )
 
         if (
-            ATTR_COLOR_TEMP_KELVIN in kwargs
+            LightServiceArgument.COLOR_TEMP_KELVIN in kwargs
             and ColorMode.COLOR_TEMP in supported_color_modes
         ):
             # Color temperature change - used only in white mode,
             # switch device mode to white
-            color_temp = kwargs[ATTR_COLOR_TEMP_KELVIN]
+            color_temp = kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             set_mode = "white"
             params["temp"] = int(
                 min(
@@ -305,35 +312,48 @@ class BlockShellyLight(ShellyBlockAttributeEntity, LightEntity):
                 )
             )
 
-        if ATTR_RGB_COLOR in kwargs and ColorMode.RGB in supported_color_modes:
+        if (
+            LightServiceArgument.RGB_COLOR in kwargs
+            and ColorMode.RGB in supported_color_modes
+        ):
             # Color channels change - used only in color mode,
             # switch device mode to color
             set_mode = "color"
-            (params["red"], params["green"], params["blue"]) = kwargs[ATTR_RGB_COLOR]
+            (params["red"], params["green"], params["blue"]) = kwargs[
+                LightServiceArgument.RGB_COLOR
+            ]
 
-        if ATTR_RGBW_COLOR in kwargs and ColorMode.RGBW in supported_color_modes:
+        if (
+            LightServiceArgument.RGBW_COLOR in kwargs
+            and ColorMode.RGBW in supported_color_modes
+        ):
             # Color channels change - used only in color mode,
             # switch device mode to color
             set_mode = "color"
             (params["red"], params["green"], params["blue"], params["white"]) = kwargs[
-                ATTR_RGBW_COLOR
+                LightServiceArgument.RGBW_COLOR
             ]
 
-        if ATTR_EFFECT in kwargs and ATTR_COLOR_TEMP_KELVIN not in kwargs:
+        if (
+            LightServiceArgument.EFFECT in kwargs
+            and LightServiceArgument.COLOR_TEMP_KELVIN not in kwargs
+        ):
             # Color effect change - used only in color mode, switch device mode to color
             set_mode = "color"
             if self.coordinator.model == MODEL_BULB:
                 effect_dict = SHBLB_1_RGB_EFFECTS
             else:
                 effect_dict = STANDARD_RGB_EFFECTS
-            if kwargs[ATTR_EFFECT] in effect_dict.values():
+            if kwargs[LightServiceArgument.EFFECT] in effect_dict.values():
                 params["effect"] = [
-                    k for k, v in effect_dict.items() if v == kwargs[ATTR_EFFECT]
+                    k
+                    for k, v in effect_dict.items()
+                    if v == kwargs[LightServiceArgument.EFFECT]
                 ][0]
             else:
                 LOGGER.error(
                     "Effect '%s' not supported by device %s",
-                    kwargs[ATTR_EFFECT],
+                    kwargs[LightServiceArgument.EFFECT],
                     self.coordinator.model,
                 )
 
@@ -352,9 +372,10 @@ class BlockShellyLight(ShellyBlockAttributeEntity, LightEntity):
         """Turn off light."""
         params: dict[str, Any] = {"turn": "off"}
 
-        if ATTR_TRANSITION in kwargs:
+        if LightServiceArgument.TRANSITION in kwargs:
             params["transition"] = min(
-                int(kwargs[ATTR_TRANSITION] * 1000), BLOCK_MAX_TRANSITION_TIME_MS
+                int(kwargs[LightServiceArgument.TRANSITION] * 1000),
+                BLOCK_MAX_TRANSITION_TIME_MS,
             )
 
         self.control_result = await self.set_state(**params)
@@ -378,7 +399,7 @@ class RpcShellyLightBase(ShellyRpcAttributeEntity, LightEntity):
     """Base Entity for RPC based Shelly devices."""
 
     entity_description: RpcLightDescription
-    _component: str = "Light"
+    _id: int
 
     def __init__(
         self,
@@ -406,7 +427,7 @@ class RpcShellyLightBase(ShellyRpcAttributeEntity, LightEntity):
 
     @property
     @override
-    def rgb_color(self) -> tuple[int, int, int]:
+    def rgb_color(self) -> tuple[int, int, int] | None:
         """Return the rgb color value [int, int, int]."""
         return cast(tuple, self.status["rgb"])
 
@@ -422,63 +443,75 @@ class RpcShellyLightBase(ShellyRpcAttributeEntity, LightEntity):
         """Return the CT color value in Kelvin."""
         return cast(int, self.status["ct"])
 
+    async def _async_set(self, params: dict[str, Any]) -> None:
+        """Set the light parameters."""
+        await self.coordinator.device.light_set(self._id, params)
+
+    @rpc_call
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on light."""
-        params: dict[str, Any] = {"id": self._id, "on": True}
+        params: dict[str, Any] = {"on": True}
 
-        if ATTR_BRIGHTNESS in kwargs:
-            params["brightness"] = brightness_to_percentage(kwargs[ATTR_BRIGHTNESS])
-
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
-            params["ct"] = kwargs[ATTR_COLOR_TEMP_KELVIN]
-
-        if ATTR_TRANSITION in kwargs:
-            params["transition_duration"] = max(
-                kwargs[ATTR_TRANSITION], RPC_MIN_TRANSITION_TIME_SEC
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            params["brightness"] = brightness_to_percentage(
+                kwargs[LightServiceArgument.BRIGHTNESS]
             )
 
-        if ATTR_RGB_COLOR in kwargs:
-            params["rgb"] = list(kwargs[ATTR_RGB_COLOR])
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
+            params["ct"] = kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
 
-        if ATTR_RGBW_COLOR in kwargs:
-            params["rgb"] = list(kwargs[ATTR_RGBW_COLOR][:-1])
-            params["white"] = kwargs[ATTR_RGBW_COLOR][-1]
+        if LightServiceArgument.TRANSITION in kwargs:
+            params["transition_duration"] = max(
+                kwargs[LightServiceArgument.TRANSITION], RPC_MIN_TRANSITION_TIME_SEC
+            )
+
+        if LightServiceArgument.RGB_COLOR in kwargs:
+            params["rgb"] = list(kwargs[LightServiceArgument.RGB_COLOR])
+
+        if LightServiceArgument.RGBW_COLOR in kwargs:
+            params["rgb"] = list(kwargs[LightServiceArgument.RGBW_COLOR][:-1])
+            params["white"] = kwargs[LightServiceArgument.RGBW_COLOR][-1]
+
+        if LightServiceArgument.EFFECT in kwargs:
+            params["effect"] = kwargs[LightServiceArgument.EFFECT]
 
         if self.status.get("mode") is not None:
-            if ATTR_COLOR_TEMP_KELVIN in kwargs:
+            if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
                 params["mode"] = "cct"
-            elif ATTR_RGB_COLOR in kwargs:
+            elif LightServiceArgument.RGB_COLOR in kwargs:
                 params["mode"] = "rgb"
 
-        await self.call_rpc(f"{self._component}.Set", params)
+        await self._async_set(params)
 
+    @rpc_call
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off light."""
-        params: dict[str, Any] = {"id": self._id, "on": False}
+        params: dict[str, Any] = {"on": False}
 
-        if ATTR_TRANSITION in kwargs:
+        if LightServiceArgument.TRANSITION in kwargs:
             params["transition_duration"] = max(
-                kwargs[ATTR_TRANSITION], RPC_MIN_TRANSITION_TIME_SEC
+                kwargs[LightServiceArgument.TRANSITION], RPC_MIN_TRANSITION_TIME_SEC
             )
 
-        await self.call_rpc(f"{self._component}.Set", params)
+        await self._async_set(params)
 
 
 class RpcShellySwitchAsLight(RpcShellyLightBase):
     """Entity that controls a relay as light on RPC based Shelly devices."""
 
-    _component = "Switch"
-
     _attr_color_mode = ColorMode.ONOFF
     _attr_supported_color_modes = {ColorMode.ONOFF}
+
+    @override
+    async def _async_set(self, params: dict[str, Any]) -> None:
+        """Set the switch output."""
+        await self.coordinator.device.switch_set(self._id, params["on"])
 
 
 class RpcShellyLight(RpcShellyLightBase):
     """Entity that controls a light on RPC based Shelly devices."""
-
-    _component = "Light"
 
     _attr_color_mode = ColorMode.BRIGHTNESS
     _attr_supported_color_modes = {ColorMode.BRIGHTNESS}
@@ -487,8 +520,6 @@ class RpcShellyLight(RpcShellyLightBase):
 
 class RpcShellyCctLight(RpcShellyLightBase):
     """Entity that controls a CCT light on RPC based Shelly devices."""
-
-    _component = "CCT"
 
     _attr_color_mode = ColorMode.COLOR_TEMP
     _attr_supported_color_modes = {ColorMode.COLOR_TEMP}
@@ -510,11 +541,14 @@ class RpcShellyCctLight(RpcShellyLightBase):
             self._attr_min_color_temp_kelvin = KELVIN_MIN_VALUE_WHITE
             self._attr_max_color_temp_kelvin = KELVIN_MAX_VALUE
 
+    @override
+    async def _async_set(self, params: dict[str, Any]) -> None:
+        """Set the light parameters."""
+        await self.coordinator.device.cct_set(self._id, params)
+
 
 class RpcShellyRgbCctLight(RpcShellyLightBase):
     """Entity that controls a RGBCCT light on RPC based Shelly devices."""
-
-    _component = "RGBCCT"
 
     _attr_supported_color_modes = {ColorMode.COLOR_TEMP, ColorMode.RGB}
     _attr_supported_features = LightEntityFeature.TRANSITION
@@ -530,62 +564,239 @@ class RpcShellyRgbCctLight(RpcShellyLightBase):
 
         return ColorMode.RGB
 
+    @override
+    async def _async_set(self, params: dict[str, Any]) -> None:
+        """Set the light parameters."""
+        await self.coordinator.device.rgbcct_set(self._id, params)
+
+
+class RpcShellyLedStrip(RpcShellyLightBase):
+    """Entity that controls a LED strip on RPC based Shelly devices."""
+
+    _attr_color_mode = ColorMode.RGB
+    _attr_supported_color_modes = {ColorMode.RGB}
+    _attr_supported_features = LightEntityFeature.EFFECT
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """If light is on."""
+        return bool(self.status["on"])
+
+    @property
+    @override
+    def rgb_color(self) -> tuple[int, int, int] | None:
+        """Return the rgb color value, None if the current effect does not use it."""
+        if not is_rpc_ledstrip_control_available(
+            self.coordinator.config_entry.runtime_data.rpc_ledstrip_effects,
+            self.status,
+            "rgb",
+        ):
+            return None
+
+        return cast(tuple[int, int, int], tuple(self.status["rgb"]))
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn on light, rejecting a color the target effect does not use."""
+        if LightServiceArgument.RGB_COLOR in kwargs:
+            effect = kwargs.get(LightServiceArgument.EFFECT, self.status["effect"])
+            effects = self.coordinator.config_entry.runtime_data.rpc_ledstrip_effects
+            if (
+                effects is None
+                or (effect_info := effects.get(effect)) is None
+                or "rgb" not in effect_info["controls"]
+            ):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="ledstrip_effect_no_color",
+                    translation_placeholders={
+                        "effect": effect,
+                        "entity": self.entity_id,
+                    },
+                )
+
+        await super().async_turn_on(**kwargs)
+
+    @property
+    @override
+    def effect_list(self) -> list[str]:
+        """Return the list of supported effects."""
+        if (
+            effects := self.coordinator.config_entry.runtime_data.rpc_ledstrip_effects
+        ) is not None:
+            return list(effects)
+
+        return []
+
+    @property
+    @override
+    def effect(self) -> str:
+        """Return the current effect."""
+        return cast(str, self.status["effect"])
+
+    @override
+    async def _async_set(self, params: dict[str, Any]) -> None:
+        """Set the light parameters."""
+        await self.coordinator.device.ledstrip_set(self._id, params)
+
+
+class RpcShellyLedStripBackground(ShellyRpcAttributeEntity, LightEntity):
+    """Entity that controls the background color of LED strip effects."""
+
+    entity_description: RpcLightDescription
+    _id: int
+    _attr_color_mode = ColorMode.RGB
+    _attr_supported_color_modes = {ColorMode.RGB}
+    _last_bg_rgb: tuple[int, ...] = (255, 255, 255)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the current effect uses a background color."""
+        return super().available and is_rpc_ledstrip_control_available(
+            self.coordinator.config_entry.runtime_data.rpc_ledstrip_effects,
+            self.status,
+            "bg_rgb",
+        )
+
+    @property
+    def _bg_rgb(self) -> list[int]:
+        """Return the raw background color."""
+        return cast(list[int], self.status["bg_rgb"])
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """Return if the LED strip is on and the background color is not black."""
+        return bool(self.status["on"]) and any(self._bg_rgb)
+
+    @property
+    @override
+    def brightness(self) -> int:
+        """Return the brightness, the highest channel of the background color."""
+        return max(self._bg_rgb)
+
+    @property
+    @override
+    def rgb_color(self) -> tuple[int, int, int]:
+        """Return the background color at full brightness."""
+        return cast(
+            tuple[int, int, int],
+            color_util.match_max_scale((255,), tuple(self._bg_rgb)),
+        )
+
+    @rpc_call
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn on the LED strip with the background color."""
+        bg_rgb = tuple(self._bg_rgb) if any(self._bg_rgb) else self._last_bg_rgb
+        rgb = kwargs.get(LightServiceArgument.RGB_COLOR) or color_util.match_max_scale(
+            (255,), bg_rgb
+        )
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS) or max(bg_rgb)
+        await self.coordinator.device.ledstrip_set(
+            self._id,
+            {
+                "on": True,
+                "bg_rgb": list(color_util.match_max_scale((brightness,), rgb)),
+            },
+        )
+
+    @rpc_call
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Set the background color to black."""
+        # Keep the effect's stored background color when the strip is already off
+        if not self.status["on"]:
+            return
+        if any(self._bg_rgb):
+            self._last_bg_rgb = tuple(self._bg_rgb)
+        await self.coordinator.device.ledstrip_set(self._id, {"bg_rgb": [0, 0, 0]})
+
 
 class RpcShellyRgbLight(RpcShellyLightBase):
     """Entity that controls a RGB light on RPC based Shelly devices."""
-
-    _component = "RGB"
 
     _attr_color_mode = ColorMode.RGB
     _attr_supported_color_modes = {ColorMode.RGB}
     _attr_supported_features = LightEntityFeature.TRANSITION
 
+    @override
+    async def _async_set(self, params: dict[str, Any]) -> None:
+        """Set the light parameters."""
+        await self.coordinator.device.rgb_set(self._id, params)
+
 
 class RpcShellyRgbwLight(RpcShellyLightBase):
     """Entity that controls a RGBW light on RPC based Shelly devices."""
-
-    _component = "RGBW"
 
     _attr_color_mode = ColorMode.RGBW
     _attr_supported_color_modes = {ColorMode.RGBW}
     _attr_supported_features = LightEntityFeature.TRANSITION
 
+    @override
+    async def _async_set(self, params: dict[str, Any]) -> None:
+        """Set the light parameters."""
+        await self.coordinator.device.rgbw_set(self._id, params)
 
-LIGHTS: Final = {
-    "switch": RpcEntityDescription(
+
+LIGHTS: Final = (
+    RpcEntityDescription(
         key="switch",
+        components=("switch",),
         sub_key="output",
         removal_condition=lambda config, _status, key: (
             not is_rpc_channel_type_light(config, get_rpc_key_id(key))
         ),
         entity_class=RpcShellySwitchAsLight,
     ),
-    "light": RpcEntityDescription(
+    RpcEntityDescription(
         key="light",
+        components=("light",),
         sub_key="output",
         entity_class=RpcShellyLight,
     ),
-    "cct": RpcEntityDescription(
+    RpcEntityDescription(
         key="cct",
+        components=("cct",),
         sub_key="output",
         entity_class=RpcShellyCctLight,
     ),
-    "rgb": RpcEntityDescription(
+    RpcEntityDescription(
         key="rgb",
+        components=("rgb",),
         sub_key="output",
         entity_class=RpcShellyRgbLight,
     ),
-    "rgbcct": RpcEntityDescription(
+    RpcEntityDescription(
         key="rgbcct",
+        components=("rgbcct",),
         sub_key="output",
         entity_class=RpcShellyRgbCctLight,
     ),
-    "rgbw": RpcEntityDescription(
+    RpcEntityDescription(
         key="rgbw",
+        components=("rgbw",),
         sub_key="output",
         entity_class=RpcShellyRgbwLight,
     ),
-}
+    RpcEntityDescription(
+        key="ledstrip",
+        components=("ledstrip",),
+        sub_key="on",
+        translation_key="ledstrip",
+        entity_class=RpcShellyLedStrip,
+    ),
+    RpcLightDescription(
+        key="ledstrip_background",
+        components=("ledstrip",),
+        sub_key="bg_rgb",
+        translation_key="ledstrip_background",
+        supported=lambda _: True,
+        entity_class=RpcShellyLedStripBackground,
+    ),
+)
 
 
 @callback

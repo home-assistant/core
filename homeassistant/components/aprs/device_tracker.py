@@ -15,8 +15,6 @@ from homeassistant.components.device_tracker import (
 )
 from homeassistant.const import (
     ATTR_GPS_ACCURACY,
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     CONF_HOST,
     CONF_PASSWORD,
     CONF_TIMEOUT,
@@ -37,6 +35,8 @@ ATTR_COURSE = "course"
 ATTR_COMMENT = "comment"
 ATTR_FROM = "from"
 ATTR_FORMAT = "format"
+ATTR_LATITUDE = "latitude"
+ATTR_LONGITUDE = "longitude"
 ATTR_OBJECT_NAME = "object_name"
 ATTR_POS_AMBIGUITY = "posambiguity"
 ATTR_SPEED = "speed"
@@ -55,7 +55,9 @@ PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
     {
         probatio.Required(CONF_CALLSIGNS): probatio.EnsureList(),
         probatio.Required(CONF_USERNAME): cv.string,
-        probatio.Optional(CONF_PASSWORD, default=DEFAULT_PASSWORD): cv.string,
+        probatio.Optional(
+            probatio.Secret(CONF_PASSWORD), default=DEFAULT_PASSWORD
+        ): cv.string,
         probatio.Optional(CONF_HOST, default=DEFAULT_HOST): cv.string,
         probatio.Optional(CONF_TIMEOUT, default=DEFAULT_TIMEOUT): probatio.Coerce(
             float

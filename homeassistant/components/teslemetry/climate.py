@@ -9,33 +9,26 @@ from tesla_fleet_api.router import VehicleRouter
 from tesla_fleet_api.teslemetry import Vehicle
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     HVAC_MODES,
     ClimateEntity,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
+    ClimateServiceArgument,
     HVACMode,
+    RestoreClimate,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_HALVES,
-    PRECISION_WHOLE,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_HALVES, PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
 
-from . import TeslemetryConfigEntry
-from .const import DOMAIN, TeslemetryClimateSide
+from .const import TeslemetryClimateSide
 from .entity import (
     TeslemetryRootEntity,
     TeslemetryVehiclePollingEntity,
     TeslemetryVehicleStreamEntity,
 )
 from .helpers import handle_vehicle_command
-from .models import TeslemetryVehicleData
+from .models import TeslemetryConfigEntry, TeslemetryVehicleData
 
 DEFAULT_MIN_TEMP = 15
 DEFAULT_MAX_TEMP = 28
@@ -110,7 +103,7 @@ class TeslemetryClimateEntity(TeslemetryRootEntity, ClimateEntity):
 
     api: Vehicle | VehicleRouter
     _attr_precision = PRECISION_HALVES
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = [HVACMode.HEAT_COOL, HVACMode.OFF]
     _attr_preset_modes = list(PRESET_MODES.values())
     _attr_fan_modes = ["off", "bioweapon"]
@@ -120,7 +113,9 @@ class TeslemetryClimateEntity(TeslemetryRootEntity, ClimateEntity):
         """Set the climate state to on."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
 
-        await handle_vehicle_command(self.api.auto_conditioning_start())
+        await handle_vehicle_command(
+            self.hass, self.config_entry, self.api.auto_conditioning_start()
+        )
 
         self._attr_hvac_mode = HVACMode.HEAT_COOL
         self.async_write_ha_state()
@@ -130,7 +125,9 @@ class TeslemetryClimateEntity(TeslemetryRootEntity, ClimateEntity):
         """Set the climate state to off."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
 
-        await handle_vehicle_command(self.api.auto_conditioning_stop())
+        await handle_vehicle_command(
+            self.hass, self.config_entry, self.api.auto_conditioning_stop()
+        )
 
         self._attr_hvac_mode = HVACMode.OFF
         self._attr_preset_mode = self._attr_preset_modes[0]
@@ -141,18 +138,20 @@ class TeslemetryClimateEntity(TeslemetryRootEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the climate temperature."""
 
-        if temp := kwargs.get(ATTR_TEMPERATURE):
+        if temp := kwargs.get(ClimateServiceArgument.TEMPERATURE):
             self.raise_for_scope(Scope.VEHICLE_CMDS)
 
             await handle_vehicle_command(
+                self.hass,
+                self.config_entry,
                 self.api.set_temps(
                     driver_temp=temp,
                     passenger_temp=temp,
-                )
+                ),
             )
-            self._attr_target_temperature = temp
+            self._attr_native_target_temperature = temp
 
-        if mode := kwargs.get(ATTR_HVAC_MODE):
+        if mode := kwargs.get(ClimateServiceArgument.HVAC_MODE):
             # Set HVAC mode will call write_ha_state
             await self.async_set_hvac_mode(mode)
         else:
@@ -172,9 +171,11 @@ class TeslemetryClimateEntity(TeslemetryRootEntity, ClimateEntity):
         self.raise_for_scope(Scope.VEHICLE_CMDS)
 
         await handle_vehicle_command(
+            self.hass,
+            self.config_entry,
             self.api.set_climate_keeper_mode(
                 climate_keeper_mode=self._attr_preset_modes.index(preset_mode)
-            )
+            ),
         )
         self._attr_preset_mode = preset_mode
         if preset_mode == self._attr_preset_modes[0]:
@@ -189,10 +190,12 @@ class TeslemetryClimateEntity(TeslemetryRootEntity, ClimateEntity):
         self.raise_for_scope(Scope.VEHICLE_CMDS)
 
         await handle_vehicle_command(
+            self.hass,
+            self.config_entry,
             self.api.set_bioweapon_mode(
                 on=(fan_mode != "off"),
                 manual_override=True,
-            )
+            ),
         )
         self._attr_fan_mode = fan_mode
         if fan_mode == self._attr_fan_modes[1]:
@@ -237,8 +240,10 @@ class TeslemetryVehiclePollingClimateEntity(
         else:
             self._attr_hvac_mode = HVACMode.OFF
 
-        self._attr_current_temperature = self.get("climate_state_inside_temp")
-        self._attr_target_temperature = self.get(f"climate_state_{self.key}_setting")
+        self._attr_native_current_temperature = self.get("climate_state_inside_temp")
+        self._attr_native_target_temperature = self.get(
+            f"climate_state_{self.key}_setting"
+        )
         keeper_mode = self.get("climate_state_climate_keeper_mode")
         self._attr_preset_mode = (
             POLLING_PRESET_MODES.get(keeper_mode) if keeper_mode else None
@@ -256,7 +261,7 @@ class TeslemetryVehiclePollingClimateEntity(
 
 
 class TeslemetryStreamingClimateEntity(
-    TeslemetryClimateEntity, TeslemetryVehicleStreamEntity, RestoreEntity
+    TeslemetryClimateEntity, TeslemetryVehicleStreamEntity, RestoreClimate
 ):
     """Teslemetry steering wheel climate control."""
 
@@ -278,8 +283,8 @@ class TeslemetryStreamingClimateEntity(
 
         # Initialize defaults
         self._attr_hvac_mode = None
-        self._attr_current_temperature = None
-        self._attr_target_temperature = None
+        self._attr_native_current_temperature = None
+        self._attr_native_target_temperature = None
         self._attr_fan_mode = None
         self._attr_preset_mode = None
 
@@ -310,14 +315,15 @@ class TeslemetryStreamingClimateEntity(
             self._attr_hvac_mode = (
                 HVACMode(state.state) if state.state in HVAC_MODES else None
             )
-            self._attr_current_temperature = state.attributes.get(
-                ClimateEntityStateAttribute.CURRENT_TEMPERATURE
-            )
-            self._attr_target_temperature = state.attributes.get(
-                ClimateEntityStateAttribute.TARGET_TEMPERATURE
-            )
             self._attr_preset_mode = state.attributes.get(
                 ClimateEntityStateAttribute.PRESET_MODE
+            )
+        if (climate_data := await self.async_get_last_climate_data()) is not None:
+            self._attr_native_current_temperature = (
+                climate_data.native_current_temperature
+            )
+            self._attr_native_target_temperature = (
+                climate_data.native_target_temperature
             )
 
         self.async_on_remove(
@@ -362,7 +368,7 @@ class TeslemetryStreamingClimateEntity(
                 )
 
     def _async_handle_inside_temp(self, data: float | None) -> None:
-        self._attr_current_temperature = data
+        self._attr_native_current_temperature = data
         self.async_write_ha_state()
 
     def _async_handle_hvac_power(self, data: str | None) -> None:
@@ -370,7 +376,7 @@ class TeslemetryStreamingClimateEntity(
             None
             if data is None
             else HVACMode.HEAT_COOL
-            if data == "On"
+            if data in {"On", "Precondition"}
             else HVACMode.OFF
         )
         self.async_write_ha_state()
@@ -380,7 +386,7 @@ class TeslemetryStreamingClimateEntity(
         self.async_write_ha_state()
 
     def _async_handle_hvac_temperature_request(self, data: float | None) -> None:
-        self._attr_target_temperature = data
+        self._attr_native_target_temperature = data
         self.async_write_ha_state()
 
 
@@ -405,7 +411,7 @@ class TeslemetryCabinOverheatProtectionEntity(TeslemetryRootEntity, ClimateEntit
     _attr_target_temperature_step = 5
     _attr_min_temp = 30
     _attr_max_temp = 40
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = list(COP_MODES.values())
     _attr_entity_registry_enabled_default = False
 
@@ -425,18 +431,19 @@ class TeslemetryCabinOverheatProtectionEntity(TeslemetryRootEntity, ClimateEntit
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the climate temperature."""
 
-        if temp := kwargs.get(ATTR_TEMPERATURE):
-            if (cop_mode := COP_TEMPERATURES.get(temp)) is None:
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="invalid_cop_temp",
-                )
+        if temp := kwargs.get(ClimateServiceArgument.TEMPERATURE):
+            # Temperatures converted from Fahrenheit rarely hit a level exactly
+            level = min(COP_TEMPERATURES, key=lambda t: abs(t - temp))
             self.raise_for_scope(Scope.VEHICLE_CMDS)
 
-            await handle_vehicle_command(self.api.set_cop_temp(cop_mode))
-            self._attr_target_temperature = temp
+            await handle_vehicle_command(
+                self.hass,
+                self.config_entry,
+                self.api.set_cop_temp(COP_TEMPERATURES[level]),
+            )
+            self._attr_native_target_temperature = level
 
-        if mode := kwargs.get(ATTR_HVAC_MODE):
+        if mode := kwargs.get(ClimateServiceArgument.HVAC_MODE):
             # Set HVAC mode will call write_ha_state
             await self.async_set_hvac_mode(mode)
         else:
@@ -449,15 +456,21 @@ class TeslemetryCabinOverheatProtectionEntity(TeslemetryRootEntity, ClimateEntit
 
         if hvac_mode == HVACMode.OFF:
             await handle_vehicle_command(
-                self.api.set_cabin_overheat_protection(on=False, fan_only=False)
+                self.hass,
+                self.config_entry,
+                self.api.set_cabin_overheat_protection(on=False, fan_only=False),
             )
         elif hvac_mode == HVACMode.COOL:
             await handle_vehicle_command(
-                self.api.set_cabin_overheat_protection(on=True, fan_only=False)
+                self.hass,
+                self.config_entry,
+                self.api.set_cabin_overheat_protection(on=True, fan_only=False),
             )
         elif hvac_mode == HVACMode.FAN_ONLY:
             await handle_vehicle_command(
-                self.api.set_cabin_overheat_protection(on=True, fan_only=True)
+                self.hass,
+                self.config_entry,
+                self.api.set_cabin_overheat_protection(on=True, fan_only=True),
             )
 
         self._attr_hvac_mode = hvac_mode
@@ -503,17 +516,17 @@ class TeslemetryVehiclePollingCabinOverheatProtectionEntity(
             self._attr_hvac_mode = COP_MODES.get(state)
 
         if (level := self.get("climate_state_cop_activation_temperature")) is None:
-            self._attr_target_temperature = None
+            self._attr_native_target_temperature = None
         else:
-            self._attr_target_temperature = COP_LEVELS.get(level)
+            self._attr_native_target_temperature = COP_LEVELS.get(level)
 
-        self._attr_current_temperature = self.get("climate_state_inside_temp")
+        self._attr_native_current_temperature = self.get("climate_state_inside_temp")
 
 
 class TeslemetryStreamingCabinOverheatProtectionEntity(
     TeslemetryVehicleStreamEntity,
     TeslemetryCabinOverheatProtectionEntity,
-    RestoreEntity,
+    RestoreClimate,
 ):
     """Vehicle Cabin Overheat Protection."""
 
@@ -527,8 +540,8 @@ class TeslemetryStreamingCabinOverheatProtectionEntity(
 
         # Initialize defaults
         self._attr_hvac_mode = None
-        self._attr_current_temperature = None
-        self._attr_target_temperature = None
+        self._attr_native_current_temperature = None
+        self._attr_native_target_temperature = None
         self._attr_fan_mode = None
         self._attr_preset_mode = None
 
@@ -554,11 +567,12 @@ class TeslemetryStreamingCabinOverheatProtectionEntity(
             self._attr_hvac_mode = (
                 HVACMode(state.state) if state.state in HVAC_MODES else None
             )
-            self._attr_current_temperature = state.attributes.get(
-                ClimateEntityStateAttribute.CURRENT_TEMPERATURE
+        if (climate_data := await self.async_get_last_climate_data()) is not None:
+            self._attr_native_current_temperature = (
+                climate_data.native_current_temperature
             )
-            self._attr_target_temperature = state.attributes.get(
-                ClimateEntityStateAttribute.TARGET_TEMPERATURE
+            self._attr_native_target_temperature = (
+                climate_data.native_target_temperature
             )
 
         self.async_on_remove(
@@ -578,7 +592,7 @@ class TeslemetryStreamingCabinOverheatProtectionEntity(
         )
 
     def _async_handle_inside_temp(self, value: float | None) -> None:
-        self._attr_current_temperature = value
+        self._attr_native_current_temperature = value
         self.async_write_ha_state()
 
     def _async_handle_protection_mode(self, value: str | None) -> None:
@@ -586,7 +600,7 @@ class TeslemetryStreamingCabinOverheatProtectionEntity(
         self.async_write_ha_state()
 
     def _async_handle_temperature_limit(self, value: str | None) -> None:
-        self._attr_target_temperature = (
+        self._attr_native_target_temperature = (
             COP_LEVELS.get(value) if value is not None else None
         )
         self.async_write_ha_state()

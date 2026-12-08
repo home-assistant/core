@@ -3,18 +3,17 @@
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import media_player
 from homeassistant.components.fully_kiosk.const import DOMAIN, MEDIA_SUPPORT_FULLYKIOSK
 from homeassistant.components.media_source import DOMAIN as MS_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry
-from tests.typing import WebSocketGenerator
 
 
 async def test_media_player(
@@ -37,7 +36,7 @@ async def test_media_player(
         media_player.DOMAIN,
         "play_media",
         {
-            ATTR_ENTITY_ID: "media_player.amazon_fire",
+            TargetKey.ENTITY_ID: "media_player.amazon_fire",
             "media_content_type": "music",
             "media_content_id": "test.mp3",
         },
@@ -53,7 +52,7 @@ async def test_media_player(
             "media_player",
             "play_media",
             {
-                ATTR_ENTITY_ID: "media_player.amazon_fire",
+                TargetKey.ENTITY_ID: "media_player.amazon_fire",
                 "media_content_id": "media-source://some_source/some_id",
                 "media_content_type": "audio/mpeg",
             },
@@ -70,7 +69,7 @@ async def test_media_player(
         media_player.DOMAIN,
         "media_stop",
         {
-            ATTR_ENTITY_ID: "media_player.amazon_fire",
+            TargetKey.ENTITY_ID: "media_player.amazon_fire",
         },
         blocking=True,
     )
@@ -80,7 +79,7 @@ async def test_media_player(
         media_player.DOMAIN,
         "volume_set",
         {
-            ATTR_ENTITY_ID: "media_player.amazon_fire",
+            TargetKey.ENTITY_ID: "media_player.amazon_fire",
             "volume_level": 0.5,
         },
         blocking=True,
@@ -112,7 +111,7 @@ async def test_media_player_video(
         media_player.DOMAIN,
         "play_media",
         {
-            ATTR_ENTITY_ID: "media_player.amazon_fire",
+            TargetKey.ENTITY_ID: "media_player.amazon_fire",
             "media_content_type": media_content_type,
             "media_content_id": "test.mp4",
         },
@@ -127,7 +126,7 @@ async def test_media_player_video(
         media_player.DOMAIN,
         "media_stop",
         {
-            ATTR_ENTITY_ID: "media_player.amazon_fire",
+            TargetKey.ENTITY_ID: "media_player.amazon_fire",
         },
         blocking=True,
     )
@@ -145,7 +144,7 @@ async def test_media_player_unsupported(
             media_player.DOMAIN,
             "play_media",
             {
-                ATTR_ENTITY_ID: "media_player.amazon_fire",
+                TargetKey.ENTITY_ID: "media_player.amazon_fire",
                 "media_content_type": "playlist",
                 "media_content_id": "test.m4u",
             },

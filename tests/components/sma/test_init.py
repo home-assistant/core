@@ -11,14 +11,13 @@ from pysma import (
     SmaTimeoutException,
 )
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.sma.const import DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from . import MOCK_DEVICE, MOCK_MODBUS_OPTIONS, MOCK_USER_INPUT, setup_integration
-
-from tests.common import MockConfigEntry
 
 
 async def test_migrate_entry_minor_version_1_2(

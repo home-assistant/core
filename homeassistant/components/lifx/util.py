@@ -2,20 +2,12 @@
 
 from ipaddress import ip_address
 import re
-from socket import gethostbyname
+from socket import SOCK_DGRAM
 from typing import TYPE_CHECKING, Any, TypedDict
 
-from lifx import HSBK, Colors, LifxError
+from lifx import HSBK, Colors, LifxError, Theme, ThemeLibrary
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_PCT,
-    ATTR_COLOR_NAME,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
-    ATTR_XY_COLOR,
-)
+from homeassistant.components.light import LightServiceArgument
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import color as color_util
@@ -24,6 +16,52 @@ from .const import CONF_SERIAL, DOMAIN, LOGGER
 
 if TYPE_CHECKING:
     from .coordinator import LIFXConfigEntry
+
+
+def _theme_sort_key(slug: str) -> tuple[str, str]:
+    """Order themes as the LIFX app does: by category, then by name."""
+    theme = ThemeLibrary.get(slug)
+    if TYPE_CHECKING:
+        # Only custom themes lack these; every library theme has both
+        assert theme.category is not None
+        assert theme.unicode_name is not None
+    return theme.category, theme.unicode_name.casefold()
+
+
+# A rename alias would repeat its successor's label, so dropdowns leave it out
+THEME_OPTIONS = sorted(
+    (
+        slug
+        for slug in ThemeLibrary.get_available_themes()
+        if ThemeLibrary.get(slug).disposition != "renamed"
+    ),
+    key=_theme_sort_key,
+)
+
+
+def _theme_select_sort_key(slug: str) -> tuple[str, str, bool]:
+    """Order themes as the app does, with each rename alias after its successor."""
+    return *_theme_sort_key(slug), ThemeLibrary.get(slug).disposition == "renamed"
+
+
+# The Theme select offered rename aliases before the rename, so automations may
+# still pick them
+THEME_SELECT_OPTIONS = sorted(
+    ThemeLibrary.get_available_themes(), key=_theme_select_sort_key
+)
+
+
+def resolve_renamed_theme(name: str) -> Theme:
+    """Return a library theme, following a rename to the theme it became.
+
+    The library records the slug it paints, and the dropdowns only offer the
+    successor, so painting the alias itself would leave the selects blank.
+    """
+    theme = ThemeLibrary.get(name)
+    if theme.disposition == "renamed" and theme.replaced_by is not None:
+        return ThemeLibrary.get(theme.replaced_by)
+    return theme
+
 
 _SERIAL_PATTERN = re.compile(
     r"(?:[0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2})", re.IGNORECASE
@@ -42,8 +80,18 @@ async def async_resolve_host(hass: HomeAssistant, host: str) -> str:
     try:
         ip_address(host)
     except ValueError:
-        return await hass.async_add_executor_job(gethostbyname, host)
-    return host
+        pass
+    else:
+        return host
+    results = await hass.loop.getaddrinfo(host, None, type=SOCK_DGRAM)
+    sockaddr = results[0][4]
+    address = sockaddr[0]
+    if TYPE_CHECKING:
+        assert isinstance(address, str)
+    # The library rejects a link-local address without its interface
+    if len(sockaddr) == 4 and sockaddr[3]:
+        return f"{address}%{sockaddr[3]}"
+    return address
 
 
 @callback
@@ -65,14 +113,24 @@ class HSBKChanges(TypedDict):
     kelvin: int | None
 
 
-def parse_hsbk_changes(**kwargs: Any) -> HSBKChanges:
+def parse_hsbk_changes(
+    *,
+    color_name: str | None = None,
+    hs_color: tuple[float, float] | None = None,
+    rgb_color: tuple[int, int, int] | None = None,
+    xy_color: tuple[float, float] | None = None,
+    color_temp_kelvin: int | None = None,
+    brightness: int | None = None,
+    brightness_pct: float | None = None,
+    **_: Any,
+) -> HSBKChanges:
     """Return the public-unit color components a service call asks to change."""
     hue: float | None = None
     saturation: float | None = None
-    brightness: float | None = None
+    fraction: float | None = None
     kelvin: int | None = None
 
-    if (color_name := kwargs.get(ATTR_COLOR_NAME)) is not None:
+    if color_name is not None:
         try:
             hue, saturation = color_util.color_RGB_to_hs(
                 *color_util.color_name_to_rgb(color_name)
@@ -83,29 +141,29 @@ def parse_hsbk_changes(**kwargs: Any) -> HSBKChanges:
             )
             hue, saturation = (0.0, 0.0)
 
-    if ATTR_HS_COLOR in kwargs:
-        hue, saturation = kwargs[ATTR_HS_COLOR]
-    elif ATTR_RGB_COLOR in kwargs:
-        hue, saturation = color_util.color_RGB_to_hs(*kwargs[ATTR_RGB_COLOR])
-    elif ATTR_XY_COLOR in kwargs:
-        hue, saturation = color_util.color_xy_to_hs(*kwargs[ATTR_XY_COLOR])
+    if hs_color is not None:
+        hue, saturation = hs_color
+    elif rgb_color is not None:
+        hue, saturation = color_util.color_RGB_to_hs(*rgb_color)
+    elif xy_color is not None:
+        hue, saturation = color_util.color_xy_to_hs(*xy_color)
 
     if hue is not None:
         assert saturation is not None
         saturation /= 100
         kelvin = Colors.WHITE_NEUTRAL.kelvin
 
-    if ATTR_COLOR_TEMP_KELVIN in kwargs:
-        kelvin = kwargs[ATTR_COLOR_TEMP_KELVIN]
+    if color_temp_kelvin is not None:
+        kelvin = color_temp_kelvin
         saturation = 0.0
 
-    if ATTR_BRIGHTNESS in kwargs:
-        brightness = kwargs[ATTR_BRIGHTNESS] / 255
-    elif ATTR_BRIGHTNESS_PCT in kwargs:
-        brightness = kwargs[ATTR_BRIGHTNESS_PCT] / 100
+    if brightness is not None:
+        fraction = brightness / 255
+    elif brightness_pct is not None:
+        fraction = brightness_pct / 100
 
     return HSBKChanges(
-        hue=hue, saturation=saturation, brightness=brightness, kelvin=kelvin
+        hue=hue, saturation=saturation, brightness=fraction, kelvin=kelvin
     )
 
 
@@ -145,10 +203,15 @@ def overwrites_existing_color(changes: HSBKChanges) -> bool:
     )
 
 
+def requested(changes: HSBKChanges) -> bool:
+    """Return whether a service call asked for any color component."""
+    return any(value is not None for value in changes.values())
+
+
 def find_hsbk(base: HSBK, **kwargs: Any) -> HSBK | None:
     """Return a requested color merged onto a base color, or None if unchanged."""
     changes = parse_hsbk_changes(**kwargs)
-    if all(value is None for value in changes.values()):
+    if not requested(changes):
         return None
     return replace_hsbk(base, changes)
 
@@ -158,3 +221,21 @@ def palette_fraction(value: float) -> float:
     # The action examples give these as either a fraction or a percentage, so a
     # value of one or less is a fraction and anything larger is a percentage
     return value if value <= 1 else value / 100
+
+
+def resolve_brightness_step(kwargs: dict[str, Any], current_brightness: int) -> None:
+    """Turn a relative brightness step into the absolute brightness it asks for."""
+    if LightServiceArgument.BRIGHTNESS_STEP in kwargs:
+        brightness = current_brightness + kwargs.pop(
+            LightServiceArgument.BRIGHTNESS_STEP
+        )
+    elif LightServiceArgument.BRIGHTNESS_STEP_PCT in kwargs:
+        brightness_pct = round(current_brightness / 255 * 100)
+        brightness = round(
+            (brightness_pct + kwargs.pop(LightServiceArgument.BRIGHTNESS_STEP_PCT))
+            / 100
+            * 255
+        )
+    else:
+        return
+    kwargs[LightServiceArgument.BRIGHTNESS] = max(0, min(255, brightness))

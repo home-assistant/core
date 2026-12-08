@@ -4,27 +4,21 @@ import logging
 from typing import Any, override
 
 from motionblinds import BlindType
-import probatio
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv, entity_platform
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.typing import VolDictType
 
 from .const import (
     ATTR_ABSOLUTE_POSITION,
-    ATTR_AVAILABLE,
     ATTR_WIDTH,
-    KEY_GATEWAY,
-    SERVICE_SET_ABSOLUTE_POSITION,
     UPDATE_DELAY_STOP,
+    MotionBlindsServiceArgument,
 )
 from .coordinator import MotionBlindsConfigEntry
 from .entity import MotionCoordinatorEntity
@@ -68,19 +62,6 @@ TILT_ONLY_DEVICE_MAP = {
 TDBU_DEVICE_MAP = {
     BlindType.TopDownBottomUp: CoverDeviceClass.SHADE,
     BlindType.TriangleBlind: CoverDeviceClass.BLIND,
-}
-
-
-SET_ABSOLUTE_POSITION_SCHEMA: VolDictType = {
-    probatio.Required(ATTR_ABSOLUTE_POSITION): probatio.All(
-        cv.positive_int, probatio.Range(max=100)
-    ),
-    probatio.Optional(ATTR_TILT_POSITION): probatio.All(
-        cv.positive_int, probatio.Range(max=100)
-    ),
-    probatio.Optional(ATTR_WIDTH): probatio.All(
-        cv.positive_int, probatio.Range(max=100)
-    ),
 }
 
 
@@ -163,13 +144,6 @@ async def async_setup_entry(
 
     async_add_entities(entities)
 
-    platform = entity_platform.async_get_current_platform()
-    platform.async_register_entity_service(
-        SERVICE_SET_ABSOLUTE_POSITION,
-        SET_ABSOLUTE_POSITION_SCHEMA,
-        "async_set_absolute_position",
-    )
-
 
 class MotionBaseDevice(MotionCoordinatorEntity, CoverEntity):
     """Representation of a Motionblinds Device."""
@@ -182,18 +156,6 @@ class MotionBaseDevice(MotionCoordinatorEntity, CoverEntity):
 
         self._attr_device_class = device_class
         self._attr_unique_id = blind.mac
-
-    @property
-    @override
-    def available(self) -> bool:
-        """Return True if entity is available."""
-        if self.coordinator.data is None:
-            return False
-
-        if not self.coordinator.data[KEY_GATEWAY][ATTR_AVAILABLE]:
-            return False
-
-        return self.coordinator.data[self._blind.mac][ATTR_AVAILABLE]
 
     @property
     @override
@@ -231,7 +193,7 @@ class MotionBaseDevice(MotionCoordinatorEntity, CoverEntity):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        position = kwargs[ATTR_POSITION]
+        position = kwargs[CoverServiceArgument.POSITION]
         async with self._api_lock:
             await self.hass.async_add_executor_job(
                 self._blind.Set_position,
@@ -243,8 +205,8 @@ class MotionBaseDevice(MotionCoordinatorEntity, CoverEntity):
 
     async def async_set_absolute_position(self, **kwargs):
         """Move the cover to a specific absolute position (see TDBU)."""
-        position = kwargs[ATTR_ABSOLUTE_POSITION]
-        angle = kwargs.get(ATTR_TILT_POSITION)
+        position = kwargs[MotionBlindsServiceArgument.ABSOLUTE_POSITION]
+        angle = kwargs.get(MotionBlindsServiceArgument.TILT_POSITION)
         if angle is not None:
             angle = angle * 180 / 100
             angle = 180 - angle
@@ -344,7 +306,7 @@ class MotionTiltDevice(MotionPositionDevice):
     @override
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover tilt to a specific position."""
-        angle = kwargs[ATTR_TILT_POSITION] * 180 / 100
+        angle = kwargs[CoverServiceArgument.TILT_POSITION] * 180 / 100
         async with self._api_lock:
             await self.hass.async_add_executor_job(self._blind.Set_angle, 180 - angle)
 
@@ -429,7 +391,7 @@ class MotionTiltOnlyDevice(MotionTiltDevice):
     @override
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover tilt to a specific position."""
-        angle = kwargs[ATTR_TILT_POSITION]
+        angle = kwargs[CoverServiceArgument.TILT_POSITION]
         if self._blind.position is None:
             angle = angle * 180 / 100
             async with self._api_lock:
@@ -447,7 +409,7 @@ class MotionTiltOnlyDevice(MotionTiltDevice):
     @override
     async def async_set_absolute_position(self, **kwargs):
         """Move the cover to a specific absolute position (see TDBU)."""
-        angle = kwargs.get(ATTR_TILT_POSITION)
+        angle = kwargs.get(MotionBlindsServiceArgument.TILT_POSITION)
         if angle is None:
             return
 
@@ -534,7 +496,7 @@ class MotionTDBUDevice(MotionBaseDevice):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific scaled position."""
-        position = kwargs[ATTR_POSITION]
+        position = kwargs[CoverServiceArgument.POSITION]
         async with self._api_lock:
             await self.hass.async_add_executor_job(
                 self._blind.Set_scaled_position, 100 - position, self._motor_key
@@ -544,8 +506,8 @@ class MotionTDBUDevice(MotionBaseDevice):
     @override
     async def async_set_absolute_position(self, **kwargs):
         """Move the cover to a specific absolute position."""
-        position = kwargs[ATTR_ABSOLUTE_POSITION]
-        target_width = kwargs.get(ATTR_WIDTH)
+        position = kwargs[MotionBlindsServiceArgument.ABSOLUTE_POSITION]
+        target_width = kwargs.get(MotionBlindsServiceArgument.WIDTH)
 
         async with self._api_lock:
             await self.hass.async_add_executor_job(
