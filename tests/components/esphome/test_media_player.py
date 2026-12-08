@@ -20,23 +20,19 @@ from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_REPEAT,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_CLEAR_PLAYLIST,
-    SERVICE_REPEAT_SET,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_UP,
     STATE_PLAYING,
     BrowseMedia,
     MediaClass,
     MediaPlayerEnqueue,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaType,
     RepeatMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID, TargetKey
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceNotSupported, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -375,31 +371,31 @@ async def test_media_player_entity_ignores_flags_without_command(
     ("service", "service_data", "command"),
     [
         pytest.param(
-            SERVICE_CLEAR_PLAYLIST,
+            MediaPlayerService.CLEAR_PLAYLIST,
             {},
             MediaPlayerCommand.CLEAR_PLAYLIST,
             id="clear_playlist",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.ONE},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.ONE},
             MediaPlayerCommand.REPEAT_ONE,
             id="repeat_one",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.OFF},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.OFF},
             MediaPlayerCommand.REPEAT_OFF,
             id="repeat_off",
         ),
         pytest.param(
-            SERVICE_VOLUME_UP,
+            MediaPlayerService.VOLUME_UP,
             {},
             MediaPlayerCommand.VOLUME_UP,
             id="volume_up",
         ),
         pytest.param(
-            SERVICE_VOLUME_DOWN,
+            MediaPlayerService.VOLUME_DOWN,
             {},
             MediaPlayerCommand.VOLUME_DOWN,
             id="volume_down",
@@ -441,7 +437,7 @@ async def test_media_player_playlist_commands(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "media_player.test_my_media_player", **service_data},
+        {TargetKey.ENTITY_ID: "media_player.test_my_media_player", **service_data},
         blocking=True,
     )
     mock_client.media_player_command.assert_called_once_with(
@@ -487,7 +483,7 @@ async def test_media_player_repeat_state(
     )
     state = hass.states.get("media_player.test_my_media_player")
     assert state is not None
-    assert state.attributes[ATTR_MEDIA_REPEAT] == repeat
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == repeat
 
 
 async def test_media_player_repeat_all_not_supported(

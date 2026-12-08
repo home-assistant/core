@@ -141,8 +141,8 @@ class InputSelectStore(Store):
         if old_major_version == 1:
             if old_minor_version < 2:
                 for item in old_data["items"]:
-                    options = item[ATTR_OPTIONS]
-                    item[ATTR_OPTIONS] = _remove_duplicates(
+                    options = item[CONF_OPTIONS]
+                    item[CONF_OPTIONS] = _remove_duplicates(
                         options, item.get(CONF_NAME)
                     )
         return old_data

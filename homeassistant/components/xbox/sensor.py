@@ -395,6 +395,15 @@ class XboxStorageDeviceSensorEntity(
 
     @property
     @override
+    def available(self) -> bool:
+        """Return whether the entity is available."""
+        return (
+            super().available
+            and self.coordinator.data.get(self._console.id) is not None
+        )
+
+    @property
+    @override
     def native_value(self) -> StateType:
         """Return the state of the requested attribute."""
 
