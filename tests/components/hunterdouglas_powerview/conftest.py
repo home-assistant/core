@@ -1,8 +1,11 @@
 """Common fixtures for Hunter Douglas Powerview tests."""
 
 from collections.abc import Generator
+from typing import Any
 from unittest.mock import AsyncMock, PropertyMock, patch
+from urllib.parse import urlsplit
 
+from aiopvapi.helpers.aiorequest import AioRequest
 from aiopvapi.resources.shade import ShadePosition
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_json_value_fixture
@@ -46,6 +49,21 @@ def mock_hunterdouglas_hub(
     automation_json: JsonObjectType,
 ) -> Generator[None]:
     """Return a mocked Powerview Hub with all data populated."""
+    request_get = AioRequest.get
+    scenes_by_id = (
+        {str(scene["id"]): scene for scene in scene_json.get("sceneData", [])}
+        if isinstance(scene_json, dict)
+        else {}
+    )
+
+    async def get(
+        request: AioRequest, url: str, *args: Any, **kwargs: Any
+    ) -> JsonObjectType:
+        path = urlsplit(url).path
+        if path.startswith("/api/scenes/"):
+            return {"scene": scenes_by_id[path.removeprefix("/api/scenes/")]}
+        return await request_get(request, url, *args, **kwargs)
+
     with (
         patch(
             "homeassistant.components.hunterdouglas_powerview.cover.BaseShade.refresh",
@@ -96,10 +114,7 @@ def mock_hunterdouglas_hub(
             new_callable=AsyncMock,
             return_value=automation_json,
         ),
-        patch(
-            "aiopvapi.resources.automation.Automation.fetch_associated_scene_data",
-            new_callable=AsyncMock,
-        ),
+        patch.object(AioRequest, "get", autospec=True, side_effect=get),
     ):
         yield
 

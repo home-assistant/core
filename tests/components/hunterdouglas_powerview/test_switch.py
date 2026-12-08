@@ -1,17 +1,20 @@
 """Test the Hunter Douglas PowerView switch platform."""
 
-from unittest.mock import AsyncMock, patch
+from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.hunterdouglas_powerview.const import DOMAIN
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import SERVICE_TURN_OFF, SERVICE_TURN_ON, STATE_OFF, STATE_ON
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
+from homeassistant.util.json import JsonObjectType
 
-from .const import MOCK_MAC
-
-from tests.common import MockConfigEntry
+from .const import MOCK_MAC, MOCK_SERIAL
 
 
 @pytest.mark.usefixtures("mock_hunterdouglas_hub")
@@ -61,74 +64,74 @@ async def test_switch_state(
 
 @pytest.mark.usefixtures("mock_hunterdouglas_hub")
 @pytest.mark.parametrize("api_version", [1, 2])
-async def test_switch_attributes(
+@pytest.mark.parametrize(
+    ("schedule_id", "service", "before", "after"),
+    [
+        pytest.param(38971, SwitchService.TURN_ON, STATE_OFF, STATE_ON, id="enable"),
+        pytest.param(37484, SwitchService.TURN_OFF, STATE_ON, STATE_OFF, id="disable"),
+    ],
+)
+async def test_switch_action(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
     api_version: int,
+    schedule_id: int,
+    service: SwitchService,
+    before: str,
+    after: str,
 ) -> None:
-    """Test that schedule switches expose execution time and days attributes."""
-    entry = MockConfigEntry(domain=DOMAIN, data={"host": "1.2.3.4"}, unique_id=MOCK_MAC)
-    entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(entry.entry_id)
+    """Test that services write the enabled state to the hub and Home Assistant."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    switches = [
-        state
-        for entity_id in hass.states.async_entity_ids(SWITCH_DOMAIN)
-        if (state := hass.states.get(entity_id)) is not None
-    ]
-    for switch in switches:
-        assert "execution_time" in switch.attributes
-        assert "execution_days" in switch.attributes
+    entity_id = entity_registry.async_get_entity_id(
+        SWITCH_DOMAIN, DOMAIN, f"{MOCK_SERIAL}_{schedule_id}"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == before
+
+    with patch("aiopvapi.helpers.aiorequest.AioRequest.put") as mock_put:
+        await hass.services.async_call(
+            SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
+        )
+
+    mock_put.assert_awaited_once()
+    path, data = mock_put.call_args.args
+    assert path.endswith(f"/scheduledevents/{schedule_id}")
+    assert data["scheduledEvent"]["enabled"] == (after == STATE_ON)
+    assert hass.states.get(entity_id).state == after
 
 
 @pytest.mark.usefixtures("mock_hunterdouglas_hub")
 @pytest.mark.parametrize("api_version", [1, 2])
-async def test_switch_enable(
+async def test_switch_refresh(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
     api_version: int,
+    automation_json: JsonObjectType,
 ) -> None:
-    """Test turning on a schedule switch enables the scheduled event."""
-    entry = MockConfigEntry(domain=DOMAIN, data={"host": "1.2.3.4"}, unique_id=MOCK_MAC)
-    entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(entry.entry_id)
+    """Test that scheduled polling picks up changes made on the hub."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    with patch(
-        "aiopvapi.resources.automation.Automation.set_state",
-        new_callable=AsyncMock,
-    ) as mock_set_state:
-        await hass.services.async_call(
-            SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {"entity_id": f"switch.powerview_generation_{api_version}_38971_schedule"},
-            blocking=True,
-        )
-        await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id(
+        SWITCH_DOMAIN, DOMAIN, f"{MOCK_SERIAL}_38971"
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_OFF
+    assert state.name.endswith("Open Bed 3 on Weekdays at 7:00 AM")
 
-    mock_set_state.assert_called_once_with(True)
-
-
-@pytest.mark.usefixtures("mock_hunterdouglas_hub")
-@pytest.mark.parametrize("api_version", [1, 2])
-async def test_switch_disable(
-    hass: HomeAssistant,
-    api_version: int,
-) -> None:
-    """Test turning off a schedule switch disables the scheduled event."""
-    entry = MockConfigEntry(domain=DOMAIN, data={"host": "1.2.3.4"}, unique_id=MOCK_MAC)
-    entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(entry.entry_id)
+    schedule = next(
+        item for item in automation_json["scheduledEventData"] if item["id"] == 38971
+    )
+    schedule["enabled"] = True
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=1, seconds=1))
     await hass.async_block_till_done()
-    with patch(
-        "aiopvapi.resources.automation.Automation.set_state",
-        new_callable=AsyncMock,
-    ) as mock_set_state:
-        await hass.services.async_call(
-            SWITCH_DOMAIN,
-            SERVICE_TURN_OFF,
-            {"entity_id": f"switch.powerview_generation_{api_version}_37484_schedule"},
-            blocking=True,
-        )
-        await hass.async_block_till_done()
 
-    mock_set_state.assert_called_once_with(False)
+    assert hass.states.get(entity_id).state == STATE_ON
