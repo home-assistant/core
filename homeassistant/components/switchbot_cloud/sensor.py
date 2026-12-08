@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from typing import Any, override
 
 from switchbot_api import Device, Remote, SwitchBotAPI, SwitchbotCloudDeviceLockState
-from switchbot_api.vacuum import ROBOT_VACUUM_K11_PRO
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -187,7 +186,7 @@ SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES = {
     "Battery Circulator Fan": (BATTERY_DESCRIPTION,),
     "Standing Fan": (BATTERY_DESCRIPTION,),
     "Battery Circulator Fan 2 Pro": (BATTERY_DESCRIPTION,),
-    ROBOT_VACUUM_K11_PRO: (BATTERY_DESCRIPTION,),
+    "Robot Vacuum Cleaner K11 Plus Pro": (BATTERY_DESCRIPTION,),
     "Meter": (
         TEMPERATURE_DESCRIPTION,
         HUMIDITY_DESCRIPTION,
