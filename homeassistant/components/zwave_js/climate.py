@@ -33,15 +33,16 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .const import DOMAIN, THERMOSTAT_MODE_SCHEMA
+from .const import DOMAIN
 from .discovery_data_template import DynamicCurrentTempClimateDataTemplate
 from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .helpers import get_value_of_zwave_value
 from .models import (
     FirmwareVersionRange,
     NewZWaveDiscoverySchema,
-    ZwaveDiscoveryInfo,
+    ValueType,
     ZwaveJSConfigEntry,
+    ZWaveValueDiscoverySchema,
     ZwaveValueID,
 )
 
@@ -104,16 +105,13 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_climate(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
+    def async_add_climate(info: NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Climate."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        entities: list[ZWaveBaseEntity] = []
-        if isinstance(info, NewZwaveDiscoveryInfo):
-            entities.append(info.entity_class(config_entry, driver, info))
-        else:
-            entities.append(ZWaveClimate(config_entry, driver, info))
-
+        entities: list[ZWaveBaseEntity] = [
+            info.entity_class(config_entry, driver, info)
+        ]
         async_add_entities(entities)
 
     config_entry.async_on_unload(
@@ -134,7 +132,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize thermostat."""
         super().__init__(config_entry, driver, info)
@@ -627,7 +625,7 @@ class DynamicCurrentTempClimate(ZWaveClimate):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize thermostat."""
         super().__init__(config_entry, driver, info)
@@ -646,10 +644,18 @@ class DynamicCurrentTempClimate(ZWaveClimate):
         return val if val is not None else super().native_current_temperature
 
 
+THERMOSTAT_MODE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.THERMOSTAT_MODE},
+    property={THERMOSTAT_MODE_PROPERTY},
+    type={ValueType.NUMBER},
+)
+
 DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION = ClimateEntityDescription(
     key="dynamic_current_temp"
 )
 
+# The device-specific schemas must come before the generic ones, since the
+# generic thermostat mode schema also matches their primary value.
 DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # Heatit Z-TRM6 / Z-TRM7 (same sensor-mode / endpoint mapping)
     NewZWaveDiscoverySchema(
@@ -790,5 +796,25 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_description=DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION,
         entity_class=DynamicCurrentTempClimate,
+    ),
+    # thermostats supporting mode (and optional setpoint)
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        primary_value=THERMOSTAT_MODE_SCHEMA,
+        entity_description=ClimateEntityDescription(key="thermostat_mode"),
+        entity_class=ZWaveClimate,
+    ),
+    # thermostats supporting setpoint only (and thus not mode)
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.THERMOSTAT_SETPOINT},
+            property={THERMOSTAT_SETPOINT_PROPERTY},
+            type={ValueType.NUMBER},
+        ),
+        # mode must not be present to prevent dupes
+        absent_values=[THERMOSTAT_MODE_SCHEMA],
+        entity_description=ClimateEntityDescription(key="thermostat_setpoint"),
+        entity_class=ZWaveClimate,
     ),
 ]
