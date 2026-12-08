@@ -6,12 +6,14 @@ from unittest.mock import MagicMock, call
 from chip.clusters import Objects as clusters
 from chip.clusters.Objects import NullValue
 from matter_server.client.models.node import MatterNode
+from matter_server.common import custom_clusters
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import ColorMode
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from .common import (
@@ -638,3 +640,135 @@ async def test_dimmable_light_without_level_range(
             transitionTime=0,
         ),
     )
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
+async def test_aqara_led_strip_t2_effects(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test Aqara lighting effects (built-in and custom) on Aqara LED Strip T2."""
+    entity_id = "light.aqara_led_strip_t2"
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["effect"] is None
+    assert "sunset" in state.attributes["effect_list"]
+
+    # Activate a built-in effect
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "effect": "sunset"},
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_args_list == [
+        call(
+            node_id=matter_node.node_id,
+            endpoint_id=1,
+            command=custom_clusters.AqaraLightingCluster.Commands.StartEffect(
+                effectID=19
+            ),
+        ),
+        call(
+            node_id=matter_node.node_id,
+            endpoint_id=1,
+            command=clusters.OnOff.Commands.On(),
+        ),
+    ]
+    matter_client.send_device_command.reset_mock()
+
+    # Report active built-in effect from device
+    set_node_attribute(matter_node, 1, 291503119, 6, 19)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["effect"] == "sunset"
+
+    # Activate effect together with brightness (uses MoveToLevelWithOnOff, no extra On)
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "effect": "relax_white", "brightness": 128},
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_args_list == [
+        call(
+            node_id=matter_node.node_id,
+            endpoint_id=1,
+            command=custom_clusters.AqaraLightingCluster.Commands.StartEffect(
+                effectID=0
+            ),
+        ),
+        call(
+            node_id=matter_node.node_id,
+            endpoint_id=1,
+            command=clusters.LevelControl.Commands.MoveToLevelWithOnOff(
+                level=128,
+                transitionTime=0,
+            ),
+        ),
+    ]
+    matter_client.send_device_command.reset_mock()
+
+    # Report custom effects from device
+    set_node_attribute(
+        matter_node,
+        1,
+        291503119,
+        8,
+        [{"0": 100, "1": "Party Mode"}],
+    )
+    set_node_attribute(matter_node, 1, 291503119, 6, 100)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert "Party Mode" in state.attributes["effect_list"]
+    assert state.attributes["effect"] == "Party Mode"
+
+    # Activate the custom effect
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "effect": "Party Mode"},
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_args_list == [
+        call(
+            node_id=matter_node.node_id,
+            endpoint_id=1,
+            command=custom_clusters.AqaraLightingCluster.Commands.StartEffect(
+                effectID=100
+            ),
+        ),
+        call(
+            node_id=matter_node.node_id,
+            endpoint_id=1,
+            command=clusters.OnOff.Commands.On(),
+        ),
+    ]
+    matter_client.send_device_command.reset_mock()
+
+    # Clearing effect (e.g. after setting color) reports None
+    set_node_attribute(matter_node, 1, 291503119, 6, None)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["effect"] is None
+
+    # Unknown effect raises ServiceValidationError
+    with pytest.raises(ServiceValidationError, match="Invalid effect"):
+        await hass.services.async_call(
+            "light",
+            "turn_on",
+            {"entity_id": entity_id, "effect": "Nonexistent"},
+            blocking=True,
+        )
+    assert matter_client.send_device_command.call_count == 0

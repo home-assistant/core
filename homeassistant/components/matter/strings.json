@@ -276,7 +276,88 @@
     },
     "light": {
       "light": {
-        "name": "[%key:component::light::title%]"
+        "name": "[%key:component::light::title%]",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "aurora": "Aurora",
+              "autumn": "Autumn",
+              "beach": "Beach",
+              "blue_sky_white_clouds": "Blue sky and white clouds",
+              "blues": "Blues",
+              "breathe": "Breathe",
+              "candlelight": "Candlelight",
+              "candy_cane": "Candy cane",
+              "cheer": "Cheer",
+              "chinese_new_year": "Chinese New Year",
+              "christmas": "Christmas",
+              "clear_sky": "Clear sky",
+              "clouds": "Clouds",
+              "colorful": "Colorful",
+              "companion": "Companion",
+              "dawn": "Dawn",
+              "deep_space": "Deep space",
+              "dopamine": "Dopamine",
+              "dream": "Dream",
+              "dusk": "Dusk",
+              "dynamic": "Dynamic",
+              "early_spring": "Early spring",
+              "easter": "Easter",
+              "euphoria": "Euphoria",
+              "evening_glow": "Evening glow",
+              "fathers_day": "Father's Day",
+              "fireflies": "Fireflies",
+              "flower_sea": "Flower sea",
+              "focus": "Focus",
+              "forest": "Forest",
+              "four_leaf_clover": "Four-leaf clover",
+              "fourth_of_july": "4th of July",
+              "glacier": "Glacier",
+              "golden_beach": "Golden beach",
+              "halloween": "Halloween",
+              "healing": "Healing",
+              "high_summer": "High summer",
+              "highlight": "Highlight",
+              "holiday": "Holiday",
+              "joy": "Joy",
+              "lava": "Lava",
+              "manor": "Manor",
+              "mindful_breathing": "Mindful breathing",
+              "morning_fog": "Morning fog",
+              "mothers_day": "Mother's Day",
+              "natural_sunset": "Natural sunset",
+              "nebula": "Nebula",
+              "neon": "Neon",
+              "new_years_eve": "New Year's Eve",
+              "night": "Night",
+              "nighttime": "Nighttime",
+              "ocean": "Ocean",
+              "read": "Read",
+              "relax": "Relax",
+              "relax_white": "Relax (white)",
+              "ripples": "Ripples",
+              "sand_dune": "Sand dune",
+              "secret_garden": "Secret garden",
+              "security": "Security",
+              "sleep": "Sleep",
+              "stream": "Stream",
+              "sunrise": "Sunrise",
+              "sunrise_glow": "Sunrise glow",
+              "sunset": "Sunset",
+              "sunset_glow": "Sunset glow",
+              "sunset_sleep": "Sunset sleep",
+              "sweet": "Sweet",
+              "thanksgiving": "Thanksgiving",
+              "valentines_day": "Valentine's Day",
+              "wake": "Wake",
+              "warm": "Warm",
+              "welcome": "Welcome",
+              "window_covering_wake_up": "Window covering wake-up",
+              "winter_snow": "Winter snow",
+              "work": "Work"
+            }
+          }
+        }
       }
     },
     "lock": {
@@ -300,8 +381,17 @@
       "detection_threshold": {
         "name": "Detection threshold"
       },
+      "dimming_range_max": {
+        "name": "Maximum dimming level"
+      },
+      "dimming_range_min": {
+        "name": "Minimum dimming level"
+      },
       "hold_time": {
         "name": "Hold time"
+      },
+      "initial_brightness": {
+        "name": "Initial brightness"
       },
       "led_indicator_intensity_off": {
         "name": "LED off intensity"
@@ -350,6 +440,9 @@
       },
       "temperature_setpoint": {
         "name": "Temperature setpoint"
+      },
+      "transition_curvature": {
+        "name": "Transition curvature"
       },
       "travel_time_down": {
         "name": "Travel time down"
@@ -910,6 +1003,9 @@
     },
     "invalid_credential_data": {
       "message": "Invalid credential data: {reason}."
+    },
+    "invalid_effect": {
+      "message": "Invalid effect `{effect}`."
     },
     "set_credential_failed": {
       "message": "Failed to set credential: lock returned status `{status}`."

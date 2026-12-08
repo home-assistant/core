@@ -715,9 +715,9 @@ async def test_aqara_led_strip_t2(
         node_id=matter_node.node_id,
         attribute_path=create_attribute_path_from_attribute(
             endpoint_id=1,
-            attribute=custom_clusters.AqaraLedStripCluster.Attributes.MusicSyncEffect,
+            attribute=custom_clusters.AqaraLightingCluster.Attributes.FlowModeEffect,
         ),
-        value=4,  # = Flash
+        value=custom_clusters.AqaraLightingCluster.Enums.FlowModeEffectIDEnum.kBlink,
     )
 
     set_node_attribute(matter_node, 1, 291503119, 21, 4)
