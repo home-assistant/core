@@ -50,9 +50,9 @@ BREEZ_SERVICE_INFO = BluetoothServiceInfo(
 
 TEST_PRO_ADDRESS = "00:00:00:00:EF:22"
 
-# A Pro advertises the name Szpro and newer firmware than an original
+# A Pro advertises the Snooz name with newer firmware than an original
 PRO_SERVICE_INFO = BluetoothServiceInfo(
-    name="Szpro-EF22",
+    name="Snooz-EF22",
     address=TEST_PRO_ADDRESS,
     rssi=-63,
     manufacturer_data={65552: bytes([0x14]) + bytes([0] * 8)},
