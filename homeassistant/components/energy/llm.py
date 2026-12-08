@@ -202,8 +202,8 @@ _PARAMETERS = probatio.Schema(
             "fixed_costs",
             description=(
                 "Fixed costs, like standing charges, that are charged at the start "
-                "of each period. type is grid, gas or water, and period is day, "
-                "month or year. The amount per period, in the currency of Home "
+                "of each period. type is grid, gas, water or heat, and period is "
+                "day, month or year. The amount per period, in the currency of Home "
                 "Assistant, is the number in number_amount or the state of the "
                 "entity in entity_amount. id identifies an existing fixed cost: "
                 "send it back to change that fixed cost and keep its history. "
@@ -281,7 +281,7 @@ class GetPreferencesTool(Tool):
         "Get the energy preferences that the energy dashboard uses: the grid, "
         "solar, battery, gas, water, heat and home energy sources, the devices "
         "that track their electricity, water and gas consumption, and the fixed "
-        "costs, like standing charges, of the grid, gas and water."
+        "costs, like standing charges, of the grid, gas, water and heat."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False

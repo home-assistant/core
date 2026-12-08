@@ -197,6 +197,29 @@ async def test_move_options_fields_to_top_level(config, expected_config) -> None
     assert config == original_config  # Ensure original config is not modified
 
 
+def test_move_options_fields_to_top_level_keeps_base_fields() -> None:
+    """Test the base fields are not converted by the base schema."""
+    base_schema = probatio.Schema(
+        {
+            probatio.Required("platform"): str,
+            probatio.Optional("number"): probatio.Coerce(int),
+            probatio.Remove("removed"): str,
+        }
+    )
+    config = {
+        "platform": "test",
+        "number": "1",
+        "removed": "value",
+        "options": {"entity": "sensor.test"},
+    }
+    assert move_options_fields_to_top_level(config, base_schema) == {
+        "platform": "test",
+        "number": "1",
+        "removed": "value",
+        "entity": "sensor.test",
+    }
+
+
 @pytest.mark.parametrize(
     ("config", "expected_errors"),
     [
