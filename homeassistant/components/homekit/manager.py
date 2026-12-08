@@ -1355,9 +1355,11 @@ class AppleHomeManager:
         self._pausing = not enabled
         try:
             for entry in targets:
-                await self.hass.config_entries.async_set_disabled_by(
-                    entry.entry_id, disabled_by
-                )
+                # It may have been removed meanwhile
+                with suppress(UnknownEntry):
+                    await self.hass.config_entries.async_set_disabled_by(
+                        entry.entry_id, disabled_by
+                    )
         finally:
             self._pausing = False
         if enabled:
