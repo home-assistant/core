@@ -1209,6 +1209,15 @@ class AnthropicBaseLLMEntity(CoordinatorEntity[AnthropicCoordinator]):
                     translation_placeholders={"message": err.message},
                 ) from err
             except anthropic.AnthropicError as err:
+                if (
+                    isinstance(err, anthropic.RateLimitError)
+                    and model_args.get("speed") == "fast"
+                ):
+                    LOGGER.info(
+                        "Fast mode is not available at the moment, switching to the standard speed for this request"
+                    )
+                    del model_args["speed"]
+                    continue
                 # Non-connection error, mark connection as healthy
                 coordinator.mark_connection_healthy()
                 # pylint: disable-next=home-assistant-log-and-raise

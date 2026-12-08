@@ -8,7 +8,12 @@ from pathlib import Path
 from typing import Unpack
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
-from anthropic import APIConnectionError, AsyncStream, RateLimitError
+from anthropic import (
+    APIConnectionError,
+    AsyncStream,
+    InternalServerError,
+    RateLimitError,
+)
 from anthropic.pagination import AsyncPage
 from anthropic.types import (
     CacheCreation,
@@ -1848,6 +1853,75 @@ async def test_fast_mode_request(
     assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
     assert mock_create_stream.call_args.kwargs.get("speed") == expected_speed
     assert mock_config_entry.subentries[subentry.subentry_id].data == subentry_data
+
+
+@pytest.mark.parametrize(
+    ("errors", "expected_response_type", "expected_speeds"),
+    [
+        pytest.param(
+            [(RateLimitError, 429)],
+            intent.IntentResponseType.ACTION_DONE,
+            ["fast", None],
+            id="fast_rate_limited",
+        ),
+        pytest.param(
+            [(RateLimitError, 429), (RateLimitError, 429)],
+            intent.IntentResponseType.ERROR,
+            ["fast", None],
+            id="standard_rate_limited",
+        ),
+        pytest.param(
+            [(InternalServerError, 500)],
+            intent.IntentResponseType.ERROR,
+            ["fast"],
+            id="other_error",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_init_component")
+async def test_fast_mode_rate_limit_fallback(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_create_stream: AsyncMock,
+    errors: list[tuple[type[RateLimitError | InternalServerError], int]],
+    expected_response_type: intent.IntentResponseType,
+    expected_speeds: list[str | None],
+) -> None:
+    """Retry at standard speed only when fast mode is rate limited."""
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        next(iter(mock_config_entry.subentries.values())),
+        data={CONF_CHAT_MODEL: "claude-opus-5-5", CONF_FAST_MODE: True},
+    )
+    await hass.async_block_till_done()
+    pending_errors = [
+        error(
+            message=None,
+            response=Response(
+                status_code=status_code, request=Request(method="POST", url=URL())
+            ),
+            body=None,
+        )
+        for error, status_code in errors
+    ]
+    create_stream = mock_create_stream.side_effect
+
+    def create(**kwargs: Unpack[MessageCreateParamsStreaming]) -> MagicMock:
+        if pending_errors:
+            raise pending_errors.pop(0)
+        return create_stream(**kwargs)
+
+    mock_create_stream.side_effect = create
+    mock_create_stream.return_value = [create_content_block(0, ["Hello"])]
+
+    result = await conversation.async_converse(
+        hass, "hello", None, Context(), agent_id=ENTITY_ID
+    )
+
+    assert result.response.response_type is expected_response_type
+    assert [
+        call.kwargs.get("speed") for call in mock_create_stream.call_args_list
+    ] == expected_speeds
 
 
 async def test_unsupported_server_tools_preserve_saved_options(
