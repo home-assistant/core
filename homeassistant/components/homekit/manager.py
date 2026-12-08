@@ -593,6 +593,8 @@ class AppleHomeManager:
             if not added_states.isdisjoint(keep):
                 changed.add(entry_id)
             assigned.update(keep)
+        # Its state goes after the registry entry, so the entity leaves then
+        self._removed_entities |= removed.intersection(states)
 
         self.no_longer_matching = {}
         for entry_id, entities in data.bridges.items():
@@ -840,10 +842,20 @@ class AppleHomeManager:
             return entry
         flow_data: dict[str, Any] = {CONF_ENTITY_ID: entity_id}
         source = self.entry_for_entity_config(entity_id)
-        if source and (
-            config := entry_config(source).get(CONF_ENTITY_CONFIG, {}).get(entity_id)
-        ):
-            flow_data[CONF_ENTITY_CONFIG] = config
+        bridged_on = [
+            entry_id
+            for entry_id, entities in self.data.bridges.items()
+            if entity_id in entities
+        ]
+        config = (
+            entry_config(source).get(CONF_ENTITY_CONFIG, {}).get(entity_id)
+            if source
+            else None
+        )
+        if config is not None or bridged_on:
+            # What it had on its bridge, also when that is nothing, so the
+            # accessory is not set up as a new one
+            flow_data[CONF_ENTITY_CONFIG] = config or {}
         entry = await self._async_create_entry("accessory", flow_data)
         # Only once it is paired on its own, so a failure changes nothing
         self.data.dismissed_suggestions.discard(entity_id)
@@ -853,13 +865,8 @@ class AppleHomeManager:
                 self._async_write_bridge_rules(
                     entry_id, rules.without_exception(entity_id)
                 )
-        if source and CONF_ENTITY_CONFIG in flow_data:
+        if source and config is not None:
             self._async_drop_entity_config(source.entry_id, {entity_id})
-        bridged_on = [
-            entry_id
-            for entry_id, entities in self.data.bridges.items()
-            if entity_id in entities
-        ]
         self._async_unassign([entity_id], bridged_on)
         self._store.async_schedule_save()
         await self.async_reconcile_bridges(bridged_on)
@@ -1181,12 +1188,15 @@ class AppleHomeManager:
         ) or (entity_id in accessories):
             if share:
                 await self.async_create_accessory_entry(entity_id)
-            elif entry := accessories.get(entity_id):
+                return
+            if entry := accessories.get(entity_id):
                 await self.hass.config_entries.async_remove(entry.entry_id)
+            if not bridged_on:
                 # Or a bridge whose rules pick it shares it again
                 self._async_keep_off_bridges([entity_id])
                 self._store.async_schedule_save()
-            return
+                return
+            # A legacy setup can also share it on a bridge, which stops below
 
         lookup = LocationLookup(self.hass)
         if share:
