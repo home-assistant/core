@@ -1,7 +1,8 @@
 """Fixtures for the Concord232 integration."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from datetime import timedelta
+import threading
 from typing import Any
 from unittest.mock import MagicMock, create_autospec, patch
 
@@ -39,6 +40,38 @@ def mock_concord232_client_class() -> Generator[MagicMock]:
 def mock_concord232_client(mock_concord232_client_class: MagicMock) -> MagicMock:
     """Return the mocked concord232 client instance."""
     return mock_concord232_client_class.return_value
+
+
+@pytest.fixture
+def hanging_server(mock_concord232_client: MagicMock) -> Generator[threading.Event]:
+    """Make the server accept requests without answering them.
+
+    The requests are answered once the test sets the returned event. The
+    connect timeout is shortened so the tests do not wait for the real one.
+    """
+    release = threading.Event()
+
+    def _answer_late(
+        answer: list[dict[str, Any]],
+    ) -> Callable[[], list[dict[str, Any]]]:
+        def _wait() -> list[dict[str, Any]]:
+            release.wait(10)
+            return answer
+
+        return _wait
+
+    for method in (
+        mock_concord232_client.list_partitions,
+        mock_concord232_client.list_zones,
+    ):
+        method.side_effect = _answer_late(method.return_value)
+    with (
+        patch("homeassistant.components.concord232.CONNECT_TIMEOUT", 0.2),
+        patch("homeassistant.components.concord232.config_flow.CONNECT_TIMEOUT", 0.2),
+    ):
+        yield release
+    # Let the executor threads that still wait for an answer finish
+    release.set()
 
 
 @pytest.fixture

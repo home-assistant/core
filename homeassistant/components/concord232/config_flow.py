@@ -1,5 +1,7 @@
 """Config flow for the Concord232 integration."""
 
+import asyncio
+from collections.abc import Collection
 import logging
 from typing import Any, override
 
@@ -21,7 +23,7 @@ from homeassistant.const import (
     CONF_PORT,
     Platform,
 )
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, callback
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import (
@@ -33,6 +35,7 @@ from homeassistant.util.hass_dict import HassKey
 
 from . import (
     DATA_YAML_IMPORTS,
+    PLATFORMS,
     Concord232ConfigEntry,
     build_url,
     entry_platforms,
@@ -42,6 +45,7 @@ from .const import (
     CONF_EXCLUDE_ZONES,
     CONF_PLATFORMS,
     CONF_ZONE_TYPES,
+    CONNECT_TIMEOUT,
     DEFAULT_MODE,
     DEFAULT_PORT,
     DOMAIN,
@@ -95,18 +99,39 @@ def _normalize_mode(mode: str) -> str:
     return mode if mode in (MODE_AUDIBLE, MODE_SILENT) else DEFAULT_MODE
 
 
-def _try_connect(host: str, port: int) -> str | None:
-    """Return an error key, or None when a Concord232 server answers."""
+def _try_connect(host: str, port: int, platforms: Collection[Platform]) -> str | None:
+    """Return an error key, or None when a Concord232 server answers.
+
+    The endpoints the setup of an entry with these platforms uses are
+    checked, so an entry is only created when it can be set up.
+    """
     try:
         url = build_url(host, port)
     except ValueError:
         return "invalid_host"
     try:
-        concord232_client.Client(url).list_partitions()
+        client = concord232_client.Client(url)
+        client.list_partitions()
+        if Platform.BINARY_SENSOR in platforms:
+            client.list_zones()
     # KeyError, TypeError: the host answered with JSON that is not concord232's
     except requests.exceptions.RequestException, KeyError, TypeError:
         return "cannot_connect"
     return None
+
+
+async def _async_try_connect(
+    hass: HomeAssistant, host: str, port: int, platforms: Collection[Platform]
+) -> str | None:
+    """Return an error key, or None when a Concord232 server answers in time."""
+    try:
+        # The client library sets no timeout on its requests
+        async with asyncio.timeout(CONNECT_TIMEOUT):
+            return await hass.async_add_executor_job(
+                _try_connect, host, port, platforms
+            )
+    except TimeoutError:
+        return "cannot_connect"
 
 
 class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -135,8 +160,9 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_PORT: user_input[CONF_PORT],
             }
             self._async_abort_entries_match(data)
-            error = await self.hass.async_add_executor_job(
-                _try_connect, data[CONF_HOST], data[CONF_PORT]
+            # An entry created here sets up all platforms
+            error = await _async_try_connect(
+                self.hass, data[CONF_HOST], data[CONF_PORT], PLATFORMS
             )
             if error is None:
                 return self.async_create_entry(title=data[CONF_HOST], data=data)
@@ -239,7 +265,7 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             return self.async_abort(reason="already_configured")
 
-        if error := await self.hass.async_add_executor_job(_try_connect, host, port):
+        if error := await _async_try_connect(self.hass, host, port, platforms):
             return self.async_abort(reason=error)
 
         options = dict(alarm_options)

@@ -6,6 +6,9 @@ DOMAIN: Final = "concord232"
 
 DEFAULT_PORT: Final = 5007
 
+# Seconds to wait for the server to answer while connecting
+CONNECT_TIMEOUT: Final = 10
+
 MODE_AUDIBLE: Final = "audible"
 MODE_SILENT: Final = "silent"
 DEFAULT_MODE: Final = MODE_AUDIBLE

@@ -17,7 +17,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
-from .const import CONF_PLATFORMS, DOMAIN
+from .const import CONF_PLATFORMS, CONNECT_TIMEOUT, DOMAIN
 
 # Seconds without a new YAML block of a server before its blocks are imported
 IMPORT_DEBOUNCE = 1.5
@@ -139,7 +139,7 @@ async def _async_import_pending(
         )
 
 
-def _connect(url: str) -> concord232_client.Client:
+def _connect(url: str, load_zones: bool) -> concord232_client.Client:
     """Connect to the server and load the zones the sensors are built from.
 
     Both platforms poll this client from their own executor threads. The
@@ -147,6 +147,10 @@ def _connect(url: str) -> concord232_client.Client:
     sharing one requests.Session is safe.
     """
     client = concord232_client.Client(url)
+    if not load_zones:
+        # Only the alarm panel is set up: check the endpoint it polls
+        client.list_partitions()
+        return client
     # The server returns zones in varying order; unnamed zones would otherwise
     # map to different entities on every start
     client.zones = sorted(client.list_zones(), key=lambda zone: zone["number"])
@@ -157,13 +161,22 @@ def _connect(url: str) -> concord232_client.Client:
 async def async_setup_entry(hass: HomeAssistant, entry: Concord232ConfigEntry) -> None:
     """Set up Concord232 from a config entry."""
     url = build_url(entry.data[CONF_HOST], entry.data[CONF_PORT])
+    platforms = entry_platforms(entry)
     try:
-        client = await hass.async_add_executor_job(_connect, url)
+        # The client library sets no timeout on its requests
+        async with asyncio.timeout(CONNECT_TIMEOUT):
+            client = await hass.async_add_executor_job(
+                _connect, url, Platform.BINARY_SENSOR in platforms
+            )
     # KeyError, TypeError: the host answered with JSON that is not concord232's
-    except (requests.exceptions.RequestException, KeyError, TypeError) as ex:
+    except (
+        TimeoutError,
+        requests.exceptions.RequestException,
+        KeyError,
+        TypeError,
+    ) as ex:
         raise ConfigEntryNotReady(f"Unable to connect to Concord232 at {url}") from ex
 
-    platforms = entry_platforms(entry)
     entry.runtime_data = Concord232Data(client, platforms)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, platforms)

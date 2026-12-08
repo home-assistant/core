@@ -1,5 +1,6 @@
 """Tests for the Concord232 integration setup."""
 
+import threading
 from unittest.mock import MagicMock
 
 import pytest
@@ -62,6 +63,52 @@ async def test_setup_connection_error_retries(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
     assert hass.states.get("alarm_control_panel.localhost") is None
     assert hass.states.get("binary_sensor.front_door") is None
+
+
+async def test_setup_retries_when_server_does_not_answer(
+    hass: HomeAssistant,
+    hanging_server: threading.Event,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a server that accepts the request and never answers defers setup."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hass.states.async_entity_ids()
+
+    hanging_server.set()
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+
+async def test_alarm_only_entry_does_not_load_zones(
+    hass: HomeAssistant, mock_concord232_client: MagicMock
+) -> None:
+    """Test an entry without zone sensors only uses the partitions endpoint."""
+    mock_concord232_client.list_zones.side_effect = KeyError("zones")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        title="localhost",
+        data={
+            CONF_HOST: "localhost",
+            CONF_PORT: DEFAULT_PORT,
+            "platforms": ["alarm_control_panel"],
+        },
+    )
+    await setup_integration(hass, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    mock_concord232_client.list_zones.assert_not_called()
+
+    # It still waits for a server that does not answer
+    mock_concord232_client.list_partitions.side_effect = (
+        requests.exceptions.ConnectionError("boom")
+    )
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
 @pytest.mark.parametrize(

@@ -20,6 +20,7 @@ from homeassistant.components.alarm_control_panel import (
 )
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.concord232 import (
+    DATA_YAML_IMPORTS,
     IMPORT_DEBOUNCE,
     alarm_control_panel,
     async_import_yaml,
@@ -111,6 +112,94 @@ async def test_user_flow_cannot_connect_recovers(
         result["flow_id"], USER_INPUT
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_user_flow_server_does_not_answer_recovers(
+    hass: HomeAssistant, hanging_server: threading.Event
+) -> None:
+    """Test a server that never answers shows an error instead of hanging."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    hanging_server.set()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_user_flow_checks_the_zones_endpoint(
+    hass: HomeAssistant, mock_concord232_client: MagicMock
+) -> None:
+    """Test the user flow validates the zones the entry setup will load."""
+    mock_concord232_client.list_zones.side_effect = KeyError("zones")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    mock_concord232_client.list_zones.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_import_checks_the_endpoints_of_its_platforms(
+    hass: HomeAssistant, mock_concord232_client: MagicMock
+) -> None:
+    """Test the import validates the zones only when it sets up sensors."""
+    mock_concord232_client.list_zones.side_effect = KeyError("zones")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_IMPORT},
+        data={**USER_INPUT, CONF_HOST: "sensors.local"},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_connect"
+
+    mock_concord232_client.list_zones.reset_mock(side_effect=True)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=ALARM_YAML
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    mock_concord232_client.list_zones.assert_not_called()
+
+
+async def test_yaml_import_of_server_that_does_not_answer(
+    hass: HomeAssistant,
+    hanging_server: threading.Event,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a server that never answers fails the import and frees its lock."""
+    await import_yaml(hass, ALARM_YAML, {**USER_INPUT, CONF_EXCLUDE_ZONES: [2]})
+
+    assert not hass.config_entries.async_entries(DOMAIN)
+    assert issue_registry.async_get_issue(
+        DOMAIN, "deprecated_yaml_import_issue_cannot_connect_localhost_5007"
+    )
+    assert not hass.data[DATA_YAML_IMPORTS]["localhost", DEFAULT_PORT].lock.locked()
+
+    # A later import of the same server is not stuck behind the failed one
+    hanging_server.set()
+    await import_yaml(hass, ALARM_YAML, {**USER_INPUT, CONF_EXCLUDE_ZONES: [2]})
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    assert entries[0].data == {**USER_INPUT, CONF_PLATFORMS: BOTH_PLATFORMS}
+    assert not issue_registry.async_get_issue(
+        DOMAIN, "deprecated_yaml_import_issue_cannot_connect_localhost_5007"
+    )
 
 
 @pytest.mark.usefixtures("mock_concord232_client")
