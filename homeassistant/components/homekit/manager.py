@@ -340,21 +340,14 @@ class AppleHomeManager:
             await aid_storage.async_save()
 
     @callback
-    def async_take_entity_config(
-        self, entry: HomeKitConfigEntry, *, replace: bool = False
-    ) -> bool:
-        """Keep the entity options an entry has, as YAML and the options flow add them.
+    def async_take_entity_config(self, entry: HomeKitConfigEntry) -> bool:
+        """Keep the entity options an entry has, as YAML imports add them.
 
-        Replace when they are all of them, as the options flow saves. Returns
-        whether it had any.
+        Returns whether it had any.
         """
         if CONF_ENTITY_CONFIG not in entry.data | entry.options:
             return False
-        config = entry_config(entry)[CONF_ENTITY_CONFIG]
-        if replace:
-            self.data.entity_config = dict(config)
-        else:
-            self.data.entity_config.update(config)
+        self.data.entity_config.update(entry_config(entry)[CONF_ENTITY_CONFIG])
         self.hass.config_entries.async_update_entry(
             entry,
             data={k: v for k, v in entry.data.items() if k != CONF_ENTITY_CONFIG},
