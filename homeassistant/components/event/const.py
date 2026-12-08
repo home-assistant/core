@@ -6,6 +6,7 @@ from typing import Final
 
 from homeassistant.helpers.deprecation import (
     DeprecatedConstant,
+    DeprecatedConstantEnum,
     EnumWithDeprecatedMembers,
     all_with_deprecated_constants,
     check_if_deprecated_constant,
@@ -14,8 +15,6 @@ from homeassistant.helpers.deprecation import (
 
 DOMAIN: Final = "event"
 
-ATTR_EVENT_TYPE = "event_type"
-ATTR_EVENT_TYPES = "event_types"
 ATTR_PRESS_COUNT = "press_count"
 _DEPRECATED_ATTR_MULTI_PRESS_COUNT = DeprecatedConstant(
     "multi_press_count", "ATTR_PRESS_COUNT", "2027.5.0"
@@ -73,6 +72,13 @@ class EventDeviceClass(StrEnum):
     BUTTON = "button"
     MOTION = "motion"
 
+
+_DEPRECATED_ATTR_EVENT_TYPE = DeprecatedConstantEnum(
+    EventEntityStateAttribute.EVENT_TYPE, "2028.2.0"
+)
+_DEPRECATED_ATTR_EVENT_TYPES = DeprecatedConstantEnum(
+    EventEntityCapabilityAttribute.EVENT_TYPES, "2028.2.0"
+)
 
 # These can be removed if no deprecated constants are in this module anymore
 __getattr__ = partial(check_if_deprecated_constant, module_globals=globals())

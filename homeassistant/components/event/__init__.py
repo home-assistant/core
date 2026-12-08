@@ -17,9 +17,9 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.hass_dict import HassKey
 
 from .const import (
+    _DEPRECATED_ATTR_EVENT_TYPE as _DEPRECATED_ATTR_EVENT_TYPE,
+    _DEPRECATED_ATTR_EVENT_TYPES as _DEPRECATED_ATTR_EVENT_TYPES,
     _DEPRECATED_ATTR_MULTI_PRESS_COUNT as _DEPRECATED_ATTR_MULTI_PRESS_COUNT,
-    ATTR_EVENT_TYPE,
-    ATTR_EVENT_TYPES,
     ATTR_PRESS_COUNT,
     DOMAIN,
     ButtonEventType,

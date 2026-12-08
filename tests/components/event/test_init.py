@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from datetime import timedelta
+from enum import StrEnum
 from types import ModuleType
 from typing import Any
 
@@ -13,6 +14,7 @@ from pytest_homeassistant.common import (
     MockPlatform,
     async_mock_restore_state_shutdown_restart,
     import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
     mock_config_flow,
     mock_integration,
     mock_platform,
@@ -520,4 +522,21 @@ def test_deprecated_attr_multi_press_count(
         "ATTR_PRESS_COUNT",
         "multi_press_count",
         "2027.5.0",
+    )
+
+
+@pytest.mark.parametrize("module", [event, event_const])
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(EventEntityStateAttribute.EVENT_TYPE, id="ATTR_EVENT_TYPE"),
+        pytest.param(EventEntityCapabilityAttribute.EVENT_TYPES, id="ATTR_EVENT_TYPES"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture, module: ModuleType, replacement: StrEnum
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
     )
