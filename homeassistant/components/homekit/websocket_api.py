@@ -1,5 +1,6 @@
 """Websocket API for the Apple Home page."""
 
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import asdict
 import ipaddress
@@ -52,7 +53,7 @@ from .manager import (
     entry_config,
     entry_is_accessory,
 )
-from .models import EntryNotCreated, HomeKitConfigEntry
+from .models import EntryNotCreated, HomeKitConfigEntry, loaded_entry_data
 from .rules import LocationLookup, Rules, async_state_is_bridgeable, entry_is_hidden
 from .util import (
     async_get_trigger_devices,
@@ -67,6 +68,8 @@ ERR_BRIDGE_FULL = "bridge_full"
 
 RULES_FIELD = probatio.All(dict, Rules.from_dict)
 UNMATCHED_FIELD = probatio.All(str, probatio.Coerce(Unmatched))
+NAME_FIELD = probatio.All(cv.string, probatio.Length(min=3, max=25))
+MANAGEMENT_FIELD = probatio.In((MANAGEMENT_AUTO, MANAGEMENT_MANUAL))
 
 
 # Encoded once per change, for every open page
@@ -108,6 +111,18 @@ def _get_entry(
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Entry not found")
         return None
     return entry
+
+
+def _bridge_found(
+    manager: AppleHomeManager,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> bool:
+    """Return if the message names no bridge or a known one, or send an error."""
+    if (entry_id := msg.get("entry_id")) is None or entry_id in manager.data.bridges:
+        return True
+    connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Bridge not found")
+    return False
 
 
 def _entry_status(entry: HomeKitConfigEntry) -> dict[str, Any]:
@@ -274,13 +289,13 @@ def _catalog(hass: HomeAssistant) -> dict[str, Any]:
         domain: {"count": 0, "unsupported": 0} for domain in SHARED_DOMAINS
     }
     unsupported: dict[str, list[str]] = {domain: [] for domain in SHARED_DOMAINS}
-    areas: dict[str, int] = {}
-    floors: dict[str, int] = {}
-    labels: dict[str, int] = {}
+    areas: Counter[str] = Counter()
+    floors: Counter[str] = Counter()
+    labels: Counter[str] = Counter()
     for state in hass.states.async_all():
-        if entry_is_hidden(entry := lookup.entry(state.entity_id)):
-            continue
         if (counts := domains.get(state.domain)) is None:
+            continue
+        if entry_is_hidden(entry := lookup.entry(state.entity_id)):
             continue
         counts["count"] += 1
         if not async_state_is_bridgeable(state):
@@ -291,11 +306,10 @@ def _catalog(hass: HomeAssistant) -> dict[str, Any]:
             continue
         area_id, floor_id = lookup.area_and_floor(entry)
         if area_id:
-            areas[area_id] = areas.get(area_id, 0) + 1
+            areas[area_id] += 1
         if floor_id:
-            floors[floor_id] = floors.get(floor_id, 0) + 1
-        for label_id in lookup.labels(entry):
-            labels[label_id] = labels.get(label_id, 0) + 1
+            floors[floor_id] += 1
+        labels.update(lookup.labels(entry))
     return {
         "domains": [
             {
@@ -389,10 +403,7 @@ def ws_rules_preview(
     """Return what saving the rules would do to paired entities."""
     manager = hass.data[DATA_MANAGER]
     entry_id = msg.get("entry_id")
-    if entry_id is not None and entry_id not in manager.data.bridges:
-        connection.send_error(
-            msg["id"], websocket_api.ERR_NOT_FOUND, "Bridge not found"
-        )
+    if not _bridge_found(manager, connection, msg):
         return
     connection.send_result(
         msg["id"], asdict(manager.async_preview(entry_id, msg["rules"]))
@@ -414,13 +425,9 @@ async def ws_rules_update(
 ) -> None:
     """Save the rules of a bridge, or of Apple Home as a whole."""
     manager = hass.data[DATA_MANAGER]
-    entry_id = msg.get("entry_id")
-    if entry_id is not None and entry_id not in manager.data.bridges:
-        connection.send_error(
-            msg["id"], websocket_api.ERR_NOT_FOUND, "Bridge not found"
-        )
+    if not _bridge_found(manager, connection, msg):
         return
-    await manager.async_set_rules(entry_id, msg["rules"], msg["unmatched"])
+    await manager.async_set_rules(msg.get("entry_id"), msg["rules"], msg["unmatched"])
     connection.send_result(msg["id"])
 
 
@@ -428,9 +435,7 @@ async def ws_rules_update(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "homekit/management/preview",
-        probatio.Required("management"): probatio.In(
-            (MANAGEMENT_AUTO, MANAGEMENT_MANUAL)
-        ),
+        probatio.Required("management"): MANAGEMENT_FIELD,
     }
 )
 @callback
@@ -448,9 +453,7 @@ def ws_management_preview(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "homekit/management/set",
-        probatio.Required("management"): probatio.In(
-            (MANAGEMENT_AUTO, MANAGEMENT_MANUAL)
-        ),
+        probatio.Required("management"): MANAGEMENT_FIELD,
     }
 )
 @websocket_api.async_response
@@ -466,9 +469,7 @@ async def ws_management_set(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "homekit/bridge/create",
-        probatio.Optional(CONF_NAME): probatio.All(
-            cv.string, probatio.Length(min=3, max=25)
-        ),
+        probatio.Optional(CONF_NAME): NAME_FIELD,
         probatio.Optional("empty", default=False): bool,
     }
 )
@@ -497,9 +498,7 @@ async def ws_bridge_create(
     {
         probatio.Required("type"): "homekit/entry/update",
         probatio.Required("entry_id"): str,
-        probatio.Optional(CONF_NAME): probatio.All(
-            cv.string, probatio.Length(min=3, max=25)
-        ),
+        probatio.Optional(CONF_NAME): NAME_FIELD,
         probatio.Optional(CONF_PORT): probatio.Port(),
         probatio.Optional(CONF_IP_ADDRESS): probatio.Any(
             None, probatio.All(ipaddress.ip_address, cv.string)
@@ -604,15 +603,14 @@ def ws_entry_unpair(
     if (entry := _get_entry(hass, connection, msg)) is None:
         return
     if (
-        entry.state is not ConfigEntryState.LOADED
-        or entry.runtime_data.homekit.status != STATUS_RUNNING
-    ):
+        entry_data := loaded_entry_data(hass, entry.entry_id)
+    ) is None or entry_data.homekit.status != STATUS_RUNNING:
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_SUPPORTED, "Bridge is not running"
         )
         return
-    entry.runtime_data.homekit.async_unpair()
-    hass.data[DATA_MANAGER].async_notify()
+    # It tells the page itself
+    entry_data.homekit.async_unpair()
     connection.send_result(msg["id"])
 
 

@@ -123,9 +123,14 @@ from .const import (
 )
 from .iidmanager import AccessoryIIDStorage
 from .linked_sensors import DeviceLookup, async_device_lookup, linked_sensors
-from .manager import AppleHomeManager, accessory_entity_id, entry_is_accessory
+from .manager import (
+    AppleHomeManager,
+    accessory_entity_id,
+    entry_config,
+    entry_is_accessory,
+)
 from .models import HomeKitConfigEntry, HomeKitEntryData
-from .rules import entry_is_hidden
+from .rules import legacy_filter_shares
 from .services import async_setup_services
 from .type_triggers import DeviceTriggerAccessory
 from .util import (
@@ -350,7 +355,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
 
 def _accessory_is_pinned(entry: HomeKitConfigEntry) -> bool:
     """Return if an accessory's filter names just the one entity it pairs."""
-    entity_filter = {**entry.data, **entry.options}.get(CONF_FILTER, {})
+    entity_filter = entry_config(entry).get(CONF_FILTER, {})
     # Excluding a domain or pattern makes it take entities it does not name
     return len(entity_filter.get(CONF_INCLUDE_ENTITIES, [])) == 1 and not any(
         values for key, values in entity_filter.items() if key != CONF_INCLUDE_ENTITIES
@@ -363,17 +368,15 @@ def _async_pin_legacy_accessory(hass: HomeAssistant, entry: HomeKitConfigEntry) 
 
     That is the first state its filter takes, not the first entity it names.
     """
-    config = {**entry.data, **entry.options}
+    config = entry_config(entry)
     entity_filter = FILTER_SCHEMA(config.get(CONF_FILTER, {}))
     ent_reg = er.async_get(hass)
     entity_id = next(
         (
             state.entity_id
             for state in hass.states.async_all()
-            if entity_filter(state.entity_id)
-            and (
-                not entry_is_hidden(ent_reg.async_get(state.entity_id))
-                or entity_filter.explicitly_included(state.entity_id)
+            if legacy_filter_shares(
+                entity_filter, state.entity_id, ent_reg.async_get(state.entity_id)
             )
         ),
         None,
@@ -408,7 +411,7 @@ def _accessory_entity_ids(entry: HomeKitConfigEntry) -> list[str]:
 
 
 def _saved_config(entry: HomeKitConfigEntry) -> dict[str, Any]:
-    return deepcopy({**entry.data, **entry.options})
+    return deepcopy(entry_config(entry))
 
 
 def _static_config(config: dict[str, Any]) -> dict[str, Any]:
@@ -430,9 +433,7 @@ async def _async_update_listener(
         await hass.config_entries.async_reload(entry.entry_id)
         return
     entry_data.saved_config = new
-    await entry_data.homekit.async_update_entity_config(
-        old.get(CONF_ENTITY_CONFIG, {}), new.get(CONF_ENTITY_CONFIG, {})
-    )
+    await entry_data.homekit.async_update_entity_config(new.get(CONF_ENTITY_CONFIG, {}))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
@@ -862,11 +863,10 @@ class HomeKit:
                 self._async_update_accessories_hash()
 
     async def async_update_entity_config(
-        self,
-        old_config: dict[str, dict[str, Any]],
-        entity_config: dict[str, dict[str, Any]],
+        self, entity_config: dict[str, dict[str, Any]]
     ) -> None:
         """Apply changed entity options, reloading only the affected accessories."""
+        old_config, self._entity_config = self._entity_config, entity_config
         changed = {
             entity_id
             for entity_id in old_config.keys() | entity_config.keys()
@@ -874,7 +874,6 @@ class HomeKit:
         }
         if not changed:
             return
-        self._entity_config = entity_config
         device_lookup: dict[str, DeviceLookup] = {}
         for entity_id in changed:
             self._config[entity_id] = deepcopy(entity_config.get(entity_id, {}))

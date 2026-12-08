@@ -5,13 +5,12 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_ENTITY_ID
-from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DATA_MANAGER, DOMAIN, MANAGEMENT_MANUAL, STATUS_RUNNING, Unmatched
-from .models import EntryNotCreated, HomeKitConfigEntry
+from .models import EntryNotCreated, HomeKitConfigEntry, loaded_entry_data
 
 if TYPE_CHECKING:
     from .manager import AppleHomeManager
@@ -27,11 +26,8 @@ def _entry_title(hass: HomeAssistant, entry_id: str) -> str:
     return entry.title if entry else entry_id
 
 
-def _entity_names(hass: HomeAssistant, entity_ids: Iterable[str]) -> list[str]:
-    return [
-        state.name if (state := hass.states.get(entity_id)) else entity_id
-        for entity_id in sorted(entity_ids)
-    ]
+def _entity_name(hass: HomeAssistant, entity_id: str) -> str:
+    return state.name if (state := hass.states.get(entity_id)) else entity_id
 
 
 @callback
@@ -54,10 +50,8 @@ def async_update_bridge_issues(hass: HomeAssistant, manager: AppleHomeManager) -
                 translation_placeholders={
                     "bridge": title,
                     "entities": "\n".join(
-                        f"- {name} ({entity_id})"
-                        for name, entity_id in zip(
-                            _entity_names(hass, entities), sorted(entities), strict=True
-                        )
+                        f"- {_entity_name(hass, entity_id)} ({entity_id})"
+                        for entity_id in sorted(entities)
                     ),
                 },
             )
@@ -94,7 +88,6 @@ def async_update_new_accessory_issues(
     for entity_id in cleared:
         ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_NEW_ACCESSORY}_{entity_id}")
     for entity_id in pending:
-        state = hass.states.get(entity_id)
         ir.async_create_issue(
             hass,
             DOMAIN,
@@ -104,7 +97,7 @@ def async_update_new_accessory_issues(
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_NEW_ACCESSORY,
-            translation_placeholders={"name": state.name if state else entity_id},
+            translation_placeholders={"name": _entity_name(hass, entity_id)},
         )
 
 
@@ -147,15 +140,13 @@ def _pairing_placeholders(hass: HomeAssistant, entry_id: str) -> dict[str, str] 
 
     None while it does not run, as it has no code to pair with then.
     """
-    entry: HomeKitConfigEntry | None = hass.config_entries.async_get_entry(entry_id)
     if (
-        entry is None
-        or entry.state is not ConfigEntryState.LOADED
-        or entry.runtime_data.homekit.status != STATUS_RUNNING
-        or (code := entry.runtime_data.setup_code()) is None
+        (entry_data := loaded_entry_data(hass, entry_id)) is None
+        or entry_data.homekit.status != STATUS_RUNNING
+        or (code := entry_data.setup_code()) is None
     ):
         return None
-    url = entry.runtime_data.pairing_qr_url(entry_id)
+    url = entry_data.pairing_qr_url(entry_id)
     return {"code": code, "qr_code": f"![QR code]({url})" if url else ""}
 
 
@@ -182,7 +173,8 @@ class NoLongerMatchesRepairFlow(RepairsFlow):
         return {
             "bridge": _entry_title(self.hass, self._entry_id),
             "entities": "\n".join(
-                f"- {name}" for name in _entity_names(self.hass, entity_ids)
+                f"- {_entity_name(self.hass, entity_id)}"
+                for entity_id in sorted(entity_ids)
             ),
         }
 
@@ -247,8 +239,7 @@ class NewAccessoryRepairFlow(RepairsFlow):
 
     @property
     def _name(self) -> str:
-        state: State | None = self.hass.states.get(self._entity_id)
-        return state.name if state else self._entity_id
+        return _entity_name(self.hass, self._entity_id)
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
