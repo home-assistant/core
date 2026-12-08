@@ -1,12 +1,15 @@
 """Test for the alarm control panel const module."""
 
+from types import ModuleType
 from typing import Any
 
 import pytest
+from pytest_homeassistant.common import import_and_test_deprecated_constant_enum
 
 from homeassistant.components import alarm_control_panel
 from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntityFeature,
+    AlarmControlPanelEntityStateAttribute,
     AlarmControlPanelService,
     AlarmControlPanelServiceArgument,
     CodeFormat,
@@ -239,4 +242,23 @@ async def test_alarm_control_panel_not_log_deprecated_state_warning(
     assert (
         "the 'alarm_state' property and return its state"
         " using the AlarmControlPanelState enum" not in caplog.text
+    )
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        AlarmControlPanelEntityStateAttribute.CHANGED_BY,
+        AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED,
+    ],
+)
+@pytest.mark.parametrize("module", [alarm_control_panel, alarm_control_panel.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: AlarmControlPanelEntityStateAttribute,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
     )
