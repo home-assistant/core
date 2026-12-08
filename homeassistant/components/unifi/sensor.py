@@ -448,7 +448,8 @@ def _device_temperature(
     for temperature in temperatures:
         if temperature_name in temperature["name"]:
             if (value := temperature.get("value")) is not None:
-                return value
+                numeric_value = float(value)
+                return numeric_value / 1000 if numeric_value > 1000 else value
     return None
 
 

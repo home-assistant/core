@@ -179,7 +179,7 @@ async def test_show_form(hass: HomeAssistant) -> None:
     assert result["step_id"] == "user"
 
 
-@pytest.mark.usefixtures("setup_rainmachine")
+@pytest.mark.usefixtures("patch_rainmachine")
 async def test_step_user(hass: HomeAssistant, controller_mac: str) -> None:
     """Test that the user step works."""
     result = await hass.config_entries.flow.async_init(

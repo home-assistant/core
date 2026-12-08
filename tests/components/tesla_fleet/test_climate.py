@@ -9,9 +9,8 @@ from syrupy.assertion import SnapshotAssertion
 from tesla_fleet_api.exceptions import InvalidCommand, VehicleOffline
 
 from homeassistant.components.climate import (
-    ATTR_PRESET_MODE,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -74,7 +73,7 @@ async def test_climate_services(
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
     assert state.state == HVACMode.HEAT_COOL
 
     # Set Temp
@@ -88,7 +87,7 @@ async def test_climate_services(
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 21
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
 
     # Set Preset
     await hass.services.async_call(
@@ -98,7 +97,7 @@ async def test_climate_services(
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PRESET_MODE] == "keep"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "keep"
 
     # Set Preset
     await hass.services.async_call(
@@ -108,7 +107,7 @@ async def test_climate_services(
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PRESET_MODE] == "off"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "off"
 
     # Turn Off
     await hass.services.async_call(
@@ -149,7 +148,7 @@ async def test_climate_overheat_protection_services(
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 30
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 30
     assert state.state == HVACMode.FAN_ONLY
 
     # Set Temp Medium
@@ -163,7 +162,7 @@ async def test_climate_overheat_protection_services(
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 35
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 35
 
     # Set Temp High
     await hass.services.async_call(
@@ -176,7 +175,7 @@ async def test_climate_overheat_protection_services(
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 40
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 40
 
     # Turn Off
     await hass.services.async_call(

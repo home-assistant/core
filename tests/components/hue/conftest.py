@@ -20,7 +20,6 @@ from homeassistant.components.hue.v2.device import async_setup_devices
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonArrayType
 
 from .const import FAKE_BRIDGE, FAKE_BRIDGE_DEVICE
@@ -252,19 +251,6 @@ def create_config_entry(
         data={"host": host, "api_version": api_version, "api_key": ""},
         minor_version=2,
     )
-
-
-async def setup_component(hass: HomeAssistant) -> None:
-    """Mock setup Hue component."""
-    with patch.object(hue, "async_setup_entry", return_value=None):
-        assert (
-            await async_setup_component(
-                hass,
-                hue.DOMAIN,
-                {},
-            )
-            is True
-        )
 
 
 async def setup_bridge(

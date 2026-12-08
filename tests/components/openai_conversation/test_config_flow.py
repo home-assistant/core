@@ -54,6 +54,8 @@ from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_PROMPT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
+ALL_SERVICE_TIERS = ["auto", "flex", "default", "priority", "ultrafast"]
+
 
 async def test_form(hass: HomeAssistant) -> None:
     """Test we get the form."""
@@ -512,6 +514,13 @@ async def test_subentry_reasoning_summary_default_sanitized_on_model_switch(
 @pytest.mark.parametrize(
     ("model", "service_tier_options"),
     [
+        pytest.param("gpt-6.2-astra", ALL_SERVICE_TIERS, id="gpt-6.2-astra"),
+        pytest.param("gpt-6.2-sol", ALL_SERVICE_TIERS, id="gpt-6.2-sol"),
+        pytest.param("gpt-6-astra", ALL_SERVICE_TIERS, id="gpt-6-astra"),
+        pytest.param("gpt-6.1-sol", ALL_SERVICE_TIERS, id="gpt-6.1-sol"),
+        pytest.param(
+            "gpt-6.1-terra", ["auto", "flex", "default", "priority"], id="terra"
+        ),
         ("gpt-5.6", ["auto", "flex", "default", "priority"]),
         ("gpt-5.5", ["auto", "flex", "default", "priority"]),
         ("gpt-5.4", ["auto", "flex", "default", "priority"]),
@@ -538,12 +547,12 @@ async def test_subentry_reasoning_summary_default_sanitized_on_model_switch(
         ("o3-mini", []),
     ],
 )
+@pytest.mark.usefixtures("mock_init_component")
 async def test_subentry_service_tier_list(
     hass: HomeAssistant,
-    mock_config_entry,
-    mock_init_component,
-    model,
-    service_tier_options,
+    mock_config_entry: MockConfigEntry,
+    model: str,
+    service_tier_options: list[str],
 ) -> None:
     """Test the list of service tier options."""
     subentry = next(iter(mock_config_entry.subentries.values()))
@@ -1148,6 +1157,7 @@ async def test_form_invalid_auth(
                     CONF_REASONING_SUMMARY: "detailed",
                     CONF_PRO_MODE: True,
                     CONF_VERBOSITY: "low",
+                    CONF_SERVICE_TIER: "ultrafast",
                 },
             ),
             {
@@ -1162,7 +1172,7 @@ async def test_form_invalid_auth(
                 CONF_REASONING_SUMMARY: "detailed",
                 CONF_PRO_MODE: True,
                 CONF_VERBOSITY: "low",
-                CONF_SERVICE_TIER: "auto",
+                CONF_SERVICE_TIER: "ultrafast",
                 CONF_WEB_SEARCH: False,
                 CONF_WEB_SEARCH_CONTEXT_SIZE: "medium",
                 CONF_WEB_SEARCH_USER_LOCATION: False,
