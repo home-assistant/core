@@ -726,9 +726,11 @@ async def test_reimport_follows_sensor_yaml_zone_options(
 
 @pytest.mark.usefixtures("mock_concord232_client")
 async def test_second_yaml_alarm_for_same_server_warns(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a second YAML alarm panel for one server is ignored with a warning."""
+    """Test a second YAML alarm panel for one server is ignored and reported."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_IMPORT}, data=ALARM_YAML
     )
@@ -747,6 +749,17 @@ async def test_second_yaml_alarm_for_same_server_warns(
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
     assert entries[0].title == "Test Alarm"
+    # The dropped panel is also reported where the user will see it
+    issue = issue_registry.async_get_issue(
+        DOMAIN, "yaml_alarm_panel_not_imported_localhost_5007_Second Alarm"
+    )
+    assert issue is not None
+    assert issue.translation_key == "yaml_alarm_panel_not_imported"
+    assert issue.translation_placeholders == {
+        "name": "Second Alarm",
+        "host": "localhost",
+        "port": "5007",
+    }
 
 
 async def test_second_yaml_alarm_imports_after_first_failed(

@@ -175,6 +175,20 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
                 host,
                 port,
             )
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                f"yaml_alarm_panel_not_imported_{host}_{port}_{import_data[CONF_NAME]}",
+                is_fixable=False,
+                issue_domain=DOMAIN,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="yaml_alarm_panel_not_imported",
+                translation_placeholders={
+                    "name": import_data[CONF_NAME],
+                    "host": host,
+                    "port": str(port),
+                },
+            )
             return self.async_abort(reason="already_configured")
 
         options: dict[str, Any] = {
