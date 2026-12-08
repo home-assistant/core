@@ -83,9 +83,32 @@ async def test_entities(
         ("button.lg_tv_number_7", LGTVCode.NUM_7),
         ("button.lg_tv_number_8", LGTVCode.NUM_8),
         ("button.lg_tv_number_9", LGTVCode.NUM_9),
+        ("button.lg_tv_app", LGTVCode.APP),
+        ("button.lg_tv_audio_description", LGTVCode.AUDIO_DESCRIPTION),
+        ("button.lg_tv_auto_config", LGTVCode.AUTO_CONFIG),
+        ("button.lg_tv_av_mode", LGTVCode.AV_MODE),
+        ("button.lg_tv_channel_list", LGTVCode.CHANNEL_LIST),
+        ("button.lg_tv_dash", LGTVCode.DASH),
+        ("button.lg_tv_favorite", LGTVCode.FAVORITE),
+        ("button.lg_tv_flashback", LGTVCode.FLASHBACK),
+        ("button.lg_tv_live_menu", LGTVCode.LIVE_MENU),
+        ("button.lg_tv_my_apps", LGTVCode.MY_APPS),
+        ("button.lg_tv_picture_mode", LGTVCode.PICTURE_MODE),
+        ("button.lg_tv_picture_in_picture", LGTVCode.PIP),
+        ("button.lg_tv_program_guide", LGTVCode.PROGRAM_GUIDE),
+        ("button.lg_tv_recent", LGTVCode.RECENT),
+        ("button.lg_tv_record", LGTVCode.RECORD),
+        ("button.lg_tv_simplink", LGTVCode.SIMPLINK),
+        ("button.lg_tv_sleep", LGTVCode.SLEEP),
+        ("button.lg_tv_sound_mode", LGTVCode.SOUND_MODE),
+        ("button.lg_tv_teletext_option", LGTVCode.TEXT_OPTION),
+        ("button.lg_tv_3d", LGTVCode.THREE_D),
+        ("button.lg_tv_tv", LGTVCode.TV),
+        ("button.lg_tv_tv_pc", LGTVCode.TV_PC),
+        ("button.lg_tv_user_guide", LGTVCode.USER_GUIDE),
     ],
 )
-@pytest.mark.usefixtures("init_integration")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
 async def test_button_press_sends_correct_code(
     hass: HomeAssistant,
     mock_infrared_emitter_entity: MockInfraredEmitterEntity,
@@ -150,10 +173,38 @@ async def test_ac_button_press_sends_correct_code(
     assert timings == expected_code.to_command().get_raw_timings()
 
 
-@pytest.mark.parametrize("device_type", [LGDeviceType.AC])
-@pytest.mark.parametrize("key", ["swing_v_toggle", "viraat"])
+@pytest.mark.parametrize(
+    ("device_type", "key"),
+    [
+        (LGDeviceType.AC, "swing_v_toggle"),
+        (LGDeviceType.AC, "viraat"),
+        (LGDeviceType.TV, "app"),
+        (LGDeviceType.TV, "audio_description"),
+        (LGDeviceType.TV, "auto_config"),
+        (LGDeviceType.TV, "av_mode"),
+        (LGDeviceType.TV, "channel_list"),
+        (LGDeviceType.TV, "dash"),
+        (LGDeviceType.TV, "favorite"),
+        (LGDeviceType.TV, "flashback"),
+        (LGDeviceType.TV, "live_menu"),
+        (LGDeviceType.TV, "my_apps"),
+        (LGDeviceType.TV, "picture_mode"),
+        (LGDeviceType.TV, "pip"),
+        (LGDeviceType.TV, "program_guide"),
+        (LGDeviceType.TV, "recent"),
+        (LGDeviceType.TV, "record"),
+        (LGDeviceType.TV, "simplink"),
+        (LGDeviceType.TV, "sleep"),
+        (LGDeviceType.TV, "sound_mode"),
+        (LGDeviceType.TV, "text_option"),
+        (LGDeviceType.TV, "three_d"),
+        (LGDeviceType.TV, "tv"),
+        (LGDeviceType.TV, "tv_pc"),
+        (LGDeviceType.TV, "user_guide"),
+    ],
+)
 @pytest.mark.usefixtures("init_integration")
-async def test_ac_buttons_disabled_by_default(
+async def test_buttons_disabled_by_default(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     mock_config_entry: MockConfigEntry,

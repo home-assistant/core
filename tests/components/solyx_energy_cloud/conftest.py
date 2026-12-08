@@ -65,7 +65,7 @@ def mock_setup_entry() -> Generator[None]:
     """Mock setting up a config entry, preventing full integration setup."""
     with patch(
         "homeassistant.components.solyx_energy_cloud.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         yield
 

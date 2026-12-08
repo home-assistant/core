@@ -17,9 +17,9 @@ from demetriek import (
 import probatio
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
     BaseNotificationService,
     NotifyEntity,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_ICON, CONF_REPEAT
 from homeassistant.core import HomeAssistant
@@ -120,7 +120,7 @@ class LaMetricNotificationService(BaseNotificationService):
     @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to a LaMetric device."""
-        if not (data := kwargs.get(ATTR_DATA)):
+        if not (data := kwargs.get(NotifyServiceArgument.DATA)):
             data = {}
 
         # Validated up front, so an invalid count is refused even when it can

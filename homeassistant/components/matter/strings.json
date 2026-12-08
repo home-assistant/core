@@ -44,6 +44,59 @@
       }
     }
   },
+  "device": {
+    "channel": {
+      "name": "Channel {number}"
+    },
+    "column": {
+      "name": "Column {column}"
+    },
+    "position_bottom": {
+      "name": "Bottom"
+    },
+    "position_bottom_left": {
+      "name": "Bottom left"
+    },
+    "position_bottom_middle": {
+      "name": "Bottom middle"
+    },
+    "position_bottom_right": {
+      "name": "Bottom right"
+    },
+    "position_left": {
+      "name": "Left"
+    },
+    "position_middle": {
+      "name": "Middle"
+    },
+    "position_middle_left": {
+      "name": "Middle left"
+    },
+    "position_middle_right": {
+      "name": "Middle right"
+    },
+    "position_right": {
+      "name": "Right"
+    },
+    "position_top": {
+      "name": "Top"
+    },
+    "position_top_left": {
+      "name": "Top left"
+    },
+    "position_top_middle": {
+      "name": "Top middle"
+    },
+    "position_top_right": {
+      "name": "Top right"
+    },
+    "row": {
+      "name": "Row {row}"
+    },
+    "row_column": {
+      "name": "Row {row}, column {column}"
+    }
+  },
   "entity": {
     "binary_sensor": {
       "active_hardware_faults": {
@@ -72,6 +125,9 @@
       },
       "dishwasher_alarm_inflow": {
         "name": "Inflow alarm"
+      },
+      "door": {
+        "name": "[%key:component::binary_sensor::entity_component::door::name%]"
       },
       "end_of_service": {
         "name": "End of service"
@@ -498,6 +554,9 @@
           "unspecified": "Unspecified"
         }
       },
+      "commodity_price": {
+        "name": "Current price"
+      },
       "contamination_state": {
         "name": "Contamination state",
         "state": {
@@ -601,6 +660,20 @@
       "hepa_filter_condition": {
         "name": "HEPA filter condition"
       },
+      "meter_protocol_version": {
+        "name": "Meter protocol version"
+      },
+      "meter_serial_number": {
+        "name": "Meter serial number"
+      },
+      "meter_type": {
+        "name": "Meter type",
+        "state": {
+          "generic": "Generic",
+          "private": "Private",
+          "utility": "Utility"
+        }
+      },
       "nitrogen_dioxide": {
         "name": "[%key:component::sensor::entity_component::nitrogen_dioxide::name%]"
       },
@@ -645,6 +718,9 @@
       },
       "pi_heating_demand": {
         "name": "Heating demand"
+      },
+      "point_of_delivery": {
+        "name": "Point of delivery"
       },
       "pump_control_mode": {
         "name": "Control mode",
@@ -822,6 +898,12 @@
     },
     "bitmap_write_not_supported": {
       "message": "The device does not support changing {name}."
+    },
+    "closure_no_position_panel": {
+      "message": "No position panel found."
+    },
+    "closure_no_tilt_panel": {
+      "message": "No tilt panel found."
     },
     "credential_type_not_supported": {
       "message": "The lock does not support credential type `{credential_type}`."

@@ -9,7 +9,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fritz.const import DOMAIN
-from homeassistant.components.update import ATTR_LATEST_VERSION
+from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -211,4 +211,6 @@ async def test_update_available_version_normalized(
         await hass.async_block_till_done()
 
     assert (state := hass.states.get("update.mock_title_fritz_os"))
-    assert state.attributes[ATTR_LATEST_VERSION] == expected_version
+    assert (
+        state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == expected_version
+    )
