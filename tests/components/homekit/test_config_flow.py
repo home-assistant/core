@@ -1,7 +1,9 @@
 """Test the HomeKit config flow."""
 
+from typing import Any
 from unittest.mock import patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
@@ -96,6 +98,114 @@ async def test_bridge_step_stores_rules(hass: HomeAssistant) -> None:
         "unique_linked_sensors": True,
     }
     assert result["options"] == {"rules": Rules(domains=frozenset()).as_dict()}
+
+
+@pytest.mark.parametrize(
+    ("bridged", "expected"),
+    [
+        pytest.param(
+            {},
+            {"entity_config": {"camera.driveway": {"video_codec": "copy"}}},
+            id="new",
+        ),
+        # It keeps the stream it had on its bridge
+        pytest.param({"entity_config": {}}, {}, id="bridged_without_options"),
+        pytest.param(
+            {"entity_config": {"name": "Front", "video_codec": "libx264"}},
+            {
+                "entity_config": {
+                    "camera.driveway": {"name": "Front", "video_codec": "libx264"}
+                }
+            },
+            id="options_from_bridge",
+        ),
+    ],
+)
+async def test_accessory_step(
+    hass: HomeAssistant, bridged: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """Test pairing a camera on its own uses its native stream, unless it was bridged."""
+    hass.states.async_set("camera.driveway", "idle", {"friendly_name": "Driveway"})
+    with (
+        patch(
+            "homeassistant.components.homekit.config_flow.async_find_next_available_port",
+            return_value=21070,
+        ),
+        patch("homeassistant.components.homekit.async_setup", return_value=True),
+        patch("homeassistant.components.homekit.async_setup_entry", return_value=None),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": "accessory"},
+            data={"entity_id": "camera.driveway", **bridged},
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Driveway"
+    assert result["data"] == {
+        "name": "Driveway",
+        "port": 21070,
+        "mode": "accessory",
+        "unique_linked_sensors": True,
+        "filter": {
+            "include_domains": [],
+            "include_entities": ["camera.driveway"],
+            "exclude_domains": [],
+            "exclude_entities": [],
+        },
+        **expected,
+    }
+
+
+@pytest.mark.parametrize(
+    ("bridged", "expected"),
+    [
+        pytest.param(
+            {},
+            {
+                "camera.driveway": {
+                    "video_codec": "copy",
+                    "linked_motion_sensor": "binary_sensor.driveway_motion",
+                    "camera_mode": "secure_video",
+                }
+            },
+            id="new_camera",
+        ),
+        # Standard mode is stored by leaving it out, so it is not detected
+        pytest.param(
+            {"entity_config": {"name": "Front"}},
+            {"camera.driveway": {"name": "Front"}},
+            id="options_from_bridge",
+        ),
+        pytest.param({"entity_config": {}}, {}, id="bridged_without_options"),
+    ],
+)
+async def test_accessory_step_camera_mode(
+    hass: HomeAssistant, bridged: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """Test a camera with a motion sensor records only if it did not run before."""
+    hass.states.async_set("camera.driveway", "idle", {"friendly_name": "Driveway"})
+    with (
+        patch(
+            "homeassistant.components.homekit.config_flow.async_find_next_available_port",
+            return_value=21070,
+        ),
+        patch(
+            "homeassistant.components.homekit.config_flow.async_detect_linked_sensors",
+            return_value={"linked_motion_sensor": "binary_sensor.driveway_motion"},
+        ),
+        patch("homeassistant.components.homekit.async_setup", return_value=True),
+        patch("homeassistant.components.homekit.async_setup_entry", return_value=None),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": "accessory"},
+            data={"entity_id": "camera.driveway", **bridged},
+        )
+        await hass.async_block_till_done()
+
+    assert result["data"].get("entity_config", {}) == expected
 
 
 async def test_import(hass: HomeAssistant) -> None:

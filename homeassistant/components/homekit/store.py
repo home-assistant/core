@@ -19,6 +19,9 @@ class StoredData(TypedDict):
     management: str
     main_bridge: str | None
     bridges: dict[str, list[str]]
+    dismissed_suggestions: list[str]
+    known_suggestions: list[str] | None
+    new_accessories: list[str]
     imported_yaml: list[str]
 
 
@@ -35,6 +38,11 @@ class AppleHomeData:
     # The entities each bridge shares, in the order they were added, which
     # is how they fill the bridge
     bridges: dict[str, list[str]] = field(default_factory=dict)
+    dismissed_suggestions: set[str] = field(default_factory=set)
+    # TVs, cameras and locks seen before; None until Apple Home first looked
+    known_suggestions: set[str] | None = None
+    # New ones that wait for the user in a repair
+    new_accessories: list[str] = field(default_factory=list)
     # The YAML bridges imported once, by name and port, also after their
     # entry is deleted
     imported_yaml: set[str] = field(default_factory=set)
@@ -49,6 +57,11 @@ class AppleHomeData:
                 entry_id: list(entities)
                 for entry_id, entities in data["bridges"].items()
             },
+            dismissed_suggestions=set(data["dismissed_suggestions"]),
+            known_suggestions=set(known)
+            if (known := data["known_suggestions"]) is not None
+            else None,
+            new_accessories=list(data["new_accessories"]),
             imported_yaml=set(data["imported_yaml"]),
         )
 
@@ -60,6 +73,11 @@ class AppleHomeData:
             "bridges": {
                 entry_id: list(entities) for entry_id, entities in self.bridges.items()
             },
+            "dismissed_suggestions": sorted(self.dismissed_suggestions),
+            "known_suggestions": sorted(self.known_suggestions)
+            if self.known_suggestions is not None
+            else None,
+            "new_accessories": list(self.new_accessories),
             "imported_yaml": sorted(self.imported_yaml),
         }
 

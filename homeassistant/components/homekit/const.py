@@ -96,6 +96,13 @@ class Unmatched(StrEnum):
     REMOVE = "remove"
 
 
+class SuggestionReason(StrEnum):
+    """Why Home Assistant suggests pairing an entity on its own."""
+
+    NOT_SHARED = "not_shared"
+    ON_BRIDGE = "on_bridge"
+
+
 FIRST_BRIDGE_NAME = "Home Assistant"
 # Names for the bridges Home Assistant adds when the previous one is full,
 # famous bridges from different continents, the same in every language
