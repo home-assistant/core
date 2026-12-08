@@ -127,10 +127,7 @@ async def async_setup_entry(
         and VehicleCapability.AUXILIARY_HEATING in capabilities
         and (operations is None or operations >= _AUXILIARY_HEATING_REQUIRED_OPERATIONS)
     ):
-        parameters = vehicle_response.supported_parameters(
-            VehicleOperationName.START_AUXILIARY_HEATING
-        )
-        entities.append(SkodaAuxiliaryHeating(coordinator, spin, parameters or set()))
+        entities.append(SkodaAuxiliaryHeating(coordinator, spin))
 
     async_add_entities(entities)
 
@@ -252,26 +249,32 @@ class SkodaAuxiliaryHeating(SkodaEntity, ClimateEntity):
     _attr_max_temp = 30.0
     _attr_target_temperature_step = 0.5
 
-    def __init__(
-        self,
-        coordinator: SkodaUpdateCoordinator,
-        spin: str,
-        parameters: set[VehicleDependentParameterName],
-    ) -> None:
-        """Initialize the auxiliary heating entity.
-
-        The parameters are the optional request fields the vehicle accepts when
-        its auxiliary heating is started.
-        """
+    def __init__(self, coordinator: SkodaUpdateCoordinator, spin: str) -> None:
+        """Initialize the auxiliary heating entity."""
         self.entity_description = AUXILIARY_HEATING_DESCRIPTION
         super().__init__(coordinator, coordinator.vin)
         self._spin = spin
-        self._supports_start_mode = VehicleDependentParameterName.START_MODE in (
-            parameters
+        self._supports_start_mode = False
+        self._supports_temperature = False
+        self._reported_target_temperature: float | None = None
+        self._update_attrs()
+
+    def _update_supported_parameters(self) -> None:
+        """Update the optional request fields the vehicle accepts on start.
+
+        The vehicle can temporarily not report them, in which case the last
+        known ones are kept.
+        """
+        parameters = self.coordinator.data.vehicle_response.supported_parameters(
+            VehicleOperationName.START_AUXILIARY_HEATING
         )
-        self._supports_temperature = (
-            VehicleDependentParameterName.TARGET_TEMPERATURE in parameters
-        )
+        if parameters is not None:
+            self._supports_start_mode = (
+                VehicleDependentParameterName.START_MODE in parameters
+            )
+            self._supports_temperature = (
+                VehicleDependentParameterName.TARGET_TEMPERATURE in parameters
+            )
 
         self._attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
         if self._supports_start_mode:
@@ -282,11 +285,9 @@ class SkodaAuxiliaryHeating(SkodaEntity, ClimateEntity):
         if self._supports_temperature:
             self._attr_supported_features |= ClimateEntityFeature.TARGET_TEMPERATURE
 
-        self._reported_target_temperature: float | None = None
-        self._update_attrs()
-
     def _update_attrs(self) -> None:
         """Update the entity attributes from the latest vehicle data."""
+        self._update_supported_parameters()
         auxiliary_heating = self.open_api_auxiliary_heating
         action = (
             _AUXILIARY_HEATING_HVAC_ACTION_MAP.get(auxiliary_heating.state)

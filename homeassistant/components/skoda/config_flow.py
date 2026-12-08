@@ -227,12 +227,15 @@ class SkodaOptionsFlow(OptionsFlowWithReload):
         entry: SkodaConfigEntry = self.config_entry
         stored_spin: str | None = entry.options.get(CONF_SPIN)
 
-        if (
-            stored_spin is None
-            and entry.state is ConfigEntryState.LOADED
-            and not entry.runtime_data.coordinator.data.vehicle_response.requires_spin
-        ):
-            return self.async_abort(reason="spin_not_required")
+        if stored_spin is None and entry.state is ConfigEntryState.LOADED:
+            vehicle_response = entry.runtime_data.coordinator.data.vehicle_response
+            # Without the operations it is not known whether the S-PIN is
+            # needed, so the form stays available.
+            if (
+                vehicle_response.supported_operations() is not None
+                and not vehicle_response.requires_spin
+            ):
+                return self.async_abort(reason="spin_not_required")
 
         errors: dict[str, str] = {}
 

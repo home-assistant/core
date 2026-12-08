@@ -381,6 +381,28 @@ async def test_options_flow_spin_not_required(
     assert result["reason"] == "spin_not_required"
 
 
+@pytest.mark.usefixtures("mock_skoda_client")
+@pytest.mark.parametrize("vehicle_fixture", ["vehicle_incomplete.json"])
+async def test_options_flow_operations_unavailable(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the S-PIN can be entered while the operations are not known."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_SPIN: SPIN}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert mock_config_entry.options == {CONF_SPIN: SPIN}
+
+
 async def test_options_flow_entry_not_loaded(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:

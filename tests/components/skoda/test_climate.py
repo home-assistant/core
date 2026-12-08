@@ -18,12 +18,13 @@ from skoda_public_api.models.enums import (
     AuxiliaryHeatingState,
     TemperatureUnit,
 )
-from skoda_public_api.models.vehicle import VehicleResponse
+from skoda_public_api.models.vehicle import VehicleOperation, VehicleResponse
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     ClimateEntityCapabilityAttribute,
+    ClimateEntityFeature,
     ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
@@ -32,7 +33,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.skoda.const import CONF_SPIN, DOMAIN
 from homeassistant.components.skoda.coordinator import UPDATE_INTERVAL
-from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -502,6 +503,61 @@ async def test_auxiliary_heating_when_operations_unavailable(
     mock_skoda_client.start_auxiliary_heating.assert_awaited_once_with(
         VIN, SPIN, duration_in_seconds=1200, start_mode=None, target_temperature=None
     )
+
+
+@WITH_SPIN
+@pytest.mark.parametrize("vehicle_fixture", ["vehicle_incomplete.json"])
+async def test_auxiliary_heating_operations_reported_later(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_skoda_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the optional controls appear once the vehicle reports them, and stay."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(SUPERB_HEATING))
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.OFF,
+        HVACMode.HEAT,
+    ]
+    assert not (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & ClimateEntityFeature.TARGET_TEMPERATURE
+    )
+
+    vehicle = mock_skoda_client.get_vehicle.return_value.vehicle
+    # The second poll leaves the operations out again.
+    for operations in (
+        [
+            VehicleOperation.model_validate(
+                {
+                    "name": "startAuxiliaryHeating",
+                    "vehicleDependentParameters": [
+                        {"name": "targetTemperature"},
+                        {"name": "startMode"},
+                    ],
+                    "requiresSpin": True,
+                }
+            )
+        ],
+        None,
+    ):
+        vehicle.operations = operations
+        freezer.tick(UPDATE_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        assert (state := hass.states.get(SUPERB_HEATING))
+        assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+            HVACMode.OFF,
+            HVACMode.HEAT,
+            HVACMode.FAN_ONLY,
+        ]
+        assert (
+            state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+            & ClimateEntityFeature.TARGET_TEMPERATURE
+        )
 
 
 @WITH_SPIN
