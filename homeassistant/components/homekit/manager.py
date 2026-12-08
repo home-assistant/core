@@ -1213,18 +1213,20 @@ class AppleHomeManager:
             data.management = MANAGEMENT_AUTO
             data.rules = rules
             self._store.async_schedule_save()
-        for entry_id in plan.removed_bridges:
-            await self._async_remove_entry(entry_id)
-        devices: dict[str, list[str]] = {}
-        for device_id, target_id in plan.device_moves.items():
-            devices.setdefault(target_id, []).append(device_id)
-        # Before reconcile, so new entities leave room for the moved buttons
-        # and doorbells, and no bridge it adds takes Home Assistant's name
-        names = self._main_bridge_names()
-        for entry_id in devices.keys() | names.keys():
-            self._async_update_bridge(
-                entry_id, name=names.get(entry_id), devices=devices.get(entry_id, [])
-            )
+            for entry_id in plan.removed_bridges:
+                await self._async_remove_entry(entry_id)
+            devices: dict[str, list[str]] = {}
+            for device_id, target_id in plan.device_moves.items():
+                devices.setdefault(target_id, []).append(device_id)
+            # Before reconcile, so new entities leave room for the moved buttons
+            # and doorbells, and no bridge it adds takes Home Assistant's name
+            names = self._main_bridge_names()
+            for entry_id in devices.keys() | names.keys():
+                self._async_update_bridge(
+                    entry_id,
+                    name=names.get(entry_id),
+                    devices=devices.get(entry_id, []),
+                )
         await self.async_reconcile(data.bridges)
 
     async def _async_keep_climate_types(

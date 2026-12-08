@@ -26,6 +26,7 @@ from homeassistant.components.device_automation.trigger import (  # pylint: disa
     async_validate_trigger_config,
 )
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_DEVICES,
     CONF_IP_ADDRESS,
@@ -350,7 +351,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
         # A legacy bridge would otherwise start without its accessories
         elif not await hass.data[DATA_MANAGER].async_wait_ready(entry.entry_id):
             return
-        await homekit.async_start()
+        # It may have been unloaded while it waited
+        if entry.state in (ConfigEntryState.SETUP_IN_PROGRESS, ConfigEntryState.LOADED):
+            await homekit.async_start()
 
     entry.async_on_unload(async_at_started(hass, _async_start_homekit))
 
@@ -931,19 +934,20 @@ class HomeKit:
             return
         # Stopped while starting, like when its entry is removed
         if self.status != STATUS_WAIT:
+            self._async_stop_accessories()
             return
         self._async_register_bridge()
         _LOGGER.debug("Driver start for %s", self._name)
         await self.driver.async_start()
-        if self.status != STATUS_WAIT:
-            await self.driver.async_stop()
-            return
         if not loaded_from_disk:
             # If the state was not loaded from disk, it means this is the
             # first time the bridge is ever starting up. In this case, we
             # need to make sure its persisted to disk.
             async with self.hass.data[PERSIST_LOCK_DATA]:
                 await self.hass.async_add_executor_job(self.driver.persist)
+        if self.status != STATUS_WAIT:
+            await self.driver.async_stop()
+            return
         # The pairing state is persisted now, so later reloads treat the
         # entry as existing.
         self._first_ever_start = False
@@ -956,6 +960,18 @@ class HomeKit:
         if self.driver.state.paired:
             return
         self._async_show_setup_message()
+
+    @callback
+    def _async_stop_accessories(self) -> None:
+        """Stop the accessories a start made, which the driver never ran."""
+        assert self.driver is not None
+        if self.bridge is not None:
+            accessories = list(self.bridge.accessories.values())
+        else:
+            accessories = [self.driver.accessory] if self.driver.accessory else []
+        for accessory in accessories:
+            if isinstance(accessory, HomeAccessory):
+                accessory.async_stop()
 
     @callback
     def _async_show_setup_message(self) -> None:
