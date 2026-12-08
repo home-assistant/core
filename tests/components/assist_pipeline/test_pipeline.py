@@ -27,6 +27,7 @@ from homeassistant.components import (
     tts,
     voice_support,
 )
+from homeassistant.components.assist_pipeline.agent_pipeline import _async_until
 from homeassistant.components.assist_pipeline.const import (
     ACKNOWLEDGE_PATH,
     CONF_DEBUG_RECORDING_DIR,
@@ -35,7 +36,6 @@ from homeassistant.components.assist_pipeline.const import (
 )
 from homeassistant.components.assist_pipeline.default_pipeline import (
     _async_local_fallback_intent_filter,
-    _async_until,
     _DefaultPipelineProcessor,
     async_get_pipeline_conversation_data,
 )
