@@ -1933,6 +1933,69 @@ async def test_send_video_url_error(
             id="only_path_parameters",
         ),
         pytest.param(
+            "https://mock/notes%3Bfinal.pdf",
+            "notes;final.pdf",
+            "notes;final.pdf",
+            "application/pdf",
+            id="encoded_semicolon",
+        ),
+        pytest.param(
+            "https://mock/notes%3Bfinal.pdf;jsessionid=secret",
+            "notes;final.pdf",
+            "notes;final.pdf",
+            "application/pdf",
+            id="encoded_semicolon_and_path_parameters",
+        ),
+        pytest.param(
+            "https://mock/a%3Bb.pdf;c%3Bd",
+            "a;b.pdf",
+            "a;b.pdf",
+            "application/pdf",
+            id="encoded_semicolon_in_path_parameters",
+        ),
+        pytest.param(
+            "https://mock/a/snap.jpg/..",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="dot_dot_segment",
+        ),
+        pytest.param(
+            "https://mock/a/snap.jpg/.",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="dot_segment",
+        ),
+        pytest.param(
+            "https://mock/a/%2e%2e",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="encoded_dot_dot_segment",
+        ),
+        pytest.param(
+            "https://mock/a/..;jsessionid=secret",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="dot_dot_segment_and_path_parameters",
+        ),
+        pytest.param(
+            "https://mock/a%2F..",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="encoded_slash_dot_dot",
+        ),
+        pytest.param(
+            "https://mock/snap%E9.jpg",
+            "snap.jpg",
+            "snap.jpg",
+            "image/jpeg",
+            id="invalid_utf8",
+        ),
+        pytest.param(
             "https://mock/dir%2Fsnap.jpg",
             "snap.jpg",
             "snap.jpg",
@@ -1953,10 +2016,10 @@ async def test_send_video_url_error(
             "image/png",
             id="bidi_override",
         ),
-        # httpx rejects this URL before a download, so this only covers the
-        # fallback when the file name can't be parsed
+        # yarl can't parse this URL, so this covers the fallback when the file
+        # name can't be parsed
         pytest.param(
-            "https://user:secret@mock:port/snap.jpg?token=secret",
+            "https://user:secret@[mock/snap.jpg?token=secret",
             None,
             "application.octet-stream",
             "application/octet-stream",
