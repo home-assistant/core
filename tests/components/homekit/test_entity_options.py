@@ -78,6 +78,25 @@ async def test_media_player_features(
     assert fields["feature_list"]["selector"]["select"]["options"] == options
 
 
+async def test_media_player_needs_a_control(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test clearing every control is refused, as the player would get them all."""
+    hass.states.async_set(
+        SPEAKER, "on", {ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.PLAY}
+    )
+    await async_set_up_apple_home(hass, "empty")
+
+    assert (
+        await ws_client.error(
+            type="homekit/entity_config/update",
+            entity_id=SPEAKER,
+            config={"feature_list": []},
+        )
+        == "invalid_format"
+    )
+
+
 async def test_media_player_without_features(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:

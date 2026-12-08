@@ -1276,6 +1276,8 @@ async def test_trigger_devices(
     """
     await async_setup_homekit(hass)
     doorbell = _add_device(hass, device_registry, "doorbell")
+    bell = _add_device(hass, device_registry, "bell")
+    device_registry.async_update_device(bell.id, name_by_user="Back door")
     dial = _add_device(hass, device_registry, "dial")
     _add_device(hass, device_registry, "plain")
     chime = device_registry.async_get_or_create_child(
@@ -1285,6 +1287,7 @@ async def test_trigger_devices(
     )
     triggers: dict[str, list[dict[str, str]]] = {
         doorbell.id: [{"event_type": "ring"}],
+        bell.id: [{"event_type": "ring"}],
         dial.id: [{}],
         chime.id: [{"event_type": "ring"}],
     }
@@ -1320,7 +1323,10 @@ async def test_trigger_devices(
 
     result = await ws_client.command(type="homekit/trigger_devices")
 
-    assert result == [{"device_id": doorbell.id, "name": "doorbell"}]
+    assert result == [
+        {"device_id": bell.id, "name": "Back door"},
+        {"device_id": doorbell.id, "name": "doorbell"},
+    ]
 
 
 async def test_entry_update_refuses_devices_the_bridge_skips(
