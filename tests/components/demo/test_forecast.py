@@ -21,9 +21,12 @@ PROVIDER_ENTITY_ID = "forecast.outside_temperature_forecast"
 @pytest.fixture(autouse=True)
 def forecast_only() -> Generator[None]:
     """Enable only the sensor and forecast platforms."""
-    with patch(
-        "homeassistant.components.demo.COMPONENTS_WITH_CONFIG_ENTRY_DEMO_PLATFORM",
-        [Platform.SENSOR, Platform.FORECAST],
+    with (
+        patch(
+            "homeassistant.components.demo.COMPONENTS_WITH_CONFIG_ENTRY_DEMO_PLATFORM",
+            [Platform.SENSOR, Platform.FORECAST],
+        ),
+        patch("homeassistant.components.demo.COMPONENTS_WITH_DEMO_PLATFORM", []),
     ):
         yield
 
