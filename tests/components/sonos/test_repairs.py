@@ -64,6 +64,47 @@ async def test_subscription_repair_issues(
     assert not issue_registry.async_get_issue(DOMAIN, issue_id)
 
 
+async def test_stale_repair_issue_cleared_by_speaker_event(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    soco: SoCo,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a repair issue from a previous run is cleared by the speaker's events."""
+    issue_id = f"{SUB_FAIL_ISSUE_ID}_{soco.uid}"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="subscriptions_failed",
+        translation_placeholders={
+            "speaker_name": "Zone A",
+            "device_ip": soco.ip_address,
+            "listener_address": "192.168.4.2:1400",
+            "sub_fail_url": "https://www.home-assistant.io/integrations/sonos/",
+        },
+    )
+    subscription: SonosMockSubscribe = soco.zoneGroupTopology.subscribe.return_value
+    subscription.event_listener = Mock(address=("192.168.4.2", 1400))
+
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+    # The discovery probe fails, so it does not clear the issue
+    await subscription.wait_for_callback_to_be_set()
+    async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    soco.renderingControl.subscribe.return_value.callback(
+        SonosMockEvent(soco, soco.renderingControl, {"volume": {"Master": "30"}})
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not issue_registry.async_get_issue(DOMAIN, issue_id)
+
+
 async def test_subscription_failure_after_unload_creates_no_issue(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,

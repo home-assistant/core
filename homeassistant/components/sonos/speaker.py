@@ -132,6 +132,8 @@ class SonosSpeaker:
 
         # Subscriptions and events
         self.subscriptions_failed: bool = False
+        # Repair issues survive config entry reloads, so assume one may exist
+        self._subscriptions_failed_issue: bool = True
         self._subscriptions: list[SubscriptionBase] = []
         if zone_group_state_sub:
             zone_group_state_sub.callback = self.async_dispatch_event
@@ -504,6 +506,7 @@ class SonosSpeaker:
     def async_clear_subscriptions_failed(self) -> None:
         """Reset the subscription failure state and its repair issue."""
         self.subscriptions_failed = False
+        self._subscriptions_failed_issue = False
         async_delete_subscriptions_failed_issue(self.hass, self.uid)
 
     @callback
@@ -516,7 +519,7 @@ class SonosSpeaker:
             self._poll_timer()
             self._poll_timer = None
 
-        if self.subscriptions_failed:
+        if self.subscriptions_failed or self._subscriptions_failed_issue:
             self.async_clear_subscriptions_failed()
 
         self.speaker_activity(f"{event.service.service_type} subscription")
