@@ -35,7 +35,7 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.manager import AppleHomeManager
 from homeassistant.components.homekit.rules import Rules
-from homeassistant.components.homekit.store import STORAGE_KEY
+from homeassistant.components.homekit.store import STORAGE_KEY, AppleHomeStore
 from homeassistant.components.homekit.util import async_import_new_bridges_from_yaml
 from homeassistant.components.media_player import MediaPlayerDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass
@@ -45,6 +45,7 @@ from homeassistant.config_entries import (
     ConfigEntryDisabler,
     ConfigEntryState,
     ConfigFlowResult,
+    UnknownEntry,
 )
 from homeassistant.const import (
     CONF_NAME,
@@ -3391,8 +3392,12 @@ async def test_bridge_removed_while_it_starts(hass: HomeAssistant) -> None:
         homekit = entry.runtime_data.homekit
         assert homekit.status == STATUS_WAIT
 
-        await homekit.async_stop()
+        # Stopping waits for the start to give up
+        stop = hass.async_create_task(homekit.async_stop())
+        await asyncio.sleep(0)
+        assert not stop.done()
         release.set()
+        await stop
         await hass.async_block_till_done()
 
     register.assert_not_called()
@@ -3495,3 +3500,209 @@ async def test_pausing_counts_as_paused_from_the_start(
         await ws_client.command(type="homekit/set_enabled", enabled=False)
 
     assert paused == [True, True]
+
+
+async def test_bridge_reloaded_while_it_waits_starts_once(hass: HomeAssistant) -> None:
+    """Test only the setup a bridge has now starts it, after a reload while it waited."""
+    _set_states(hass)
+    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge.add_to_hass(hass)
+    release = asyncio.Event()
+    paired = AppleHomeManager._async_paired
+
+    async def _slow_paired(
+        manager: AppleHomeManager, entry: MockConfigEntry
+    ) -> list[str]:
+        await release.wait()
+        return await paired(manager, entry)
+
+    hass.set_state(CoreState.not_running)
+    with (
+        patch.object(AppleHomeManager, "_async_paired", _slow_paired),
+        patch.object(HomeKit, "async_start", autospec=True) as start,
+    ):
+        await async_setup_homekit(hass)
+        hass.set_state(CoreState.running)
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        await hass.config_entries.async_reload(bridge.entry_id)
+
+        release.set()
+        await hass.async_block_till_done()
+
+    start.assert_called_once_with(bridge.runtime_data.homekit)
+
+
+async def test_storage_shows_once_loaded(hass: HomeAssistant) -> None:
+    """Test a starting bridge shows its accessory IDs only once they are loaded."""
+    _set_states(hass)
+    main = await async_set_up_apple_home(hass, "empty")
+    release = asyncio.Event()
+    initialize = AccessoryAidStorage.async_initialize
+
+    async def _slow_initialize(storage: AccessoryAidStorage) -> None:
+        await release.wait()
+        await initialize(storage)
+
+    with patch.object(AccessoryAidStorage, "async_initialize", _slow_initialize):
+        hass.async_create_task(hass.config_entries.async_reload(main))
+        entry = hass.config_entries.async_get_entry(main)
+        assert entry is not None
+        for _ in range(10):
+            await asyncio.sleep(0)
+        homekit = entry.runtime_data.homekit
+        assert homekit.status == STATUS_WAIT
+        assert homekit.aid_storage is None
+
+        release.set()
+        await hass.async_block_till_done()
+
+    assert homekit.aid_storage is not None
+
+
+async def test_second_switch_waits_for_the_first(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test switching back while Home Assistant takes over ends up switched back."""
+    _set_states(hass)
+    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    manager = hass.data[DATA_MANAGER]
+    release = asyncio.Event()
+    keep = AppleHomeManager._async_keep_climate_types
+
+    async def _slow_keep(manager: AppleHomeManager, moves: Any) -> None:
+        await release.wait()
+        await keep(manager, moves)
+
+    with patch.object(AppleHomeManager, "_async_keep_climate_types", _slow_keep):
+        take_over = hass.async_create_task(manager.async_set_management("auto"))
+        await asyncio.sleep(0)
+        switch_back = hass.async_create_task(manager.async_set_management("manual"))
+        await asyncio.sleep(0)
+        release.set()
+        await take_over
+        await switch_back
+
+    assert manager.data.management == MANAGEMENT_MANUAL
+
+
+async def test_pausing_skips_an_entry_removed_meanwhile(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test pausing goes on when an entry it switches off is removed meanwhile."""
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    set_disabled_by = hass.config_entries.async_set_disabled_by
+    calls = 0
+
+    async def _set_disabled_by(entry_id: str, disabled_by: Any) -> bool:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise UnknownEntry
+        return await set_disabled_by(entry_id, disabled_by)
+
+    with patch.object(hass.config_entries, "async_set_disabled_by", _set_disabled_by):
+        await ws_client.command(type="homekit/set_enabled", enabled=False)
+
+    assert calls == 2
+
+
+async def test_bridge_paired_meanwhile_is_not_removed(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test an empty bridge paired while another is removed stays."""
+    _set_states(hass)
+    await async_set_up_apple_home(hass, "empty")
+    manager = hass.data[DATA_MANAGER]
+    with patch.object(AppleHomeManager, "_unused_bridges", return_value=[]):
+        first = await manager.async_create_bridge_entry(None, Rules.empty())
+        second = await manager.async_create_bridge_entry(None, Rules.empty())
+        await hass.async_block_till_done()
+    remove = hass.config_entries.async_remove
+
+    async def _remove(entry_id: str) -> Any:
+        # The other one is paired while this one goes
+        driver = second.runtime_data.homekit.driver
+        driver.state.paired_clients[UUID(int=1)] = b"key"
+        return await remove(entry_id)
+
+    with patch.object(hass.config_entries, "async_remove", _remove):
+        await manager.async_reconcile()
+
+    assert hass.config_entries.async_get_entry(first.entry_id) is None
+    assert hass.config_entries.async_get_entry(second.entry_id) is second
+    assert second.entry_id in manager.data.bridges
+
+
+async def test_taking_over_saves_before_removing_bridges(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test the merged assignments are saved before a merged bridge goes."""
+    _set_states(hass)
+    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first.add_to_hass(hass)
+    second = _legacy_bridge(
+        "Second", 21070, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
+    )
+    second.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    events: list[str] = []
+    save = AppleHomeStore.async_save
+    remove = hass.config_entries.async_remove
+
+    async def _save(store: AppleHomeStore) -> None:
+        events.append("save")
+        await save(store)
+
+    async def _remove(entry_id: str) -> Any:
+        events.append("remove")
+        return await remove(entry_id)
+
+    with (
+        patch.object(AppleHomeStore, "async_save", _save),
+        patch.object(hass.config_entries, "async_remove", _remove),
+    ):
+        await ws_client.command(type="homekit/management/set", management="auto")
+
+    assert events[:2] == ["save", "remove"]
+
+
+async def test_rename_while_taking_over_is_kept(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an entity renamed while Home Assistant takes over keeps its place."""
+    entity_registry.async_get_or_create(
+        "switch", "demo", "fountain", suggested_object_id="fountain"
+    )
+    _set_states(hass)
+    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first.add_to_hass(hass)
+    second = _legacy_bridge(
+        "Second", 21070, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
+    )
+    second.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    keep = AppleHomeManager._async_keep_climate_types
+
+    async def _renaming_keep(manager: AppleHomeManager, moves: Any) -> None:
+        entity_registry.async_update_entity(
+            "switch.fountain", new_entity_id="switch.garden_fountain"
+        )
+        await keep(manager, moves)
+
+    with patch.object(AppleHomeManager, "_async_keep_climate_types", _renaming_keep):
+        await ws_client.command(type="homekit/management/set", management="auto")
+
+    shared = {
+        entity_id
+        for entities in hass.data[DATA_MANAGER].data.bridges.values()
+        for entity_id in entities
+    }
+    assert "switch.garden_fountain" in shared
+    assert "switch.fountain" not in shared
