@@ -308,9 +308,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
     devices: list[str] = options.get(CONF_DEVICES, [])
     entity_ids: Callable[[], list[str]]
     if entry_is_accessory(entry):
-        # The options flow can still switch a bridge to accessory mode
-        if entry.entry_id in manager.data.bridges:
-            manager.async_remove_bridge(entry)
         entity_ids = partial(_accessory_entity_ids, entry)
     else:
         # Apple Home decides what a bridge shares
