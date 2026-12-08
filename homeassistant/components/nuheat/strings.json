@@ -20,6 +20,9 @@
         "description": "{thermostat} used the obsolete username/password API. Reconnect it by signing in to the NuHeat account that contains this thermostat.",
         "title": "Reconnect NuHeat"
       },
+      "oauth_discovery": {
+        "description": "Home Assistant discovered a NuHeat thermostat. Continue to link the NuHeat account that contains it."
+      },
       "pick_implementation": {
         "data": {
           "implementation": "[%key:common::config_flow::data::implementation%]"
@@ -32,15 +35,15 @@
       "reauth_confirm": {
         "description": "The authorization for {account} has expired. Link the account again.",
         "title": "Relink NuHeat"
-      },
-      "oauth_discovery": {
-        "description": "Home Assistant discovered a NuHeat thermostat. Continue to link the NuHeat account that contains it."
       }
     }
   },
   "exceptions": {
     "authorization_expired": {
       "message": "NuHeat rejected the authorization. Relink your NuHeat account before sending another command."
+    },
+    "command_unconfirmed": {
+      "message": "NuHeat has not confirmed the current thermostat settings. Wait for the next update, resume the schedule, enter Standby, or set Heat with an explicit temperature."
     },
     "legacy_migration_required": {
       "message": "This NuHeat entry must be reconnected through OAuth."
@@ -62,9 +65,6 @@
     },
     "write_unconfirmed": {
       "message": "NuHeat accepted the command, but readback failed. Home Assistant will read the thermostat again; check the app before repeating the command."
-    },
-    "command_unconfirmed": {
-      "message": "NuHeat has not confirmed the current thermostat settings. Wait for the next update, resume the schedule, enter Standby, or set Heat with an explicit temperature."
     }
   }
 }
