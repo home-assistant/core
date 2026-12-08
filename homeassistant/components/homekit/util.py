@@ -867,17 +867,18 @@ async def async_import_new_bridges_from_yaml(
         # Imported before, and its entry deleted since
         elif _yaml_key(conf) not in manager.imported_yaml:
             unmatched.append((index, conf))
-    # A bridge whose YAML changed both name and port since is still known by
-    # its place, unless another bridge's name or port claimed that entry
-    by_index = {
-        entry.data[CONF_ENTRY_INDEX]: entry
+    # Only the place of a bridge whose name and port both changed matches an
+    # entry: it can be that bridge, or a new one where one was removed
+    taken_places = {
+        entry.data[CONF_ENTRY_INDEX]
         for entry in entries
         if CONF_ENTRY_INDEX in entry.data and entry.entry_id not in claimed
     }
     imports: list[dict[str, Any]] = []
+    reasons: set[str] = set()
     for index, conf in unmatched:
-        if index in by_index:
-            known.append(_yaml_key(conf))
+        if index in taken_places:
+            reasons.add("ambiguous")
             continue
         conf[CONF_ENTRY_INDEX] = index
         imports.append(conf)
@@ -893,7 +894,6 @@ async def async_import_new_bridges_from_yaml(
         # One failing import must not lose what the others report
         return_exceptions=True,
     )
-    reasons: set[str] = set()
     for conf, result in zip(imports, results, strict=True):
         if isinstance(result, BaseException):
             _LOGGER.error(
