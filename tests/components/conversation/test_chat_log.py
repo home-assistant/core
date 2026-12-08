@@ -1740,7 +1740,7 @@ async def _add_streamed(chat_log: ChatLog, content: AssistantContent) -> None:
         pass
 
 
-@pytest.mark.parametrize(
+_ADD_CONTENT = pytest.mark.parametrize(
     "add_content",
     [
         pytest.param(_add_without_tools, id="without_tools"),
@@ -1748,6 +1748,9 @@ async def _add_streamed(chat_log: ChatLog, content: AssistantContent) -> None:
         pytest.param(_add_streamed, id="streamed"),
     ],
 )
+
+
+@_ADD_CONTENT
 async def test_chat_log_late_transcript(
     hass: HomeAssistant,
     mock_conversation_input: ConversationInput,
@@ -1786,6 +1789,28 @@ async def test_chat_log_late_transcript(
     assert [
         content["content"] for content in transcript_event[1]["chat_log"]["content"]
     ] == ["", "turn on the light", "It's on"]
+
+
+@_ADD_CONTENT
+async def test_chat_log_response_ends_audio_input(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+    add_content: Callable[[ChatLog, AssistantContent], Awaitable[None]],
+) -> None:
+    """Test the response of the agent ends the spoken input, once."""
+    spoken_input = _spoken_input(mock_conversation_input)
+    assert spoken_input.audio is not None
+
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, spoken_input) as chat_log,
+    ):
+        for content in ("It's on", "Anything else?"):
+            await add_content(
+                chat_log, AssistantContent(agent_id="mock-agent-id", content=content)
+            )
+
+    spoken_input.audio.async_end_input.assert_called_once_with()
 
 
 async def test_chat_log_transcript_in_delta_stream(

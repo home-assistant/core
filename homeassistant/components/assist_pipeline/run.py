@@ -17,7 +17,7 @@ from homeassistant.helpers import chat_session
 from homeassistant.util import ulid as ulid_util
 from homeassistant.util.limited_size_dict import LimitedSizeDict
 
-from .agent_pipeline import _AgentPipelineProcessor
+from .agent_pipeline import _AgentPipelineProcessor, async_agent_replaces_engine
 from .const import (
     CONF_DEBUG_RECORDING_DIR,
     DATA_CONFIG,
@@ -432,8 +432,9 @@ class PipelineInput:
 
 def _create_pipeline_processor(run: PipelineRun) -> _PipelineProcessor:
     """Create the processor of the pipeline run."""
-    if (run.pipeline.stt_engine is None) or (run.pipeline.tts_engine is None):
-        # The conversation agent can take the place of a missing engine
+    if async_agent_replaces_engine(
+        run.hass, run.pipeline, run.start_stage, run.end_stage
+    ):
         return _AgentPipelineProcessor(run)
     return _DefaultPipelineProcessor(run)
 

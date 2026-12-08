@@ -122,6 +122,7 @@ def async_get_chat_log(
     if user_input is not None and user_input.audio is not None:
         # The agent adds the transcript, which may come after its response
         chat_log.transcript_index = chat_log.turn_start
+        chat_log.end_audio_input = user_input.audio.async_end_input
     elif user_input is not None:
         user_content = UserContent(content=user_input.text)
         if is_new_log:
@@ -151,6 +152,7 @@ def async_get_chat_log(
         raise
     finally:
         chat_log.transcript_index = None
+        chat_log.end_audio_input = None
         chat_log.turn_active = False
         current_chat_log.reset(token)
         chat_log.delta_listener = None
@@ -396,6 +398,10 @@ class ChatLog:
     turn_start: int = field(default=0, init=False, repr=False)
     transcript_index: int | None = field(default=None, init=False, repr=False)
     """Where the transcript of the spoken audio of this turn goes."""
+    end_audio_input: Callable[[], None] | None = field(
+        default=None, init=False, repr=False
+    )
+    """Ends the spoken input of this turn once the agent responds."""
 
     def as_dict(self) -> dict[str, Any]:
         """Return a dictionary representation of the chat log."""
@@ -499,6 +505,13 @@ class ChatLog:
         )
 
     @callback
+    def _async_end_audio_input(self) -> None:
+        """End the spoken input of the turn, as the agent heard the user."""
+        if (end_audio_input := self.end_audio_input) is not None:
+            self.end_audio_input = None
+            end_audio_input()
+
+    @callback
     def async_add_assistant_content_without_tools(
         self, content: AssistantContent | ToolResultContent
     ) -> None:
@@ -514,6 +527,7 @@ class ChatLog:
             and any(not tool_call.external for tool_call in content.tool_calls)
         ):
             raise ValueError("Non-external tool calls not allowed")
+        self._async_end_audio_input()
         self.content.append(content)
         _async_notify_subscribers(
             self.hass,
@@ -537,6 +551,7 @@ class ChatLog:
         the tool results as they come in.
         """
         LOGGER.debug("Adding assistant content: %s", content)
+        self._async_end_audio_input()
         self.content.append(content)
         _async_notify_subscribers(
             self.hass,
@@ -627,6 +642,7 @@ class ChatLog:
 
         async for delta in stream:
             LOGGER.debug("Received delta: %s", delta)
+            self._async_end_audio_input()
 
             # Indicates update to current message
             if "role" not in delta:

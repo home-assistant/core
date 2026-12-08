@@ -19,11 +19,11 @@ from homeassistant.helpers.typing import Undefined, VolDictType
 from homeassistant.util import language as language_util, ulid as ulid_util
 
 from . import (
-    default_pipeline as _default_pipeline,
     error as _error,
     models as _models,
     run as _run,
     runtime as _runtime,
+    stages as _stages,
 )
 from .const import DOMAIN
 
@@ -122,14 +122,14 @@ def _async_resolve_default_pipeline_settings(
         pipeline_language = hass.config.language
         conversation_language = conversation_languages[0]
 
-    if stt_settings := _default_pipeline.async_resolve_stt_engine_language(
+    if stt_settings := _stages.async_resolve_stt_engine_language(
         hass, pipeline_language, stt_engine_id
     ):
         stt_engine_id, stt_language = stt_settings
     else:
         stt_engine_id = None
 
-    if tts_settings := _default_pipeline.async_resolve_tts_engine_language_voice(
+    if tts_settings := _stages.async_resolve_tts_engine_language_voice(
         hass, pipeline_language, tts_engine_id
     ):
         tts_engine_id, tts_language, tts_voice = tts_settings

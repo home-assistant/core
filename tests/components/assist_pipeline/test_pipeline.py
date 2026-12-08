@@ -2545,7 +2545,7 @@ async def test_stt_vad_enabled_based_on_audio_processing(
     # VAD should be used
     with (
         patch(
-            "homeassistant.components.assist_pipeline.default_pipeline.VoiceCommandSegmenter"
+            "homeassistant.components.assist_pipeline.stages.VoiceCommandSegmenter"
         ) as mock_vad,
         patch(
             "homeassistant.components.stt.async_get_speech_to_text_engine",
@@ -2596,7 +2596,7 @@ async def test_stt_vad_enabled_based_on_audio_processing(
     # VAD should NOT be used
     with (
         patch(
-            "homeassistant.components.assist_pipeline.default_pipeline.VoiceCommandSegmenter"
+            "homeassistant.components.assist_pipeline.stages.VoiceCommandSegmenter"
         ) as mock_vad,
         patch(
             "homeassistant.components.stt.async_get_speech_to_text_engine",
@@ -3359,9 +3359,34 @@ async def test_pipeline_audio_agent_reply_without_tts_engine(
     assert event_types[-1] == PipelineEventType.RUN_END
 
 
+def _end_input(
+    user_input: conversation.ConversationInput, chat_log: conversation.ChatLog
+) -> None:
+    assert user_input.audio is not None
+    user_input.audio.async_end_input()
+
+
+def _add_response(
+    user_input: conversation.ConversationInput, chat_log: conversation.ChatLog
+) -> None:
+    chat_log.async_add_assistant_content_without_tools(
+        conversation.AssistantContent(agent_id=user_input.agent_id, content="Sure")
+    )
+
+
+@pytest.mark.parametrize(
+    "end_input",
+    [
+        pytest.param(_end_input, id="end_input"),
+        # Agents that add their response without streaming it
+        pytest.param(_add_response, id="response"),
+    ],
+)
 @pytest.mark.usefixtures("init_audio_agent")
 async def test_pipeline_audio_agent_listening_end_stops_audio(
-    hass: HomeAssistant, mock_audio_agent: MockAudioConversationEntity
+    hass: HomeAssistant,
+    mock_audio_agent: MockAudioConversationEntity,
+    end_input: Callable[[conversation.ConversationInput, conversation.ChatLog], None],
 ) -> None:
     """Test the end of the input ends the audio while the agent waits for more."""
 
@@ -3399,7 +3424,7 @@ async def test_pipeline_audio_agent_listening_end_stops_audio(
             received_audio.extend([chunk async for chunk in audio])
 
         reader = hass.async_create_task(read_rest())
-        user_input.audio.async_end_input()
+        end_input(user_input, chat_log)
         # Before the reader reads again
         nonlocal closed_at_listening_end
         closed_at_listening_end = audio_run.async_close.await_count == 1
@@ -3616,13 +3641,6 @@ async def test_pipeline_audio_agent_response_audio_set_twice(
     )
 
 
-def _end_input(
-    user_input: conversation.ConversationInput, chat_log: conversation.ChatLog
-) -> None:
-    assert user_input.audio is not None
-    user_input.audio.async_end_input()
-
-
 def _add_transcript(
     user_input: conversation.ConversationInput, chat_log: conversation.ChatLog
 ) -> None:
@@ -3699,7 +3717,7 @@ async def test_pipeline_audio_agent_ends_the_command(
             side_effect=end_after_five_chunks,
         ),
         patch(
-            "homeassistant.components.assist_pipeline.default_pipeline.VoiceCommandSegmenter"
+            "homeassistant.components.assist_pipeline.stages.VoiceCommandSegmenter"
         ) as mock_vad,
     ):
         await assist_pipeline.async_pipeline_from_audio_stream(
