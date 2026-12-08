@@ -13,6 +13,7 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.flexit_bacnet.const import DOMAIN
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
@@ -29,6 +30,7 @@ from . import setup_with_selected_platforms
 ENTITY_ID = "number.device_name_fireplace_supply_fan_setpoint"
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_numbers(
     hass: HomeAssistant,
     snapshot: SnapshotAssertion,
@@ -161,3 +163,128 @@ async def test_missing_number_property(
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "value", "method", "expected"),
+    [
+        pytest.param(
+            "number.device_name_humidity_rise_switch_off_point",
+            -0.5,
+            "set_dehumidification_slope_switch_off",
+            -0.5,
+            id="fractional_setting",
+        ),
+        pytest.param(
+            "number.device_name_dehumidification_maximum_runtime",
+            90,
+            "set_dehumidification_max_runtime",
+            90,
+            id="integer_setting",
+        ),
+    ],
+)
+async def test_setting_value_type(
+    hass: HomeAssistant,
+    mock_flexit_bacnet: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_id: str,
+    value: float,
+    method: str,
+    expected: float,
+) -> None:
+    """Test settings keep fractional values and integer settings get integers."""
+    await setup_with_selected_platforms(hass, mock_config_entry, [Platform.NUMBER])
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: value},
+        blocking=True,
+    )
+
+    mocked_method = getattr(mock_flexit_bacnet, method)
+    mocked_method.assert_awaited_once_with(expected)
+    assert type(mocked_method.await_args.args[0]) is type(expected)
+
+
+@pytest.mark.parametrize(
+    ("property_name", "unique_id"),
+    [
+        pytest.param(
+            "humidity_setpoint_home",
+            "0000-0001-humidity_setpoint_home",
+            id="humidity_setpoint_home",
+        ),
+        pytest.param(
+            "humidity_setpoint_away",
+            "0000-0001-humidity_setpoint_away",
+            id="humidity_setpoint_away",
+        ),
+        pytest.param(
+            "humidity_setpoint_high",
+            "0000-0001-humidity_setpoint_high",
+            id="humidity_setpoint_high",
+        ),
+        pytest.param(
+            "dehumidification_slope_switch_on",
+            "0000-0001-dehumidification_slope_switch_on",
+            id="dehumidification_slope_switch_on",
+        ),
+        pytest.param(
+            "dehumidification_slope_switch_off",
+            "0000-0001-dehumidification_slope_switch_off",
+            id="dehumidification_slope_switch_off",
+        ),
+        pytest.param(
+            "dehumidification_slope_on_delay",
+            "0000-0001-dehumidification_slope_on_delay",
+            id="dehumidification_slope_on_delay",
+        ),
+        pytest.param(
+            "dehumidification_switch_off_delay",
+            "0000-0001-dehumidification_switch_off_delay",
+            id="dehumidification_switch_off_delay",
+        ),
+        pytest.param(
+            "dehumidification_max_runtime",
+            "0000-0001-dehumidification_max_runtime",
+            id="dehumidification_max_runtime",
+        ),
+        pytest.param(
+            "free_cooling_extract_temp_setpoint",
+            "0000-0001-free_cooling_extract_air_setpoint",
+            id="free_cooling_extract_air_setpoint",
+        ),
+        pytest.param(
+            "free_cooling_outside_temp_limit",
+            "0000-0001-free_cooling_outside_air_limit",
+            id="free_cooling_outside_air_limit",
+        ),
+        pytest.param(
+            "free_cooling_dt_enable_start",
+            "0000-0001-free_cooling_start_difference",
+            id="free_cooling_start_difference",
+        ),
+        pytest.param(
+            "free_cooling_dt_disable",
+            "0000-0001-free_cooling_stop_difference",
+            id="free_cooling_stop_difference",
+        ),
+    ],
+)
+async def test_setting_not_supported(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_flexit_bacnet: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    property_name: str,
+    unique_id: str,
+) -> None:
+    """Test settings are not created on units without the object."""
+    setattr(mock_flexit_bacnet, property_name, None)
+
+    await setup_with_selected_platforms(hass, mock_config_entry, [Platform.NUMBER])
+
+    assert hass.states.get(ENTITY_ID)
+    assert not entity_registry.async_get_entity_id(Platform.NUMBER, DOMAIN, unique_id)

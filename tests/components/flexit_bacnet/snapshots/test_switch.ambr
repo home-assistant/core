@@ -50,6 +50,57 @@
     'state': 'off',
   })
 # ---
+# name: test_switches[switch.device_name_dehumidification_by_humidity_setpoint-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('flexit_bacnet', '0000-0001')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'switch.device_name_dehumidification_by_humidity_setpoint',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Dehumidification by humidity setpoint',
+    'options': dict({
+    }),
+    'original_device_class': <SwitchDeviceClass.SWITCH: 'switch'>,
+    'original_icon': None,
+    'original_name': 'Dehumidification by humidity setpoint',
+    'platform': 'flexit_bacnet',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'dehumidification_setpoint_control',
+    'unique_id': '0000-0001-dehumidification_setpoint_control',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switches[switch.device_name_dehumidification_by_humidity_setpoint-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'switch',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Device Name Dehumidification by humidity setpoint',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.device_name_dehumidification_by_humidity_setpoint',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
 # name: test_switches[switch.device_name_electric_heater-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -95,6 +146,57 @@
     }),
     'context': <ANY>,
     'entity_id': 'switch.device_name_electric_heater',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
+# name: test_switches[switch.device_name_free_cooling-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('flexit_bacnet', '0000-0001')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'switch.device_name_free_cooling',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Free cooling',
+    'options': dict({
+    }),
+    'original_device_class': <SwitchDeviceClass.SWITCH: 'switch'>,
+    'original_icon': None,
+    'original_name': 'Free cooling',
+    'platform': 'flexit_bacnet',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'free_cooling',
+    'unique_id': '0000-0001-free_cooling',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switches[switch.device_name_free_cooling-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'switch',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Device Name Free cooling',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.device_name_free_cooling',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

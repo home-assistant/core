@@ -13,6 +13,7 @@ from homeassistant.components.switch import (
     SwitchEntity,
     SwitchEntityDescription,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -29,6 +30,7 @@ class FlexitSwitchEntityDescription(SwitchEntityDescription):
     is_on_fn: Callable[[FlexitBACnet], bool | None]
     turn_on_fn: Callable[[FlexitBACnet], Awaitable[None]]
     turn_off_fn: Callable[[FlexitBACnet], Awaitable[None]]
+    exists_fn: Callable[[FlexitBACnet], bool] = lambda _: True
 
 
 SWITCHES: tuple[FlexitSwitchEntityDescription, ...] = (
@@ -46,6 +48,24 @@ SWITCHES: tuple[FlexitSwitchEntityDescription, ...] = (
         turn_on_fn=lambda data: data.activate_cooker_hood(),
         turn_off_fn=lambda data: data.deactivate_cooker_hood(),
     ),
+    FlexitSwitchEntityDescription(
+        key="dehumidification_setpoint_control",
+        translation_key="dehumidification_setpoint_control",
+        entity_category=EntityCategory.CONFIG,
+        is_on_fn=lambda data: data.dehumidification_pid_control,
+        turn_on_fn=lambda data: data.enable_dehumidification_pid_control(),
+        turn_off_fn=lambda data: data.disable_dehumidification_pid_control(),
+        exists_fn=lambda data: data.dehumidification_pid_control is not None,
+    ),
+    FlexitSwitchEntityDescription(
+        key="free_cooling",
+        translation_key="free_cooling",
+        entity_category=EntityCategory.CONFIG,
+        is_on_fn=lambda data: data.free_cooling_enabled,
+        turn_on_fn=lambda data: data.enable_free_cooling(),
+        turn_off_fn=lambda data: data.disable_free_cooling(),
+        exists_fn=lambda data: data.free_cooling_enabled is not None,
+    ),
 )
 
 
@@ -58,7 +78,9 @@ async def async_setup_entry(
     coordinator = config_entry.runtime_data
 
     async_add_entities(
-        FlexitSwitch(coordinator, description) for description in SWITCHES
+        FlexitSwitch(coordinator, description)
+        for description in SWITCHES
+        if description.exists_fn(coordinator.data)
     )
 
 
