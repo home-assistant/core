@@ -1643,7 +1643,10 @@ async def test_camera_initial_setup_and_images(
         # State checks after status change
         assert hass.states.get(camera_entity).state == "idle"
         assert hass.states.get(camera_entity).attributes.get("monitoring") is True
-        assert hass.states.get(camera_entity).attributes.get("motion_detection") is None
+        assert (
+            hass.states.get(camera_entity).attributes.get("motion_detection")
+            is expected_motion_detection
+        )
         assert hass.states.get(camera_entity).attributes.get("alim_status") == 1
 
         # Validate image fetch raises exception
