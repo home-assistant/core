@@ -317,11 +317,12 @@ async def test_no_longer_matches_repair_acts_on_what_it_showed(
     ws_client: AppleHomeClient,
     area_registry: ar.AreaRegistry,
     entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test removing takes off only the entities the repair showed.
 
-    One that stopped matching while it was open is asked about again.
+    One that stopped matching while it was open is asked about next.
     """
     kitchen = area_registry.async_create("Kitchen")
     garden = area_registry.async_create("Garden")
@@ -355,10 +356,11 @@ async def test_no_longer_matches_repair_acts_on_what_it_showed(
     )
     await hass.async_block_till_done()
 
-    assert data["type"] == "create_entry"
+    assert data["type"] == "menu"
+    assert data["description_placeholders"]["entities"] == "- spot"
     assert bridged_entities(hass, bridge_id) == {"light.spot"}
-    # Which the repair asks about again
     assert hass.data[DATA_MANAGER].no_longer_matching == {bridge_id: {"light.spot"}}
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
 
 
 async def test_no_longer_matches_repair_for_a_deleted_bridge(
