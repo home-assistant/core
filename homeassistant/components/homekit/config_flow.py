@@ -305,6 +305,7 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_PORT: port,
             CONF_NAME: self._async_available_name(name),
             CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
+            CONF_UNIQUE_LINKED_SENSORS: True,
             CONF_FILTER: _make_entity_filter(include_entities=[entity_id]),
         }
         if entity_id.startswith(CAMERA_ENTITY_PREFIX):
