@@ -59,7 +59,6 @@ from homeassistant.helpers.entityfilter import (
     CONF_EXCLUDE_ENTITIES,
     CONF_INCLUDE_DOMAINS,
     CONF_INCLUDE_ENTITIES,
-    CONF_INCLUDE_ENTITY_GLOBS,
     FILTER_SCHEMA,
 )
 from homeassistant.helpers.start import async_at_started
@@ -352,9 +351,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
 def _accessory_is_pinned(entry: HomeKitConfigEntry) -> bool:
     """Return if an accessory's filter names just the one entity it pairs."""
     entity_filter = {**entry.data, **entry.options}.get(CONF_FILTER, {})
-    return len(entity_filter.get(CONF_INCLUDE_ENTITIES, [])) == 1 and not (
-        entity_filter.get(CONF_INCLUDE_DOMAINS)
-        or entity_filter.get(CONF_INCLUDE_ENTITY_GLOBS)
+    # Excluding a domain or pattern makes it take entities it does not name
+    return len(entity_filter.get(CONF_INCLUDE_ENTITIES, [])) == 1 and not any(
+        values for key, values in entity_filter.items() if key != CONF_INCLUDE_ENTITIES
     )
 
 
@@ -506,8 +505,10 @@ class HomeKit:
         self._ip_address = ip_address
         # What to bridge, or the one entity to pair: Apple Home decides
         self._entity_ids = entity_ids
+        # The options as set, and with what is filled in from the device
+        self._entity_config = entity_config
         self._config: defaultdict[str, dict[str, Any]] = defaultdict(
-            dict, entity_config
+            dict, deepcopy(entity_config)
         )
         self._advertise_ips = advertise_ips
         self._entry_id = entry_id
@@ -849,6 +850,10 @@ class HomeKit:
                     state := self.hass.states.get(entity_id)
                 ):
                     continue
+                # What was filled in when it was last shared can be outdated
+                self._config[entity_id] = deepcopy(
+                    self._entity_config.get(entity_id, {})
+                )
                 await self._async_prepare_entity(state, device_lookup)
                 if acc := self.add_bridge_accessory(state):
                     acc.run()
@@ -869,6 +874,7 @@ class HomeKit:
         }
         if not changed:
             return
+        self._entity_config = entity_config
         device_lookup: dict[str, DeviceLookup] = {}
         for entity_id in changed:
             self._config[entity_id] = deepcopy(entity_config.get(entity_id, {}))
