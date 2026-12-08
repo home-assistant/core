@@ -1227,6 +1227,7 @@ class SensorKnxConfig:
             write=False,
             state_required=True,
             dpt=["numeric", "string"],
+            valid_dpt=["11.001", "19.001"],  # date and datetime
             dpa_state=[
                 dpa.FB180.TEMP_DHW,
                 dpa.FB187.TEMP_COLLECTOR,

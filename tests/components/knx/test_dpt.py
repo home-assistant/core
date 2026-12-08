@@ -38,6 +38,9 @@ def test_dpt_default_device_classes(dpt: str) -> None:
         # UI validation works the same way, but uses different schema for config
         {"type": dpt}
     )
+    if dpt in ("11.001", "19.001"):
+        # date and datetime are not numeric - only supported by sensor
+        return
     number_config = {"type": dpt}
     if dpt.startswith("14"):
         # DPT 14 has infinite range which isn't supported by HA

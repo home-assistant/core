@@ -7,7 +7,7 @@ import math
 from typing import Any, cast
 
 import probatio
-from xknx.dpt import DPTBase, DPTNumeric, DPTString
+from xknx.dpt import DPTBase, DPTDate, DPTDateTime, DPTNumeric, DPTString
 from xknx.exceptions import CouldNotParseAddress
 from xknx.telegram.address import IndividualAddress, parse_device_group_address
 
@@ -19,6 +19,7 @@ from homeassistant.components.sensor import (
     DEVICE_CLASS_STATE_CLASSES,
     DEVICE_CLASS_UNITS,
     STATE_CLASS_UNITS,
+    SensorDeviceClass,
 )
 from homeassistant.const import (
     CONF_DEVICE_CLASS,
@@ -63,6 +64,12 @@ dpt_base_type_validator = dpt_subclass_validator(DPTBase)  # type: ignore[type-a
 numeric_type_validator = dpt_subclass_validator(DPTNumeric)  # type: ignore[type-abstract]
 string_type_validator = dpt_subclass_validator(DPTString)
 sensor_type_validator = probatio.Any(numeric_type_validator, string_type_validator)
+# sensor entities additionally support date and datetime values
+sensor_entity_type_validator = probatio.Any(
+    sensor_type_validator,
+    dpt_subclass_validator(DPTDate),
+    dpt_subclass_validator(DPTDateTime),
+)
 
 
 def parse_entity_category(value: Any) -> EntityCategory | None:
@@ -358,6 +365,29 @@ def validate_sensor_attributes(
 
     Works for both, UI and YAML configuration schema. `None` means not configured.
     """
+    if (dpt_device_class := dpt_info["sensor_device_class"]) in (
+        SensorDeviceClass.DATE,
+        SensorDeviceClass.TIMESTAMP,
+    ):
+        # the value type of date and datetime sensors is bound to their device class
+        for key, value in (
+            (CONF_SENSOR_STATE_CLASS, state_class),
+            (CONF_UNIT_OF_MEASUREMENT, unit_of_measurement),
+            (CONF_DEVICE_CLASS, device_class),
+        ):
+            if value is None or (
+                key == CONF_DEVICE_CLASS and value == dpt_device_class
+            ):
+                continue
+            raise probatio.Invalid(
+                f"'{key}' can not be set for DPT {dpt_info['main']}.{dpt_info['sub']:03}",
+                path=[key],
+                translation_key="sensor_attribute_fixed_for_dpt",
+                placeholders={
+                    "dpt": f"{dpt_info['main']}.{dpt_info['sub']:03}",
+                },
+            )
+        return
     effective_state_class = (
         state_class if state_class is not None else dpt_info["sensor_state_class"]
     )

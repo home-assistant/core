@@ -2,12 +2,14 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
-from typing import override
+from typing import Any, override
 
 from xknx.core.connection_state import XknxConnectionState, XknxConnectionType
 from xknx.devices import Device as XknxDevice, Sensor as XknxSensor
+from xknx.dpt.dpt_11 import KNXDate
+from xknx.dpt.dpt_19 import KNXDateTime
 
 from homeassistant import config_entries
 from homeassistant.components.sensor import (
@@ -34,6 +36,7 @@ from homeassistant.helpers.entity_platform import (
     async_get_current_platform,
 )
 from homeassistant.helpers.typing import ConfigType, StateType
+from homeassistant.util import dt as dt_util
 from homeassistant.util.enum import try_parse_enum
 
 from .const import ATTR_SOURCE, CONF_SYNC_STATE, KNX_MODULE_KEY
@@ -166,6 +169,23 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
+def _to_native_value(value: Any) -> StateType | date | datetime:
+    """Convert a decoded KNX value to a sensor value.
+
+    Date and datetime values that do not form a valid date or point in time
+    (eg. fields flagged as invalid in DPT 19.001) resolve to `None`.
+    """
+    try:
+        if isinstance(value, KNXDateTime):
+            # KNX transmits local time without timezone information
+            return value.as_datetime().replace(tzinfo=dt_util.get_default_time_zone())
+        if isinstance(value, KNXDate):
+            return value.as_date()
+    except ValueError:
+        return None
+    return value  # type: ignore[no-any-return]
+
+
 class _KnxSensor(RestoreSensor, _KnxEntityBase):
     """Representation of a KNX sensor."""
 
@@ -191,7 +211,7 @@ class _KnxSensor(RestoreSensor, _KnxEntityBase):
     @override
     def after_update_callback(self, device: XknxDevice) -> None:
         """Call after device was updated."""
-        self._attr_native_value = self._device.resolve_state()
+        self._attr_native_value = _to_native_value(self._device.resolve_state())
         if telegram := self._device.last_telegram:
             self._attr_extra_state_attributes[ATTR_SOURCE] = str(
                 telegram.source_address
