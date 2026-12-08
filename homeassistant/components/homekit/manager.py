@@ -11,7 +11,6 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryChange,
     ConfigEntryDisabler,
-    ConfigEntryState,
 )
 from homeassistant.const import (
     CONF_DEVICES,
@@ -67,7 +66,7 @@ from .const import (
     SuggestionReason,
     Unmatched,
 )
-from .models import EntryNotCreated, HomeKitConfigEntry, HomeKitEntryData
+from .models import EntryNotCreated, HomeKitConfigEntry, loaded_entry_data
 from .repairs import (
     async_create_new_bridge_issue,
     async_delete_bridge_issues,
@@ -128,14 +127,6 @@ def accessory_entity_id(entry: HomeKitConfigEntry) -> str | None:
     """Return the entity an accessory entry pairs."""
     entity_ids = entry_config(entry).get(CONF_FILTER, {}).get(CONF_INCLUDE_ENTITIES)
     return entity_ids[0] if entity_ids else None
-
-
-def loaded_entry_data(hass: HomeAssistant, entry_id: str) -> HomeKitEntryData | None:
-    """Return the runtime data of a bridge or accessory that is loaded."""
-    entry: HomeKitConfigEntry | None = hass.config_entries.async_get_entry(entry_id)
-    if entry is None or entry.state is not ConfigEntryState.LOADED:
-        return None
-    return entry.runtime_data
 
 
 class AppleHomeManager:
