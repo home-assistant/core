@@ -853,9 +853,14 @@ class AppleHomeManager:
                 )
         if source and CONF_ENTITY_CONFIG in flow_data:
             self._async_drop_entity_config(source.entry_id, {entity_id})
-        self._async_unassign([entity_id])
+        bridged_on = [
+            entry_id
+            for entry_id, entities in self.data.bridges.items()
+            if entity_id in entities
+        ]
+        self._async_unassign([entity_id], bridged_on)
         self._store.async_schedule_save()
-        await self.async_reconcile()
+        await self.async_reconcile_bridges(bridged_on)
         return entry
 
     @callback
