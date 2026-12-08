@@ -23,6 +23,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     Platform,
     TargetKey,
 )
@@ -291,7 +292,7 @@ async def test_ac_ocf_display_lighting_switch(
     await setup_integration(hass, mock_config_entry)
 
     entity_id = "switch.clim_salon_display_lighting"
-    assert hass.states.get(entity_id).state == STATE_ON
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN
     # The current state is requested from the device on startup
     devices.execute_device_command.assert_called_once_with(
         "1e3f7ca2-e005-e1a4-f6d7-bc231e3f7977",
@@ -380,7 +381,7 @@ async def test_ac_ocf_display_lighting_state_request_quota_exceeded(
     await setup_integration(hass, mock_config_entry)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert hass.states.get("switch.clim_salon_display_lighting").state == STATE_ON
+    assert hass.states.get("switch.clim_salon_display_lighting").state == STATE_UNKNOWN
     assert "Could not read display lighting state of Clim Salon" in caplog.text
 
 
@@ -409,7 +410,7 @@ async def test_ac_ocf_display_lighting_command_quota_exceeded(
         "Display lighting command ['/mode/vs/0', {'x.com.samsung.da.options': "
         "['Light_On']}] for Clim Salon failed"
     ) in caplog.text
-    assert hass.states.get("switch.clim_salon_display_lighting").state == STATE_ON
+    assert hass.states.get("switch.clim_salon_display_lighting").state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_000003"])

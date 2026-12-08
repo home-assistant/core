@@ -433,10 +433,9 @@ class SmartThingsOcfDisplayLightingSwitch(
             and last_state.state in (STATE_ON, STATE_OFF)
         ):
             self._attr_is_on = last_state.state == STATE_ON
-        if self._attr_is_on is None:
-            # The display is lit by default when the unit is powered
-            self._attr_is_on = True
         self.async_write_ha_state()
+        # These devices only report the display state in the execute.data reply
+        # to a request for the OCF mode resource, so ask for it once on startup.
         task = self._entry.async_create_background_task(
             self.hass,
             self._async_request_state(),
@@ -489,7 +488,7 @@ class SmartThingsOcfDisplayLightingSwitch(
                 Capability.EXECUTE, Command.EXECUTE, argument=argument
             )
         except (SmartThingsError, HomeAssistantError) as err:
-            _LOGGER.error(
+            _LOGGER.debug(
                 "Display lighting command %s for %s failed: %s",
                 argument,
                 self.device.device.label,

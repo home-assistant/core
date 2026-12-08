@@ -246,7 +246,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'on',
+    'state': 'unknown',
   })
 # ---
 # name: test_all_entities[da_ac_rac_000001][switch.theater_ac_office_granit_purify-entry]
@@ -346,7 +346,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'on',
+    'state': 'unknown',
   })
 # ---
 # name: test_all_entities[da_ac_rac_01001][switch.theater_aire_dormitorio_principal_display_lighting-entry]
