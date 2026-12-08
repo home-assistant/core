@@ -18,8 +18,9 @@ from pytest_unordered import unordered
 from homeassistant.components.trace import ActionTrace
 from homeassistant.components.trace.const import DATA_TRACE, DEFAULT_STORED_TRACES
 from homeassistant.components.trace.models import RestoredTrace
+from homeassistant.components.trace.util import async_restore_traces
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import Context, CoreState, HomeAssistant, callback
+from homeassistant.core import Context, CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers.json import ExtendedJSONEncoder
 from homeassistant.helpers.trace import StopReason, TraceElement, script_execution_cv
 from homeassistant.helpers.typing import Undefined
@@ -2051,3 +2052,59 @@ def test_restored_trace_keeps_bucket(
     )
     assert trace.bucket_key() == bucket
     assert restored.bucket_key() == bucket
+
+
+async def test_traces_kept_in_start_order(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test runs that finish out of order are kept in start order, also on restore."""
+    waiting = asyncio.Event()
+
+    @callback
+    def _handle_waiting(_: Event) -> None:
+        waiting.set()
+
+    hass.bus.async_listen("waiting", _handle_waiting)
+    hass.states.async_set("switch.test", "on")
+    assert await async_setup_component(
+        hass,
+        "script",
+        {
+            "script": {
+                "moon": {
+                    "mode": "parallel",
+                    "sequence": {
+                        "if": "{{ wait }}",
+                        "then": [
+                            {"event": "waiting"},
+                            {"wait_template": "{{ is_state('switch.test', 'off') }}"},
+                        ],
+                    },
+                }
+            }
+        },
+    )
+
+    await hass.services.async_call("script", "moon", {"wait": True})
+    await asyncio.wait_for(waiting.wait(), 1)
+    freezer.tick(1)
+    await hass.services.async_call("script", "moon", {"wait": False}, blocking=True)
+    hass.states.async_set("switch.test", "off")
+    await hass.async_block_till_done()
+
+    finished = hass.data[DATA_TRACE]["script.moon"].bucket("finished")
+    # The waiting run finished last, but started first so it is evicted first
+    start_order = [
+        trace.run_id
+        for trace in sorted(finished.values(), key=lambda trace: trace.timestamp_start)
+    ]
+    assert list(finished) == start_order
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    hass.data[DATA_TRACE] = {}
+    await async_restore_traces(hass)
+
+    restored = hass.data[DATA_TRACE]["script.moon"].bucket("finished")
+    assert list(restored) == start_order

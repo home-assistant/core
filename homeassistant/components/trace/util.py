@@ -12,6 +12,7 @@ from .const import DATA_TRACE, DATA_TRACE_STORE, DATA_TRACES_RESTORED
 from .models import (
     TRACE_BUCKET_KEYS,
     ActionTrace,
+    BaseTrace,
     RestoredTrace,
     TraceBuckets,
     TraceData,
@@ -127,7 +128,20 @@ def async_move_trace_to_final_bucket(hass: HomeAssistant, trace: ActionTrace) ->
     if running.get(trace.run_id) is trace:
         del running[trace.run_id]
 
-    trace_buckets.bucket(trace.bucket_key())[trace.run_id] = trace
+    # Keep buckets in start order, so runs that finish out of order are evicted
+    # in the same order before and after a restart
+    bucket = trace_buckets.bucket(trace.bucket_key())
+    started_later: list[BaseTrace] = []
+    for later in reversed(bucket.values()):
+        if later.timestamp_start <= trace.timestamp_start:
+            break
+        started_later.append(later)
+    for later in started_later:
+        del bucket[later.run_id]
+
+    bucket[trace.run_id] = trace
+    for later in reversed(started_later):
+        bucket[later.run_id] = later
 
 
 def _async_store_restored_trace(hass: HomeAssistant, trace: RestoredTrace) -> None:
