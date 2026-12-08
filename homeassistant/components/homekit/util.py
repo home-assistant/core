@@ -830,30 +830,6 @@ def get_min_max(value1: float, value2: float) -> tuple[float, float]:
     return min(value1, value2), max(value1, value2)
 
 
-def with_yaml_identity(
-    entry: HomeKitConfigEntry, data: dict[str, Any]
-) -> dict[str, Any]:
-    """Return new data for an entry that keeps the name and port YAML gave it.
-
-    Imports from before these were stored still have them as their name and
-    port, until those change.
-    """
-    if (
-        entry.source != SOURCE_IMPORT
-        or CONF_YAML_NAME in entry.data
-        or (
-            data.get(CONF_NAME) == entry.data.get(CONF_NAME)
-            and data.get(CONF_PORT) == entry.data.get(CONF_PORT)
-        )
-    ):
-        return data
-    return {
-        **data,
-        CONF_YAML_NAME: entry.data.get(CONF_NAME, BRIDGE_NAME),
-        CONF_YAML_PORT: entry.data.get(CONF_PORT, DEFAULT_PORT),
-    }
-
-
 async def async_import_new_bridges_from_yaml(
     hass: HomeAssistant, config: ConfigType
 ) -> set[str]:

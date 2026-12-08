@@ -26,11 +26,9 @@ from homeassistant.const import (
     CONF_DEVICES,
     CONF_DOMAINS,
     CONF_ENTITIES,
-    CONF_ENTITY_ID,
     CONF_NAME,
     CONF_PORT,
     CONF_TYPE,
-    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant, callback, split_entity_id
 from homeassistant.helpers import (
@@ -42,14 +40,12 @@ from homeassistant.helpers import (
 from homeassistant.loader import async_get_integrations
 
 from .const import (
-    CAMERA_MODE_SECURE_VIDEO,
     CAMERA_MODE_STANDARD,
     CAMERA_MODES,
     CONF_CAMERA_MODE,
     CONF_ENTITY_CONFIG,
     CONF_FILTER,
     CONF_HOMEKIT_MODE,
-    CONF_LINKED_MOTION_SENSOR,
     CONF_RULES,
     CONF_SUPPORT_AUDIO,
     CONF_UNIQUE_LINKED_SENSORS,
@@ -67,7 +63,6 @@ from .const import (
     TYPE_THERMOSTAT,
     VIDEO_CODEC_COPY,
 )
-from .linked_sensors import async_detect_linked_sensors
 from .manager import entry_is_accessory
 from .models import HomeKitConfigEntry, HomeKitEntryData
 from .rules import Rules
@@ -287,51 +282,6 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
             },
             options={CONF_RULES: rules.as_dict()},
         )
-
-    async def async_step_accessory(
-        self, accessory_input: dict[str, Any]
-    ) -> ConfigFlowResult:
-        """Pair a single entity on its own."""
-        entity_id = accessory_input[CONF_ENTITY_ID]
-        port = accessory_input.get(CONF_PORT) or async_find_next_available_port(
-            self.hass, DEFAULT_CONFIG_FLOW_PORT
-        )
-
-        state = self.hass.states.get(entity_id)
-        assert state is not None
-        name = self._async_available_name(
-            state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) or entity_id
-        )
-
-        entry_data: dict[str, Any] = {
-            CONF_PORT: port,
-            CONF_NAME: name,
-            CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
-            CONF_UNIQUE_LINKED_SENSORS: True,
-            CONF_FILTER: {
-                CONF_INCLUDE_DOMAINS: [],
-                CONF_INCLUDE_ENTITIES: [entity_id],
-                CONF_EXCLUDE_DOMAINS: [],
-                CONF_EXCLUDE_ENTITIES: [],
-            },
-        }
-        # The options the entity had on a bridge, also none, keep what it used
-        previous: dict[str, Any] | None = accessory_input.get(CONF_ENTITY_CONFIG)
-        entity_config: dict[str, Any] = {}
-        if previous is None and split_entity_id(entity_id)[0] == CAMERA_DOMAIN:
-            entity_config[CONF_VIDEO_CODEC] = VIDEO_CODEC_COPY
-            # Kept, so adding a second motion sensor to the device later does
-            # not leave recording without one
-            if motion := async_detect_linked_sensors(self.hass, entity_id).get(
-                CONF_LINKED_MOTION_SENSOR
-            ):
-                entity_config[CONF_LINKED_MOTION_SENSOR] = motion
-                entity_config[CONF_CAMERA_MODE] = CAMERA_MODE_SECURE_VIDEO
-        entity_config.update(previous or {})
-        if entity_config:
-            entry_data[CONF_ENTITY_CONFIG] = {entity_id: entity_config}
-
-        return self.async_create_entry(title=name, data=entry_data)
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import a bridge or accessory from YAML once."""

@@ -7,19 +7,12 @@ from typing import Any
 
 from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
-    SOURCE_IMPORT,
     ConfigEntry,
     ConfigEntryChange,
     ConfigEntryDisabler,
     ConfigEntryState,
 )
-from homeassistant.const import (
-    CONF_DEVICES,
-    CONF_ENTITY_ID,
-    CONF_NAME,
-    MATCH_ALL,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import CONF_DEVICES, CONF_NAME, MATCH_ALL, STATE_UNAVAILABLE
 from homeassistant.core import (
     CALLBACK_TYPE,
     CoreState,
@@ -47,7 +40,6 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.start import async_at_started
 
 from .aidmanager import AccessoryAidStorage
-from .consolidation import Consolidation, plan_consolidation
 from .const import (
     CONF_ENTITY_CONFIG,
     CONF_FILTER,
@@ -64,30 +56,20 @@ from .const import (
     SIGNAL_APPLE_HOME_UPDATED,
     SIGNAL_STATUS_CHANGED,
     STATUS_RUNNING,
-    SuggestionReason,
     Unmatched,
 )
 from .models import EntryNotCreated, HomeKitConfigEntry, HomeKitEntryData
-from .repairs import (
-    async_create_new_bridge_issue,
-    async_delete_bridge_issues,
-    async_delete_new_bridge_issue,
-    async_update_bridge_issues,
-    async_update_new_accessory_issues,
-)
+from .repairs import async_delete_bridge_issues, async_update_bridge_issues
 from .rules import (
     LocationLookup,
     Preview,
     Rules,
     async_match_state,
-    async_merge_exceptions,
     async_preview_rules,
     async_rules_from_legacy_config,
-    async_state_is_bridgeable,
     entry_is_hidden,
 )
 from .store import AppleHomeData, AppleHomeStore
-from .util import state_needs_accessory_mode, with_yaml_identity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -141,7 +123,6 @@ class AppleHomeManager:
         self.revision = 0
         # The catalog counts entities by type and place, so only follows these
         self.catalog_revision = 0
-        self._creating_bridge = False
         self._unsubs: list[CALLBACK_TYPE] = []
         # Parsed rules per bridge, valid as long as the entry options are
         self._rules_cache: dict[str, tuple[Mapping[str, Any], Rules]] = {}
@@ -155,8 +136,6 @@ class AppleHomeManager:
         self._prune_missing = False
         # Entities removed from the registry since the last reconcile
         self._removed_entities: set[str] = set()
-        # One standalone accessory per entity, also for requests at once
-        self._accessory_locks: dict[str, asyncio.Lock] = {}
         self._debouncer = Debouncer(
             hass,
             _LOGGER,
@@ -271,16 +250,6 @@ class AppleHomeManager:
             rules = self.bridge_rules(entry_id)
             if (renamed := rules.with_renamed(old_entity_id, new_entity_id)) != rules:
                 self._async_write_bridge_rules(entry_id, renamed)
-        for suggestions in (data.dismissed_suggestions, data.known_suggestions):
-            if suggestions is not None and old_entity_id in suggestions:
-                suggestions.discard(old_entity_id)
-                suggestions.add(new_entity_id)
-        if old_entity_id in data.new_accessories:
-            data.new_accessories[data.new_accessories.index(old_entity_id)] = (
-                new_entity_id
-            )
-            # Reconcile raises it again under the new name
-            async_update_new_accessory_issues(self.hass, [], [old_entity_id])
         self._async_rename_in_entries(old_entity_id, new_entity_id)
         self._store.async_schedule_save()
 
@@ -370,8 +339,6 @@ class AppleHomeManager:
             if homekit.status == STATUS_RUNNING and entry_id in self.data.bridges:
                 # Catch up with what Apple Home decided while the bridge started
                 self.hass.async_create_task(self.async_reconcile_bridges([entry_id]))
-            if (driver := homekit.driver) and driver.state.paired:
-                async_delete_new_bridge_issue(self.hass, entry_id)
         self.async_notify()
 
     @callback
@@ -520,33 +487,7 @@ class AppleHomeManager:
             if changed:
                 self._store.async_schedule_save()
             await self._async_push(changed)
-            unused = self._unused_bridges()
-        for entry_id in unused:
-            await self.hass.config_entries.async_remove(entry_id)
         self.async_notify()
-
-    def _unused_bridges(self) -> list[str]:
-        """Return the extra bridges Home Assistant added that share nothing.
-
-        Removing them moves nothing. Bridges that still share something stay,
-        since moving them would make the Apple Home app see new devices.
-        """
-        data = self.data
-        if data.management != MANAGEMENT_AUTO or any(self.waiting.values()):
-            return []
-        return [
-            entry_id
-            for entry_id, entities in data.bridges.items()
-            if entry_id != data.main_bridge
-            and not entities
-            and (entry := self.hass.config_entries.async_get_entry(entry_id))
-            and not entry_config(entry).get(CONF_DEVICES)
-            # A paired one stays, or the Apple Home app keeps a bridge that
-            # does not respond
-            and (entry_data := self._entry_data(entry_id)) is not None
-            and (driver := entry_data.homekit.driver) is not None
-            and not driver.state.paired
-        ]
 
     async def _async_push(self, entry_ids: Iterable[str]) -> None:
         """Bring running bridges in line with their entities."""
@@ -653,60 +594,12 @@ class AppleHomeManager:
             },
             drop_from_source=True,
         )
-
-        if (
-            self.waiting.get(None)
-            and data.management == MANAGEMENT_AUTO
-            and not self.paused
-        ):
-            self._async_create_overflow_bridge()
         return changed
 
     @callback
     def _async_update_issues(self) -> None:
         """Raise and clear the repairs about what the bridges share."""
         async_update_bridge_issues(self.hass, self)
-        pending, cleared = self._async_track_new_accessories()
-        async_update_new_accessory_issues(self.hass, pending, cleared)
-
-    @callback
-    def _async_track_new_accessories(self) -> tuple[list[str], list[str]]:
-        """Return the new TVs, cameras and locks to ask about, and the ones no longer new."""
-        data = self.data
-        # Nothing is suggested before Apple Home is set up, or once it is gone
-        if not data.bridges:
-            cleared, data.new_accessories = data.new_accessories, []
-            if cleared:
-                self._store.async_schedule_save()
-            return [], cleared
-        suggested = [
-            suggestion[CONF_ENTITY_ID]
-            for suggestion in self.async_suggestions()
-            if suggestion["reason"] == SuggestionReason.NOT_SHARED
-        ]
-        if data.known_suggestions is None:
-            # The ones there when Apple Home was set up are not new
-            data.known_suggestions = set(suggested)
-            self._store.async_schedule_save()
-            return [], []
-        pending = list(
-            dict.fromkeys(
-                entity_id
-                for entity_id in (
-                    *data.new_accessories,
-                    *(e for e in suggested if e not in data.known_suggestions),
-                )
-                if entity_id in suggested
-            )
-        )
-        cleared = [e for e in data.new_accessories if e not in pending]
-        if pending != data.new_accessories or not data.known_suggestions.issuperset(
-            suggested
-        ):
-            data.new_accessories = pending
-            data.known_suggestions.update(suggested)
-            self._store.async_schedule_save()
-        return pending, cleared
 
     async def async_wait_running(self, entry_id: str) -> None:
         """Wait until a bridge or accessory runs, so it has its pairing code."""
@@ -733,33 +626,6 @@ class AppleHomeManager:
             for unsub in unsubs:
                 unsub()
 
-    @callback
-    def _async_create_overflow_bridge(self) -> None:
-        """Add the next bridge when the last one is full."""
-        if self._creating_bridge:
-            return
-        self._creating_bridge = True
-        self.hass.async_create_task(
-            self._async_add_overflow_bridge(), "homekit overflow bridge"
-        )
-
-    async def _async_add_overflow_bridge(self) -> None:
-        try:
-            entry = await self.async_create_bridge_entry(
-                self._next_bridge_name(), Rules.empty()
-            )
-        # Not expected: the bridge step does not abort, and reconcile asks for
-        # no bridge while Apple Home is switched off
-        except EntryNotCreated as err:
-            _LOGGER.warning(
-                "Could not add a bridge for the entities waiting for one: %s",
-                err.reason,
-            )
-            return
-        finally:
-            self._creating_bridge = False
-        async_create_new_bridge_issue(self.hass, entry)
-
     def _next_bridge_name(self) -> str:
         taken = {
             entry_config(entry).get(CONF_NAME)
@@ -769,38 +635,6 @@ class AppleHomeManager:
             if name not in taken:
                 return name
         return f"{FIRST_BRIDGE_NAME} {len(taken) + 1}"
-
-    @callback
-    def _async_name_main_bridge(self) -> None:
-        """Name the main bridge after Home Assistant as it starts managing them.
-
-        Only then: a bridge that becomes the main one later keeps the name
-        Apple Home knows it by, and a rename reloads the bridge.
-        """
-        if (main_bridge := self.data.main_bridge) is None:
-            return
-        hass = self.hass
-        main = hass.config_entries.async_get_entry(main_bridge)
-        # YAML would bring the old name back on the next start
-        if (
-            main is None
-            or main.source == SOURCE_IMPORT
-            or main.data[CONF_NAME] == FIRST_BRIDGE_NAME
-        ):
-            return
-        # Names must stay unique, so the entry that has the name takes the old one
-        for other in hass.config_entries.async_entries(DOMAIN):
-            if other is not main and other.data.get(CONF_NAME) == FIRST_BRIDGE_NAME:
-                self._async_rename(other, main.data[CONF_NAME])
-        self._async_rename(main, FIRST_BRIDGE_NAME)
-
-    @callback
-    def _async_rename(self, entry: HomeKitConfigEntry, name: str) -> None:
-        self.hass.config_entries.async_update_entry(
-            entry,
-            title=name,
-            data=with_yaml_identity(entry, {**entry.data, CONF_NAME: name}),
-        )
 
     async def _async_create_entry(
         self, source: str, data: dict[str, Any]
@@ -827,50 +661,6 @@ class AppleHomeManager:
             "bridge",
             {CONF_NAME: name or self._next_bridge_name(), CONF_RULES: rules.as_dict()},
         )
-
-    async def async_create_accessory_entry(self, entity_id: str) -> HomeKitConfigEntry:
-        """Pair an entity on its own, taking it off any bridge.
-
-        Raises EntryNotCreated when it is not created.
-        """
-        lock = self._accessory_locks.setdefault(entity_id, asyncio.Lock())
-        async with lock:
-            return await self._async_create_accessory_entry(entity_id)
-
-    async def _async_create_accessory_entry(self, entity_id: str) -> HomeKitConfigEntry:
-        if entry := self.accessory_entries().get(entity_id):
-            return entry
-        flow_data: dict[str, Any] = {CONF_ENTITY_ID: entity_id}
-        source = self.entry_for_entity_config(entity_id)
-        bridged_on = [
-            entry_id
-            for entry_id, entities in self.data.bridges.items()
-            if entity_id in entities
-        ]
-        config = (
-            entry_config(source).get(CONF_ENTITY_CONFIG, {}).get(entity_id)
-            if source
-            else None
-        )
-        if config is not None or bridged_on:
-            # What it had on its bridge, also when that is nothing, so the
-            # accessory is not set up as a new one
-            flow_data[CONF_ENTITY_CONFIG] = config or {}
-        entry = await self._async_create_entry("accessory", flow_data)
-        # Only once it is paired on its own, so a failure changes nothing
-        self.data.dismissed_suggestions.discard(entity_id)
-        for entry_id in self.data.bridges:
-            rules = self.bridge_rules(entry_id)
-            if entity_id in rules.always:
-                self._async_write_bridge_rules(
-                    entry_id, rules.without_exception(entity_id)
-                )
-        if source and config is not None:
-            self._async_drop_entity_config(source.entry_id, {entity_id})
-        self._async_unassign([entity_id], bridged_on)
-        self._store.async_schedule_save()
-        await self.async_reconcile_bridges(bridged_on)
-        return entry
 
     @callback
     def async_remove_bridge(self, entry: HomeKitConfigEntry) -> None:
@@ -1011,93 +801,6 @@ class AppleHomeManager:
         for entry_id in entry_ids if entry_ids is not None else list(bridges):
             bridges[entry_id] = [e for e in bridges[entry_id] if e not in entity_ids]
 
-    @callback
-    def async_preview_management(self, management: str) -> Preview:
-        """Return what switching who manages the bridges would do."""
-        if management in (self.data.management, MANAGEMENT_MANUAL):
-            return Preview([], [])
-        rules = self.rules_for(None)
-        exceptions = self._merge_exceptions(rules)
-        preview = self.async_preview(None, rules.with_always(exceptions))
-        plan = self._plan_consolidation()
-        return Preview(
-            preview.added,
-            [],
-            plan.moved,
-            plan.removed_bridges,
-            exceptions,
-            sorted(plan.dropped),
-        )
-
-    @callback
-    def _merge_exceptions(self, rules: Rules) -> list[str]:
-        """Return what the other bridges share that the main bridge's rules don't."""
-        data = self.data
-        return async_merge_exceptions(
-            self.hass,
-            rules,
-            [
-                self.bridge_rules(entry_id)
-                for entry_id in data.bridges
-                if entry_id != data.main_bridge
-            ],
-            data.bridges,
-            self.accessory_entries(),
-        )
-
-    def _plan_consolidation(self) -> Consolidation:
-        """Plan how the bridges fill up once Home Assistant manages them."""
-        data = self.data
-        main = data.main_bridge
-        order = [main, *(b for b in data.bridges if b != main)] if main else []
-        return plan_consolidation(
-            data.bridges,
-            order,
-            self.capacity,
-            {entry_id: self._trigger_devices(entry_id) for entry_id in order},
-        )
-
-    async def async_set_management(self, management: str) -> None:
-        """Switch between Home Assistant and the user managing the bridges."""
-        data = self.data
-        if management == data.management:
-            return
-        if management == MANAGEMENT_MANUAL:
-            # The main bridge keeps its rules; the other bridges keep what
-            # they have, without taking more
-            for entry_id, entities in data.bridges.items():
-                if entry_id != data.main_bridge:
-                    self._async_write_bridge_rules(
-                        entry_id, Rules.empty().with_always(entities)
-                    )
-            data.management = MANAGEMENT_MANUAL
-            self._store.async_schedule_save()
-            await self.async_reconcile_bridges(data.bridges)
-            return
-
-        rules = self.rules_for(None)
-        rules = rules.with_always(self._merge_exceptions(rules))
-        plan = self._plan_consolidation()
-        devices: dict[str, list[str]] = {}
-        for device_id, target_id in plan.device_moves.items():
-            devices.setdefault(target_id, []).append(device_id)
-        self._async_move_entity_config(plan.moves)
-        for entry_id in plan.removed_bridges:
-            self._async_drop_bridge(entry_id)
-        for entry_id, entities in plan.entities.items():
-            data.bridges[entry_id] = entities
-        data.management = MANAGEMENT_AUTO
-        if data.main_bridge is not None:
-            self._async_write_bridge_rules(data.main_bridge, rules)
-        # Before reconcile, so new entities leave room for them
-        for entry_id, moved_devices in devices.items():
-            self._async_add_trigger_devices(entry_id, moved_devices)
-        self._store.async_schedule_save()
-        await self.async_reconcile_bridges(data.bridges)
-        for entry_id in plan.removed_bridges:
-            await self.hass.config_entries.async_remove(entry_id)
-        self._async_name_main_bridge()
-
     def _entity_config_holder(self, entity_id: str, target_id: str) -> str | None:
         """Return another bridge that holds the HomeKit options of an entity."""
         for entry_id in self.data.bridges:
@@ -1157,23 +860,6 @@ class AppleHomeManager:
                 },
             )
 
-    def _trigger_devices(self, entry_id: str) -> list[str]:
-        """Return the buttons and doorbells a bridge shares."""
-        if entry := self.hass.config_entries.async_get_entry(entry_id):
-            return list(entry_config(entry).get(CONF_DEVICES, []))
-        return []
-
-    @callback
-    def _async_add_trigger_devices(self, entry_id: str, devices: list[str]) -> None:
-        """Add buttons and doorbells to a bridge, which reloads it."""
-        entry = self.hass.config_entries.async_get_entry(entry_id)
-        if entry is None:
-            return
-        merged = list(dict.fromkeys([*entry.options.get(CONF_DEVICES, []), *devices]))
-        self.hass.config_entries.async_update_entry(
-            entry, options={**entry.options, CONF_DEVICES: merged}
-        )
-
     async def async_share_entity(self, entity_id: str, share: bool) -> None:
         """Turn sharing an entity on or off, as the entity dialog does."""
         state = self.hass.states.get(entity_id)
@@ -1182,21 +868,6 @@ class AppleHomeManager:
             for entry_id, entities in self.data.bridges.items()
             if entity_id in entities
         ]
-        accessories = self.accessory_entries()
-        if (
-            state is not None and state_needs_accessory_mode(state) and not bridged_on
-        ) or (entity_id in accessories):
-            if share:
-                await self.async_create_accessory_entry(entity_id)
-                return
-            if entry := accessories.get(entity_id):
-                await self.hass.config_entries.async_remove(entry.entry_id)
-            if not bridged_on:
-                # Or a bridge whose rules pick it shares it again
-                self._async_keep_off_bridges([entity_id])
-                self._store.async_schedule_save()
-                return
-            # A legacy setup can also share it on a bridge, which stops below
 
         lookup = LocationLookup(self.hass)
         if share:
@@ -1235,44 +906,6 @@ class AppleHomeManager:
         if not keys <= self.data.imported_yaml:
             self.data.imported_yaml |= keys
             self._store.async_schedule_save()
-
-    @callback
-    def async_dismiss_suggestion(self, entity_id: str) -> None:
-        """Stop suggesting to pair an entity on its own."""
-        self.data.dismissed_suggestions.add(entity_id)
-        self._async_update_issues()
-        self._store.async_schedule_save()
-        self.async_notify()
-
-    @callback
-    def async_suggestions(self) -> list[dict[str, str]]:
-        """Return TVs, cameras and locks that work best paired on their own."""
-        lookup = LocationLookup(self.hass)
-        accessories = self.accessory_entries()
-        bridged = {
-            entity_id
-            for entities in self.data.bridges.values()
-            for entity_id in entities
-        }
-        suggestions: list[dict[str, str]] = []
-        for state in self.hass.states.async_all():
-            entity_id = state.entity_id
-            if (
-                entity_id in accessories
-                or not state_needs_accessory_mode(state)
-                or not async_state_is_bridgeable(state)
-            ):
-                continue
-            if entry_is_hidden(lookup.entry(entity_id)):
-                continue
-            if entity_id in bridged:
-                reason = SuggestionReason.ON_BRIDGE
-            elif entity_id in self.data.dismissed_suggestions:
-                continue
-            else:
-                reason = SuggestionReason.NOT_SHARED
-            suggestions.append({CONF_ENTITY_ID: entity_id, "reason": reason})
-        return suggestions
 
     async def async_set_enabled(self, enabled: bool) -> None:
         """Pause or resume every bridge and accessory."""
