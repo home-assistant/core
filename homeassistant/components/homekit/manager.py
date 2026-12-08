@@ -1266,10 +1266,6 @@ class AppleHomeManager:
 
         Raises EntryNotCreated when there is no bridge to share it on.
         """
-        if not self.data.bridges:
-            if share:
-                raise EntryNotCreated("not_set_up")
-            return
         state = self.hass.states.get(entity_id)
         bridged_on = self.bridges_sharing(entity_id)
         accessories = self.accessory_entries()
@@ -1288,6 +1284,10 @@ class AppleHomeManager:
                 return
             # A legacy setup can also share it on a bridge, which stops below
 
+        if not self.data.bridges:
+            if share:
+                raise EntryNotCreated("not_set_up")
+            return
         lookup = LocationLookup(self.hass)
         if share:
             rules = self.rules_for(None).without_exception(entity_id)
