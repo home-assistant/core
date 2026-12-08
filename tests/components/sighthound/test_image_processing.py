@@ -15,12 +15,7 @@ from homeassistant.components.image_processing import (
     ImageProcessingService,
 )
 from homeassistant.components.sighthound import image_processing as sh
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    CONF_API_KEY,
-    CONF_ENTITY_ID,
-    CONF_SOURCE,
-)
+from homeassistant.const import CONF_API_KEY, CONF_ENTITY_ID, CONF_SOURCE, TargetKey
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.setup import async_setup_component
 
@@ -132,7 +127,7 @@ async def test_process_image(hass: HomeAssistant, mock_image, mock_detections) -
 
     hass.bus.async_listen(sh.EVENT_PERSON_DETECTED, capture_person_event)
 
-    data = {ATTR_ENTITY_ID: VALID_ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: VALID_ENTITY_ID}
     await hass.services.async_call(
         IP_DOMAIN, ImageProcessingService.SCAN, service_data=data
     )
@@ -157,7 +152,7 @@ async def test_catch_bad_image(
     await hass.async_block_till_done()
     assert hass.states.get(VALID_ENTITY_ID)
 
-    data = {ATTR_ENTITY_ID: VALID_ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: VALID_ENTITY_ID}
     await hass.services.async_call(
         IP_DOMAIN, ImageProcessingService.SCAN, service_data=data
     )
@@ -178,7 +173,7 @@ async def test_save_image(hass: HomeAssistant, mock_image, mock_detections) -> N
     ) as pil_img_open:
         pil_img = pil_img_open.return_value
         pil_img = pil_img.convert.return_value
-        data = {ATTR_ENTITY_ID: VALID_ENTITY_ID}
+        data = {TargetKey.ENTITY_ID: VALID_ENTITY_ID}
         await hass.services.async_call(
             IP_DOMAIN, ImageProcessingService.SCAN, service_data=data
         )
@@ -208,7 +203,7 @@ async def test_save_timestamped_image(
     ) as pil_img_open:
         pil_img = pil_img_open.return_value
         pil_img = pil_img.convert.return_value
-        data = {ATTR_ENTITY_ID: VALID_ENTITY_ID}
+        data = {TargetKey.ENTITY_ID: VALID_ENTITY_ID}
         await hass.services.async_call(
             IP_DOMAIN, ImageProcessingService.SCAN, service_data=data
         )
