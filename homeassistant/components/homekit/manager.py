@@ -144,6 +144,8 @@ class AppleHomeManager:
         self._added_states: set[str] = set()
         # Set for the first reconcile once Home Assistant has started
         self._prune_missing = False
+        # Set once legacy bridges are converted, which they wait for to start
+        self._converted = asyncio.Event()
         # Entities removed from the registry since the last reconcile
         self._removed_entities: set[str] = set()
         self._debouncer = Debouncer(
@@ -261,6 +263,17 @@ class AppleHomeManager:
             if (renamed := rules.with_renamed(old_entity_id, new_entity_id)) != rules:
                 self._async_write_bridge_rules(entry_id, renamed)
         self._async_rename_in_entries(old_entity_id, new_entity_id)
+        # Bridged before it had a unique ID, its accessory ID is keyed by entity
+        for entry_id in data.bridges:
+            if (
+                (entry_data := self._entry_data(entry_id))
+                and (aid_storage := entry_data.homekit.aid_storage)
+                and old_entity_id in aid_storage.allocations
+            ):
+                aid_storage.allocations[new_entity_id] = aid_storage.allocations.pop(
+                    old_entity_id
+                )
+                aid_storage.async_schedule_save()
         self._store.async_schedule_save()
 
     @callback
@@ -271,10 +284,17 @@ class AppleHomeManager:
         ):
             config = entry_config(entry)
             options = dict(entry.options)
-            entity_config = config.get(CONF_ENTITY_CONFIG, {})
-            if old_entity_id in entity_config:
-                entity_config = dict(entity_config)
-                entity_config[new_entity_id] = entity_config.pop(old_entity_id)
+            # Its own options, and where other entities link to it as a sensor
+            entity_config = {
+                new_entity_id if entity_id == old_entity_id else entity_id: {
+                    key: new_entity_id if value == old_entity_id else value
+                    for key, value in entity_options.items()
+                }
+                for entity_id, entity_options in config.get(
+                    CONF_ENTITY_CONFIG, {}
+                ).items()
+            }
+            if entity_config != config.get(CONF_ENTITY_CONFIG, {}):
                 options[CONF_ENTITY_CONFIG] = entity_config
             if (
                 entry_is_accessory(entry)
@@ -295,8 +315,13 @@ class AppleHomeManager:
                     entry, await self._async_unloaded_bridged(entry)
                 )
         self._store.async_schedule_save()
+        self._converted.set()
         self._prune_missing = True
         await self.async_reconcile()
+
+    async def async_wait_converted(self) -> None:
+        """Wait until legacy bridges share by rules, so a bridge starts complete."""
+        await self._converted.wait()
 
     async def _async_unloaded_bridged(self, entry: HomeKitConfigEntry) -> list[str]:
         """Return the entities a legacy bridge had accessories for, not loaded yet."""
@@ -467,14 +492,34 @@ class AppleHomeManager:
             data.bridges[entry.entry_id] = []
             if data.main_bridge is None:
                 data.main_bridge = entry.entry_id
-            # Bridges YAML imports on the first start keep what they have,
-            # like the ones that existed before Apple Home
-            if not self._store.loaded_from_disk and CONF_RULES not in entry.options:
-                data.management = MANAGEMENT_MANUAL
+            # Bridges YAML imports keep what they have, like the ones that
+            # existed before Apple Home, so the user manages the bridges then
+            if CONF_RULES not in entry.options and data.management == MANAGEMENT_AUTO:
+                self._async_manage_manually()
         if self.hass.state is CoreState.running:
             self._async_convert_legacy(entry)
         self._store.async_schedule_save()
         self.async_schedule_reconcile()
+
+    @callback
+    def _async_manage_manually(self) -> None:
+        """Let the user manage the bridges, moving nothing.
+
+        The main bridge keeps its rules; the others keep what they have,
+        without taking more.
+        """
+        data = self.data
+        for entry_id, entities in data.bridges.items():
+            # Legacy bridges get their rules when they are converted
+            if (
+                entry_id != data.main_bridge
+                and (entry := self.hass.config_entries.async_get_entry(entry_id))
+                and CONF_RULES in entry.options
+            ):
+                self._async_write_bridge_rules(
+                    entry_id, Rules.empty().with_always(entities)
+                )
+        data.management = MANAGEMENT_MANUAL
 
     @callback
     def _async_convert_legacy(
@@ -586,7 +631,13 @@ class AppleHomeManager:
                 if not async_match_state(rules, state, lookup):
                     self.no_longer_matching.setdefault(entry_id, set()).add(entity_id)
 
-        order = self._fill_order()
+        # A disabled bridge does not run, so new entities go elsewhere
+        order = [
+            entry_id
+            for entry_id in self._fill_order()
+            if (entry := hass.config_entries.async_get_entry(entry_id))
+            and entry.disabled_by is None
+        ]
         self.waiting = {}
         # Nothing is shared before Apple Home is set up
         if not order:
@@ -646,8 +697,8 @@ class AppleHomeManager:
         """Raise and clear the repairs about what the bridges share."""
         async_update_bridge_issues(self.hass, self)
 
-    async def async_wait_running(self, entry_id: str) -> None:
-        """Wait until a bridge or accessory runs, so it has its pairing code."""
+    async def async_wait_running(self, entry_id: str) -> bool:
+        """Wait until a bridge or accessory runs, returning whether it does."""
         running = asyncio.Event()
 
         @callback
@@ -666,10 +717,11 @@ class AppleHomeManager:
             async with asyncio.timeout(PAIRING_CODE_TIMEOUT):
                 await running.wait()
         except TimeoutError:
-            _LOGGER.debug("%s did not start in time to show its code", entry_id)
+            _LOGGER.debug("%s did not start in time", entry_id)
         finally:
             for unsub in unsubs:
                 unsub()
+        return running.is_set()
 
     @callback
     def _async_create_overflow_bridge(self) -> None:
@@ -772,6 +824,12 @@ class AppleHomeManager:
         data = self.data
         was_main = data.main_bridge == entry.entry_id
         self._async_drop_bridge(entry.entry_id)
+        # Its entities may go to another bridge, which takes their options
+        # from the main bridge
+        if (
+            configs := entry_config(entry).get(CONF_ENTITY_CONFIG)
+        ) and data.main_bridge:
+            self._async_add_entity_config(data.main_bridge, configs)
         # While Home Assistant manages the bridges, the main bridge's rules
         # are the rules of Apple Home, so they carry over
         if (
@@ -998,7 +1056,7 @@ class AppleHomeManager:
             if (
                 entry_id != target_id
                 and (entry := self.hass.config_entries.async_get_entry(entry_id))
-                and entity_id in entry.options.get(CONF_ENTITY_CONFIG, {})
+                and entity_id in entry_config(entry).get(CONF_ENTITY_CONFIG, {})
             ):
                 return entry_id
         return None
@@ -1013,7 +1071,9 @@ class AppleHomeManager:
         for entity_id, (source_id, target_id) in moves.items():
             source = self.hass.config_entries.async_get_entry(source_id)
             if source and (
-                config := source.options.get(CONF_ENTITY_CONFIG, {}).get(entity_id)
+                config := entry_config(source)
+                .get(CONF_ENTITY_CONFIG, {})
+                .get(entity_id)
             ):
                 by_target.setdefault(target_id, {})[entity_id] = config
                 by_source.setdefault(source_id, set()).add(entity_id)
@@ -1021,17 +1081,22 @@ class AppleHomeManager:
             for source_id, entity_ids in by_source.items():
                 self._async_drop_entity_config(source_id, entity_ids)
         for target_id, configs in by_target.items():
-            if target := self.hass.config_entries.async_get_entry(target_id):
-                self.hass.config_entries.async_update_entry(
-                    target,
-                    options={
-                        **target.options,
-                        CONF_ENTITY_CONFIG: {
-                            **target.options.get(CONF_ENTITY_CONFIG, {}),
-                            **configs,
-                        },
-                    },
-                )
+            self._async_add_entity_config(target_id, configs)
+
+    @callback
+    def _async_add_entity_config(
+        self, entry_id: str, configs: Mapping[str, Any]
+    ) -> None:
+        """Add the HomeKit options of entities to an entry, keeping its own."""
+        if target := self.hass.config_entries.async_get_entry(entry_id):
+            current = entry_config(target).get(CONF_ENTITY_CONFIG, {})
+            self.hass.config_entries.async_update_entry(
+                target,
+                options={
+                    **target.options,
+                    CONF_ENTITY_CONFIG: {**configs, **current},
+                },
+            )
 
     @callback
     def _async_drop_entity_config(self, entry_id: str, entity_ids: set[str]) -> None:
