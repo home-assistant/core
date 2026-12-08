@@ -366,11 +366,13 @@ def async_merge_exceptions(
     Apple Home.
     """
     lookup = LocationLookup(hass)
-    candidates = {entity_id for entities in bridges.values() for entity_id in entities}
+    bridged = {entity_id for entities in bridges.values() for entity_id in entities}
+    candidates = set(bridged)
     for other in other_rules:
         candidates |= async_matching_states(hass, other)
+    # One a bridge shares stays shared, also when it is paired on its own too
     exceptions: list[str] = []
-    for entity_id in candidates.difference(accessories):
+    for entity_id in candidates.difference(set(accessories) - bridged):
         if (state := hass.states.get(entity_id)) is None:
             # Not loaded yet, so nothing tells if the rules pick it
             if lookup.entry(entity_id) is not None:
