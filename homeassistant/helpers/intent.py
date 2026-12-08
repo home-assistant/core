@@ -14,7 +14,7 @@ import probatio
 from propcache.api import cached_property
 
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
-from homeassistant.const import ATTR_ENTITY_ID, EntityStateAttribute
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import Context, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.hass_dict import HassKey
@@ -326,8 +326,8 @@ class MatchTargetsConstraints:
     device_classes: Collection[str] | None = None
     """Device class names."""
 
-    features: int | None = None
-    """Required supported features."""
+    features: int | tuple[int, ...] | None = None
+    """Required feature mask, or alternative masks of which one must match."""
 
     states: Collection[str] | None = None
     """Required states for entities."""
@@ -504,21 +504,40 @@ def _filter_by_name(
 
 
 def _filter_by_features(
-    features: int,
+    features: int | tuple[int, ...],
     candidates: Iterable[MatchTargetsCandidate],
 ) -> Iterable[MatchTargetsCandidate]:
-    """Filter candidates by supported features."""
+    """Filter candidates by supported features.
+
+    A tuple lists alternative feature masks. A candidate matches if it supports
+    every feature in at least one mask.
+    """
+    if isinstance(features, int):
+        for candidate in candidates:
+            if candidate.entity is not None and (
+                candidate.entity.supported_features & features == features
+            ):
+                yield candidate
+                continue
+
+            state_features = candidate.state.attributes.get(
+                EntityStateAttribute.SUPPORTED_FEATURES, 0
+            )
+            if state_features & features == features:
+                yield candidate
+        return
+
     for candidate in candidates:
-        if (candidate.entity is not None) and (
-            (candidate.entity.supported_features & features) == features
+        if (entity := candidate.entity) is not None and any(
+            entity.supported_features & mask == mask for mask in features
         ):
             yield candidate
             continue
 
-        supported_features = candidate.state.attributes.get(
+        state_features = candidate.state.attributes.get(
             EntityStateAttribute.SUPPORTED_FEATURES, 0
         )
-        if (supported_features & features) == features:
+        if any(state_features & mask == mask for mask in features):
             yield candidate
 
 
@@ -589,8 +608,8 @@ def async_match_targets(  # noqa: C901
     filtered_by_domain = False
 
     if not states:
-        # Get all states and filter by domain
-        states = hass.states.async_all(constraints.domains)
+        # Get all states and filter by domain (an empty set is no filter, as below)
+        states = hass.states.async_all(constraints.domains or None)
         filtered_by_domain = True
         if not states:
             return MatchTargetsResult(False, MatchFailedReason.DOMAIN)
@@ -1110,8 +1129,9 @@ class DynamicServiceIntentHandler(IntentHandler):
         domains: set[str] | None = self.required_domains
         device_classes: set[str] | None = None
 
-        if "domain" in slots:
-            domains = set(slots["domain"]["value"])
+        # An empty list (some LLMs send "domain": []) keeps required_domains
+        if (domain_slot := slots.get("domain")) and domain_slot["value"]:
+            domains = set(domain_slot["value"])
 
         if "device_class" in slots:
             device_classes = set(slots["device_class"]["value"])
@@ -1244,7 +1264,7 @@ class DynamicServiceIntentHandler(IntentHandler):
         """Call service on entity."""
         hass = intent_obj.hass
 
-        service_data: dict[str, Any] = {ATTR_ENTITY_ID: state.entity_id}
+        service_data: dict[str, Any] = {TargetKey.ENTITY_ID: state.entity_id}
         if self.required_slots:
             for key, slot_info in self.required_slots.items():
                 service_data[slot_info.service_data_name or key] = intent_obj.slots[

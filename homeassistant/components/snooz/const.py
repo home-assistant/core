@@ -16,10 +16,4 @@ MODEL_NAMES: dict[SnoozDeviceModel, str] = {
     SnoozDeviceModel.BREEZ: "Breez",
 }
 
-SERVICE_TRANSITION_ON = "transition_on"
-SERVICE_TRANSITION_OFF = "transition_off"
-
-ATTR_VOLUME = "volume"
-ATTR_DURATION = "duration"
-
 DEFAULT_TRANSITION_DURATION = 20

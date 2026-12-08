@@ -12,7 +12,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 MOCKED_MODEL = "homeassistant.components.dremel_3d_printer.Dremel3DPrinter.get_model"
@@ -25,7 +24,6 @@ async def test_setup(
     """Test load and unload."""
     with patch(MOCKED_MODEL, return_value=model) as mock:
         await hass.config_entries.async_setup(config_entry.entry_id)
-        assert await async_setup_component(hass, DOMAIN, {})
     assert config_entry.state is ConfigEntryState.LOADED
     assert mock.called
 
@@ -47,7 +45,6 @@ async def test_async_setup_entry_not_ready(
         side_effect=ConnectTimeout,
     ):
         await hass.config_entries.async_setup(config_entry.entry_id)
-    assert await async_setup_component(hass, DOMAIN, {})
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
     assert not hass.data.get(DOMAIN)
@@ -58,7 +55,6 @@ async def test_update_failed(
 ) -> None:
     """Test coordinator throws UpdateFailed after failed update."""
     await hass.config_entries.async_setup(config_entry.entry_id)
-    assert await async_setup_component(hass, DOMAIN, {})
     assert config_entry.state is ConfigEntryState.LOADED
 
     with patch(
@@ -81,7 +77,6 @@ async def test_device_info(
 ) -> None:
     """Test device info."""
     await hass.config_entries.async_setup(config_entry.entry_id)
-    assert await async_setup_component(hass, DOMAIN, {})
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, config_entry.unique_id), config_entry.entry_id
     )
