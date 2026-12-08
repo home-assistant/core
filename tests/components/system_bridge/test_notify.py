@@ -28,7 +28,6 @@ from homeassistant.components.system_bridge.notify import async_get_service
 from homeassistant.components.system_bridge.services import SystemBridgeServiceArgument
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_ENTITY_ID,
     CONF_NAME,
     STATE_UNKNOWN,
@@ -263,7 +262,7 @@ async def test_system_bridge_send_message(
     result = await hass.services.async_call(
         DOMAIN,
         "send_message",
-        {ATTR_ENTITY_ID: "notify.hostname", **data},
+        {TargetKey.ENTITY_ID: "notify.hostname", **data},
         blocking=True,
         return_response=True,
     )
@@ -327,7 +326,7 @@ async def test_system_bridge_send_message_invalid(
         await hass.services.async_call(
             DOMAIN,
             "send_message",
-            {ATTR_ENTITY_ID: "notify.hostname", **data},
+            {TargetKey.ENTITY_ID: "notify.hostname", **data},
             blocking=True,
             return_response=True,
         )
@@ -354,7 +353,7 @@ async def test_system_bridge_send_message_requires_admin(
             DOMAIN,
             "send_message",
             {
-                ATTR_ENTITY_ID: "notify.hostname",
+                TargetKey.ENTITY_ID: "notify.hostname",
                 SystemBridgeServiceArgument.MESSAGE: "World",
             },
             blocking=True,
@@ -509,7 +508,7 @@ async def test_dismiss_message(
     await hass.services.async_call(
         DOMAIN,
         "dismiss_message",
-        {ATTR_ENTITY_ID: "notify.hostname", "id": 12},
+        {TargetKey.ENTITY_ID: "notify.hostname", "id": 12},
         blocking=True,
     )
 
@@ -566,7 +565,7 @@ async def test_dismiss_message_exception(
         await hass.services.async_call(
             DOMAIN,
             "dismiss_message",
-            {ATTR_ENTITY_ID: "notify.hostname", "id": 12},
+            {TargetKey.ENTITY_ID: "notify.hostname", "id": 12},
             blocking=True,
         )
 
@@ -600,7 +599,7 @@ async def test_dismiss_message_invalid(
         await hass.services.async_call(
             DOMAIN,
             "dismiss_message",
-            {ATTR_ENTITY_ID: "notify.hostname", **data},
+            {TargetKey.ENTITY_ID: "notify.hostname", **data},
             blocking=True,
         )
 
