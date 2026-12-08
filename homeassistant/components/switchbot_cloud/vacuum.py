@@ -283,7 +283,7 @@ def _async_make_entity(
     if device.device_type in [
         "K20+ Pro",
         "Robot Vacuum Cleaner K11 Plus",
-        ROBOT_VACUUM_K11_PRO,
+        "Robot Vacuum Cleaner K11 Plus Pro",
     ]:
         return SwitchBotCloudVacuumV2(api, device, coordinator)
     if device.device_type == "Robot Vacuum Cleaner K10+ Pro Combo":
