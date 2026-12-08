@@ -3737,6 +3737,28 @@ async def test_verify_event_loop_thread_decorator(
         await hass.async_add_executor_job(functools.partial(target, value=1, extra=2))
 
 
+async def test_verify_event_loop_thread_decorator_patched_class(
+    hass: HomeAssistant,
+) -> None:
+    """Test the decorator resolves hass while the HomeAssistant class is patched."""
+
+    @ha.verify_event_loop_thread("test.patched")
+    def decorated(hass: HomeAssistant) -> bool:
+        return True
+
+    # Resolution happens on the first call, which must not use the patched name.
+    with patch("homeassistant.core.HomeAssistant", MagicMock()):
+        assert decorated(hass) is True
+
+    with pytest.raises(
+        RuntimeError,
+        match=re.escape(
+            "Detected code that calls test.patched from a thread other than"
+        ),
+    ):
+        await hass.async_add_executor_job(decorated, hass)
+
+
 async def test_async_set_updates_last_reported(hass: HomeAssistant) -> None:
     """Test async_set method updates last_reported AND last_reported_timestamp."""
     hass.states.async_set("light.bowl", "on", {})

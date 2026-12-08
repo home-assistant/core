@@ -7,19 +7,14 @@ from pyemby import EmbyAuthError, EmbyConnectionError, EmbyDevice, EmbyError
 import pytest
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_SEEK_POSITION,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_MEDIA_STOP,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
     EVENT_HOMEASSISTANT_START,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -30,14 +25,16 @@ ENTITY_ID = "media_player.emby_living_room"
 DEVICE_ID = "device-1"
 
 COMMANDS = [
-    pytest.param(SERVICE_MEDIA_PLAY, {}, "media_play", (), id="play"),
-    pytest.param(SERVICE_MEDIA_PAUSE, {}, "media_pause", (), id="pause"),
-    pytest.param(SERVICE_MEDIA_STOP, {}, "media_stop", (), id="stop"),
-    pytest.param(SERVICE_MEDIA_NEXT_TRACK, {}, "media_next", (), id="next"),
-    pytest.param(SERVICE_MEDIA_PREVIOUS_TRACK, {}, "media_previous", (), id="previous"),
+    pytest.param(MediaPlayerService.MEDIA_PLAY, {}, "media_play", (), id="play"),
+    pytest.param(MediaPlayerService.MEDIA_PAUSE, {}, "media_pause", (), id="pause"),
+    pytest.param(MediaPlayerService.MEDIA_STOP, {}, "media_stop", (), id="stop"),
+    pytest.param(MediaPlayerService.MEDIA_NEXT_TRACK, {}, "media_next", (), id="next"),
     pytest.param(
-        SERVICE_MEDIA_SEEK,
-        {ATTR_MEDIA_SEEK_POSITION: 42},
+        MediaPlayerService.MEDIA_PREVIOUS_TRACK, {}, "media_previous", (), id="previous"
+    ),
+    pytest.param(
+        MediaPlayerService.MEDIA_SEEK,
+        {MediaPlayerServiceArgument.SEEK_POSITION: 42},
         "media_seek",
         (42,),
         id="seek",
@@ -136,7 +133,7 @@ async def test_name(
     )
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.attributes[ATTR_FRIENDLY_NAME] == friendly_name
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == friendly_name
 
 
 @pytest.mark.usefixtures("setup_emby")
@@ -153,7 +150,7 @@ async def test_media_commands(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -189,7 +186,7 @@ async def test_media_command_errors(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+            {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
             blocking=True,
         )
 
