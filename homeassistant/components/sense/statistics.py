@@ -165,16 +165,23 @@ class SenseStatistics:
                 min(first, self._resume),
                 window[0] - timedelta(hours=MAX_BACKFILL_HOURS),
             )
+        previous_hourly = self._hourly.copy()
+        previous_netted = self._netted.copy()
         read: list[datetime] = []
-        for hour in _hours_between(first, window_end):
-            if hour in self._hourly:
-                continue
-            known = hour in self._netted
-            if values := await self._async_fetch(hour):
-                self._hourly[hour] = values
-                if not known:
-                    read.append(hour)
-        self._spread_day_snapshot(read)
+        try:
+            for hour in _hours_between(first, window_end):
+                if hour in self._hourly:
+                    continue
+                known = hour in self._netted
+                if values := await self._async_fetch(hour):
+                    self._hourly[hour] = values
+                    if not known:
+                        read.append(hour)
+            self._spread_day_snapshot(read)
+        except BaseException:
+            self._hourly = previous_hourly
+            self._netted = previous_netted
+            raise
 
         if self._not_before is not None:
             first = max(first, self._not_before)
