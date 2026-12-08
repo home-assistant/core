@@ -3,7 +3,7 @@
 import random
 import re
 import string
-from typing import Any, override
+from typing import Any, TypedDict, override
 
 import probatio
 
@@ -17,12 +17,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import callback, split_entity_id
 from homeassistant.helpers import selector
-from homeassistant.helpers.entityfilter import (
-    CONF_EXCLUDE_DOMAINS,
-    CONF_EXCLUDE_ENTITIES,
-    CONF_INCLUDE_DOMAINS,
-    CONF_INCLUDE_ENTITIES,
-)
 
 from .const import (
     CAMERA_MODE_SECURE_VIDEO,
@@ -51,6 +45,30 @@ from .util import async_find_next_available_port
 CONF_SHARE = "share"
 SHARE_RECOMMENDED = "recommended"
 SHARE_EMPTY = "empty"
+
+
+class EntityFilterDict(TypedDict, total=False):
+    """Entity filter dict."""
+
+    include_domains: list[str]
+    include_entities: list[str]
+    exclude_domains: list[str]
+    exclude_entities: list[str]
+
+
+def _make_entity_filter(
+    include_domains: list[str] | None = None,
+    include_entities: list[str] | None = None,
+    exclude_domains: list[str] | None = None,
+    exclude_entities: list[str] | None = None,
+) -> EntityFilterDict:
+    """Create a filter dict."""
+    return EntityFilterDict(
+        include_domains=include_domains or [],
+        include_entities=include_entities or [],
+        exclude_domains=exclude_domains or [],
+        exclude_entities=exclude_entities or [],
+    )
 
 
 class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -137,12 +155,7 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_NAME: name,
             CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
             CONF_UNIQUE_LINKED_SENSORS: True,
-            CONF_FILTER: {
-                CONF_INCLUDE_DOMAINS: [],
-                CONF_INCLUDE_ENTITIES: [entity_id],
-                CONF_EXCLUDE_DOMAINS: [],
-                CONF_EXCLUDE_ENTITIES: [],
-            },
+            CONF_FILTER: _make_entity_filter(include_entities=[entity_id]),
         }
         # The options the entity had on a bridge, also none, keep what it used
         previous: dict[str, Any] | None = accessory_input.get(CONF_ENTITY_CONFIG)
