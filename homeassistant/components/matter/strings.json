@@ -920,6 +920,9 @@
     "schedule_date_out_of_range": {
       "message": "Invalid schedule date: {field} time must be between 2000-01-01 00:00:00 and 2136-02-07 06:28:15."
     },
+    "schedule_time_has_seconds": {
+      "message": "Invalid schedule time: seconds are not supported, start and end time must be on a whole minute."
+    },
     "set_credential_failed": {
       "message": "Failed to set credential: lock returned status `{status}`."
     }

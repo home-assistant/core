@@ -18,20 +18,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    ATTR_DAYS,
-    ATTR_END_DATE_TIME,
-    ATTR_END_TIME,
-    ATTR_HOLIDAY_INDEX,
-    ATTR_OPERATING_MODE,
-    ATTR_START_DATE_TIME,
-    ATTR_START_TIME,
-    ATTR_WEEK_DAY_INDEX,
-    ATTR_YEAR_DAY_INDEX,
-    LOCK_TIMED_REQUEST_TIMEOUT_MS,
-    LOGGER,
-    MatterServiceArgument,
-)
+from .const import LOCK_TIMED_REQUEST_TIMEOUT_MS, LOGGER, MatterServiceArgument
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry
 from .lock_helpers import (
@@ -405,11 +392,11 @@ class MatterLock(MatterEntity, LockEntity):
             await set_week_day_schedule(
                 self.matter_client,
                 self._endpoint.node,
-                week_day_index=kwargs[ATTR_WEEK_DAY_INDEX],
+                week_day_index=kwargs[MatterServiceArgument.WEEK_DAY_INDEX],
                 user_index=kwargs[MatterServiceArgument.USER_INDEX],
-                days=kwargs[ATTR_DAYS],
-                start_time=kwargs[ATTR_START_TIME],
-                end_time=kwargs[ATTR_END_TIME],
+                days=kwargs[MatterServiceArgument.DAYS],
+                start_time=kwargs[MatterServiceArgument.START_TIME],
+                end_time=kwargs[MatterServiceArgument.END_TIME],
             )
         except MatterError as err:
             raise HomeAssistantError(
@@ -422,7 +409,7 @@ class MatterLock(MatterEntity, LockEntity):
             return await get_week_day_schedule(
                 self.matter_client,
                 self._endpoint.node,
-                week_day_index=kwargs[ATTR_WEEK_DAY_INDEX],
+                week_day_index=kwargs[MatterServiceArgument.WEEK_DAY_INDEX],
                 user_index=kwargs[MatterServiceArgument.USER_INDEX],
             )
         except MatterError as err:
@@ -436,7 +423,7 @@ class MatterLock(MatterEntity, LockEntity):
             await clear_week_day_schedule(
                 self.matter_client,
                 self._endpoint.node,
-                week_day_index=kwargs[ATTR_WEEK_DAY_INDEX],
+                week_day_index=kwargs[MatterServiceArgument.WEEK_DAY_INDEX],
                 user_index=kwargs[MatterServiceArgument.USER_INDEX],
             )
         except MatterError as err:
@@ -450,10 +437,10 @@ class MatterLock(MatterEntity, LockEntity):
             await set_year_day_schedule(
                 self.matter_client,
                 self._endpoint.node,
-                year_day_index=kwargs[ATTR_YEAR_DAY_INDEX],
+                year_day_index=kwargs[MatterServiceArgument.YEAR_DAY_INDEX],
                 user_index=kwargs[MatterServiceArgument.USER_INDEX],
-                start_date_time=kwargs[ATTR_START_DATE_TIME],
-                end_date_time=kwargs[ATTR_END_DATE_TIME],
+                start_date_time=kwargs[MatterServiceArgument.START_DATE_TIME],
+                end_date_time=kwargs[MatterServiceArgument.END_DATE_TIME],
             )
         except MatterError as err:
             raise HomeAssistantError(
@@ -466,7 +453,7 @@ class MatterLock(MatterEntity, LockEntity):
             return await get_year_day_schedule(
                 self.matter_client,
                 self._endpoint.node,
-                year_day_index=kwargs[ATTR_YEAR_DAY_INDEX],
+                year_day_index=kwargs[MatterServiceArgument.YEAR_DAY_INDEX],
                 user_index=kwargs[MatterServiceArgument.USER_INDEX],
             )
         except MatterError as err:
@@ -480,7 +467,7 @@ class MatterLock(MatterEntity, LockEntity):
             await clear_year_day_schedule(
                 self.matter_client,
                 self._endpoint.node,
-                year_day_index=kwargs[ATTR_YEAR_DAY_INDEX],
+                year_day_index=kwargs[MatterServiceArgument.YEAR_DAY_INDEX],
                 user_index=kwargs[MatterServiceArgument.USER_INDEX],
             )
         except MatterError as err:
@@ -494,10 +481,10 @@ class MatterLock(MatterEntity, LockEntity):
             await set_holiday_schedule(
                 self.matter_client,
                 self._endpoint.node,
-                holiday_index=kwargs[ATTR_HOLIDAY_INDEX],
-                start_date_time=kwargs[ATTR_START_DATE_TIME],
-                end_date_time=kwargs[ATTR_END_DATE_TIME],
-                operating_mode=kwargs[ATTR_OPERATING_MODE],
+                holiday_index=kwargs[MatterServiceArgument.HOLIDAY_INDEX],
+                start_date_time=kwargs[MatterServiceArgument.START_DATE_TIME],
+                end_date_time=kwargs[MatterServiceArgument.END_DATE_TIME],
+                operating_mode=kwargs[MatterServiceArgument.OPERATING_MODE],
             )
         except MatterError as err:
             raise HomeAssistantError(
@@ -510,7 +497,7 @@ class MatterLock(MatterEntity, LockEntity):
             return await get_holiday_schedule(
                 self.matter_client,
                 self._endpoint.node,
-                holiday_index=kwargs[ATTR_HOLIDAY_INDEX],
+                holiday_index=kwargs[MatterServiceArgument.HOLIDAY_INDEX],
             )
         except MatterError as err:
             raise HomeAssistantError(
@@ -523,7 +510,7 @@ class MatterLock(MatterEntity, LockEntity):
             await clear_holiday_schedule(
                 self.matter_client,
                 self._endpoint.node,
-                holiday_index=kwargs[ATTR_HOLIDAY_INDEX],
+                holiday_index=kwargs[MatterServiceArgument.HOLIDAY_INDEX],
             )
         except MatterError as err:
             raise HomeAssistantError(

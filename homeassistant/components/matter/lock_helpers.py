@@ -38,6 +38,7 @@ ERR_CREDENTIAL_TYPE_NOT_SUPPORTED = "credential_type_not_supported"
 ERR_INVALID_CREDENTIAL_DATA = "invalid_credential_data"
 ERR_INVALID_SCHEDULE_TIME = "invalid_schedule_time"
 ERR_SCHEDULE_DATE_OUT_OF_RANGE = "schedule_date_out_of_range"
+ERR_SCHEDULE_TIME_HAS_SECONDS = "schedule_time_has_seconds"
 
 # SetCredential response status mapping (Matter DlStatus)
 _DlStatus = clusters.DoorLock.Enums.DlStatus
@@ -58,6 +59,8 @@ DoorLockFeature = clusters.DoorLock.Bitmaps.Feature
 # GetWeekDaySchedule/GetYearDaySchedule response status mapping (Matter DlStatus)
 GET_SCHEDULE_STATUS_MAP: dict[int, str] = {
     _DlStatus.kSuccess: "success",
+    _DlStatus.kFailure: "failure",
+    _DlStatus.kInvalidField: "invalid_field",
     _DlStatus.kNotFound: "not_found",
 }
 
@@ -844,11 +847,18 @@ def _mask_to_days(mask: int) -> list[str]:
 
 
 def _validate_schedule_times(start_time: time, end_time: time) -> None:
-    """Validate that a week day schedule's end time is after its start time.
+    """Validate a week day schedule's start and end time.
 
-    The Matter spec does not support schedules that wrap past midnight.
+    The WeekDaySchedule command only carries hour and minute, so a time with
+    seconds would be silently truncated; reject it instead. The Matter spec
+    also does not support schedules that wrap past midnight.
     Raises ScheduleTimeInvalidError on failure.
     """
+    if start_time.second or end_time.second:
+        raise ScheduleTimeInvalidError(
+            translation_domain="matter",
+            translation_key=ERR_SCHEDULE_TIME_HAS_SECONDS,
+        )
     if end_time <= start_time:
         raise ScheduleTimeInvalidError(
             translation_domain="matter",
@@ -1161,7 +1171,7 @@ async def get_week_day_schedule(
     )
 
     status_code = _get_attr(response, "status")
-    status_str = GET_SCHEDULE_STATUS_MAP.get(status_code)
+    status_str = GET_SCHEDULE_STATUS_MAP.get(status_code, f"unknown({status_code})")
     if status_str == "not_found":
         return WeekDayScheduleData(
             exists=False, days=[], start_time=None, end_time=None
@@ -1170,7 +1180,7 @@ async def get_week_day_schedule(
         raise GetScheduleFailedError(
             translation_domain="matter",
             translation_key="get_schedule_failed",
-            translation_placeholders={"status": f"unknown({status_code})"},
+            translation_placeholders={"status": status_str},
         )
 
     days_mask = _get_attr(response, "daysMask") or 0
@@ -1277,7 +1287,7 @@ async def get_year_day_schedule(
     )
 
     status_code = _get_attr(response, "status")
-    status_str = GET_SCHEDULE_STATUS_MAP.get(status_code)
+    status_str = GET_SCHEDULE_STATUS_MAP.get(status_code, f"unknown({status_code})")
     if status_str == "not_found":
         return YearDayScheduleData(
             exists=False, start_date_time=None, end_date_time=None
@@ -1286,7 +1296,7 @@ async def get_year_day_schedule(
         raise GetScheduleFailedError(
             translation_domain="matter",
             translation_key="get_schedule_failed",
-            translation_placeholders={"status": f"unknown({status_code})"},
+            translation_placeholders={"status": status_str},
         )
 
     local_start_time = _get_attr(response, "localStartTime") or 0
@@ -1387,7 +1397,7 @@ async def get_holiday_schedule(
     )
 
     status_code = _get_attr(response, "status")
-    status_str = GET_SCHEDULE_STATUS_MAP.get(status_code)
+    status_str = GET_SCHEDULE_STATUS_MAP.get(status_code, f"unknown({status_code})")
     if status_str == "not_found":
         return HolidayScheduleData(
             exists=False,
@@ -1399,7 +1409,7 @@ async def get_holiday_schedule(
         raise GetScheduleFailedError(
             translation_domain="matter",
             translation_key="get_schedule_failed",
-            translation_placeholders={"status": f"unknown({status_code})"},
+            translation_placeholders={"status": status_str},
         )
 
     local_start_time = _get_attr(response, "localStartTime") or 0

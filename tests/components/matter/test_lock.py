@@ -21,15 +21,6 @@ from homeassistant.components.lock import (
     LockState,
 )
 from homeassistant.components.matter.const import (
-    ATTR_DAYS,
-    ATTR_END_DATE_TIME,
-    ATTR_END_TIME,
-    ATTR_HOLIDAY_INDEX,
-    ATTR_OPERATING_MODE,
-    ATTR_START_DATE_TIME,
-    ATTR_START_TIME,
-    ATTR_WEEK_DAY_INDEX,
-    ATTR_YEAR_DAY_INDEX,
     CLEAR_ALL_INDEX,
     DOMAIN,
     MatterServiceArgument,
@@ -1207,11 +1198,11 @@ async def test_get_lock_users_with_fabric_indices(
         pytest.param(
             "set_week_day_schedule",
             {
-                ATTR_WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
                 MatterServiceArgument.USER_INDEX: 2,
-                ATTR_DAYS: ["monday"],
-                ATTR_START_TIME: "08:00:00",
-                ATTR_END_TIME: "17:00:00",
+                MatterServiceArgument.DAYS: ["monday"],
+                MatterServiceArgument.START_TIME: "08:00:00",
+                MatterServiceArgument.END_TIME: "17:00:00",
             },
             False,
             {"1/257/65532": _FEATURE_USR_WDSCH},
@@ -1219,14 +1210,20 @@ async def test_get_lock_users_with_fabric_indices(
         ),
         pytest.param(
             "get_week_day_schedule",
-            {ATTR_WEEK_DAY_INDEX: 1, MatterServiceArgument.USER_INDEX: 2},
+            {
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+            },
             True,
             {"1/257/65532": _FEATURE_USR_WDSCH},
             id="get_week_day_schedule",
         ),
         pytest.param(
             "clear_week_day_schedule",
-            {ATTR_WEEK_DAY_INDEX: 1, MatterServiceArgument.USER_INDEX: 2},
+            {
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+            },
             False,
             {"1/257/65532": _FEATURE_USR_WDSCH},
             id="clear_week_day_schedule",
@@ -1234,10 +1231,10 @@ async def test_get_lock_users_with_fabric_indices(
         pytest.param(
             "set_year_day_schedule",
             {
-                ATTR_YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
                 MatterServiceArgument.USER_INDEX: 2,
-                ATTR_START_DATE_TIME: "2024-01-01 08:00:00",
-                ATTR_END_DATE_TIME: "2024-06-01 18:00:00",
+                MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
+                MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
             },
             False,
             {"1/257/65532": _FEATURE_USR_YDSCH},
@@ -1245,14 +1242,20 @@ async def test_get_lock_users_with_fabric_indices(
         ),
         pytest.param(
             "get_year_day_schedule",
-            {ATTR_YEAR_DAY_INDEX: 1, MatterServiceArgument.USER_INDEX: 2},
+            {
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+            },
             True,
             {"1/257/65532": _FEATURE_USR_YDSCH},
             id="get_year_day_schedule",
         ),
         pytest.param(
             "clear_year_day_schedule",
-            {ATTR_YEAR_DAY_INDEX: 1, MatterServiceArgument.USER_INDEX: 2},
+            {
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+            },
             False,
             {"1/257/65532": _FEATURE_USR_YDSCH},
             id="clear_year_day_schedule",
@@ -1260,10 +1263,10 @@ async def test_get_lock_users_with_fabric_indices(
         pytest.param(
             "set_holiday_schedule",
             {
-                ATTR_HOLIDAY_INDEX: 1,
-                ATTR_START_DATE_TIME: "2024-01-01 08:00:00",
-                ATTR_END_DATE_TIME: "2024-06-01 18:00:00",
-                ATTR_OPERATING_MODE: "vacation",
+                MatterServiceArgument.HOLIDAY_INDEX: 1,
+                MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
+                MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
+                MatterServiceArgument.OPERATING_MODE: "vacation",
             },
             False,
             {"1/257/65532": _FEATURE_HDSCH},
@@ -1271,14 +1274,14 @@ async def test_get_lock_users_with_fabric_indices(
         ),
         pytest.param(
             "get_holiday_schedule",
-            {ATTR_HOLIDAY_INDEX: 1},
+            {MatterServiceArgument.HOLIDAY_INDEX: 1},
             True,
             {"1/257/65532": _FEATURE_HDSCH},
             id="get_holiday_schedule",
         ),
         pytest.param(
             "clear_holiday_schedule",
-            {ATTR_HOLIDAY_INDEX: 1},
+            {MatterServiceArgument.HOLIDAY_INDEX: 1},
             False,
             {"1/257/65532": _FEATURE_HDSCH},
             id="clear_holiday_schedule",
@@ -2996,11 +2999,11 @@ async def test_set_week_day_schedule_service(
         "set_week_day_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_WEEK_DAY_INDEX: 1,
+            MatterServiceArgument.WEEK_DAY_INDEX: 1,
             MatterServiceArgument.USER_INDEX: 2,
-            ATTR_DAYS: ["monday", "wednesday"],
-            ATTR_START_TIME: "08:00:00",
-            ATTR_END_TIME: "17:30:00",
+            MatterServiceArgument.DAYS: ["monday", "wednesday"],
+            MatterServiceArgument.START_TIME: "08:00:00",
+            MatterServiceArgument.END_TIME: "17:30:00",
         },
         blocking=True,
     )
@@ -3038,11 +3041,43 @@ async def test_set_week_day_schedule_invalid_time(
             "set_week_day_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
                 MatterServiceArgument.USER_INDEX: 2,
-                ATTR_DAYS: ["monday"],
-                ATTR_START_TIME: "17:00:00",
-                ATTR_END_TIME: "08:00:00",
+                MatterServiceArgument.DAYS: ["monday"],
+                MatterServiceArgument.START_TIME: "17:00:00",
+                MatterServiceArgument.END_TIME: "08:00:00",
+            },
+            blocking=True,
+        )
+
+    matter_client.send_device_command.assert_not_called()
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_WDSCH}])
+async def test_set_week_day_schedule_rejects_seconds(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test set_week_day_schedule rejects a time with seconds.
+
+    WeekDaySchedule only carries hour and minute; seconds would otherwise be
+    silently dropped instead of configuring what the user asked for.
+    """
+    matter_client.send_device_command = AsyncMock(return_value=None)
+
+    with pytest.raises(ServiceValidationError, match="whole minute"):
+        await hass.services.async_call(
+            DOMAIN,
+            "set_week_day_schedule",
+            {
+                ATTR_ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                MatterServiceArgument.DAYS: ["monday"],
+                MatterServiceArgument.START_TIME: "08:00:30",
+                MatterServiceArgument.END_TIME: "17:00:00",
             },
             blocking=True,
         )
@@ -3064,11 +3099,11 @@ async def test_schedule_services_on_lock_without_wdsch_feature(
             "set_week_day_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
                 MatterServiceArgument.USER_INDEX: 2,
-                ATTR_DAYS: ["monday"],
-                ATTR_START_TIME: "08:00:00",
-                ATTR_END_TIME: "17:00:00",
+                MatterServiceArgument.DAYS: ["monday"],
+                MatterServiceArgument.START_TIME: "08:00:00",
+                MatterServiceArgument.END_TIME: "17:00:00",
             },
             blocking=True,
         )
@@ -3079,7 +3114,7 @@ async def test_schedule_services_on_lock_without_wdsch_feature(
             "clear_week_day_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
                 MatterServiceArgument.USER_INDEX: 2,
             },
             blocking=True,
@@ -3112,7 +3147,7 @@ async def test_get_week_day_schedule_service(
         "get_week_day_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_WEEK_DAY_INDEX: 1,
+            MatterServiceArgument.WEEK_DAY_INDEX: 1,
             MatterServiceArgument.USER_INDEX: 2,
         },
         blocking=True,
@@ -3146,7 +3181,7 @@ async def test_get_week_day_schedule_not_found(
         "get_week_day_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_WEEK_DAY_INDEX: 1,
+            MatterServiceArgument.WEEK_DAY_INDEX: 1,
             MatterServiceArgument.USER_INDEX: 2,
         },
         blocking=True,
@@ -3165,23 +3200,32 @@ async def test_get_week_day_schedule_not_found(
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
 @pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_WDSCH}])
+@pytest.mark.parametrize(
+    ("status_code", "expected_match"),
+    [
+        pytest.param(1, "failure", id="kFailure"),
+        pytest.param(133, "invalid_field", id="kInvalidField"),
+    ],
+)
 async def test_get_week_day_schedule_status_failure(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
+    status_code: int,
+    expected_match: str,
 ) -> None:
     """Test get_week_day_schedule raises on a non-success, non-not-found status."""
     matter_client.send_device_command = AsyncMock(
-        return_value={"weekDayIndex": 1, "userIndex": 2, "status": 133}  # kInvalidField
+        return_value={"weekDayIndex": 1, "userIndex": 2, "status": status_code}
     )
 
-    with pytest.raises(HomeAssistantError, match="unknown"):
+    with pytest.raises(HomeAssistantError, match=expected_match):
         await hass.services.async_call(
             DOMAIN,
             "get_week_day_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
                 MatterServiceArgument.USER_INDEX: 2,
             },
             blocking=True,
@@ -3204,7 +3248,7 @@ async def test_clear_week_day_schedule_service(
         "clear_week_day_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_WEEK_DAY_INDEX: 1,
+            MatterServiceArgument.WEEK_DAY_INDEX: 1,
             MatterServiceArgument.USER_INDEX: 2,
         },
         blocking=True,
@@ -3240,7 +3284,7 @@ async def test_clear_week_day_schedule_all_indices(
         "clear_week_day_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_WEEK_DAY_INDEX: 254,
+            MatterServiceArgument.WEEK_DAY_INDEX: 254,
             MatterServiceArgument.USER_INDEX: 300,
         },
         blocking=True,
@@ -3277,7 +3321,7 @@ async def test_clear_week_day_schedule_rejects_clear_all_users_sentinel(
             "clear_week_day_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
                 MatterServiceArgument.USER_INDEX: CLEAR_ALL_INDEX,
             },
             blocking=True,
@@ -3301,10 +3345,10 @@ async def test_set_year_day_schedule_service(
         "set_year_day_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_YEAR_DAY_INDEX: 1,
+            MatterServiceArgument.YEAR_DAY_INDEX: 1,
             MatterServiceArgument.USER_INDEX: 2,
-            ATTR_START_DATE_TIME: "2024-01-01 08:00:00",
-            ATTR_END_DATE_TIME: "2024-06-01 18:00:00",
+            MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
+            MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
         },
         blocking=True,
     )
@@ -3339,10 +3383,10 @@ async def test_set_year_day_schedule_invalid_time(
             "set_year_day_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
                 MatterServiceArgument.USER_INDEX: 2,
-                ATTR_START_DATE_TIME: "2024-06-01 18:00:00",
-                ATTR_END_DATE_TIME: "2024-01-01 08:00:00",
+                MatterServiceArgument.START_DATE_TIME: "2024-06-01 18:00:00",
+                MatterServiceArgument.END_DATE_TIME: "2024-01-01 08:00:00",
             },
             blocking=True,
         )
@@ -3372,10 +3416,10 @@ async def test_set_year_day_schedule_timezone_aware_datetimes(
         "set_year_day_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_YEAR_DAY_INDEX: 1,
+            MatterServiceArgument.YEAR_DAY_INDEX: 1,
             MatterServiceArgument.USER_INDEX: 2,
-            ATTR_START_DATE_TIME: aware_start.isoformat(),
-            ATTR_END_DATE_TIME: aware_end.isoformat(),
+            MatterServiceArgument.START_DATE_TIME: aware_start.isoformat(),
+            MatterServiceArgument.END_DATE_TIME: aware_end.isoformat(),
         },
         blocking=True,
     )
@@ -3421,10 +3465,10 @@ async def test_set_year_day_schedule_mixed_aware_and_naive_datetimes(
         "set_year_day_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_YEAR_DAY_INDEX: 1,
+            MatterServiceArgument.YEAR_DAY_INDEX: 1,
             MatterServiceArgument.USER_INDEX: 2,
-            ATTR_START_DATE_TIME: "2024-01-01 09:00:00+01:00",
-            ATTR_END_DATE_TIME: "2024-06-01 18:00:00",
+            MatterServiceArgument.START_DATE_TIME: "2024-01-01 09:00:00+01:00",
+            MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
         },
         blocking=True,
     )
@@ -3456,10 +3500,10 @@ async def test_set_year_day_schedule_date_out_of_range(
             "set_year_day_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
                 MatterServiceArgument.USER_INDEX: 2,
-                ATTR_START_DATE_TIME: start_date_time,
-                ATTR_END_DATE_TIME: "2136-02-07 06:28:15",
+                MatterServiceArgument.START_DATE_TIME: start_date_time,
+                MatterServiceArgument.END_DATE_TIME: "2136-02-07 06:28:15",
             },
             blocking=True,
         )
@@ -3481,10 +3525,10 @@ async def test_year_day_schedule_services_on_lock_without_ydsch_feature(
             "set_year_day_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
                 MatterServiceArgument.USER_INDEX: 2,
-                ATTR_START_DATE_TIME: "2024-01-01 08:00:00",
-                ATTR_END_DATE_TIME: "2024-06-01 18:00:00",
+                MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
+                MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
             },
             blocking=True,
         )
@@ -3495,7 +3539,7 @@ async def test_year_day_schedule_services_on_lock_without_ydsch_feature(
             "clear_year_day_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
                 MatterServiceArgument.USER_INDEX: 2,
             },
             blocking=True,
@@ -3525,7 +3569,7 @@ async def test_get_year_day_schedule_service(
         "get_year_day_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_YEAR_DAY_INDEX: 1,
+            MatterServiceArgument.YEAR_DAY_INDEX: 1,
             MatterServiceArgument.USER_INDEX: 2,
         },
         blocking=True,
@@ -3558,7 +3602,7 @@ async def test_get_year_day_schedule_not_found(
         "get_year_day_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_YEAR_DAY_INDEX: 1,
+            MatterServiceArgument.YEAR_DAY_INDEX: 1,
             MatterServiceArgument.USER_INDEX: 2,
         },
         blocking=True,
@@ -3586,13 +3630,13 @@ async def test_get_year_day_schedule_status_failure(
         return_value={"yearDayIndex": 1, "userIndex": 2, "status": 133}  # kInvalidField
     )
 
-    with pytest.raises(HomeAssistantError, match="unknown"):
+    with pytest.raises(HomeAssistantError, match="invalid_field"):
         await hass.services.async_call(
             DOMAIN,
             "get_year_day_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
                 MatterServiceArgument.USER_INDEX: 2,
             },
             blocking=True,
@@ -3615,7 +3659,7 @@ async def test_clear_year_day_schedule_service(
         "clear_year_day_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_YEAR_DAY_INDEX: 1,
+            MatterServiceArgument.YEAR_DAY_INDEX: 1,
             MatterServiceArgument.USER_INDEX: 2,
         },
         blocking=True,
@@ -3651,7 +3695,7 @@ async def test_clear_year_day_schedule_all_indices(
         "clear_year_day_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_YEAR_DAY_INDEX: 254,
+            MatterServiceArgument.YEAR_DAY_INDEX: 254,
             MatterServiceArgument.USER_INDEX: 300,
         },
         blocking=True,
@@ -3688,7 +3732,7 @@ async def test_clear_year_day_schedule_rejects_clear_all_users_sentinel(
             "clear_year_day_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
                 MatterServiceArgument.USER_INDEX: CLEAR_ALL_INDEX,
             },
             blocking=True,
@@ -3712,10 +3756,10 @@ async def test_set_holiday_schedule_service(
         "set_holiday_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_HOLIDAY_INDEX: 1,
-            ATTR_START_DATE_TIME: "2024-01-01 08:00:00",
-            ATTR_END_DATE_TIME: "2024-06-01 18:00:00",
-            ATTR_OPERATING_MODE: "vacation",
+            MatterServiceArgument.HOLIDAY_INDEX: 1,
+            MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
+            MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
+            MatterServiceArgument.OPERATING_MODE: "vacation",
         },
         blocking=True,
     )
@@ -3750,10 +3794,10 @@ async def test_set_holiday_schedule_invalid_time(
             "set_holiday_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_HOLIDAY_INDEX: 1,
-                ATTR_START_DATE_TIME: "2024-06-01 18:00:00",
-                ATTR_END_DATE_TIME: "2024-01-01 08:00:00",
-                ATTR_OPERATING_MODE: "vacation",
+                MatterServiceArgument.HOLIDAY_INDEX: 1,
+                MatterServiceArgument.START_DATE_TIME: "2024-06-01 18:00:00",
+                MatterServiceArgument.END_DATE_TIME: "2024-01-01 08:00:00",
+                MatterServiceArgument.OPERATING_MODE: "vacation",
             },
             blocking=True,
         )
@@ -3783,10 +3827,10 @@ async def test_set_holiday_schedule_timezone_aware_datetimes(
         "set_holiday_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_HOLIDAY_INDEX: 1,
-            ATTR_START_DATE_TIME: aware_start.isoformat(),
-            ATTR_END_DATE_TIME: aware_end.isoformat(),
-            ATTR_OPERATING_MODE: "vacation",
+            MatterServiceArgument.HOLIDAY_INDEX: 1,
+            MatterServiceArgument.START_DATE_TIME: aware_start.isoformat(),
+            MatterServiceArgument.END_DATE_TIME: aware_end.isoformat(),
+            MatterServiceArgument.OPERATING_MODE: "vacation",
         },
         blocking=True,
     )
@@ -3831,10 +3875,10 @@ async def test_holiday_schedule_services_on_lock_without_hdsch_feature(
             "set_holiday_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_HOLIDAY_INDEX: 1,
-                ATTR_START_DATE_TIME: "2024-01-01 08:00:00",
-                ATTR_END_DATE_TIME: "2024-06-01 18:00:00",
-                ATTR_OPERATING_MODE: "vacation",
+                MatterServiceArgument.HOLIDAY_INDEX: 1,
+                MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
+                MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
+                MatterServiceArgument.OPERATING_MODE: "vacation",
             },
             blocking=True,
         )
@@ -3845,7 +3889,7 @@ async def test_holiday_schedule_services_on_lock_without_hdsch_feature(
             "clear_holiday_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_HOLIDAY_INDEX: 1,
+                MatterServiceArgument.HOLIDAY_INDEX: 1,
             },
             blocking=True,
         )
@@ -3874,7 +3918,7 @@ async def test_get_holiday_schedule_service(
         "get_holiday_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_HOLIDAY_INDEX: 1,
+            MatterServiceArgument.HOLIDAY_INDEX: 1,
         },
         blocking=True,
         return_response=True,
@@ -3907,7 +3951,7 @@ async def test_get_holiday_schedule_not_found(
         "get_holiday_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_HOLIDAY_INDEX: 1,
+            MatterServiceArgument.HOLIDAY_INDEX: 1,
         },
         blocking=True,
         return_response=True,
@@ -3935,13 +3979,13 @@ async def test_get_holiday_schedule_status_failure(
         return_value={"holidayIndex": 1, "status": 133}  # kInvalidField
     )
 
-    with pytest.raises(HomeAssistantError, match="unknown"):
+    with pytest.raises(HomeAssistantError, match="invalid_field"):
         await hass.services.async_call(
             DOMAIN,
             "get_holiday_schedule",
             {
                 ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_HOLIDAY_INDEX: 1,
+                MatterServiceArgument.HOLIDAY_INDEX: 1,
             },
             blocking=True,
             return_response=True,
@@ -3963,7 +4007,7 @@ async def test_clear_holiday_schedule_service(
         "clear_holiday_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_HOLIDAY_INDEX: 1,
+            MatterServiceArgument.HOLIDAY_INDEX: 1,
         },
         blocking=True,
     )
@@ -3993,7 +4037,7 @@ async def test_clear_holiday_schedule_all_indices(
         "clear_holiday_schedule",
         {
             ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_HOLIDAY_INDEX: 254,
+            MatterServiceArgument.HOLIDAY_INDEX: 254,
         },
         blocking=True,
     )

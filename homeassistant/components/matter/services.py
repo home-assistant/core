@@ -8,15 +8,6 @@ from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.helpers import config_validation as cv, service
 
 from .const import (
-    ATTR_DAYS,
-    ATTR_END_DATE_TIME,
-    ATTR_END_TIME,
-    ATTR_HOLIDAY_INDEX,
-    ATTR_OPERATING_MODE,
-    ATTR_START_DATE_TIME,
-    ATTR_START_TIME,
-    ATTR_WEEK_DAY_INDEX,
-    ATTR_YEAR_DAY_INDEX,
     CLEAR_ALL_INDEX,
     CREDENTIAL_RULE_REVERSE_MAP,
     CREDENTIAL_TYPE_REVERSE_MAP,
@@ -175,22 +166,22 @@ def async_setup_services(hass: HomeAssistant) -> None:
     service.async_register_platform_entity_service(
         hass,
         DOMAIN,
-        "set_week_day_schedule",
+        MatterService.SET_WEEK_DAY_SCHEDULE,
         entity_domain=LOCK_DOMAIN,
         schema={
-            probatio.Required(ATTR_WEEK_DAY_INDEX): probatio.All(
+            probatio.Required(MatterServiceArgument.WEEK_DAY_INDEX): probatio.All(
                 probatio.Coerce(int), probatio.Range(min=1, max=253)
             ),
             probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
                 probatio.Coerce(int), probatio.Range(min=1, max=SCHEDULE_USER_INDEX_MAX)
             ),
-            probatio.Required(ATTR_DAYS): probatio.All(
+            probatio.Required(MatterServiceArgument.DAYS): probatio.All(
                 probatio.EnsureList(),
                 [probatio.In(WEEKDAY_MAP)],
                 probatio.Length(min=1),
             ),
-            probatio.Required(ATTR_START_TIME): cv.time,
-            probatio.Required(ATTR_END_TIME): cv.time,
+            probatio.Required(MatterServiceArgument.START_TIME): cv.time,
+            probatio.Required(MatterServiceArgument.END_TIME): cv.time,
         },
         func="async_set_week_day_schedule",
     )
@@ -198,10 +189,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
     service.async_register_platform_entity_service(
         hass,
         DOMAIN,
-        "get_week_day_schedule",
+        MatterService.GET_WEEK_DAY_SCHEDULE,
         entity_domain=LOCK_DOMAIN,
         schema={
-            probatio.Required(ATTR_WEEK_DAY_INDEX): probatio.All(
+            probatio.Required(MatterServiceArgument.WEEK_DAY_INDEX): probatio.All(
                 probatio.Coerce(int), probatio.Range(min=1, max=253)
             ),
             probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
@@ -215,10 +206,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
     service.async_register_platform_entity_service(
         hass,
         DOMAIN,
-        "clear_week_day_schedule",
+        MatterService.CLEAR_WEEK_DAY_SCHEDULE,
         entity_domain=LOCK_DOMAIN,
         schema={
-            probatio.Required(ATTR_WEEK_DAY_INDEX): probatio.All(
+            probatio.Required(MatterServiceArgument.WEEK_DAY_INDEX): probatio.All(
                 probatio.Coerce(int),
                 probatio.Range(min=1, max=SCHEDULE_CLEAR_ALL_INDEX),
             ),
@@ -234,17 +225,17 @@ def async_setup_services(hass: HomeAssistant) -> None:
     service.async_register_platform_entity_service(
         hass,
         DOMAIN,
-        "set_year_day_schedule",
+        MatterService.SET_YEAR_DAY_SCHEDULE,
         entity_domain=LOCK_DOMAIN,
         schema={
-            probatio.Required(ATTR_YEAR_DAY_INDEX): probatio.All(
+            probatio.Required(MatterServiceArgument.YEAR_DAY_INDEX): probatio.All(
                 probatio.Coerce(int), probatio.Range(min=1, max=253)
             ),
             probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
                 probatio.Coerce(int), probatio.Range(min=1, max=SCHEDULE_USER_INDEX_MAX)
             ),
-            probatio.Required(ATTR_START_DATE_TIME): cv.datetime,
-            probatio.Required(ATTR_END_DATE_TIME): cv.datetime,
+            probatio.Required(MatterServiceArgument.START_DATE_TIME): cv.datetime,
+            probatio.Required(MatterServiceArgument.END_DATE_TIME): cv.datetime,
         },
         func="async_set_year_day_schedule",
     )
@@ -252,10 +243,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
     service.async_register_platform_entity_service(
         hass,
         DOMAIN,
-        "get_year_day_schedule",
+        MatterService.GET_YEAR_DAY_SCHEDULE,
         entity_domain=LOCK_DOMAIN,
         schema={
-            probatio.Required(ATTR_YEAR_DAY_INDEX): probatio.All(
+            probatio.Required(MatterServiceArgument.YEAR_DAY_INDEX): probatio.All(
                 probatio.Coerce(int), probatio.Range(min=1, max=253)
             ),
             probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
@@ -269,10 +260,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
     service.async_register_platform_entity_service(
         hass,
         DOMAIN,
-        "clear_year_day_schedule",
+        MatterService.CLEAR_YEAR_DAY_SCHEDULE,
         entity_domain=LOCK_DOMAIN,
         schema={
-            probatio.Required(ATTR_YEAR_DAY_INDEX): probatio.All(
+            probatio.Required(MatterServiceArgument.YEAR_DAY_INDEX): probatio.All(
                 probatio.Coerce(int),
                 probatio.Range(min=1, max=SCHEDULE_CLEAR_ALL_INDEX),
             ),
@@ -288,15 +279,15 @@ def async_setup_services(hass: HomeAssistant) -> None:
     service.async_register_platform_entity_service(
         hass,
         DOMAIN,
-        "set_holiday_schedule",
+        MatterService.SET_HOLIDAY_SCHEDULE,
         entity_domain=LOCK_DOMAIN,
         schema={
-            probatio.Required(ATTR_HOLIDAY_INDEX): probatio.All(
+            probatio.Required(MatterServiceArgument.HOLIDAY_INDEX): probatio.All(
                 probatio.Coerce(int), probatio.Range(min=1, max=253)
             ),
-            probatio.Required(ATTR_START_DATE_TIME): cv.datetime,
-            probatio.Required(ATTR_END_DATE_TIME): cv.datetime,
-            probatio.Required(ATTR_OPERATING_MODE): probatio.In(
+            probatio.Required(MatterServiceArgument.START_DATE_TIME): cv.datetime,
+            probatio.Required(MatterServiceArgument.END_DATE_TIME): cv.datetime,
+            probatio.Required(MatterServiceArgument.OPERATING_MODE): probatio.In(
                 OPERATING_MODE_REVERSE_MAP.keys()
             ),
         },
@@ -306,10 +297,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
     service.async_register_platform_entity_service(
         hass,
         DOMAIN,
-        "get_holiday_schedule",
+        MatterService.GET_HOLIDAY_SCHEDULE,
         entity_domain=LOCK_DOMAIN,
         schema={
-            probatio.Required(ATTR_HOLIDAY_INDEX): probatio.All(
+            probatio.Required(MatterServiceArgument.HOLIDAY_INDEX): probatio.All(
                 probatio.Coerce(int), probatio.Range(min=1, max=253)
             ),
         },
@@ -320,10 +311,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
     service.async_register_platform_entity_service(
         hass,
         DOMAIN,
-        "clear_holiday_schedule",
+        MatterService.CLEAR_HOLIDAY_SCHEDULE,
         entity_domain=LOCK_DOMAIN,
         schema={
-            probatio.Required(ATTR_HOLIDAY_INDEX): probatio.All(
+            probatio.Required(MatterServiceArgument.HOLIDAY_INDEX): probatio.All(
                 probatio.Coerce(int),
                 probatio.Range(min=1, max=SCHEDULE_CLEAR_ALL_INDEX),
             ),

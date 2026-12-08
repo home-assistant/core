@@ -33,13 +33,22 @@ MATTER_MAX_MIREDS = 65279
 class MatterService(StrEnum):
     """Store keys for Matter services."""
 
+    CLEAR_HOLIDAY_SCHEDULE = "clear_holiday_schedule"
     CLEAR_LOCK_CREDENTIAL = "clear_lock_credential"
     CLEAR_LOCK_USER = "clear_lock_user"
+    CLEAR_WEEK_DAY_SCHEDULE = "clear_week_day_schedule"
+    CLEAR_YEAR_DAY_SCHEDULE = "clear_year_day_schedule"
+    GET_HOLIDAY_SCHEDULE = "get_holiday_schedule"
     GET_LOCK_CREDENTIAL_STATUS = "get_lock_credential_status"
     GET_LOCK_INFO = "get_lock_info"
     GET_LOCK_USERS = "get_lock_users"
+    GET_WEEK_DAY_SCHEDULE = "get_week_day_schedule"
+    GET_YEAR_DAY_SCHEDULE = "get_year_day_schedule"
+    SET_HOLIDAY_SCHEDULE = "set_holiday_schedule"
     SET_LOCK_CREDENTIAL = "set_lock_credential"
     SET_LOCK_USER = "set_lock_user"
+    SET_WEEK_DAY_SCHEDULE = "set_week_day_schedule"
+    SET_YEAR_DAY_SCHEDULE = "set_year_day_schedule"
     WATER_HEATER_BOOST = "water_heater_boost"
 
 
@@ -57,6 +66,15 @@ class MatterServiceArgument(StrEnum):
     DURATION = "duration"
     EMERGENCY_BOOST = "emergency_boost"
     TEMPORARY_SETPOINT = "temporary_setpoint"
+    WEEK_DAY_INDEX = "week_day_index"
+    DAYS = "days"
+    START_TIME = "start_time"
+    END_TIME = "end_time"
+    YEAR_DAY_INDEX = "year_day_index"
+    START_DATE_TIME = "start_date_time"
+    END_DATE_TIME = "end_date_time"
+    HOLIDAY_INDEX = "holiday_index"
+    OPERATING_MODE = "operating_mode"
 
 
 # --- Lock domain constants ---
@@ -148,18 +166,6 @@ SERVICE_CREDENTIAL_TYPES = [
 ]
 
 # --- Lock schedule (WDSCH/YDSCH/HDSCH) constants ---
-
-ATTR_WEEK_DAY_INDEX = "week_day_index"
-ATTR_DAYS = "days"
-ATTR_START_TIME = "start_time"
-ATTR_END_TIME = "end_time"
-
-ATTR_YEAR_DAY_INDEX = "year_day_index"
-ATTR_START_DATE_TIME = "start_date_time"
-ATTR_END_DATE_TIME = "end_date_time"
-
-ATTR_HOLIDAY_INDEX = "holiday_index"
-ATTR_OPERATING_MODE = "operating_mode"
 
 # Matter spec: pass to Clear*Schedule as the schedule index to clear all
 # schedules of that type for the given user. Distinct from CLEAR_ALL_INDEX,
