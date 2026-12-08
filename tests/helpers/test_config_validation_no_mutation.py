@@ -1418,6 +1418,7 @@ _SAMPLES: dict[str, Any] = {
     "legacy automation": _AUTOMATION_LEGACY,
     "legacy script": _SCRIPT_LEGACY_SERVICE,
     "platform": {"platform": "test", "scan_interval": 5, "entity_namespace": "a"},
+    "integration config": {"test": {"host": "a", "ports": [1]}},
     "target": {"entity_id": ["light.kitchen"], "area_id": ["kitchen"]},
     "target with exclude": {
         "entity_id": ["light.kitchen"],
