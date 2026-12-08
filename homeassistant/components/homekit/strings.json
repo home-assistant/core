@@ -38,6 +38,20 @@
       "description": "Configuring {integration_title} using YAML is being removed, but a bridge in your YAML configuration could not be imported because of an unexpected error. Check the logs, then restart Home Assistant to try the import again, or remove the `{domain}` configuration from your `configuration.yaml` file and add the bridge from the Apple Home page.",
       "title": "[%key:component::homekit::issues::deprecated_yaml_import_issue_port_name_in_use::title%]"
     },
+    "new_bridge_to_pair": {
+      "fix_flow": {
+        "abort": {
+          "not_running": "The bridge “{bridge}” has not started, so it has no pairing code yet. Check the logs, then try again once it runs."
+        },
+        "step": {
+          "confirm": {
+            "description": "The previous bridge was full, so Home Assistant added the bridge “{bridge}” for new entities. Apple requires you to pair it: in the Apple Home app, add an accessory and scan the QR code or enter this code:\n\n### {code}\n\n{qr_code}",
+            "title": "Pair {bridge}"
+          }
+        }
+      },
+      "title": "Pair the new bridge {bridge}"
+    },
     "no_longer_matches": {
       "fix_flow": {
         "step": {
