@@ -746,6 +746,8 @@ class AppleHomeManager:
             entry = await self.async_create_bridge_entry(
                 self._next_bridge_name(), Rules.empty()
             )
+        # Not expected: the bridge step does not abort, and reconcile asks for
+        # no bridge while Apple Home is switched off
         except EntryNotCreated as err:
             _LOGGER.warning(
                 "Could not add a bridge for the entities waiting for one: %s",
@@ -893,7 +895,10 @@ class AppleHomeManager:
 
     @callback
     def async_set_main_bridge(self, entry_id: str) -> None:
-        """Make a bridge the one that takes what no other bridge picks."""
+        """Make a bridge the one that takes what no other bridge picks.
+
+        The websocket API only passes a bridge Apple Home manages.
+        """
         data = self.data
         previous = data.main_bridge
         if previous == entry_id:
