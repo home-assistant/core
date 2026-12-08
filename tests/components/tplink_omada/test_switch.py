@@ -23,7 +23,7 @@ from tplink_omada_client.exceptions import InvalidDevice, OmadaClientException
 from homeassistant.components import switch
 from homeassistant.components.tplink_omada.const import DOMAIN
 from homeassistant.components.tplink_omada.coordinator import POLL_GATEWAY
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant, ServiceResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -429,7 +429,7 @@ async def call_service(
 ) -> ServiceResponse:
     """Call any service on entity."""
     return await hass.services.async_call(
-        switch.DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        switch.DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
 
 

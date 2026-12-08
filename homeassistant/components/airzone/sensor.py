@@ -9,6 +9,8 @@ from aioairzone.const import (
     AZD_HUMIDITY,
     AZD_INTERFACE,
     AZD_TEMP,
+    AZD_TEMP_EXT,
+    AZD_TEMP_RET,
     AZD_TEMP_UNIT,
     AZD_THERMOSTAT_BATTERY,
     AZD_THERMOSTAT_SIGNAL,
@@ -80,6 +82,21 @@ ZONE_SENSOR_TYPES: Final[tuple[SensorEntityDescription, ...]] = (
         key=AZD_TEMP,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
+    ),
+    SensorEntityDescription(
+        device_class=SensorDeviceClass.TEMPERATURE,
+        key=AZD_TEMP_EXT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        translation_key="outdoor_temperature",
+    ),
+    SensorEntityDescription(
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        key=AZD_TEMP_RET,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        translation_key="return_temperature",
     ),
     SensorEntityDescription(
         device_class=SensorDeviceClass.HUMIDITY,
@@ -262,7 +279,7 @@ class AirzoneZoneSensor(AirzoneZoneEntity, AirzoneSensor):
         )
         self.entity_description = description
 
-        if description.key == AZD_TEMP:
+        if description.device_class == SensorDeviceClass.TEMPERATURE:
             self._attr_native_unit_of_measurement = TEMP_UNIT_LIB_TO_HASS.get(
                 self.get_airzone_value(AZD_TEMP_UNIT)
             )

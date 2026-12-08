@@ -12,13 +12,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -42,9 +37,9 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("service"),
     [
-        SERVICE_TURN_OFF,
-        SERVICE_TURN_ON,
-        SERVICE_TOGGLE,
+        SwitchService.TURN_OFF,
+        SwitchService.TURN_ON,
+        SwitchService.TOGGLE,
     ],
 )
 async def test_services(
@@ -60,7 +55,7 @@ async def test_services(
         SWITCH_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: "switch.slide_bedroom_touchgo",
+            TargetKey.ENTITY_ID: "switch.slide_bedroom_touchgo",
         },
         blocking=True,
     )
@@ -70,10 +65,10 @@ async def test_services(
 @pytest.mark.parametrize(
     ("exception", "service"),
     [
-        (ClientConnectionError, SERVICE_TURN_OFF),
-        (ClientTimeoutError, SERVICE_TURN_ON),
-        (AuthenticationFailed, SERVICE_TURN_OFF),
-        (DigestAuthCalcError, SERVICE_TURN_ON),
+        (ClientConnectionError, SwitchService.TURN_OFF),
+        (ClientTimeoutError, SwitchService.TURN_ON),
+        (AuthenticationFailed, SwitchService.TURN_OFF),
+        (DigestAuthCalcError, SwitchService.TURN_ON),
     ],
 )
 async def test_service_exception(
@@ -99,7 +94,7 @@ async def test_service_exception(
             SWITCH_DOMAIN,
             service,
             {
-                ATTR_ENTITY_ID: "switch.slide_bedroom_touchgo",
+                TargetKey.ENTITY_ID: "switch.slide_bedroom_touchgo",
             },
             blocking=True,
         )
