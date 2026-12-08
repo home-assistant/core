@@ -1649,11 +1649,11 @@
       },
       "hvac_mode": {
         "state": {
-          "auto": "[%key:component::knx::entity::climate::knx_climate::state_attributes::preset_mode::state::auto%]",
+          "auto": "[%key:common::state::auto%]",
           "building_protection": "[%key:component::knx::entity::climate::knx_climate::state_attributes::preset_mode::state::building_protection%]",
-          "comfort": "[%key:component::knx::entity::climate::knx_climate::state_attributes::preset_mode::state::comfort%]",
-          "economy": "[%key:component::knx::entity::climate::knx_climate::state_attributes::preset_mode::state::economy%]",
-          "standby": "[%key:component::knx::entity::climate::knx_climate::state_attributes::preset_mode::state::standby%]"
+          "comfort": "[%key:component::climate::entity_component::_::state_attributes::preset_mode::state::comfort%]",
+          "economy": "[%key:component::climate::entity_component::_::state_attributes::preset_mode::state::eco%]",
+          "standby": "[%key:common::state::standby%]"
         }
       },
       "individual_address": {
