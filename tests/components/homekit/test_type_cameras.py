@@ -2496,6 +2496,35 @@ async def test_camera_orphaned_ffmpeg_watch_cancels(
     with pytest.raises(asyncio.CancelledError):
         await logger_task
     assert logger_task.cancelled()
+
+
+@pytest.mark.usefixtures("no_state_file", "recording_transport")
+async def test_camera_session_removed_while_starting(
+    hass: HomeAssistant,
+    run_driver: HomeDriver,
+    live_ffmpeg: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a stream whose session disappeared while starting stops ffmpeg."""
+    acc = await _live_camera(hass, run_driver)
+
+    async def open_and_remove_session(**kwargs: Any) -> bool:
+        session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
+        await acc.stop_stream(session_info)
+        acc.sessions.pop(MOCK_START_STREAM_SESSION_UUID, None)
+        return True
+
+    live_ffmpeg.open.side_effect = open_and_remove_session
+    await _async_start_streaming(hass, acc)
+
+    live_ffmpeg.close.assert_awaited_once_with()
+    assert acc.sessions == {}
+
+    freezer.tick(FFMPEG_WATCH_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert "KeyError" not in caplog.text
     assert FFMPEG_WATCHER not in session_info
     assert FFMPEG_LOGGER not in session_info
     assert "KeyError" not in caplog.text

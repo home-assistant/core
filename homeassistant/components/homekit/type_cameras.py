@@ -591,6 +591,11 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
                 await audio_proxy.async_stop()
                 audio_proxy = None
 
+        if self.sessions.get(session_info["id"]) is not session_info:
+            if audio_proxy:
+                await audio_proxy.async_stop()
+            return False
+
         output_vars = stream_config.copy()
         output_vars.update(
             {
@@ -637,6 +642,13 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
         session_info[FFMPEG_PID] = stream.process.pid
         session_info[AUDIO_PROXY] = audio_proxy
 
+        if (
+            not self.homekit_camera_active
+            or self.sessions.get(session_info["id"]) is not session_info
+        ):
+            await self.stop_stream(session_info)
+            return False
+
         stderr_reader = await stream.get_reader(source=FFMPEG_STDERR)
 
         async def watch_session(_: Any) -> None:
@@ -654,8 +666,11 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
             FFMPEG_WATCH_INTERVAL,
         )
 
-        if not self.homekit_camera_active:
-            # The camera was turned off while the stream started.
+        if (
+            not self.homekit_camera_active
+            or self.sessions.get(session_info["id"]) is not session_info
+        ):
+            # The camera was turned off or session ended while the stream started.
             await self.stop_stream(session_info)
             return False
         return await self._async_ffmpeg_watch(session_info["id"])
