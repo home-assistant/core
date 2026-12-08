@@ -10,6 +10,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_STANDBY, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import async_wemo_dispatcher_connect
 from .coordinator import DeviceCoordinator
@@ -75,7 +76,9 @@ class WemoSwitch(WemoBinaryStateEntity, SwitchEntity):
             attr[ATTR_CURRENT_STATE_DETAIL] = self.detail_state
 
         if isinstance(self.wemo, Insight):
-            attr[ATTR_ON_LATEST_TIME] = self.as_uptime(self.wemo.on_for)
+            attr[ATTR_ON_LATEST_TIME] = dt_util.utcnow() - timedelta(
+                seconds=self.wemo.on_for
+            )
             attr[ATTR_ON_TODAY_TIME] = self.as_uptime(self.wemo.today_on_time)
             attr[ATTR_ON_TOTAL_TIME] = self.as_uptime(self.wemo.total_on_time)
             attr[ATTR_POWER_THRESHOLD] = self.wemo.threshold_power_watts
