@@ -27,11 +27,8 @@ def _entry_title(hass: HomeAssistant, entry_id: str) -> str:
     return entry.title if entry else entry_id
 
 
-def _entity_names(hass: HomeAssistant, entity_ids: Iterable[str]) -> list[str]:
-    return [
-        state.name if (state := hass.states.get(entity_id)) else entity_id
-        for entity_id in sorted(entity_ids)
-    ]
+def _entity_name(hass: HomeAssistant, entity_id: str) -> str:
+    return state.name if (state := hass.states.get(entity_id)) else entity_id
 
 
 @callback
@@ -54,10 +51,8 @@ def async_update_bridge_issues(hass: HomeAssistant, manager: AppleHomeManager) -
                 translation_placeholders={
                     "bridge": title,
                     "entities": "\n".join(
-                        f"- {name} ({entity_id})"
-                        for name, entity_id in zip(
-                            _entity_names(hass, entities), sorted(entities), strict=True
-                        )
+                        f"- {_entity_name(hass, entity_id)} ({entity_id})"
+                        for entity_id in sorted(entities)
                     ),
                 },
             )
@@ -94,7 +89,6 @@ def async_update_new_accessory_issues(
     for entity_id in cleared:
         ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_NEW_ACCESSORY}_{entity_id}")
     for entity_id in pending:
-        state = hass.states.get(entity_id)
         ir.async_create_issue(
             hass,
             DOMAIN,
@@ -104,7 +98,7 @@ def async_update_new_accessory_issues(
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_NEW_ACCESSORY,
-            translation_placeholders={"name": state.name if state else entity_id},
+            translation_placeholders={"name": _entity_name(hass, entity_id)},
         )
 
 
