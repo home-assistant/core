@@ -47,6 +47,8 @@ async def _async_validate_connection(
     install_code: str,
     host: str,
     required_hardware_address: str | None = None,
+    *,
+    expected_gateway_type: str | None = None,
 ) -> tuple[dict[str, str], str | None, str | None]:
     """Return form errors, gateway type, and meter address."""
     try:
@@ -65,10 +67,15 @@ async def _async_validate_connection(
         return {"base": "unknown_device_type"}, None, None
     if eagle_type not in (TYPE_EAGLE_100, TYPE_EAGLE_200):
         return {"base": "unsupported_device_type"}, None, None
-    if eagle_type == TYPE_EAGLE_200 and not hardware_address:
+    if expected_gateway_type is not None and eagle_type != expected_gateway_type:
+        return {CONF_HOST: "gateway_type_mismatch"}, None, None
+    if (eagle_type == TYPE_EAGLE_200 and not hardware_address) or (
+        expected_gateway_type is not None
+        and hardware_address != required_hardware_address
+    ):
         error = (
             "no_meters_connected"
-            if required_hardware_address is None
+            if expected_gateway_type is None
             else "meter_not_connected"
         )
         return {"base": error}, None, None
@@ -123,15 +130,14 @@ class RainforestEagleConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            errors, _, hardware_address = await _async_validate_connection(
+            errors, _, _ = await _async_validate_connection(
                 self.hass,
                 cloud_id,
                 user_input[CONF_INSTALL_CODE],
                 user_input[CONF_HOST],
                 configured_hardware_address,
+                expected_gateway_type=entry.data[CONF_TYPE],
             )
-            if not errors and hardware_address != configured_hardware_address:
-                errors["base"] = "meter_not_connected"
             if not errors:
                 return self.async_update_reload_and_abort(
                     entry,

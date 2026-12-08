@@ -573,9 +573,6 @@ async def test_reconfigure(
             id="configured_meter_unavailable",
         ),
         pytest.param(
-            TYPE_EAGLE_100, None, "meter_not_connected", id="different_gateway_type"
-        ),
-        pytest.param(
             "UNSUPPORTED_DEVICE_TYPE",
             None,
             "unsupported_device_type",
@@ -608,6 +605,60 @@ async def test_reconfigure_device_type_errors(
     result = await _async_reconfigure_success(hass, result["flow_id"])
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+
+
+@pytest.mark.parametrize(
+    ("configured_type", "configured_meter", "detected_type", "detected_meter"),
+    [
+        pytest.param(TYPE_EAGLE_200, "meter-1", TYPE_EAGLE_100, None, id="200_to_100"),
+        pytest.param(TYPE_EAGLE_100, None, TYPE_EAGLE_200, "meter-2", id="100_to_200"),
+        pytest.param(
+            TYPE_EAGLE_100, None, TYPE_EAGLE_200, None, id="100_to_200_without_meter"
+        ),
+    ],
+)
+async def test_reconfigure_gateway_type_mismatch(
+    hass: HomeAssistant,
+    configured_type: str,
+    configured_meter: str | None,
+    detected_type: str,
+    detected_meter: str | None,
+) -> None:
+    """Test that reconfigure requires the configured gateway type."""
+    entry = _add_mock_entry(
+        hass, eagle_type=configured_type, hardware_address=configured_meter
+    )
+    original_data = entry.data
+    result = await entry.start_reconfigure_flow(hass)
+
+    with (
+        patch(
+            "homeassistant.components.rainforest_eagle.config_flow.async_get_type",
+            side_effect=[
+                (detected_type, detected_meter),
+                (configured_type, configured_meter),
+            ],
+        ),
+        patch(
+            "homeassistant.components.rainforest_eagle.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], RECONFIGURE_INPUT
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {CONF_HOST: "gateway_type_mismatch"}
+        assert entry.data == original_data
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], RECONFIGURE_INPUT
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == {**original_data, **RECONFIGURE_INPUT}
 
 
 @pytest.mark.parametrize(
