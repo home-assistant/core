@@ -45,7 +45,7 @@
     "new_accessory": {
       "fix_flow": {
         "abort": {
-          "cannot_add": "Home Assistant could not add {name} to Apple Home.",
+          "cannot_add": "Home Assistant could not add {name} to Apple Home. Check that it is available, then try again from the Apple Home page under **Settings** > **Smart home platforms**.",
           "not_running": "{name} was added to Apple Home but has not started, so it has no pairing code yet. Check the logs, then pair it from the Apple Home page under **Settings** > **Smart home platforms** once it runs.",
           "paused": "Apple Home is switched off. Switch it on to add {name}."
         },
