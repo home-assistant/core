@@ -9,7 +9,6 @@ from pyatmo import ApiError as NetatmoApiError, modules as NaModules
 from pyatmo.event import Event as NaEvent
 
 from homeassistant.components.camera import Camera, CameraEntityFeature
-from homeassistant.components.stream import Stream
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -133,27 +132,11 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Return a still image response from the camera."""
-        if not self.is_on:
-            _LOGGER.debug(
-                "Camera %s is offline, cannot fetch live image", self.device.entity_id
-            )
-            return None
-
         try:
             return cast(bytes, await self.device.async_get_live_snapshot())
         except CAMERA_ERRORS as err:
             _LOGGER.debug("Could not fetch live camera image (%s)", err)
         return None
-
-    @override
-    async def async_create_stream(self) -> Stream | None:
-        """Return a stream response from the camera."""
-        if not self.is_on:
-            _LOGGER.debug(
-                "Camera %s is offline, cannot fetch stream", self.device.entity_id
-            )
-            return None
-        return await super().async_create_stream()
 
     @property
     def _is_power_ok(self) -> bool:
