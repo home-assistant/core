@@ -95,6 +95,10 @@ class AppleHomeStore:
             self.data = AppleHomeData.from_stored(stored)
             self.loaded_from_disk = True
 
+    async def async_save(self) -> None:
+        """Save the data now."""
+        await self._store.async_save(self.data.as_stored())
+
     def async_schedule_save(self) -> None:
         """Save the data soon."""
         self._store.async_delay_save(self.data.as_stored, SAVE_DELAY)
