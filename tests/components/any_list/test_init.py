@@ -10,6 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import homeassistant as ha_component
 from homeassistant.components.any_list.const import CONF_REFRESH_TOKEN, CONF_USER_LOCALE
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, CONF_ACCESS_TOKEN, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -288,7 +289,7 @@ async def test_update_entity_does_not_restore_availability_before_catchup(
     mock_anylist_client.realtime.connected.set()
     await hass.services.async_call(
         ha_component.DOMAIN,
-        ha_component.SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {ATTR_ENTITY_ID: entity_id},
         blocking=True,
     )
