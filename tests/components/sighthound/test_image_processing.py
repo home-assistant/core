@@ -10,7 +10,10 @@ from PIL import UnidentifiedImageError
 import pytest
 import simplehound.core as hound
 
-from homeassistant.components.image_processing import DOMAIN as IP_DOMAIN, SERVICE_SCAN
+from homeassistant.components.image_processing import (
+    DOMAIN as IP_DOMAIN,
+    ImageProcessingService,
+)
 from homeassistant.components.sighthound import image_processing as sh
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -130,7 +133,9 @@ async def test_process_image(hass: HomeAssistant, mock_image, mock_detections) -
     hass.bus.async_listen(sh.EVENT_PERSON_DETECTED, capture_person_event)
 
     data = {ATTR_ENTITY_ID: VALID_ENTITY_ID}
-    await hass.services.async_call(IP_DOMAIN, SERVICE_SCAN, service_data=data)
+    await hass.services.async_call(
+        IP_DOMAIN, ImageProcessingService.SCAN, service_data=data
+    )
     await hass.async_block_till_done()
 
     state = hass.states.get(VALID_ENTITY_ID)
@@ -153,7 +158,9 @@ async def test_catch_bad_image(
     assert hass.states.get(VALID_ENTITY_ID)
 
     data = {ATTR_ENTITY_ID: VALID_ENTITY_ID}
-    await hass.services.async_call(IP_DOMAIN, SERVICE_SCAN, service_data=data)
+    await hass.services.async_call(
+        IP_DOMAIN, ImageProcessingService.SCAN, service_data=data
+    )
     await hass.async_block_till_done()
     assert "Sighthound unable to process image" in caplog.text
 
@@ -172,7 +179,9 @@ async def test_save_image(hass: HomeAssistant, mock_image, mock_detections) -> N
         pil_img = pil_img_open.return_value
         pil_img = pil_img.convert.return_value
         data = {ATTR_ENTITY_ID: VALID_ENTITY_ID}
-        await hass.services.async_call(IP_DOMAIN, SERVICE_SCAN, service_data=data)
+        await hass.services.async_call(
+            IP_DOMAIN, ImageProcessingService.SCAN, service_data=data
+        )
         await hass.async_block_till_done()
         state = hass.states.get(VALID_ENTITY_ID)
         assert state.state == "2"
@@ -200,7 +209,9 @@ async def test_save_timestamped_image(
         pil_img = pil_img_open.return_value
         pil_img = pil_img.convert.return_value
         data = {ATTR_ENTITY_ID: VALID_ENTITY_ID}
-        await hass.services.async_call(IP_DOMAIN, SERVICE_SCAN, service_data=data)
+        await hass.services.async_call(
+            IP_DOMAIN, ImageProcessingService.SCAN, service_data=data
+        )
         await hass.async_block_till_done()
         state = hass.states.get(VALID_ENTITY_ID)
         assert state.state == "2"
