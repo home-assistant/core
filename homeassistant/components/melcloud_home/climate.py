@@ -197,7 +197,9 @@ class ATAClimateEntity(MelCloudHomeATAUnitEntity, ClimateEntity):
                 HVACMode.FAN_ONLY,
             ]
 
-        modes = [HVACMode.OFF, HVACMode.HEAT]
+        modes = [HVACMode.OFF]
+        if self.unit.capabilities.has_heat_operation_mode is not False:
+            modes.append(HVACMode.HEAT)
         if self.unit.capabilities.has_cool_operation_mode is not False:
             modes.append(HVACMode.COOL)
         if self.unit.capabilities.has_auto_operation_mode is not False:

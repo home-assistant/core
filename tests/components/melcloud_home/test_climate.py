@@ -104,6 +104,17 @@ async def test_climate_platform(
             [HVACMode.OFF, HVACMode.HEAT],
             id="heat_only",
         ),
+        pytest.param(
+            lambda caps: {**caps, "hasHeatOperationMode": False},
+            [
+                HVACMode.OFF,
+                HVACMode.COOL,
+                HVACMode.AUTO,
+                HVACMode.DRY,
+                HVACMode.FAN_ONLY,
+            ],
+            id="no_heat",
+        ),
     ],
 )
 async def test_ata_hvac_modes(
