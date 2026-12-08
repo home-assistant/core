@@ -384,13 +384,22 @@ async def test_reconnected_transient_failure_retries(
     )
 
 
-async def test_reconnected_resets_retry_budget(
+@pytest.mark.parametrize(
+    "reset_args",
+    [
+        (SignalType.HEOS_EVENT, SignalHeosEvent.CONNECTED),
+        (SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID),
+        (SignalType.CONTROLLER_EVENT, const.EVENT_USER_CHANGED, None),
+    ],
+)
+async def test_event_resets_retry_budget(
     hass: HomeAssistant,
     config_entry_options: MockConfigEntry,
     controller: MockHeos,
     freezer: FrozenDateTimeFactory,
+    reset_args: tuple[object, ...],
 ) -> None:
-    """Test reconnect clears an exhausted sign-in retry budget."""
+    """Test reconnect and new auth events restore an exhausted retry budget."""
     config_entry_options.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry_options.entry_id)
     controller.sign_in.side_effect = CommandAuthenticationError(
@@ -409,87 +418,7 @@ async def test_reconnected_resets_retry_budget(
     assert controller.sign_in.await_count == 4
 
     controller.sign_in.reset_mock()
-    await controller.dispatcher.wait_send(
-        SignalType.HEOS_EVENT, SignalHeosEvent.CONNECTED
-    )
-    await hass.async_block_till_done()
-    assert controller.sign_in.await_count == 1
-
-    controller.sign_in.side_effect = None
-    freezer.tick(timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-
-    assert controller.sign_in.await_count == 2
-
-
-async def test_credentials_invalid_resets_retry_budget(
-    hass: HomeAssistant,
-    config_entry_options: MockConfigEntry,
-    controller: MockHeos,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test a new credentials-invalid event restores the retry budget."""
-    config_entry_options.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
-    controller.sign_in.side_effect = CommandAuthenticationError(
-        "sign_in", "User not found", 10
-    )
-    controller.mock_set_signed_in_username(None)
-
-    await controller.dispatcher.wait_send(
-        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
-    )
-    await hass.async_block_till_done()
-    for _ in range(3):
-        freezer.tick(timedelta(seconds=30))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-    assert controller.sign_in.await_count == 4
-
-    controller.sign_in.reset_mock()
-    await controller.dispatcher.wait_send(
-        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
-    )
-    await hass.async_block_till_done()
-    assert controller.sign_in.await_count == 1
-
-    controller.sign_in.side_effect = None
-    freezer.tick(timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-
-    assert controller.sign_in.await_count == 2
-
-
-async def test_user_changed_resets_retry_budget(
-    hass: HomeAssistant,
-    config_entry_options: MockConfigEntry,
-    controller: MockHeos,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test a new USER_CHANGED logout restores the retry budget."""
-    config_entry_options.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
-    controller.sign_in.side_effect = CommandAuthenticationError(
-        "sign_in", "User not found", 10
-    )
-    controller.mock_set_signed_in_username(None)
-
-    await controller.dispatcher.wait_send(
-        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
-    )
-    await hass.async_block_till_done()
-    for _ in range(3):
-        freezer.tick(timedelta(seconds=30))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-    assert controller.sign_in.await_count == 4
-
-    controller.sign_in.reset_mock()
-    await controller.dispatcher.wait_send(
-        SignalType.CONTROLLER_EVENT, const.EVENT_USER_CHANGED, None
-    )
+    await controller.dispatcher.wait_send(*reset_args)
     await hass.async_block_till_done()
     assert controller.sign_in.await_count == 1
 
