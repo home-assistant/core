@@ -8,7 +8,6 @@ from typing import Any
 import probatio
 
 from homeassistant.components.blueprint import (
-    CONF_USE_BLUEPRINT,
     BlueprintException,
     is_blueprint_instance_config,
 )
@@ -40,6 +39,7 @@ from homeassistant.helpers.validation_errors import (
     ValidationErrors,
     humanize_validation_errors,
     iter_validation_errors,
+    unexpected_validation_error,
 )
 from homeassistant.util.yaml.input import UndefinedSubstitution
 
@@ -269,6 +269,12 @@ async def _async_validate_config_item(  # noqa: C901
             _log_invalid_script(err, script_name, "failed to setup sequence", config)
             raise
         fail_fast_error = err
+    except Exception as err:
+        # A bug in the validator of an integration, logged when the errors are
+        # collected
+        fail_fast_error = unexpected_validation_error(err)
+        if raise_on_errors:
+            raise fail_fast_error from err
     if fail_fast_error is not None:
         return await _async_invalid(
             ValidationStatus.FAILED_SEQUENCE,
@@ -352,7 +358,9 @@ async def async_validate_config_item(
     Raises ValidationErrors if the config is not valid, with all errors which
     were found. The path of each error is its path in config as it was passed.
     The errors of a blueprint script which are not about a key of config are
-    located at use_blueprint.
+    located at the input they are in, such as use_blueprint, input and the
+    name of the input, or else at use_blueprint. Errors of a blueprint script
+    which are identical are raised once.
     """
     try:
         return await _async_validate_config_item(hass, object_id, config, True, False)
@@ -383,12 +391,7 @@ async def async_validate_config_item(
     if not uses_blueprint:
         raise ValidationErrors(errors)
     raise ValidationErrors(
-        [
-            info
-            if info.path and info.path[0] in submitted_keys
-            else ValidationErrorInfo(info.exception, (CONF_USE_BLUEPRINT,))
-            for info in errors
-        ]
+        blueprint_inputs.async_instance_errors(errors, submitted_keys)
     )
 
 

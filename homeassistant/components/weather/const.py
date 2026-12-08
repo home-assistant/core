@@ -188,19 +188,19 @@ VALID_UNITS_WIND_SPEED: set[str] = {
 }
 
 UNIT_CONVERSIONS: dict[str, Callable[[float, str, str], float]] = {
-    ATTR_WEATHER_PRESSURE_UNIT: PressureConverter.convert,
-    ATTR_WEATHER_TEMPERATURE_UNIT: TemperatureConverter.convert,
-    ATTR_WEATHER_VISIBILITY_UNIT: DistanceConverter.convert,
-    ATTR_WEATHER_PRECIPITATION_UNIT: DistanceConverter.convert,
-    ATTR_WEATHER_WIND_SPEED_UNIT: SpeedConverter.convert,
+    WeatherEntityCapabilityAttribute.PRESSURE_UNIT: PressureConverter.convert,
+    WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT: TemperatureConverter.convert,
+    WeatherEntityCapabilityAttribute.VISIBILITY_UNIT: DistanceConverter.convert,
+    WeatherEntityCapabilityAttribute.PRECIPITATION_UNIT: DistanceConverter.convert,
+    WeatherEntityCapabilityAttribute.WIND_SPEED_UNIT: SpeedConverter.convert,
 }
 
 VALID_UNITS: dict[str, set[str]] = {
-    ATTR_WEATHER_PRESSURE_UNIT: VALID_UNITS_PRESSURE,
-    ATTR_WEATHER_TEMPERATURE_UNIT: VALID_UNITS_TEMPERATURE,
-    ATTR_WEATHER_VISIBILITY_UNIT: VALID_UNITS_VISIBILITY,
-    ATTR_WEATHER_PRECIPITATION_UNIT: VALID_UNITS_PRECIPITATION,
-    ATTR_WEATHER_WIND_SPEED_UNIT: VALID_UNITS_WIND_SPEED,
+    WeatherEntityCapabilityAttribute.PRESSURE_UNIT: VALID_UNITS_PRESSURE,
+    WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT: VALID_UNITS_TEMPERATURE,
+    WeatherEntityCapabilityAttribute.VISIBILITY_UNIT: VALID_UNITS_VISIBILITY,
+    WeatherEntityCapabilityAttribute.PRECIPITATION_UNIT: VALID_UNITS_PRECIPITATION,
+    WeatherEntityCapabilityAttribute.WIND_SPEED_UNIT: VALID_UNITS_WIND_SPEED,
 }
 
 

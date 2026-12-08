@@ -10,13 +10,13 @@ from homeassistant.helpers.config_validation import make_entity_service_schema
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.util.async_ import create_eager_task
 
-from .const import ATTR_VARIABLES, DOMAIN, ScriptService
+from .const import DOMAIN, ScriptService, ScriptServiceArgument
 from .entity import BaseScriptEntity
 from .helpers import async_get_blueprints
 from .util import async_process_config
 
 SCRIPT_TURN_ONOFF_SCHEMA = make_entity_service_schema(
-    {probatio.Optional(ATTR_VARIABLES): {str: cv.match_all}}
+    {probatio.Optional(ScriptServiceArgument.VARIABLES): {str: cv.match_all}}
 )
 RELOAD_SERVICE_SCHEMA = probatio.Schema({})
 
@@ -32,7 +32,7 @@ async def _reload_service(service: ServiceCall) -> None:
 async def _turn_on_service(service: ServiceCall) -> None:
     """Call a service to turn script on."""
     component: EntityComponent[BaseScriptEntity] = service.hass.data[DOMAIN]
-    variables = service.data.get(ATTR_VARIABLES)
+    variables = service.data.get(ScriptServiceArgument.VARIABLES)
     script_entities = await component.async_extract_from_service(service)
     for script_entity in script_entities:
         await script_entity.async_turn_on(
