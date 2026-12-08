@@ -1831,7 +1831,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('weatherflow_cloud', '24432')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.my_home_station_wind_sample_interval',

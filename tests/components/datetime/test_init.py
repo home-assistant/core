@@ -11,7 +11,7 @@ from homeassistant.components.datetime import (
     DateTimeService,
     DateTimeServiceArgument,
 )
-from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_PLATFORM, TargetKey
+from homeassistant.const import CONF_PLATFORM, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -40,7 +40,7 @@ async def test_datetime(hass: HomeAssistant) -> None:
 
     state = hass.states.get("datetime.test")
     assert state.state == "2020-01-01T01:02:03+00:00"
-    assert state.attributes == {ATTR_FRIENDLY_NAME: "test"}
+    assert state.attributes == {EntityStateAttribute.FRIENDLY_NAME: "test"}
 
     # Test updating datetime
     await hass.services.async_call(
