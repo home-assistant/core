@@ -20,30 +20,17 @@ from pyhap.service import Service
 from zeroconf.asyncio import AsyncZeroconf
 
 from homeassistant.components import device_automation, network, zeroconf
-from homeassistant.components.binary_sensor import (
-    DOMAIN as BINARY_SENSOR_DOMAIN,
-    BinarySensorDeviceClass,
-)
-from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.device_automation import InvalidDeviceAutomationConfig
 from homeassistant.components.device_automation.trigger import (  # pylint: disable=home-assistant-component-root-import
     async_validate_trigger_config,
 )
-from homeassistant.components.event import DOMAIN as EVENT_DOMAIN, EventDeviceClass
-from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
-from homeassistant.components.humidifier import DOMAIN as HUMIDIFIER_DOMAIN
-from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
-from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN, SensorDeviceClass
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
-    ATTR_BATTERY_CHARGING,
-    ATTR_BATTERY_LEVEL,
     CONF_DEVICES,
     CONF_IP_ADDRESS,
     CONF_NAME,
     CONF_PORT,
-    CONF_TYPE,
     EVENT_HOMEASSISTANT_STOP,
 )
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, State, callback
@@ -101,13 +88,6 @@ from .const import (
     CONF_EXCLUDE_ACCESSORY_MODE,
     CONF_FILTER,
     CONF_HOMEKIT_MODE,
-    CONF_LINKED_BATTERY_CHARGING_SENSOR,
-    CONF_LINKED_BATTERY_SENSOR,
-    CONF_LINKED_DOORBELL_SENSOR,
-    CONF_LINKED_HUMIDITY_SENSOR,
-    CONF_LINKED_MOTION_SENSOR,
-    CONF_LINKED_PM25_SENSOR,
-    CONF_LINKED_TEMPERATURE_SENSOR,
     CONFIG_OPTIONS,
     DEFAULT_EXCLUDE_ACCESSORY_MODE,
     DEFAULT_HOMEKIT_MODE,
@@ -123,9 +103,9 @@ from .const import (
     STATUS_RUNNING,
     STATUS_STOPPED,
     STATUS_WAIT,
-    TYPE_AIR_PURIFIER,
 )
 from .iidmanager import AccessoryIIDStorage
+from .linked_sensors import DeviceLookup, async_device_lookup, linked_sensors
 from .models import HomeKitConfigEntry, HomeKitEntryData
 from .services import async_setup_services
 from .type_triggers import DeviceTriggerAccessory
@@ -152,19 +132,6 @@ _HOMEKIT_CONFIG_UPDATE_TIME = (
 )
 _HAS_IPV6 = hasattr(socket, "AF_INET6")
 _DEFAULT_BIND = ["0.0.0.0", "::"] if _HAS_IPV6 else ["0.0.0.0"]
-
-
-BATTERY_CHARGING_SENSOR = (
-    BINARY_SENSOR_DOMAIN,
-    BinarySensorDeviceClass.BATTERY_CHARGING,
-)
-BATTERY_SENSOR = (SENSOR_DOMAIN, SensorDeviceClass.BATTERY)
-MOTION_EVENT_SENSOR = (EVENT_DOMAIN, EventDeviceClass.MOTION)
-MOTION_SENSOR = (BINARY_SENSOR_DOMAIN, BinarySensorDeviceClass.MOTION)
-DOORBELL_EVENT_SENSOR = (EVENT_DOMAIN, EventDeviceClass.DOORBELL)
-HUMIDITY_SENSOR = (SENSOR_DOMAIN, SensorDeviceClass.HUMIDITY)
-TEMPERATURE_SENSOR = (SENSOR_DOMAIN, SensorDeviceClass.TEMPERATURE)
-PM25_SENSOR = (SENSOR_DOMAIN, SensorDeviceClass.PM25)
 
 
 def _has_all_unique_names_and_ports(
@@ -647,10 +614,9 @@ class HomeKit:
         """Configure accessories for the included states."""
         dev_reg = dr.async_get(self.hass)
         ent_reg = er.async_get(self.hass)
-        device_lookup: dict[str, dict[tuple[str, str | None], str]] = {}
+        device_lookup: dict[str, DeviceLookup] = {}
         entity_states: list[State] = []
         entity_filter = self._filter.get_filter()
-        entries = ent_reg.entities
         for state in self.hass.states.async_all():
             entity_id = state.entity_id
             if not entity_filter(entity_id):
@@ -668,13 +634,9 @@ class HomeKit:
                 )
                 if device_id := ent_reg_ent.device_id:
                     if device_id not in device_lookup:
-                        device_lookup[device_id] = {
-                            (
-                                entry.domain,
-                                entry.device_class or entry.original_device_class,
-                            ): entry.entity_id
-                            for entry in entries.get_entries_for_device_id(device_id)
-                        }
+                        device_lookup[device_id] = async_device_lookup(
+                            ent_reg, device_id, unique_only=False
+                        )
                     self._async_configure_linked_sensors(
                         ent_reg_ent, device_lookup[device_id], state
                     )
@@ -946,76 +908,11 @@ class HomeKit:
 
     @callback
     def _async_configure_linked_sensors(
-        self,
-        ent_reg_ent: er.RegistryEntry,
-        lookup: dict[tuple[str, str | None], str],
-        state: State,
+        self, ent_reg_ent: er.RegistryEntry, lookup: DeviceLookup, state: State
     ) -> None:
-        if (ent_reg_ent.device_class or ent_reg_ent.original_device_class) in (
-            BinarySensorDeviceClass.BATTERY_CHARGING,
-            SensorDeviceClass.BATTERY,
-        ):
-            return
-
-        domain = state.domain
-        attributes = state.attributes
-        config = self._config
-        entity_id = state.entity_id
-
-        if ATTR_BATTERY_CHARGING not in attributes and (
-            battery_charging_binary_sensor_entity_id := lookup.get(
-                BATTERY_CHARGING_SENSOR
-            )
-        ):
-            config[entity_id].setdefault(
-                CONF_LINKED_BATTERY_CHARGING_SENSOR,
-                battery_charging_binary_sensor_entity_id,
-            )
-
-        if ATTR_BATTERY_LEVEL not in attributes and (
-            battery_sensor_entity_id := lookup.get(BATTERY_SENSOR)
-        ):
-            config[entity_id].setdefault(
-                CONF_LINKED_BATTERY_SENSOR, battery_sensor_entity_id
-            )
-
-        if domain == CAMERA_DOMAIN:
-            if motion_event_entity_id := lookup.get(MOTION_EVENT_SENSOR):
-                config[entity_id].setdefault(
-                    CONF_LINKED_MOTION_SENSOR, motion_event_entity_id
-                )
-            elif motion_binary_sensor_entity_id := lookup.get(MOTION_SENSOR):
-                config[entity_id].setdefault(
-                    CONF_LINKED_MOTION_SENSOR, motion_binary_sensor_entity_id
-                )
-
-        if domain in (CAMERA_DOMAIN, LOCK_DOMAIN):
-            if doorbell_event_entity_id := lookup.get(DOORBELL_EVENT_SENSOR):
-                config[entity_id].setdefault(
-                    CONF_LINKED_DOORBELL_SENSOR, doorbell_event_entity_id
-                )
-
-        if domain == FAN_DOMAIN:
-            if current_humidity_sensor_entity_id := lookup.get(HUMIDITY_SENSOR):
-                config[entity_id].setdefault(
-                    CONF_LINKED_HUMIDITY_SENSOR, current_humidity_sensor_entity_id
-                )
-            if current_pm25_sensor_entity_id := lookup.get(PM25_SENSOR):
-                config[entity_id].setdefault(CONF_TYPE, TYPE_AIR_PURIFIER)
-                config[entity_id].setdefault(
-                    CONF_LINKED_PM25_SENSOR, current_pm25_sensor_entity_id
-                )
-            if current_temperature_sensor_entity_id := lookup.get(TEMPERATURE_SENSOR):
-                config[entity_id].setdefault(
-                    CONF_LINKED_TEMPERATURE_SENSOR, current_temperature_sensor_entity_id
-                )
-
-        if domain == HUMIDIFIER_DOMAIN and (
-            current_humidity_sensor_entity_id := lookup.get(HUMIDITY_SENSOR)
-        ):
-            config[entity_id].setdefault(
-                CONF_LINKED_HUMIDITY_SENSOR, current_humidity_sensor_entity_id
-            )
+        config = self._config[state.entity_id]
+        for key, value in linked_sensors(ent_reg_ent, lookup, state).items():
+            config.setdefault(key, value)
 
     async def _async_set_device_info_attributes(
         self,

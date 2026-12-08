@@ -27,7 +27,6 @@ from homeassistant.components.homekit import (
     STATUS_RUNNING,
     STATUS_STOPPED,
     STATUS_WAIT,
-    TYPE_AIR_PURIFIER,
     HomeKit,
 )
 from homeassistant.components.homekit.accessories import HomeBridge, HomeDriver
@@ -42,6 +41,7 @@ from homeassistant.components.homekit.const import (
     HOMEKIT_MODE_BRIDGE,
     SERV_STATELESS_PROGRAMMABLE_SWITCH,
     SIGNAL_RELOAD_ENTITIES,
+    TYPE_AIR_PURIFIER,
 )
 from homeassistant.components.homekit.models import HomeKitEntryData
 from homeassistant.components.homekit.services import HomeKitService

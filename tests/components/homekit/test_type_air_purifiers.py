@@ -13,14 +13,12 @@ from homeassistant.components.fan import (
     FanEntityStateAttribute,
     FanServiceArgument,
 )
-from homeassistant.components.homekit import (
-    CONF_LINKED_HUMIDITY_SENSOR,
-    CONF_LINKED_PM25_SENSOR,
-    CONF_LINKED_TEMPERATURE_SENSOR,
-)
 from homeassistant.components.homekit.const import (
     CONF_LINKED_FILTER_CHANGE_INDICATION,
     CONF_LINKED_FILTER_LIFE_LEVEL,
+    CONF_LINKED_HUMIDITY_SENSOR,
+    CONF_LINKED_PM25_SENSOR,
+    CONF_LINKED_TEMPERATURE_SENSOR,
     THRESHOLD_FILTER_CHANGE_NEEDED,
 )
 from homeassistant.components.homekit.type_air_purifiers import (
