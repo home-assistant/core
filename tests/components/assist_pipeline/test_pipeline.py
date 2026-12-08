@@ -2545,7 +2545,7 @@ async def test_stt_vad_enabled_based_on_audio_processing(
     # VAD should be used
     with (
         patch(
-            "homeassistant.components.assist_pipeline.stages.VoiceCommandSegmenter"
+            "homeassistant.components.assist_pipeline.default_pipeline.VoiceCommandSegmenter"
         ) as mock_vad,
         patch(
             "homeassistant.components.stt.async_get_speech_to_text_engine",
@@ -2596,7 +2596,7 @@ async def test_stt_vad_enabled_based_on_audio_processing(
     # VAD should NOT be used
     with (
         patch(
-            "homeassistant.components.assist_pipeline.stages.VoiceCommandSegmenter"
+            "homeassistant.components.assist_pipeline.default_pipeline.VoiceCommandSegmenter"
         ) as mock_vad,
         patch(
             "homeassistant.components.stt.async_get_speech_to_text_engine",
@@ -3061,14 +3061,14 @@ async def _audio_agent_input() -> AsyncGenerator[bytes]:
         ),
         pytest.param(
             conversation.ConversationEntityFeature.AUDIO_INPUT,
-            None,
+            "stt.mock_stt",
             "tts.test",
             id="audio_input",
         ),
         pytest.param(
             conversation.ConversationEntityFeature.AUDIO_OUTPUT,
             "stt.mock_stt",
-            None,
+            "tts.test",
             id="audio_output",
         ),
         pytest.param(
@@ -3087,7 +3087,7 @@ async def test_pipeline_from_audio_agent(
     expected_stt: str | None,
     expected_tts: str | None,
 ) -> None:
-    """Test the pipeline of an agent leaves out what the agent does itself."""
+    """Test the pipeline of an agent that hears and speaks has no STT or TTS."""
     mock_audio_agent._attr_supported_features = supported_features
 
     pipeline = async_get_pipeline(hass, AUDIO_AGENT_ID)
@@ -3100,25 +3100,10 @@ async def test_pipeline_from_audio_agent(
 
 
 @pytest.mark.parametrize(
-    ("supported_features", "response_audio"),
+    "response_audio",
     [
-        pytest.param(
-            conversation.ConversationEntityFeature.AUDIO_INPUT
-            | conversation.ConversationEntityFeature.AUDIO_OUTPUT,
-            b"\x01\x02\x03\x04",
-            id="response_audio",
-        ),
-        pytest.param(
-            conversation.ConversationEntityFeature.AUDIO_INPUT
-            | conversation.ConversationEntityFeature.AUDIO_OUTPUT,
-            None,
-            id="no_response_audio",
-        ),
-        pytest.param(
-            conversation.ConversationEntityFeature.AUDIO_INPUT,
-            None,
-            id="text_to_speech",
-        ),
+        pytest.param(b"\x01\x02\x03\x04", id="response_audio"),
+        pytest.param(None, id="no_response_audio"),
     ],
 )
 @pytest.mark.usefixtures("init_audio_agent")
@@ -3126,12 +3111,10 @@ async def test_pipeline_from_audio_agent(
 async def test_pipeline_audio_agent(
     hass: HomeAssistant,
     mock_audio_agent: MockAudioConversationEntity,
-    supported_features: conversation.ConversationEntityFeature,
     response_audio: bytes | None,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test a conversation agent that receives the spoken audio."""
-    mock_audio_agent._attr_supported_features = supported_features
     mock_audio_agent.response_audio = response_audio
 
     events: list[assist_pipeline.PipelineEvent] = []
@@ -3269,41 +3252,8 @@ async def test_pipeline_audio_agent_needs_agent(
         **pipeline_input,
     )
 
-    # A transcript only falls back to the default STT engine, if there is one
-    with (
-        patch("homeassistant.components.stt.async_default_engine", return_value=None),
-        pytest.raises(PipelineRunValidationError, match=message),
-    ):
+    with pytest.raises(PipelineRunValidationError, match=message):
         await run_input.validate()
-
-
-@pytest.mark.usefixtures("init_audio_agent")
-async def test_pipeline_audio_agent_transcript_only(
-    hass: HomeAssistant,
-    mock_audio_agent: MockAudioConversationEntity,
-    mock_chat_session: chat_session.ChatSession,
-) -> None:
-    """Test a transcript only uses the default STT engine, like for ask_question."""
-    events: list[assist_pipeline.PipelineEvent] = []
-    pipeline_input = _stt_to_intent_input(
-        hass,
-        mock_chat_session,
-        async_get_pipeline(hass, AUDIO_AGENT_ID),
-        end_stage=assist_pipeline.PipelineStage.STT,
-        event_callback=events.append,
-    )
-
-    await pipeline_input.validate()
-    await pipeline_input.execute()
-
-    stt_start = next(
-        event for event in events if event.type == PipelineEventType.STT_START
-    )
-    assert stt_start.data
-    assert stt_start.data["engine"] == stt.async_default_engine(hass)
-    stt_end = next(event for event in events if event.type == PipelineEventType.STT_END)
-    assert stt_end.data == {"stt_output": {"text": "test transcript"}}
-    assert not mock_audio_agent.received_audio
 
 
 @pytest.mark.usefixtures("init_audio_agent")
@@ -3717,7 +3667,7 @@ async def test_pipeline_audio_agent_ends_the_command(
             side_effect=end_after_five_chunks,
         ),
         patch(
-            "homeassistant.components.assist_pipeline.stages.VoiceCommandSegmenter"
+            "homeassistant.components.assist_pipeline.default_pipeline.VoiceCommandSegmenter"
         ) as mock_vad,
     ):
         await assist_pipeline.async_pipeline_from_audio_stream(

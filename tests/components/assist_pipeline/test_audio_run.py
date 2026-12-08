@@ -378,7 +378,7 @@ async def test_a_provider_that_never_ends_the_command(
 ) -> None:
     """Test the command is cut off when the app never says where it ends."""
     with patch(
-        "homeassistant.components.assist_pipeline.stages.RUN_COMMAND_TIMEOUT_MS",
+        "homeassistant.components.assist_pipeline.default_pipeline.RUN_COMMAND_TIMEOUT_MS",
         3 * MS_PER_CHUNK,
     ):
         events = await _async_run_pipeline(

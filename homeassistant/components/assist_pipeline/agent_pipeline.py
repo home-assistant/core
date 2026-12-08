@@ -1,10 +1,10 @@
-"""Assist pipeline processor for conversation agents that hear or speak."""
+"""Assist pipeline processor for conversation agents that hear and speak."""
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable
 from dataclasses import asdict, dataclass, field
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components import conversation, stt, tts
 from homeassistant.core import HomeAssistant, callback
@@ -19,24 +19,14 @@ from .error import (
     SpeechToTextError,
     TextToSpeechError,
 )
-from .models import (
-    PIPELINE_STAGE_ORDER,
-    Pipeline,
-    PipelineEvent,
-    PipelineEventType,
-    PipelineStage,
-)
+from .models import Pipeline, PipelineEvent, PipelineEventType, PipelineStage
 from .stages import (
     AudioInput,
     PipelineConversationData,
-    ResponseTextStream,
-    SpeechToText,
-    WakeWordDetection,
     _PipelineController,
     async_create_tts_stream,
     async_get_intent_agent,
     async_get_pipeline_conversation_data,
-    async_resolve_stt_engine_language,
     async_resolve_tts_engine_language_voice,
     async_text_to_speech,
     intent_input_language,
@@ -50,33 +40,33 @@ _LOGGER = logging.getLogger(__name__)
 
 
 @callback
-def async_agent_replaces_engine(
+def async_agent_hears_or_speaks(
     hass: HomeAssistant,
     pipeline: Pipeline,
     start_stage: PipelineStage,
     end_stage: PipelineStage,
 ) -> bool:
-    """Return True if a run needs an engine that the pipeline leaves to its agent."""
-    needs_stt = (pipeline.stt_engine is None) and (
-        start_stage in (PipelineStage.WAKE_WORD, PipelineStage.STT)
+    """Return True if the agent of the pipeline hears or speaks in a run.
+
+    The pipeline of an agent that hears and speaks has neither a
+    speech-to-text nor a text-to-speech engine.
+    """
+    if (pipeline.stt_engine is not None) or (pipeline.tts_engine is not None):
+        return False
+    hears = (start_stage == PipelineStage.STT) and (end_stage != PipelineStage.STT)
+    speaks = (start_stage in (PipelineStage.STT, PipelineStage.INTENT)) and (
+        end_stage == PipelineStage.TTS
     )
-    needs_tts = (
-        (pipeline.tts_engine is None)
-        and (end_stage == PipelineStage.TTS)
-        and (
-            PIPELINE_STAGE_ORDER.index(start_stage)
-            <= PIPELINE_STAGE_ORDER.index(PipelineStage.INTENT)
-        )
-    )
-    if not (needs_stt or needs_tts):
+    if not (hears or speaks):
         return False
 
     agent_info = conversation.async_get_agent_info(
         hass, pipeline.conversation_engine or conversation.HOME_ASSISTANT_AGENT
     )
-    return (agent_info is not None) and (
-        (needs_stt and agent_info.supports_audio_input)
-        or (needs_tts and agent_info.supports_audio_output)
+    return (
+        (agent_info is not None)
+        and agent_info.supports_audio_input
+        and agent_info.supports_audio_output
     )
 
 
@@ -109,40 +99,23 @@ async def _async_until[T](
             await items.aclose()
 
 
-async def _async_buffer_then_stream(
-    buffer: list[EnhancedAudioChunk], stream: AsyncIterable[EnhancedAudioChunk]
-) -> AsyncGenerator[EnhancedAudioChunk]:
-    """Yield the buffered audio, then the streamed audio."""
-    for chunk in buffer:
-        yield chunk
-    async for chunk in stream:
-        yield chunk
-
-
 @dataclass
 class _AgentPipelineProcessor:
     """Process a run in which the conversation agent hears or speaks.
 
-    The agent hears the user when the pipeline has no speech-to-text engine,
-    and speaks its response when the pipeline has no text-to-speech engine.
+    The agent hears the user in runs that start with speech-to-text, and
+    speaks its response in runs that end with text-to-speech.
     """
 
     host: _PipelineController
     tts_stream: tts.ResultStream | None = field(init=False, default=None)
     intent_agent: conversation.AgentInfo | None = field(init=False, default=None)
     _audio_input: AudioInput = field(init=False, repr=False)
-    _wake_word: WakeWordDetection = field(init=False, repr=False)
-    _stt: SpeechToText | None = field(init=False, default=None, repr=False)
-    """Speech-to-text with an engine, unless the agent hears the user."""
     _conversation_data: PipelineConversationData | None = field(
         init=False, default=None
     )
     _follow_up: bool = field(init=False, default=False)
     """True if the agent continues a conversation it asked to follow up on."""
-    _agent_hears: bool = field(init=False, default=False)
-    """True if the agent receives the spoken audio instead of speech-to-text."""
-    _agent_speaks: bool = field(init=False, default=False)
-    """True if the agent provides the response audio instead of text-to-speech."""
     _agent_audio: conversation.ConversationAudioInput | None = field(
         init=False, default=None
     )
@@ -154,14 +127,12 @@ class _AgentPipelineProcessor:
     """Transcript of the spoken audio, once the agent added it."""
     _listening_ended: asyncio.Event = field(init=False, default_factory=asyncio.Event)
     _response_audio_set: bool = field(init=False, default=False)
-    _response_text: ResponseTextStream | None = field(init=False, default=None)
     _stopped_early: asyncio.Event = field(init=False, default_factory=asyncio.Event)
     """Set when the run stops early, which also ends the audio of the agent."""
 
     def __post_init__(self) -> None:
-        """Initialize the stages."""
+        """Initialize audio processing."""
         self._audio_input = AudioInput(self.host)
-        self._wake_word = WakeWordDetection(self.host)
 
     @property
     def response_audio(self) -> tts.ResultStream | None:
@@ -171,20 +142,14 @@ class _AgentPipelineProcessor:
     @property
     def supports_streaming_response(self) -> bool | None:
         """Return whether response audio can be streamed."""
-        if self.tts_stream is None:
-            return None
-        if self._agent_speaks:
-            return True
-        if not self.tts_stream.supports_streaming_input:
-            return False
-        if self.intent_agent is None:
-            return None
-        return self.intent_agent.supports_streaming
+        return True if self.tts_stream is not None else None
 
     @callback
     def invalidate(self) -> None:
-        """Invalidate this processor's active input."""
-        self._wake_word.invalidate()
+        """Invalidate this processor's active input.
+
+        A run of one command has nothing to stop when its pipeline changes.
+        """
 
     @callback
     def cleanup(self) -> None:
@@ -195,26 +160,20 @@ class _AgentPipelineProcessor:
             self.tts_stream = None
 
     async def async_validate(self, request: _PipelineProcessorRequest) -> None:
-        """Validate the run input and prepare its stages."""
-        start_stage_index = PIPELINE_STAGE_ORDER.index(self.host.start_stage)
-        end_stage_index = PIPELINE_STAGE_ORDER.index(self.host.end_stage)
+        """Validate the run input and prepare the response audio."""
+        self._conversation_data = async_get_pipeline_conversation_data(
+            self.host.hass, request.session
+        )
+        # The agent that asked for a follow-up may not be the one of the pipeline
+        self.intent_agent, self._follow_up = async_get_intent_agent(
+            self.host, self._conversation_data
+        )
 
-        # Whether the agent hears or speaks depends on the agent of the run
-        if (
-            start_stage_index
-            <= PIPELINE_STAGE_ORDER.index(PipelineStage.INTENT)
-            <= end_stage_index
-        ):
-            self._conversation_data = async_get_pipeline_conversation_data(
-                self.host.hass, request.session
-            )
-            self.intent_agent, self._follow_up = async_get_intent_agent(
-                self.host, self._conversation_data
-            )
-
-        stt_settings: tuple[str, str] | None = None
-        if self.host.start_stage in (PipelineStage.WAKE_WORD, PipelineStage.STT):
-            stt_settings = self._speech_to_text_settings()
+        if self.host.start_stage == PipelineStage.STT:
+            if not self.intent_agent.supports_audio_input:
+                raise PipelineRunValidationError(
+                    "the pipeline does not support speech-to-text"
+                )
             if request.stt_metadata is None:
                 raise PipelineRunValidationError(
                     "stt_metadata is required for speech-to-text"
@@ -229,88 +188,34 @@ class _AgentPipelineProcessor:
                 raise PipelineRunValidationError(
                     "wake_word_phrase is required with wake_word_audio_ms"
                 )
-        elif self.host.start_stage == PipelineStage.INTENT:
-            if request.intent_input is None:
-                raise PipelineRunValidationError(
-                    "intent_input is required for intent recognition"
-                )
-        if self.host.end_stage == PipelineStage.TTS:
-            self._validate_text_to_speech()
-
-        prepare_tasks = []
-        if self.host.start_stage == PipelineStage.WAKE_WORD:
-            prepare_tasks.append(self._wake_word.async_prepare())
-        if (stt_settings is not None) and (
-            end_stage_index >= PIPELINE_STAGE_ORDER.index(PipelineStage.STT)
-        ):
-            if TYPE_CHECKING:
-                assert request.stt_metadata is not None
-            self._stt = SpeechToText(self.host)
-            prepare_tasks.append(
-                self._stt.async_prepare(request.stt_metadata, *stt_settings)
+        elif request.intent_input is None:
+            raise PipelineRunValidationError(
+                "intent_input is required for intent recognition"
             )
-        if prepare_tasks:
-            await asyncio.gather(*prepare_tasks)
 
-        # Separately, so an invalid run creates no ResultStream
         if self.host.end_stage == PipelineStage.TTS:
-            self._prepare_text_to_speech()
+            if not self.intent_agent.supports_audio_output:
+                raise PipelineRunValidationError(
+                    "the pipeline does not support text-to-speech"
+                )
+            # Last, so an invalid run creates no ResultStream
+            self._create_response_audio()
 
         if self._follow_up:
             # The run takes the follow-up once it is valid
-            if TYPE_CHECKING:
-                assert self._conversation_data is not None
             self._conversation_data.continue_conversation_agent = None
 
     @callback
-    def _speech_to_text_settings(self) -> tuple[str, str] | None:
-        """Return the speech-to-text engine and language, or None if the agent hears."""
-        if (engine := self.host.pipeline.stt_engine) is not None:
-            return (engine, self.host.pipeline.stt_language or self.host.language)
-        if (self.intent_agent is not None) and self.intent_agent.supports_audio_input:
-            self._agent_hears = True
-            return None
-        # Runs for a transcript only, like the answer to a question of a
-        # satellite, have no agent that can hear the user
-        if (self.host.end_stage == PipelineStage.STT) and (
-            default_stt := async_resolve_stt_engine_language(
-                self.host.hass, self.host.language
-            )
-        ):
-            return default_stt
-        raise PipelineRunValidationError("the pipeline does not support speech-to-text")
-
-    @callback
-    def _validate_text_to_speech(self) -> None:
-        """Check the response of the run can be spoken."""
-        if self.host.pipeline.tts_engine is not None:
-            return
-        if (self.intent_agent is not None) and self.intent_agent.supports_audio_output:
-            self._agent_speaks = True
-            return
-        raise PipelineRunValidationError("the pipeline does not support text-to-speech")
-
-    @callback
-    def _prepare_text_to_speech(self) -> None:
+    def _create_response_audio(self) -> None:
         """Create the stream of the response audio."""
-        if not self._agent_speaks:
-            # Validation checked the pipeline has an engine
-            self.tts_stream = async_create_tts_stream(
-                self.host,
-                cast(str, self.host.pipeline.tts_engine),
-                self.host.pipeline.tts_language,
-                self.host.pipeline.tts_voice,
-            )
-            return
-
-        # Replies without audio from the agent use the default engine, if any
+        # A reply without audio from the agent, such as an error, is spoken
+        # with the default engine, if there is one
         if tts_settings := async_resolve_tts_engine_language_voice(
             self.host.hass, self.host.language
         ):
             self.tts_stream = async_create_tts_stream(self.host, *tts_settings)
             return
 
-        # Only the agent can speak the response
         options = tts_options(self.host, None)
         try:
             self.tts_stream = tts.async_create_audio_stream(
@@ -331,82 +236,29 @@ class _AgentPipelineProcessor:
 
     async def _async_execute(self, request: _PipelineProcessorRequest) -> None:
         """Run the stages."""
-        current_stage = self.host.start_stage
-        stt_audio_buffer: list[EnhancedAudioChunk] = []
-        audio_stream: AsyncIterable[EnhancedAudioChunk] | None = None
-
-        if request.stt_stream is not None:
+        if self.host.start_stage == PipelineStage.STT:
+            if TYPE_CHECKING:
+                assert request.stt_metadata is not None
             # The agent finds the end of the command itself
             audio_stream = await self._audio_input.async_open(
-                request, find_command_end=not self._agent_hears
+                request, find_command_end=False
             )
             if audio_stream is None:
                 # The wake word that starts the audio was refused
                 self.cleanup()
                 return
+            self._agent_audio = self._async_start_agent_audio_input(
+                request.stt_metadata, audio_stream
+            )
 
-        if current_stage == PipelineStage.WAKE_WORD:
-            if TYPE_CHECKING:
-                assert audio_stream is not None
-            if (
-                await self._wake_word.async_detect(audio_stream, stt_audio_buffer)
-            ) is None:
-                # No wake word. Abort the rest of the pipeline.
-                return
-            current_stage = PipelineStage.STT
-
-        intent_input = request.intent_input
-        if current_stage == PipelineStage.STT:
-            if TYPE_CHECKING:
-                assert request.stt_metadata is not None
-                assert audio_stream is not None
-            if stt_audio_buffer:
-                audio_stream = _async_buffer_then_stream(stt_audio_buffer, audio_stream)
-            if self._agent_hears:
-                self._agent_audio = self._async_start_agent_audio_input(
-                    request.stt_metadata, audio_stream
-                )
-            else:
-                intent_input = await self._async_speech_to_text(
-                    request.stt_metadata, audio_stream
-                )
-                # The run ends with the command
-                await self._audio_input.async_close_run()
-
-        if self.host.end_stage == PipelineStage.STT:
-            return
-
-        tts_input = await self._async_recognize_intent(
-            intent_input,
+        response_text = await self._async_recognize_intent(
+            request.intent_input,
             request.session.conversation_id,
             request.conversation_extra_system_prompt,
         )
 
-        if (self.host.end_stage == PipelineStage.TTS) and self._has_spoken_response(
-            tts_input
-        ):
-            self._async_text_to_speech(tts_input)
-
-    async def _async_speech_to_text(
-        self,
-        metadata: stt.SpeechMetadata,
-        stream: AsyncIterable[EnhancedAudioChunk],
-    ) -> str:
-        """Transcribe the voice command with the engine. Returns the spoken text."""
-        if TYPE_CHECKING:
-            assert self._stt is not None
-        if self.intent_agent is not None:
-            self.host.hass.async_create_background_task(
-                conversation.async_prepare_agent(
-                    self.host.hass,
-                    self.intent_agent.id,
-                    intent_input_language(self.host.pipeline),
-                ),
-                f"prepare conversation agent {self.intent_agent.id}",
-            )
-        return await self._stt.async_process(
-            metadata, stream, self._audio_input.audio_run
-        )
+        if self.tts_stream is not None:
+            self._async_text_to_speech(response_text)
 
     @callback
     def _async_start_agent_audio_input(
@@ -548,7 +400,7 @@ class _AgentPipelineProcessor:
 
         The agent gets either the text or the spoken audio. Local intents and
         sentence triggers don't answer: they have no text before the agent
-        hears the user, nor the voice of an agent that speaks.
+        hears the user, nor the voice of the agent.
         """
         if TYPE_CHECKING:
             assert self.intent_agent is not None
@@ -572,14 +424,6 @@ class _AgentPipelineProcessor:
             # Satellites keep listening until the agent has heard the user
             self._pending_intent_start = intent_start
 
-        # The audio of an agent that speaks replaces any speech of its text
-        if (
-            (self.tts_stream is not None)
-            and (not self._agent_speaks)
-            and self.tts_stream.supports_streaming_input
-        ):
-            self._response_text = ResponseTextStream(self.host, self.tts_stream)
-
         @callback
         def chat_log_delta_listener(
             chat_log: conversation.ChatLog, delta: dict
@@ -596,8 +440,6 @@ class _AgentPipelineProcessor:
                     PipelineEventType.INTENT_PROGRESS, {"chat_log_delta": delta}
                 )
             )
-            if self._response_text is not None:
-                self._response_text.async_add_delta(delta)
 
         user_input = conversation.ConversationInput(
             text=intent_input or "",
@@ -609,7 +451,7 @@ class _AgentPipelineProcessor:
             agent_id=self.intent_agent.id,
             extra_system_prompt=conversation_extra_system_prompt,
             audio=self._agent_audio,
-            audio_output=self if self._agent_speaks else None,
+            audio_output=self if self.tts_stream is not None else None,
         )
 
         try:
@@ -650,8 +492,6 @@ class _AgentPipelineProcessor:
                             content=speech,
                         )
                     )
-                if self._response_text is not None:
-                    self._response_text.async_end()
         except conversation.ConversationBusyError as src_error:
             raise IntentRecognitionError(
                 code="intent-busy",
@@ -702,34 +542,26 @@ class _AgentPipelineProcessor:
 
         return speech
 
-    def _has_spoken_response(self, tts_input: str) -> bool:
-        """Return True if the response of intent recognition can be spoken."""
-        if self._response_audio_set:
-            return True
-        if TYPE_CHECKING:
-            assert self.tts_stream is not None
-        if self.tts_stream.engine is None:
-            # Without an engine, only the agent could speak the response
-            return False
-        return bool(tts_input.strip())
-
     @callback
-    def _async_text_to_speech(self, tts_input: str) -> None:
-        """Run the text-to-speech portion of the run."""
+    def _async_text_to_speech(self, response_text: str) -> None:
+        """Speak the response, with the audio of the agent if it has any."""
         if TYPE_CHECKING:
             assert self.tts_stream is not None
             assert self.intent_agent is not None
 
+        if self._response_audio_set:
+            # Like for speech-to-text, the agent is the engine of its own audio
+            engine = self.intent_agent.id
+        elif (self.tts_stream.engine is not None) and response_text.strip():
+            engine = self.tts_stream.engine
+        else:
+            # Without an engine, only the agent could speak the response
+            return
+
         async_text_to_speech(
             self.host,
             self.tts_stream,
-            tts_input,
-            # Like for speech-to-text, the agent is the engine of its own audio
-            engine=(
-                self.intent_agent.id
-                if self._response_audio_set
-                else self.tts_stream.engine
-            ),
-            streamed=self._response_audio_set
-            or ((self._response_text is not None) and self._response_text.streaming),
+            response_text,
+            engine=engine,
+            streamed=self._response_audio_set,
         )
