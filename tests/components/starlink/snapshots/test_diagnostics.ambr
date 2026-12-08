@@ -90,6 +90,7 @@
       'seconds_to_first_nonempty_slot': 0.0,
       'signal_quality': 0.7,
       'snr': None,
+      'software_update_state': 'IDLE',
       'software_version': '191e4dfa-d63a-46b1-a73b-9fa907733864.uterm.release',
       'state': 'CONNECTED',
       'uplink_throughput_bps': 11802.771484375,

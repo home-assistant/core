@@ -22,6 +22,16 @@
       "signal_quality": {
         "default": "mdi:signal"
       },
+      "software_update_state": {
+        "default": "mdi:update",
+        "state": {
+          "disabled": "mdi:download-off",
+          "faulted": "mdi:alert-circle",
+          "fetching": "mdi:download",
+          "reboot_required": "mdi:restart-alert",
+          "writing": "mdi:download"
+        }
+      },
       "uplink_throughput": {
         "default": "mdi:upload"
       },
