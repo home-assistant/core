@@ -6,7 +6,7 @@ import pytest
 from pytest_homeassistant.common import async_capture_events
 from telegram import Chat, Message
 from telegram.constants import ChatType, ParseMode
-from telegram.error import Forbidden, NetworkError, TimedOut
+from telegram.error import BadRequest, Forbidden, NetworkError, TimedOut
 
 from homeassistant.components.notify import (
     DOMAIN as NOTIFY_DOMAIN,
@@ -88,6 +88,12 @@ async def test_send_message(
             "action_failed",
             {"error": "Forbidden: bot was blocked by the user"},
             id="forbidden",
+        ),
+        pytest.param(
+            BadRequest("Chat not found"),
+            "action_failed",
+            {"error": "Chat not found"},
+            id="bad_request",
         ),
     ],
 )

@@ -2,7 +2,7 @@
 
 from typing import Any, override
 
-from telegram.error import NetworkError, TelegramError
+from telegram.error import BadRequest, NetworkError, TelegramError
 
 from homeassistant.components.notify import (
     NotifyEntity,
@@ -69,12 +69,13 @@ class TelegramBotNotifyEntity(TelegramBotEntity, NotifyEntity):
             await self.service.send_message(
                 message, self.chat_id, self._context, **kwargs
             )
-        except NetworkError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="cannot_connect",
-            ) from err
         except TelegramError as err:
+            # BadRequest subclasses NetworkError but is a rejected request
+            if isinstance(err, NetworkError) and not isinstance(err, BadRequest):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="cannot_connect",
+                ) from err
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="action_failed",
