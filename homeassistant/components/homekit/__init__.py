@@ -351,7 +351,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
                 _async_pin_legacy_accessory(hass, entry)
         else:
             # A legacy bridge would otherwise start without its accessories
-            await hass.data[DATA_MANAGER].async_wait_converted()
+            await hass.data[DATA_MANAGER].async_wait_converted(entry.entry_id)
         await homekit.async_start()
 
     entry.async_on_unload(async_at_started(hass, _async_start_homekit))
@@ -437,9 +437,9 @@ async def _async_update_listener(
         await hass.config_entries.async_reload(entry.entry_id)
         return
     entry_data.saved_config = new
-    # The options flow still edits entity options in the entry
+    # The options flow still edits entity options in the entry, all of them
     manager: AppleHomeManager = hass.data[DATA_MANAGER]
-    if manager.async_take_entity_config(entry):
+    if manager.async_take_entity_config(entry, replace=True):
         await manager.async_push_entity_config()
 
 
@@ -527,6 +527,7 @@ class HomeKit:
         self.aid_storage: AccessoryAidStorage | None = None
         self.iid_storage: AccessoryIIDStorage | None = None
         self.status = STATUS_READY
+        self._changed_while_starting: set[str] = set()
         self.driver: HomeDriver | None = None
         self.bridge: HomeBridge | None = None
         self._reset_lock = asyncio.Lock()
@@ -902,6 +903,8 @@ class HomeKit:
             # Reloading only recreates accessories, so try the ones it could not add
             if not changed.isdisjoint(self.not_added):
                 await self.async_sync_bridged_entities()
+        elif self.status == STATUS_WAIT:
+            self._changed_while_starting |= changed
 
     async def async_start(self, *args: Any) -> None:
         """Load storage and start."""
@@ -941,6 +944,10 @@ class HomeKit:
         # entry as existing.
         self._first_ever_start = False
         self._async_set_status(STATUS_RUNNING)
+        # The accessories may have been made before these options changed
+        if changed := self._changed_while_starting:
+            self._changed_while_starting = set()
+            await self.async_reload_accessories(changed)
 
         if self.driver.state.paired:
             return
