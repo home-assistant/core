@@ -193,7 +193,7 @@ aioairq==0.4.8
 aioairzone-cloud==0.7.5
 
 # homeassistant.components.airzone
-aioairzone==1.2.0
+aioairzone==1.2.1
 
 # homeassistant.components.alexa_devices
 aioamazondevices==18.0.4
@@ -3497,7 +3497,7 @@ viaggiatreno_ha==0.2.4
 victron-ble-ha-parser==0.8.0
 
 # homeassistant.components.victron_gx
-victron-mqtt==2026.12.2
+victron-mqtt==2026.12.3
 
 # homeassistant.components.victron_remote_monitoring
 victron-vrm==0.1.14
