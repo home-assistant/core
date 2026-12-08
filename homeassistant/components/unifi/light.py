@@ -11,12 +11,11 @@ from aiounifi.models.api import ApiItem
 from aiounifi.models.device import Device, DeviceSetLedStatus
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_RGB_COLOR,
     ColorMode,
     LightEntity,
     LightEntityDescription,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
@@ -83,15 +82,17 @@ async def async_device_led_control_fn(
 
     brightness = None
     if device.supports_led_brightness:
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = convert_brightness_to_unifi(kwargs[ATTR_BRIGHTNESS])
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = convert_brightness_to_unifi(
+                kwargs[LightServiceArgument.BRIGHTNESS]
+            )
         else:
             brightness = get_device_brightness_or_default(device)
 
     color = None
     if device.supports_led_ring:
-        if ATTR_RGB_COLOR in kwargs:
-            rgb = kwargs[ATTR_RGB_COLOR]
+        if LightServiceArgument.RGB_COLOR in kwargs:
+            rgb = kwargs[LightServiceArgument.RGB_COLOR]
             color = f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
         else:
             color = device.led_override_color

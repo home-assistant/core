@@ -25,6 +25,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
 )
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
+from homeassistant.components.device_automation import InvalidDeviceAutomationConfig
 from homeassistant.components.device_automation.trigger import (  # pylint: disable=home-assistant-component-root-import
     async_validate_trigger_config,
 )
@@ -896,8 +897,10 @@ class HomeKit:
             valid_device_triggers: list[dict[str, Any]] = []
             for trigger in device_triggers:
                 try:
-                    await async_validate_trigger_config(self.hass, trigger)
-                except probatio.Invalid as ex:
+                    validated_trigger = await async_validate_trigger_config(
+                        self.hass, trigger
+                    )
+                except (probatio.Invalid, InvalidDeviceAutomationConfig) as ex:
                     _LOGGER.debug(
                         (
                             "%s: cannot add unsupported trigger %s because it requires"
@@ -908,7 +911,7 @@ class HomeKit:
                         ex,
                     )
                     continue
-                valid_device_triggers.append(trigger)
+                valid_device_triggers.append(validated_trigger)
             await self.add_bridge_triggers_accessory(device, valid_device_triggers)
 
     async def _async_create_accessories(self) -> bool:

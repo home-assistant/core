@@ -13,8 +13,6 @@ from homeassistant.components.actron_air.climate import (
     ActronZoneClimate,
 )
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DOMAIN as CLIMATE_DOMAIN,
     ClimateService,
     ClimateServiceArgument,
@@ -114,7 +112,10 @@ async def test_system_set_temperature_missing_temperature(
 
     with pytest.raises(ServiceValidationError):
         await entity.async_set_temperature(
-            **{ATTR_TARGET_TEMP_HIGH: 24, ATTR_TARGET_TEMP_LOW: 18}
+            **{
+                ClimateServiceArgument.TARGET_TEMP_HIGH: 24,
+                ClimateServiceArgument.TARGET_TEMP_LOW: 18,
+            }
         )
 
     status.user_aircon_settings.set_temperature.assert_not_awaited()
@@ -271,7 +272,10 @@ async def test_zone_set_temperature_missing_temperature(
 
     with pytest.raises(ServiceValidationError):
         await entity.async_set_temperature(
-            **{ATTR_TARGET_TEMP_HIGH: 24, ATTR_TARGET_TEMP_LOW: 18}
+            **{
+                ClimateServiceArgument.TARGET_TEMP_HIGH: 24,
+                ClimateServiceArgument.TARGET_TEMP_LOW: 18,
+            }
         )
 
     mock_zone.set_temperature.assert_not_awaited()

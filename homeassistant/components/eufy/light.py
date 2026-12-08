@@ -135,19 +135,19 @@ class EufyHomeLight(LightEntity):
 
         try:
             self._bulb.set_state(
-                power=True, brightness=brightness, temperature=temp, colors=rgb
+                power=1, brightness=brightness, temperature=temp, colors=rgb
             )
         except BrokenPipeError:
             self._bulb.connect()
             self._bulb.set_state(
-                power=True, brightness=brightness, temperature=temp, colors=rgb
+                power=1, brightness=brightness, temperature=temp, colors=rgb
             )
 
     @override
     def turn_off(self, **kwargs: Any) -> None:
         """Turn the specified light off."""
         try:
-            self._bulb.set_state(power=False)
+            self._bulb.set_state(power=0)
         except BrokenPipeError:
             self._bulb.connect()
-            self._bulb.set_state(power=False)
+            self._bulb.set_state(power=0)
