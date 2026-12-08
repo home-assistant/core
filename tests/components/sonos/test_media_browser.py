@@ -18,7 +18,6 @@ from homeassistant.components.sonos.media_browser import (
     get_media,
     get_thumbnail_url_full,
 )
-from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 
 from .conftest import MockMusicServiceItem, SoCoMockFactory
@@ -528,7 +527,7 @@ async def test_browse_media_library_folders(
         {
             "id": 1,
             "type": "media_player/browse_media",
-            ATTR_ENTITY_ID: "media_player.zone_a",
+            "entity_id": "media_player.zone_a",
             "media_content_id": media_content_id,
             "media_content_type": MEDIA_TYPE_DIRECTORY,
         }

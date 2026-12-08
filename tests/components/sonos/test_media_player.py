@@ -41,7 +41,7 @@ from homeassistant.components.sonos.media_player import (
 )
 from homeassistant.components.sonos.services import SonosService, SonosServiceArgument
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import ATTR_ENTITY_PICTURE, TargetKey
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
@@ -2002,14 +2002,14 @@ async def test_media_info_attributes(
         MediaPlayerEntityStateAttribute.MEDIA_POSITION,
         MediaPlayerEntityStateAttribute.MEDIA_TITLE,
         ATTR_QUEUE_POSITION,
-        ATTR_ENTITY_PICTURE,
+        EntityStateAttribute.ENTITY_PICTURE,
         MediaPlayerEntityStateAttribute.INPUT_SOURCE,
         MediaPlayerEntityStateAttribute.MEDIA_PLAYLIST,
         MediaPlayerEntityStateAttribute.MEDIA_CHANNEL,
     ]
 
     # Create a filtered dict of only those attributes
-    filtered_attrs = {str(k): state.attributes.get(k) for k in snapshot_keys}
+    filtered_attrs = {k: state.attributes.get(k) for k in snapshot_keys}
 
     # Use the snapshot assertion
     assert filtered_attrs == snapshot
