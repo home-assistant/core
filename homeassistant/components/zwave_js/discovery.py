@@ -702,26 +702,6 @@ DISCOVERY_SCHEMAS = [
     ),
     ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BATTERY},
-            type={ValueType.NUMBER},
-            property={"maximumCapacity"},
-        ),
-        data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BATTERY},
-            type={ValueType.NUMBER},
-            property={"temperature"},
-        ),
-        data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
         hint="list",
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BATTERY},

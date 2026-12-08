@@ -128,7 +128,8 @@ def move_options_fields_to_top_level(
     new_config.pop(CONF_OPTIONS)
 
     try:
-        new_config = base_schema(new_config)
+        # Check only: the base fields are returned as written for the caller to validate
+        base_schema(new_config)
     except probatio.Invalid:
         return config
 
