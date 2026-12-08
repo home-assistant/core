@@ -1042,7 +1042,7 @@ class AppleHomeManager:
             data.bridges,
             order,
             self.capacity,
-            {entry_id: len(self._trigger_devices(entry_id)) for entry_id in order},
+            {entry_id: self._trigger_devices(entry_id) for entry_id in order},
         )
 
     async def async_set_management(self, management: str) -> None:
@@ -1067,8 +1067,8 @@ class AppleHomeManager:
         rules = rules.with_always(self._merge_exceptions(rules))
         plan = self._plan_consolidation()
         devices: dict[str, list[str]] = {}
-        for source_id, target_id in plan.device_moves.items():
-            devices.setdefault(target_id, []).extend(self._trigger_devices(source_id))
+        for device_id, target_id in plan.device_moves.items():
+            devices.setdefault(target_id, []).append(device_id)
         self._async_move_entity_config(plan.moves)
         for entry_id in plan.removed_bridges:
             self._async_drop_bridge(entry_id)
