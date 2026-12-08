@@ -114,11 +114,7 @@ def async_store_trace(
     trace_buckets.bucket(trace.bucket_key())[trace.run_id] = trace
 
 
-def async_move_trace_to_final_bucket(
-    hass: HomeAssistant,
-    trace: ActionTrace,
-    stored_traces: int,
-) -> None:
+def async_move_trace_to_final_bucket(hass: HomeAssistant, trace: ActionTrace) -> None:
     """Move a stopped trace from running to its final outcome bucket."""
     if trace.not_triggered or not trace.key:
         return

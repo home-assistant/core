@@ -4,7 +4,7 @@ import abc
 from collections.abc import Iterator
 from dataclasses import dataclass
 import datetime as dt
-from typing import Any, Literal, cast, override
+from typing import Any, Literal, override
 
 from homeassistant.core import Context
 from homeassistant.helpers.trace import (
@@ -48,6 +48,16 @@ TRACE_BUCKET_KEYS: tuple[TraceBucketKey, ...] = (
     *FINAL_TRACE_BUCKETS,
     "unknown",
 )
+
+
+def _final_bucket_key(script_execution: str | None, has_error: bool) -> TraceBucketKey:
+    """Return the outcome bucket for a stopped trace."""
+    if script_execution in FINAL_TRACE_BUCKETS:
+        return script_execution
+    # Failures before the script runs leave script_execution unset
+    if has_error:
+        return "error"
+    return "unknown"
 
 
 class BaseTrace(abc.ABC):
@@ -98,7 +108,10 @@ class TraceBuckets:
     def set_size_limit(self, size_limit: int) -> None:
         """Apply the configured retention limit to every bucket."""
         for bucket in self.buckets.values():
-            bucket.size_limit = size_limit
+            if bucket.size_limit != size_limit:
+                bucket.size_limit = size_limit
+                while len(bucket) > size_limit:
+                    bucket.popitem(last=False)
 
     def all_traces(self) -> Iterator[BaseTrace]:
         """Yield runs by start time, then not-triggered traces."""
@@ -188,10 +201,7 @@ class ActionTrace(BaseTrace):
         if self._state != "stopped":
             return "running"
 
-        if self._script_execution in FINAL_TRACE_BUCKETS:
-            return self._script_execution
-
-        return "error"
+        return _final_bucket_key(self._script_execution, self._error is not None)
 
     @override
     def as_extended_dict(self) -> dict[str, Any]:
@@ -303,11 +313,9 @@ class RestoredTrace(BaseTrace):
         if self.not_triggered:
             return "not_triggered"
 
-        script_execution = self._short_dict.get("script_execution")
-        if script_execution in FINAL_TRACE_BUCKETS:
-            return cast(TraceBucketKey, script_execution)
-
-        return "unknown"
+        return _final_bucket_key(
+            self._short_dict.get("script_execution"), "error" in self._short_dict
+        )
 
     @property
     @override

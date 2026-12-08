@@ -6,6 +6,7 @@ import json
 from typing import Any
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
     async_capture_events,
@@ -16,10 +17,11 @@ from pytest_unordered import unordered
 
 from homeassistant.components.trace import ActionTrace
 from homeassistant.components.trace.const import DATA_TRACE, DEFAULT_STORED_TRACES
+from homeassistant.components.trace.models import RestoredTrace
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Context, CoreState, HomeAssistant, callback
 from homeassistant.helpers.json import ExtendedJSONEncoder
-from homeassistant.helpers.trace import TraceElement
+from homeassistant.helpers.trace import StopReason, TraceElement, script_execution_cv
 from homeassistant.helpers.typing import Undefined
 from homeassistant.setup import async_setup_component
 from homeassistant.util.uuid import random_uuid_hex
@@ -607,6 +609,81 @@ async def test_trace_overflow(
     assert moon_traces[0]["run_id"] == trace_uuids[0]
     assert moon_traces[-1]["run_id"] == trace_uuids[-1]
     assert len(_find_traces(response["result"], domain, "sun")) == 1
+
+
+async def test_trace_overflow_per_outcome(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test each outcome is capped separately and trimmed when the limit drops."""
+    run_ids: list[str] = []
+
+    def mock_random_uuid_hex() -> str:
+        run_ids.append(random_uuid_hex())
+        return run_ids[-1]
+
+    config = {
+        "id": "moon",
+        "triggers": {"platform": "event", "event_type": "test_event"},
+        "conditions": "{{ trigger.event.data.outcome != 'failed_conditions' }}",
+        "actions": {
+            "choose": {
+                "conditions": "{{ trigger.event.data.outcome == 'error' }}",
+                "sequence": {"action": "test.does_not_exist"},
+            }
+        },
+    }
+    await _setup_automation_or_script(hass, "automation", [config], stored_traces=2)
+    client = await hass_ws_client()
+
+    async def run(outcome: str) -> None:
+        freezer.tick(1)
+        hass.bus.async_fire("test_event", {"outcome": outcome})
+        await hass.async_block_till_done()
+
+    async def list_traces() -> list[tuple[str, str]]:
+        await client.send_json_auto_id({"type": "trace/list", "domain": "automation"})
+        response = await client.receive_json()
+        assert response["success"]
+        return [
+            (trace["run_id"], trace["script_execution"])
+            for trace in _find_traces(response["result"], "automation", "moon")
+        ]
+
+    outcomes = ["finished", "failed_conditions", "error"]
+    with patch(
+        "homeassistant.components.trace.models.uuid_util.random_uuid_hex",
+        wraps=mock_random_uuid_hex,
+    ):
+        for _ in range(3):
+            for outcome in outcomes:
+                await run(outcome)
+
+    # The oldest run of each outcome is evicted, the rest are kept in run order
+    assert await list_traces() == [
+        (run_id, outcomes[idx % 3]) for idx, run_id in enumerate(run_ids) if idx >= 3
+    ]
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={"automation": [{**config, "trace": {"stored_traces": 1}}]},
+    ):
+        await hass.services.async_call("automation", "reload", blocking=True)
+
+    with patch(
+        "homeassistant.components.trace.models.uuid_util.random_uuid_hex",
+        wraps=mock_random_uuid_hex,
+    ):
+        await run("finished")
+
+    # Lowering the limit trims the buckets of outcomes that did not run again
+    assert await list_traces() == [
+        (run_ids[7], "failed_conditions"),
+        (run_ids[8], "error"),
+        (run_ids[9], "finished"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1944,3 +2021,33 @@ async def test_not_triggered_trace_serialization(
     assert response["result"]["trace"]["trigger/0"][0]["result"] == {
         "reason": "mock_reason"
     }
+
+
+@pytest.mark.parametrize(
+    ("script_execution", "errors", "bucket"),
+    [
+        pytest.param("finished", (), "finished", id="finished"),
+        pytest.param("failed_conditions", (), "failed_conditions", id="conditions"),
+        pytest.param("error", (ValueError(),), "error", id="script_error"),
+        pytest.param(None, (ValueError(),), "error", id="error_before_script"),
+        pytest.param("disallowed_recursion_detected", (), "unknown", id="recursion"),
+        pytest.param(None, (), "unknown", id="unknown"),
+    ],
+)
+def test_restored_trace_keeps_bucket(
+    script_execution: str | None, errors: tuple[Exception, ...], bucket: str
+) -> None:
+    """Test a trace restores into the bucket it was stored in while live."""
+    stop_reason = StopReason()
+    stop_reason.script_execution = script_execution
+    script_execution_cv.set(stop_reason)
+    trace = _DiagnosticActionTrace("diag", {"id": "diag"}, None, Context())
+    for err in errors:
+        trace.set_error(err)
+    trace.finished()
+
+    restored = RestoredTrace(
+        json.loads(json.dumps(trace.as_dict(), cls=ExtendedJSONEncoder))
+    )
+    assert trace.bucket_key() == bucket
+    assert restored.bucket_key() == bucket

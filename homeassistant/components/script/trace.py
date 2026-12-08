@@ -43,8 +43,4 @@ def trace_script(
     finally:
         if item_id:
             trace.finished()
-            async_move_trace_to_final_bucket(
-                hass,
-                trace,
-                trace_config[CONF_STORED_TRACES],
-            )
+            async_move_trace_to_final_bucket(hass, trace)
