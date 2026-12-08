@@ -22,6 +22,7 @@ from pytest_homeassistant.common import async_capture_events, async_mock_service
 from pytest_unordered import unordered
 
 from homeassistant import core as ha
+from homeassistant.auth import models
 from homeassistant.const import (
     EVENT_CALL_SERVICE,
     EVENT_CORE_CONFIG_UPDATE,
@@ -3772,3 +3773,53 @@ async def test_async_set_updates_last_reported(hass: HomeAssistant) -> None:
         assert state.last_reported_timestamp != last_reported_timestamp
         last_reported = state.last_reported
         last_reported_timestamp = state.last_reported_timestamp
+
+
+async def test_eventbus_job_error_does_not_log_auth_secrets(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that event job errors do not disclose authentication secrets."""
+    user = models.User(name="Test User", perm_lookup=None)
+
+    credentials = models.Credentials(
+        auth_provider_type="test",
+        auth_provider_id=None,
+        data={"secret": "synthetic-credential-secret"},
+    )
+
+    refresh_token = models.RefreshToken(
+        user=user,
+        client_id=None,
+        access_token_expiration=timedelta(minutes=30),
+        token="synthetic-refresh-token",
+        jwt_key="synthetic-jwt-key",
+        credential=credentials,
+    )
+
+    user.credentials.append(credentials)
+    user.refresh_tokens[refresh_token.id] = refresh_token
+
+    @ha.callback
+    def failing_callback(_user: models.User, _event: ha.Event) -> None:
+        """Simulate a callback failure."""
+        raise RuntimeError("Synthetic event callback failure")
+
+    unsubscribe = hass.bus.async_listen(
+        "test_auth_logging",
+        functools.partial(failing_callback, user),
+    )
+
+    try:
+        with caplog.at_level(logging.ERROR, logger="homeassistant.core"):
+            hass.bus.async_fire("test_auth_logging")
+            await hass.async_block_till_done()
+    finally:
+        unsubscribe()
+
+    assert "Error running job" in caplog.text
+    assert "Synthetic event callback failure" in caplog.text
+
+    assert "synthetic-refresh-token" not in caplog.text
+    assert "synthetic-jwt-key" not in caplog.text
+    assert "synthetic-credential-secret" not in caplog.text
