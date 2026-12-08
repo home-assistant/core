@@ -169,13 +169,22 @@ def mock_data(mock_device: HpPrinterDevice) -> HpPrinterData:
         ),
         adapters=[
             HpAdapter(
-                name="Eth0", connectivity_port_type="ethernet", is_connected=False
+                name="Eth0",
+                connectivity_port_type="ethernet",
+                is_connected=False,
+                mac_address="7C4D8F000001",
             ),
             HpAdapter(
-                name="Wifi0", connectivity_port_type="wifiEmbedded", is_connected=True
+                name="Wifi0",
+                connectivity_port_type="wifiEmbedded",
+                is_connected=True,
+                mac_address="7C4D8F000002",
             ),
             HpAdapter(
-                name="Wifi1", connectivity_port_type="wifiEmbedded", is_connected=False
+                name="Wifi1",
+                connectivity_port_type="wifiEmbedded",
+                is_connected=False,
+                mac_address="7E4D8F000002",
             ),
             HpAdapter(name="Usb0", connectivity_port_type="usb", is_connected=False),
         ],
