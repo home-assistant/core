@@ -12,14 +12,24 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
 
-DATA_IMPORT_LOCK = f"{DOMAIN}_import_lock"
+DATA_IMPORT_LOCKS: HassKey[dict[tuple[str, int], asyncio.Lock]] = HassKey(
+    f"{DOMAIN}_import_locks"
+)
 
 PLATFORMS = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR]
 
 type Concord232ConfigEntry = ConfigEntry[concord232_client.Client]
+
+
+def normalize_host(host: str) -> str:
+    """Return the host in the form config entries store and match on."""
+    host = host.strip().lower().removeprefix("http://").rstrip("/.")
+    # yarl adds the brackets of an IPv6 literal itself
+    return host.removeprefix("[").removesuffix("]")
 
 
 def build_url(host: str, port: int) -> str:
@@ -34,9 +44,14 @@ async def async_import_yaml(hass: HomeAssistant, config: ConfigType) -> None:
     The alarm and binary sensor platforms set up concurrently and import
     the same server. The lock spans the entire flow, including entry
     registration, so the first import creates the entry and the second
-    sees it and merges into it instead of creating a duplicate.
+    sees it and merges into it instead of creating a duplicate. It is
+    scoped to the server, so a server that is slow to answer does not hold
+    up the import of another one.
     """
-    lock = hass.data.setdefault(DATA_IMPORT_LOCK, asyncio.Lock())
+    server = (normalize_host(config[CONF_HOST]), config[CONF_PORT])
+    lock = hass.data.setdefault(DATA_IMPORT_LOCKS, {}).setdefault(
+        server, asyncio.Lock()
+    )
     async with lock:
         await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_IMPORT}, data=config

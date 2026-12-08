@@ -24,7 +24,7 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util.hass_dict import HassKey
 
-from . import Concord232ConfigEntry, build_url
+from . import Concord232ConfigEntry, build_url, normalize_host
 from .const import (
     CONF_EXCLUDE_ZONES,
     CONF_ZONE_TYPES,
@@ -60,13 +60,6 @@ OPTIONS_SCHEMA = probatio.Schema(
         ),
     }
 )
-
-
-def _normalize_host(host: str) -> str:
-    """Return the host in the form config entries store and match on."""
-    host = host.strip().lower().removeprefix("http://").rstrip("/.")
-    # yarl adds the brackets of an IPv6 literal itself
-    return host.removeprefix("[").removesuffix("]")
 
 
 def _try_connect(host: str, port: int) -> str | None:
@@ -105,7 +98,7 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             data = {
-                CONF_HOST: _normalize_host(user_input[CONF_HOST]),
+                CONF_HOST: normalize_host(user_input[CONF_HOST]),
                 CONF_PORT: user_input[CONF_PORT],
             }
             self._async_abort_entries_match(data)
@@ -124,7 +117,7 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import a config entry from YAML platform configuration."""
-        host = _normalize_host(import_data[CONF_HOST])
+        host = normalize_host(import_data[CONF_HOST])
         port: int = import_data[CONF_PORT]
         result = await self._async_handle_import(host, port, import_data)
 

@@ -1,6 +1,7 @@
 """Tests for the Concord232 config flow."""
 
 import asyncio
+import threading
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -783,3 +784,56 @@ async def test_user_flow_accepts_bracketed_ipv6(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {CONF_HOST: "::1", CONF_PORT: DEFAULT_PORT}
     mock_concord232_client_class.assert_any_call("http://[::1]:5007")
+
+
+async def test_slow_server_does_not_block_import_of_another_server(
+    hass: HomeAssistant, mock_concord232_client_class: MagicMock
+) -> None:
+    """Test the import lock only serializes imports of the same server."""
+    release = threading.Event()
+    slow_client = MagicMock()
+
+    def _answer_late() -> list[dict[str, str]]:
+        release.wait(10)
+        return [{"arming_level": "Off"}]
+
+    slow_client.list_partitions.side_effect = _answer_late
+    slow_client.list_zones.return_value = []
+    reachable_client = mock_concord232_client_class.return_value
+    mock_concord232_client_class.side_effect = lambda url: (
+        slow_client if "slow.local" in url else reachable_client
+    )
+
+    # As when a YAML platform imports: the integration is already set up, so
+    # setting up the new entry does not wait for the pending import flows
+    await setup_integration(
+        hass,
+        MockConfigEntry(
+            domain=DOMAIN, data={CONF_HOST: "other.local", CONF_PORT: DEFAULT_PORT}
+        ),
+    )
+
+    slow_import = hass.async_create_task(
+        async_import_yaml(hass, {CONF_HOST: "slow.local", CONF_PORT: DEFAULT_PORT})
+    )
+    await asyncio.sleep(0)
+    try:
+        await async_import_yaml(hass, USER_INPUT)
+
+        assert not slow_import.done()
+        entries = hass.config_entries.async_entries(DOMAIN)
+        assert [entry.data[CONF_HOST] for entry in entries] == [
+            "other.local",
+            "localhost",
+        ]
+    finally:
+        release.set()
+
+    await slow_import
+    await hass.async_block_till_done()
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert [entry.data[CONF_HOST] for entry in entries] == [
+        "other.local",
+        "localhost",
+        "slow.local",
+    ]
