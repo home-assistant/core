@@ -203,7 +203,7 @@ aioamazondevices==18.0.4
 aioambient==2024.08.0
 
 # homeassistant.components.any_list
-aioanylist==1.0.3
+aioanylist==1.0.4
 
 # homeassistant.components.apcupsd
 aioapcaccess==1.0.0
@@ -324,7 +324,7 @@ aiohomekit==4.0.1
 aiohortos==0.3.1
 
 # homeassistant.components.hp_printer
-aiohpprinter==3.7.1
+aiohpprinter==3.8.0
 
 # homeassistant.components.mcp_server
 aiohttp_sse==2.2.0
@@ -1012,7 +1012,7 @@ energyid-webhooks==0.0.17
 energyzero==5.1.1
 
 # homeassistant.components.enocean
-enocean-async==0.20.0
+enocean-async==0.20.2
 
 # homeassistant.components.entur_public_transport
 enturclient==0.2.4
@@ -2307,7 +2307,7 @@ pyenvertechevt800==0.2.4
 pyenvisalink==4.9
 
 # homeassistant.components.ephember
-pyephember2==0.5.2
+pyephember2==0.5.3
 
 # homeassistant.components.everlights
 pyeverlights==0.1.0
@@ -2735,7 +2735,7 @@ pysmhi==3.0.1
 pysml==0.1.10
 
 # homeassistant.components.smlight
-pysmlight==0.6.2
+pysmlight==0.6.3
 
 # homeassistant.components.snmp
 pysnmp==7.1.27
@@ -2831,7 +2831,7 @@ python-google-weather-api==0.0.11
 python-homeassistant-analytics==0.9.0
 
 # homeassistant.components.homewizard
-python-homewizard-energy==10.4.1
+python-homewizard-energy==10.5.0
 
 # homeassistant.components.hotspring
 python-hotspring==5.0.2
@@ -3137,7 +3137,7 @@ sendgrid==6.8.2
 
 # homeassistant.components.emulated_kasa
 # homeassistant.components.sense
-sense-energy==0.15.0
+sense-energy==0.15.1
 
 # homeassistant.components.sensecap_lorawan
 sensecap-lorawan==1.0.0
@@ -3199,7 +3199,7 @@ simplisafe-python==2026.09.0
 sisyphus-control==3.1.4
 
 # homeassistant.components.skoda
-skoda-public-api==1.5.0
+skoda-public-api==1.6.0
 
 # homeassistant.components.sky_remote
 skyboxremote==0.0.6
