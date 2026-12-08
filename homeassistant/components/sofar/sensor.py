@@ -5,19 +5,17 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import override
 
-from sofar_modbus.model import CorrectedTotal
-from sofar_modbus.modern.battery_pack import BatteryPack
-from sofar_modbus.modern.device import (
+from sofar_modbus import (
     BATTERY_PACKS,
     BATTERY_STRING_COMPONENTS,
     PV_STRING_COMPONENTS,
-    SofarInverter,
-)
-from sofar_modbus.modern.enums import (
-    BatConfigCellType,
-    BatConfigProtocol,
-    FeedinLimitationMode,
+    BatteryConfigCellType,
+    BatteryConfigProtocol,
+    BatteryPack,
+    CorrectedTotal,
+    FeedInLimitationMode,
     PassiveModeTimeoutAction,
+    SofarInverter,
     SyncRtcResult,
     SystemState,
 )
@@ -27,6 +25,7 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorExtraStoredData,
     SensorStateClass,
 )
 from homeassistant.const import (
@@ -181,6 +180,13 @@ class SofarEnumSensor(SofarEntity, SensorEntity):
         return option_slug(value) if value is not None else None
 
 
+def restored_total(data: SensorExtraStoredData | None) -> float | None:
+    """Return a stored total, if the stored state holds a number."""
+    if data is None or not isinstance(data.native_value, (int, float)):
+        return None
+    return data.native_value
+
+
 class SofarTotalSensor(SofarEntity, RestoreSensor):
     """Defines a Sofar cumulative total sensor."""
 
@@ -189,9 +195,10 @@ class SofarTotalSensor(SofarEntity, RestoreSensor):
     @override
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        last_data = await self.async_get_last_sensor_data()
-        if last_data is not None and isinstance(last_data.native_value, (int, float)):
-            self._attr_native_value = last_data.native_value
+        if (
+            total := restored_total(await self.async_get_last_sensor_data())
+        ) is not None:
+            self._attr_native_value = total
         self._take_total()
 
     @callback
@@ -1632,7 +1639,7 @@ ENUM_SENSOR_DESCRIPTIONS: tuple[SofarEnumSensorDescription, ...] = (
         component="battery_config_id",
         translation_key="bat_config_protocol",
         device_class=SensorDeviceClass.ENUM,
-        options=enum_options(BatConfigProtocol),
+        options=enum_options(BatteryConfigProtocol),
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         value_fn=lambda device: device.battery_config_id.bat_config_protocol,
@@ -1642,7 +1649,7 @@ ENUM_SENSOR_DESCRIPTIONS: tuple[SofarEnumSensorDescription, ...] = (
         component="battery_config",
         translation_key="bat_config_cell_type",
         device_class=SensorDeviceClass.ENUM,
-        options=enum_options(BatConfigCellType),
+        options=enum_options(BatteryConfigCellType),
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         value_fn=lambda device: device.battery_config.bat_config_cell_type,
@@ -1661,7 +1668,7 @@ ENUM_SENSOR_DESCRIPTIONS: tuple[SofarEnumSensorDescription, ...] = (
         component="feed_in",
         translation_key="feedin_limitation_mode",
         device_class=SensorDeviceClass.ENUM,
-        options=enum_options(FeedinLimitationMode),
+        options=enum_options(FeedInLimitationMode),
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         value_fn=lambda device: device.feed_in.feedin_limitation_mode,

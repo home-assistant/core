@@ -3,6 +3,7 @@
 from collections.abc import Callable, Hashable, Iterable, Mapping
 import contextlib
 from contextvars import ContextVar
+import copy
 from datetime import (
     date as date_sys,
     datetime as datetime_sys,
@@ -24,11 +25,6 @@ from uuid import UUID
 import probatio
 
 from homeassistant.const import (
-    ATTR_AREA_ID,
-    ATTR_DEVICE_ID,
-    ATTR_ENTITY_ID,
-    ATTR_FLOOR_ID,
-    ATTR_LABEL_ID,
     CONF_ABOVE,
     CONF_ACTION,
     CONF_ALIAS,
@@ -90,6 +86,7 @@ from homeassistant.const import (
     SUN_EVENT_SUNRISE,
     SUN_EVENT_SUNSET,
     WEEKDAYS,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import (
@@ -313,11 +310,20 @@ def isdir(value: Any) -> str:
 ensure_list = probatio.EnsureList()
 
 
+def _is_item_list(value: Any) -> bool:
+    """Return if _list_of takes a value for a list of items, not for one item."""
+    return isinstance(value, list)
+
+
 def _list_of(item_validator: Callable[[Any], Any]) -> Callable[[Any], list[Any]]:
     """Validate a list of items, or a single item which is wrapped in a list.
 
     Unlike All(ensure_list, [item_validator]), errors of a single item have no
     list index in their path, so the path is valid in the config as written.
+
+    script.async_validate_block_collect_errors follows the forms accepted here
+    to find the items of a config as written: a new form needs a rule there,
+    and a test case.
     """
     list_schema = probatio.Schema([item_validator])
     # A schema, to raise MultipleInvalid like the list schema does
@@ -326,7 +332,7 @@ def _list_of(item_validator: Callable[[Any], Any]) -> Callable[[Any], list[Any]]
     def validate(value: Any) -> list[Any]:
         if value is None:
             return []
-        if isinstance(value, list):
+        if _is_item_list(value):
             return cast(list[Any], list_schema(value))
         return [item_schema(value)]
 
@@ -975,10 +981,13 @@ def _deprecated_or_removed(
         - No warning if only replacement_key provided
         - No warning if neither key nor replacement_key are provided
             - Adds replacement_key with default value in this case
+        - Returns a changed copy when it changes the config, the given config
+          is never changed
     """
 
     def validator(config: dict) -> dict:
         """Check if key is in config and log warning or error."""
+        copied = False
         if key in config:
             if option_removed:
                 level = logging.ERROR
@@ -1014,6 +1023,9 @@ def _deprecated_or_removed(
             get_integration_logger(__name__).log(level, warning, *arguments)
             value = config[key]
             if replacement_key or option_removed:
+                # copy.copy keeps the type and the YAML location of the config
+                config = copy.copy(config)
+                copied = True
                 config.pop(key)
         else:
             value = default
@@ -1021,9 +1033,16 @@ def _deprecated_or_removed(
         keys = [key]
         if replacement_key:
             keys.append(replacement_key)
-            if value is not None and (
-                replacement_key not in config or default == config.get(replacement_key)
+            if (
+                value is not None
+                and (
+                    replacement_key not in config
+                    or default == config.get(replacement_key)
+                )
+                and config.get(replacement_key) is not value
             ):
+                if not copied:
+                    config = copy.copy(config)
                 config[replacement_key] = value
 
         return probatio.AtMostOne(*keys)(config)
@@ -1087,7 +1106,8 @@ def renamed(
 ) -> Callable[[Any], Any]:
     """Replace key with a new key.
 
-    Fails if both the new and old key are present.
+    Returns a copy when the key is replaced. Fails if both the new and old key
+    are present.
     """
 
     def validator(value: Any) -> Any:
@@ -1100,6 +1120,8 @@ def renamed(
                     f"Cannot specify both '{old_key}' and"
                     f" '{new_key}'. Please use '{new_key}' only."
                 )
+            # Not dict(value): the copy keeps the location a YAML dict has
+            value = copy.copy(value)
             value[new_key] = value.pop(old_key)
 
         return value
@@ -1237,11 +1259,24 @@ def empty_config_schema(domain: str) -> Callable[[dict], dict]:
                     "configuration."
                 ),
                 domain,
-                config_domain,
+                _describe_config_keys(config_domain),
             )
         return config
 
     return validator
+
+
+def _describe_config_keys(config: Any) -> str:
+    """Describe a configuration section by its key names only.
+
+    The values are never included, since they may be credentials.
+    """
+    items = config if isinstance(config, list) else [config]
+    if keys := sorted(
+        {str(key) for item in items if isinstance(item, dict) for key in item}
+    ):
+        return ", ".join(keys)
+    return f"a value of type {type(config).__name__}"
 
 
 def _no_yaml_config_schema(
@@ -1328,19 +1363,21 @@ PLATFORM_SCHEMA_BASE = PLATFORM_SCHEMA.extend({}, extra=probatio.ALLOW_EXTRA)
 # The keys which select what a target refers to. A target may additionally
 # contain an exclude block, which uses the same keys.
 TARGET_ID_KEYS = (
-    ATTR_ENTITY_ID,
-    ATTR_DEVICE_ID,
-    ATTR_AREA_ID,
-    ATTR_FLOOR_ID,
-    ATTR_LABEL_ID,
+    TargetKey.ENTITY_ID,
+    TargetKey.DEVICE_ID,
+    TargetKey.AREA_ID,
+    TargetKey.FLOOR_ID,
+    TargetKey.LABEL_ID,
 )
 
 TARGET_ID_FIELDS: VolDictType = {
-    probatio.Optional(ATTR_ENTITY_ID): probatio.All(ensure_list, [strict_entity_id]),
-    probatio.Optional(ATTR_DEVICE_ID): probatio.All(ensure_list, [str]),
-    probatio.Optional(ATTR_AREA_ID): probatio.All(ensure_list, [str]),
-    probatio.Optional(ATTR_FLOOR_ID): probatio.All(ensure_list, [str]),
-    probatio.Optional(ATTR_LABEL_ID): probatio.All(ensure_list, [str]),
+    probatio.Optional(TargetKey.ENTITY_ID): probatio.All(
+        ensure_list, [strict_entity_id]
+    ),
+    probatio.Optional(TargetKey.DEVICE_ID): probatio.All(ensure_list, [str]),
+    probatio.Optional(TargetKey.AREA_ID): probatio.All(ensure_list, [str]),
+    probatio.Optional(TargetKey.FLOOR_ID): probatio.All(ensure_list, [str]),
+    probatio.Optional(TargetKey.LABEL_ID): probatio.All(ensure_list, [str]),
 }
 
 TARGET_EXCLUDE_SCHEMA = probatio.Schema(TARGET_ID_FIELDS)
@@ -1362,20 +1399,20 @@ def exclude_requires_target(value: dict[str, Any]) -> dict[str, Any]:
 
 
 ENTITY_SERVICE_FIELDS: VolDictType = {
-    probatio.Optional(ATTR_ENTITY_ID): comp_entity_ids,
-    probatio.Optional(ATTR_DEVICE_ID): probatio.Any(
+    probatio.Optional(TargetKey.ENTITY_ID): comp_entity_ids,
+    probatio.Optional(TargetKey.DEVICE_ID): probatio.Any(
         ENTITY_MATCH_NONE,
         probatio.All(ensure_list, [str]),
     ),
-    probatio.Optional(ATTR_AREA_ID): probatio.Any(
+    probatio.Optional(TargetKey.AREA_ID): probatio.Any(
         ENTITY_MATCH_NONE,
         probatio.All(ensure_list, [str]),
     ),
-    probatio.Optional(ATTR_FLOOR_ID): probatio.Any(
+    probatio.Optional(TargetKey.FLOOR_ID): probatio.Any(
         ENTITY_MATCH_NONE,
         probatio.All(ensure_list, [str]),
     ),
-    probatio.Optional(ATTR_LABEL_ID): probatio.Any(
+    probatio.Optional(TargetKey.LABEL_ID): probatio.Any(
         ENTITY_MATCH_NONE,
         probatio.All(ensure_list, [str]),
     ),
@@ -1386,7 +1423,7 @@ TARGET_SERVICE_FIELDS: VolDictType = {
     # Same as ENTITY_SERVICE_FIELDS but supports specifying entity
     # by entity registry ID.
     **ENTITY_SERVICE_FIELDS,
-    probatio.Optional(ATTR_ENTITY_ID): comp_entity_ids_or_uuids,
+    probatio.Optional(TargetKey.ENTITY_ID): comp_entity_ids_or_uuids,
 }
 
 _TARGET_SERVICE_FIELDS_TEMPLATED: VolDictType = {
@@ -1397,35 +1434,35 @@ _TARGET_SERVICE_FIELDS_TEMPLATED: VolDictType = {
     #
     # The schema supports templates as it is meant to be used in the initial validation
     # before templates are automatically rendered by the core logic.
-    probatio.Optional(ATTR_ENTITY_ID): probatio.Any(
+    probatio.Optional(TargetKey.ENTITY_ID): probatio.Any(
         comp_entity_ids_or_uuids,
         dynamic_template,
         probatio.All(list, template_complex),
     ),
-    probatio.Optional(ATTR_DEVICE_ID): probatio.Any(
+    probatio.Optional(TargetKey.DEVICE_ID): probatio.Any(
         ENTITY_MATCH_NONE,
         dynamic_template,
         probatio.All(ensure_list, [probatio.Any(dynamic_template, str)]),
     ),
-    probatio.Optional(ATTR_AREA_ID): probatio.Any(
+    probatio.Optional(TargetKey.AREA_ID): probatio.Any(
         ENTITY_MATCH_NONE,
         dynamic_template,
         probatio.All(ensure_list, [probatio.Any(dynamic_template, str)]),
     ),
-    probatio.Optional(ATTR_FLOOR_ID): probatio.Any(
+    probatio.Optional(TargetKey.FLOOR_ID): probatio.Any(
         ENTITY_MATCH_NONE,
         dynamic_template,
         probatio.All(ensure_list, [probatio.Any(dynamic_template, str)]),
     ),
-    probatio.Optional(ATTR_LABEL_ID): probatio.Any(
+    probatio.Optional(TargetKey.LABEL_ID): probatio.Any(
         ENTITY_MATCH_NONE,
         dynamic_template,
         probatio.All(ensure_list, [probatio.Any(dynamic_template, str)]),
     ),
     probatio.Optional(CONF_EXCLUDE): probatio.Schema(
         {
-            probatio.Optional(ATTR_ENTITY_ID): probatio.Any(
-                TARGET_ID_FIELDS[ATTR_ENTITY_ID],
+            probatio.Optional(TargetKey.ENTITY_ID): probatio.Any(
+                TARGET_ID_FIELDS[TargetKey.ENTITY_ID],
                 dynamic_template,
                 probatio.All(list, template_complex),
             ),
@@ -1434,7 +1471,12 @@ _TARGET_SERVICE_FIELDS_TEMPLATED: VolDictType = {
                     dynamic_template,
                     probatio.All(ensure_list, [probatio.Any(dynamic_template, str)]),
                 )
-                for key in (ATTR_DEVICE_ID, ATTR_AREA_ID, ATTR_FLOOR_ID, ATTR_LABEL_ID)
+                for key in (
+                    TargetKey.DEVICE_ID,
+                    TargetKey.AREA_ID,
+                    TargetKey.FLOOR_ID,
+                    TargetKey.LABEL_ID,
+                )
             },
         }
     ),
@@ -1542,25 +1584,7 @@ EVENT_SCHEMA = probatio.Schema(
 )
 
 
-def _backward_compat_service_schema(value: Any | None) -> Any:
-    """Backward compatibility for service schemas."""
-
-    if not isinstance(value, dict):
-        return value
-
-    # `service` has been renamed to `action`
-    if CONF_SERVICE in value:
-        if CONF_ACTION in value:
-            raise probatio.Invalid(
-                "Cannot specify both 'service' and 'action'. Please use 'action' only."
-            )
-        value[CONF_ACTION] = value.pop(CONF_SERVICE)
-
-    return value
-
-
-SERVICE_SCHEMA = probatio.All(
-    _backward_compat_service_schema,
+_SERVICE_SCHEMA = probatio.All(
     probatio.Schema(
         {
             **SCRIPT_ACTION_BASE_SCHEMA,
@@ -1588,6 +1612,38 @@ SERVICE_SCHEMA = probatio.All(
     ),
     probatio.AtLeastOne(CONF_ACTION, CONF_SERVICE_TEMPLATE),
 )
+
+
+def SERVICE_SCHEMA(value: Any | None) -> Any:
+    """Validate a service action, which may use the legacy service key.
+
+    Errors about the action key are located at the service key if that is the
+    key which was written.
+    """
+    if not isinstance(value, dict) or CONF_SERVICE not in value:
+        return _SERVICE_SCHEMA(value)
+
+    if CONF_ACTION in value:
+        raise probatio.MultipleInvalid(
+            [
+                probatio.Invalid(
+                    "Cannot specify both 'service' and 'action'. "
+                    "Please use 'action' only."
+                )
+            ]
+        )
+    # `service` has been renamed to `action`
+    config = copy.copy(value)
+    config[CONF_ACTION] = config.pop(CONF_SERVICE)
+    try:
+        return _SERVICE_SCHEMA(config)
+    except probatio.Invalid as err:
+        errors = err.errors if isinstance(err, probatio.MultipleInvalid) else [err]
+        for error in errors:
+            if error.path and error.path[0] == CONF_ACTION:
+                error.path[0] = CONF_SERVICE
+        raise
+
 
 NUMERIC_STATE_THRESHOLD_SCHEMA = probatio.Any(
     probatio.Coerce(float),
@@ -1767,6 +1823,13 @@ DEVICE_CONDITION_SCHEMA = DEVICE_CONDITION_BASE_SCHEMA.extend(
 )
 
 
+# This is first round of validation, we don't want to mutate the config here already:
+# device_automation and the platform of the condition validate it again.
+def _base_device_condition_validator(value: Any) -> Any:
+    DEVICE_CONDITION_SCHEMA(value)
+    return value
+
+
 dynamic_template_condition = probatio.All(
     # Wrap a shorthand template condition in a template condition
     dynamic_template,
@@ -1778,7 +1841,7 @@ dynamic_template_condition = probatio.All(
 
 BUILT_IN_CONDITIONS: ValueSchemas = {
     "and": AND_CONDITION_SCHEMA,
-    "device": DEVICE_CONDITION_SCHEMA,
+    "device": _base_device_condition_validator,
     "not": NOT_CONDITION_SCHEMA,
     "numeric_state": NUMERIC_STATE_CONDITION_SCHEMA,
     "or": OR_CONDITION_SCHEMA,
@@ -1822,6 +1885,25 @@ def _condition_shorthand(value: Any) -> tuple[str, str, probatio.Schema] | None:
         if key in value:
             return key, key, schema
 
+    return None
+
+
+def _condition_list_key(value: Any) -> str | None:
+    """Return the key which holds the conditions of an `and`, `or` or `not` condition.
+
+    The key is the one in the condition as written, also for a shorthand.
+
+    script.async_validate_block_collect_errors uses this to find the items of
+    a config as written: a new form needs a rule there, and a test case.
+    """
+    if (shorthand := _condition_shorthand(value)) is not None:
+        return shorthand[0]
+    if (
+        isinstance(value, dict)
+        and CONF_CONDITIONS in value
+        and value.get(CONF_CONDITION) in ("and", "or", "not")
+    ):
+        return CONF_CONDITIONS
     return None
 
 
@@ -1903,6 +1985,9 @@ def _trigger_pre_validator(value: Any | None) -> Any:
                 "Cannot specify both 'platform' and 'trigger'."
                 " Please use 'trigger' only."
             )
+        if not isinstance(value[CONF_TRIGGER], str):
+            # Validated before the rename, so the error is reported at `trigger`
+            _trigger_key_validator_schema(value)
         value = dict(value)
         value[CONF_PLATFORM] = value.pop(CONF_TRIGGER)
     elif CONF_PLATFORM not in value:
@@ -1911,20 +1996,26 @@ def _trigger_pre_validator(value: Any | None) -> Any:
     return value
 
 
+_TRIGGER_COMMON_FIELDS: dict[probatio.Marker, Any] = {
+    probatio.Optional(CONF_ALIAS): str,
+    probatio.Optional(CONF_ID): str,
+    probatio.Optional(CONF_VARIABLES): SCRIPT_VARIABLES_SCHEMA,
+    probatio.Optional(CONF_ENABLED): probatio.Any(boolean, template),
+    probatio.Remove(CONF_NOTE): str,  # Is only used in frontend
+}
+
 TRIGGER_BASE_SCHEMA = probatio.Schema(
-    {
-        probatio.Optional(CONF_ALIAS): str,
-        probatio.Required(CONF_PLATFORM): str,
-        probatio.Optional(CONF_ID): str,
-        probatio.Optional(CONF_VARIABLES): SCRIPT_VARIABLES_SCHEMA,
-        probatio.Optional(CONF_ENABLED): probatio.Any(boolean, template),
-        probatio.Remove(CONF_NOTE): str,  # Is only used in frontend
-    }
+    {**_TRIGGER_COMMON_FIELDS, probatio.Required(CONF_PLATFORM): str}
 )
 
 
 _base_trigger_validator_schema = TRIGGER_BASE_SCHEMA.extend(
     {}, extra=probatio.ALLOW_EXTRA
+)
+
+_trigger_key_validator_schema = probatio.Schema(
+    {**_TRIGGER_COMMON_FIELDS, probatio.Required(CONF_TRIGGER): str},
+    extra=probatio.ALLOW_EXTRA,
 )
 
 
@@ -1942,9 +2033,18 @@ _TRIGGER_SUBLIST_SCHEMA = probatio.Schema(
 )
 
 
+def _is_trigger_sublist(value: Any) -> bool:
+    """Return if an item of a trigger list is a 'triggers:' sublist.
+
+    script.async_validate_block_collect_errors uses this to find the items of
+    a config as written: a new form needs a rule there, and a test case.
+    """
+    return isinstance(value, dict) and CONF_TRIGGERS in value and len(value) == 1
+
+
 def _trigger_list_item(value: Any) -> list[Any]:
     """Validate an item of a trigger list, a 'triggers:' sublist gives several."""
-    if isinstance(value, dict) and CONF_TRIGGERS in value and len(value) == 1:
+    if _is_trigger_sublist(value):
         return cast(list[Any], _TRIGGER_SUBLIST_SCHEMA(value)[CONF_TRIGGERS])
     return [_TRIGGER_ITEM_SCHEMA(value)]
 
@@ -1984,6 +2084,14 @@ DEVICE_ACTION_BASE_SCHEMA = probatio.Schema(
 )
 
 DEVICE_ACTION_SCHEMA = DEVICE_ACTION_BASE_SCHEMA.extend({}, extra=probatio.ALLOW_EXTRA)
+
+
+# This is first round of validation, we don't want to mutate the config here already:
+# device_automation and the platform of the action validate it again.
+def _base_device_action_validator(value: Any) -> Any:
+    DEVICE_ACTION_SCHEMA(value)
+    return value
+
 
 _SCRIPT_SCENE_SCHEMA = probatio.Schema(
     {**SCRIPT_ACTION_BASE_SCHEMA, probatio.Required(CONF_SCENE): entity_domain("scene")}
@@ -2090,13 +2198,22 @@ _SCRIPT_SEQUENCE_SCHEMA = probatio.Schema(
 )
 
 
-def _parallel_branch(value: Any) -> dict[str, Any]:
-    """Validate a parallel branch, wrapping shorthand actions in a sequence."""
-    if (
+def _is_parallel_sequence_branch(value: Any) -> bool:
+    """Return if a parallel branch is a sequence action, not a shorthand.
+
+    script.async_validate_block_collect_errors uses this to find the items of
+    a config as written: a new form needs a rule there, and a test case.
+    """
+    return (
         isinstance(value, dict)
         and CONF_SEQUENCE in value
         and determine_script_action(value) == SCRIPT_ACTION_SEQUENCE
-    ):
+    )
+
+
+def _parallel_branch(value: Any) -> dict[str, Any]:
+    """Validate a parallel branch, wrapping shorthand actions in a sequence."""
+    if _is_parallel_sequence_branch(value):
         return cast(dict[str, Any], _SCRIPT_SEQUENCE_SCHEMA(value))
     return {CONF_SEQUENCE: SCRIPT_SCHEMA(value)}
 
@@ -2173,7 +2290,7 @@ ACTION_TYPE_SCHEMAS: dict[str, Callable[[Any], dict]] = {
     SCRIPT_ACTION_CHECK_CONDITION: CONDITION_ACTION_SCHEMA,
     SCRIPT_ACTION_CHOOSE: _SCRIPT_CHOOSE_SCHEMA,
     SCRIPT_ACTION_DELAY: _SCRIPT_DELAY_SCHEMA,
-    SCRIPT_ACTION_DEVICE_AUTOMATION: DEVICE_ACTION_SCHEMA,
+    SCRIPT_ACTION_DEVICE_AUTOMATION: _base_device_action_validator,
     SCRIPT_ACTION_FIRE_EVENT: EVENT_SCHEMA,
     SCRIPT_ACTION_IF: _SCRIPT_IF_SCHEMA,
     SCRIPT_ACTION_PARALLEL: _SCRIPT_PARALLEL_SCHEMA,
