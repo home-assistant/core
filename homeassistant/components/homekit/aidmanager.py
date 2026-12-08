@@ -153,11 +153,16 @@ class AccessoryAidStorage:
     def async_rename_entity_id(self, old_entity_id: str, new_entity_id: str) -> bool:
         """Keep the aid of an entity allocated by its entity id when renamed.
 
-        Returns whether there was one, which leaves saving to the caller.
+        Returns whether there was one, which leaves saving to the caller. The
+        accessory type it resolved to goes along.
         """
         if old_entity_id not in self.allocations:
             return False
         self.allocations[new_entity_id] = self.allocations.pop(old_entity_id)
+        if (
+            accessory_type := self.accessory_types.pop(old_entity_id, None)
+        ) is not None:
+            self.accessory_types[new_entity_id] = accessory_type
         return True
 
     def entity_is_allocated(self, entity_id: str) -> bool:
