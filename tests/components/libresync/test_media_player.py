@@ -489,3 +489,53 @@ async def test_unmute_when_muted_by_device(
         await mute(hass, False)
     assert err.value.translation_key == "muted_by_device"
     mock_client.async_set_volume.assert_not_awaited()
+
+
+async def test_mute_refused_while_volume_unknown(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """Test mute is refused before the hub has reported its volume."""
+    push(mock_client, STATE.evolve(volume=None))
+    await hass.async_block_till_done()
+    with pytest.raises(ServiceValidationError) as err:
+        await mute(hass, True)
+    assert err.value.translation_key == "volume_unknown"
+    mock_client.async_set_volume.assert_not_awaited()
+
+
+async def test_mute_not_recorded_after_a_volume_change(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """Test a volume set elsewhere right after zero is confirmed cancels the mute."""
+
+    async def set_volume(level: int) -> None:
+        push(mock_client, STATE.evolve(volume=level))
+        push(mock_client, STATE.evolve(volume=15))
+
+    mock_client.async_set_volume.side_effect = set_volume
+    await mute(hass, True)
+    assert muted_shown(hass) is False
+
+    mock_client.async_set_volume.reset_mock()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("hub_volume")
+async def test_unmute_refused_when_also_muted_by_device(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """Test a hub also muted by its remote keeps the saved volume for later."""
+    await mute(hass, True)
+    push(mock_client, mock_client.state.evolve(muted=True))
+    await hass.async_block_till_done()
+    mock_client.async_set_volume.reset_mock()
+    with pytest.raises(ServiceValidationError) as err:
+        await mute(hass, False)
+    assert err.value.translation_key == "muted_by_device"
+    mock_client.async_set_volume.assert_not_awaited()
+
+    push(mock_client, mock_client.state.evolve(muted=False))
+    await hass.async_block_till_done()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(STATE.volume)
