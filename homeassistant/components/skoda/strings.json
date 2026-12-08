@@ -166,7 +166,7 @@
   },
   "exceptions": {
     "auxiliary_heating_start_failed": {
-      "message": "Failed to start the auxiliary heating. If it keeps failing, check the S-PIN in the options of the integration."
+      "message": "Failed to start the auxiliary heating. Check the S-PIN in the options of the integration before trying again. Repeated attempts with a wrong S-PIN lock it for a time."
     },
     "command_failed": {
       "message": "Failed to send the command to the vehicle."
