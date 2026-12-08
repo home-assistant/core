@@ -979,7 +979,11 @@ async def test_entity_share_switch(
             entity_id="light.porch",
             share=True,
         )
-        == "not_supported"
+        == "not_set_up"
+    )
+    # Switching off what is not shared does nothing
+    await ws_client.command(
+        type="homekit/entity/share", entity_id="light.porch", share=False
     )
     main = await async_set_up_apple_home(hass, "empty")
 
@@ -1260,13 +1264,13 @@ async def test_pause_apple_home(
     [
         pytest.param({"type": "homekit/bridge/create"}, id="bridge_create"),
         pytest.param(
-            {"type": "homekit/accessory/create", "entity_id": "media_player.tv"},
+            {"type": "homekit/accessory/create", "entity_id": "lock.front_door"},
             id="accessory_create",
         ),
         pytest.param(
             {
                 "type": "homekit/entity/share",
-                "entity_id": "media_player.tv",
+                "entity_id": "lock.front_door",
                 "share": True,
             },
             id="entity_share",
@@ -1276,12 +1280,35 @@ async def test_pause_apple_home(
 async def test_paused_apple_home_adds_nothing(
     hass: HomeAssistant, ws_client: AppleHomeClient, command: dict[str, Any]
 ) -> None:
-    """Test nothing can be shared while Apple Home is switched off."""
+    """Test no bridge or accessory is added while Apple Home is switched off."""
+    _set_states(hass)
+    hass.states.async_set("lock.front_door", "locked")
+    await _set_up_recommended(hass, ws_client)
+    await ws_client.command(type="homekit/set_enabled", enabled=False)
+
+    assert await ws_client.error(**command) == "paused"
+
+
+async def test_paused_apple_home_keeps_rule_changes(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test what to share can change while Apple Home is switched off.
+
+    Nothing announces itself until it is switched on again.
+    """
     _set_states(hass)
     await _set_up_recommended(hass, ws_client)
     await ws_client.command(type="homekit/set_enabled", enabled=False)
 
-    assert await ws_client.error(**command) == "not_supported"
+    await ws_client.command(
+        type="homekit/entity/share", entity_id="light.porch", share=False
+    )
+    assert (await ws_client.overview())["rules"]["never"] == ["light.porch"]
+    await ws_client.command(
+        type="homekit/entity/share", entity_id="light.porch", share=True
+    )
+
+    assert (await ws_client.overview())["rules"]["never"] == []
 
 
 async def test_commands_need_admin(
@@ -2796,3 +2823,44 @@ async def test_new_entity_keeps_the_options_its_bridge_has(
     assert second.options["entity_config"]["light.garage"] == {
         CONF_NAME: "Second garage"
     }
+
+
+async def test_tv_paired_on_its_own_before_apple_home_is_set_up(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test the entity dialog pairs a TV on its own, which needs no bridge."""
+    _set_states(hass)
+    await async_setup_homekit(hass)
+
+    info = await ws_client.command(
+        type="homekit/entity/share", entity_id="media_player.tv", share=True
+    )
+
+    assert info["kind"] == "accessory"
+
+
+async def test_accessory_removed_on_integrations_page(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an entity paired on its own is shared on a bridge again once removed."""
+    _set_states(hass)
+    main = await async_set_up_apple_home(hass, "recommended")
+    accessory = (
+        await ws_client.command(
+            type="homekit/accessory/create", entity_id="switch.fountain"
+        )
+    )["entry_id"]
+    await async_reconcile(hass, freezer)
+    assert "switch.fountain" not in bridged_entities(hass, main)
+    # One that never started has no device, whose removal reconciles too
+    for device in dr.async_entries_for_config_entry(device_registry, accessory):
+        device_registry.async_remove_device(device.id)
+    await async_reconcile(hass, freezer)
+
+    await hass.config_entries.async_remove(accessory)
+    await async_reconcile(hass, freezer)
+
+    assert "switch.fountain" in bridged_entities(hass, main)

@@ -394,8 +394,12 @@ class AppleHomeManager:
         change: ConfigEntryChange,
         entry: ConfigEntry,  # pylint: disable=home-assistant-use-typed-config-entry
     ) -> None:
-        if entry.domain == DOMAIN:
-            self.async_notify()
+        if entry.domain != DOMAIN:
+            return
+        # An accessory removed on the integrations page frees its entity
+        if change in (ConfigEntryChange.ADDED, ConfigEntryChange.REMOVED):
+            self.async_schedule_reconcile()
+        self.async_notify()
 
     def _bridge_entries(self) -> list[HomeKitConfigEntry]:
         return [
@@ -1258,7 +1262,10 @@ class AppleHomeManager:
         )
 
     async def async_share_entity(self, entity_id: str, share: bool) -> None:
-        """Turn sharing an entity on or off, as the entity dialog does."""
+        """Turn sharing an entity on or off, as the entity dialog does.
+
+        Raises EntryNotCreated when there is no bridge to share it on.
+        """
         state = self.hass.states.get(entity_id)
         bridged_on = self.bridges_sharing(entity_id)
         accessories = self.accessory_entries()
@@ -1277,6 +1284,10 @@ class AppleHomeManager:
                 return
             # A legacy setup can also share it on a bridge, which stops below
 
+        if not self.data.bridges:
+            if share:
+                raise EntryNotCreated("not_set_up")
+            return
         lookup = LocationLookup(self.hass)
         if share:
             rules = self.rules_for(None).without_exception(entity_id)
