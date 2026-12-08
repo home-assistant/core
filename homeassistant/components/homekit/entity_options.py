@@ -322,6 +322,9 @@ def from_form(entity_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
 
     Raises probatio.Invalid for invalid values.
     """
+    # Without one, the accessory would fall back to every control
+    if values.get(CONF_FEATURE_LIST) == []:
+        raise probatio.Invalid("A media player needs at least one control")
     config = {
         key: value
         for key, value in values.items()
