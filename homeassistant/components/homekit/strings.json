@@ -30,6 +30,10 @@
       "description": "The bridge “{bridge}” is full: it can share {limit} entities, and {count} more match what it shares. Add a bridge, or share less, on the Apple Home page under **Settings** > **Smart home platforms**.",
       "title": "Bridge {bridge} is full"
     },
+    "deprecated_yaml_import_issue_ambiguous": {
+      "description": "Configuring {integration_title} using YAML is being removed, but a bridge in your YAML configuration could not be imported because its name and port both differ from the bridge configured in its place before, so it is unclear whether it is that bridge. To keep that bridge, set its name or port back and restart Home Assistant. Otherwise, remove the `{domain}` configuration from your `configuration.yaml` file and add the bridge from the Apple Home page.",
+      "title": "[%key:component::homekit::issues::deprecated_yaml_import_issue_port_name_in_use::title%]"
+    },
     "deprecated_yaml_import_issue_port_name_in_use": {
       "description": "Configuring {integration_title} using YAML is being removed, but a bridge in your YAML configuration could not be imported because another bridge or accessory already uses its name or port. Give it a unique name and port, then restart Home Assistant to try the import again, or remove the `{domain}` configuration from your `configuration.yaml` file and add the bridge from the Apple Home page.",
       "title": "The {integration_title} YAML configuration import failed"

@@ -465,8 +465,15 @@ class AppleHomeManager:
     def capacity(self, entry_id: str) -> int:
         """Return how many entities fit on a bridge."""
         if entry := self.hass.config_entries.async_get_entry(entry_id):
-            # The bridge itself and each device with triggers take a slot
-            return MAX_DEVICES - 1 - len(entry_config(entry).get(CONF_DEVICES, []))
+            dev_reg = dr.async_get(self.hass)
+            # The bridge itself and each device with triggers take a slot; the
+            # bridge skips devices that are gone
+            devices = [
+                device_id
+                for device_id in entry_config(entry).get(CONF_DEVICES, [])
+                if dev_reg.async_get(device_id)
+            ]
+            return MAX_DEVICES - 1 - len(devices)
         return MAX_DEVICES - 1
 
     def bridge_entities(self, entry_id: str) -> list[str]:
@@ -1047,15 +1054,19 @@ class AppleHomeManager:
         self._async_name_main_bridge()
 
     def _entity_config_holder(self, entity_id: str, target_id: str) -> str | None:
-        """Return another bridge that holds the HomeKit options of an entity."""
-        for entry_id in self.data.bridges:
-            if (
-                entry_id != target_id
-                and (entry := self.hass.config_entries.async_get_entry(entry_id))
-                and entity_id in entry_config(entry).get(CONF_ENTITY_CONFIG, {})
-            ):
-                return entry_id
-        return None
+        """Return another bridge that holds the HomeKit options of an entity.
+
+        None when the target has options for it already, which it keeps.
+        """
+        holders = [
+            entry_id
+            for entry_id in self.data.bridges
+            if (entry := self.hass.config_entries.async_get_entry(entry_id))
+            and entity_id in entry_config(entry).get(CONF_ENTITY_CONFIG, {})
+        ]
+        if target_id in holders:
+            return None
+        return next(iter(holders), None)
 
     @callback
     def _async_move_entity_config(
