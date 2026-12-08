@@ -571,3 +571,28 @@ async def test_mute_dropped_across_reload_after_a_volume_change(
     mock_client.async_set_volume.reset_mock()
     await mute(hass, False)
     mock_client.async_set_volume.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("reported", "muted"), [(0, True), (15, False)])
+@pytest.mark.usefixtures("hub_volume")
+async def test_mute_decided_on_first_volume_report_after_reload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+    reported: int,
+    muted: bool,
+) -> None:
+    """Test the hub's first volume report decides whether a saved mute is kept.
+
+    The hub is available a few milliseconds before it reports its volume.
+    """
+    await mute(hass, True)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    mock_client.state = STATE.evolve(volume=None)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert muted_shown(hass) is False
+
+    push(mock_client, STATE.evolve(volume=reported))
+    await hass.async_block_till_done()
+    assert muted_shown(hass) is muted

@@ -117,6 +117,8 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
         self._attr_unique_id = unique_id
         # The volume to restore on unmute, None while not muted by us.
         self._muted_volume: int | None = None
+        # A saved volume from before a restart, until the hub reports its own.
+        self._restored_muted_volume: int | None = None
         self._written = client.state
         self._received_position_ms = client.state.position_ms
         self._take_position(client.state)
@@ -125,23 +127,36 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
     async def async_added_to_hass(self) -> None:
         """Subscribe, and take back a simulated mute the hub still holds."""
         await super().async_added_to_hass()
-        if (
-            (stored := await self.async_get_last_extra_data()) is not None
-            and isinstance(volume := stored.as_dict().get("muted_volume"), int)
-            and self.snapshot.volume == 0
+        if (stored := await self.async_get_last_extra_data()) is not None and (
+            isinstance(volume := stored.as_dict().get("muted_volume"), int)
         ):
-            self._muted_volume = volume
+            self._restored_muted_volume = volume
+            self._take_back_mute(self.snapshot.volume)
+
+    def _take_back_mute(self, volume: int | None) -> None:
+        """Take back a restored mute if the hub reports it is still at zero.
+
+        The hub reports its volume just after it connects, so this waits for it.
+        """
+        if self._restored_muted_volume is None or volume is None:
+            return
+        if volume == 0:
+            self._muted_volume = self._restored_muted_volume
+        self._restored_muted_volume = None
 
     @property
     @override
     def extra_restore_state_data(self) -> _MuteStoredData:
         """Return the volume a simulated mute restores."""
+        if self._muted_volume is None:
+            return _MuteStoredData(self._restored_muted_volume)
         return _MuteStoredData(self._muted_volume)
 
     @callback
     @override
     def _handle_state(self, state: DeviceState) -> None:
         """Write the new state, unless only the position moved, as expected."""
+        self._take_back_mute(state.volume)
         received = self._received_position_ms
         self._received_position_ms = state.position_ms
         if self._position_on_course(state):
