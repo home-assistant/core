@@ -210,6 +210,14 @@ def climate_heatit_z_trm3_no_value_state_fixture() -> dict[str, Any]:
     return load_json_object_fixture("climate_heatit_z_trm3_no_value_state.json", DOMAIN)
 
 
+@pytest.fixture(name="climate_thermostat_namron_16a_touch_state")
+def climate_thermostat_namron_16a_touch_state_fixture() -> dict[str, Any]:
+    """Load the climate Namron 16A Touch thermostat node state fixture data."""
+    return load_json_object_fixture(
+        "climate_thermostat_namron_16a_touch_state.json", DOMAIN
+    )
+
+
 @pytest.fixture(name="ring_keypad_state")
 def ring_keypad_state_fixture() -> dict[str, Any]:
     """Load the Ring keypad state fixture data."""
@@ -971,6 +979,16 @@ def climate_heatit_z_trm3_fixture(client, climate_heatit_z_trm3_state) -> Node:
 def climate_heatit_z_trm2fx_fixture(client, climate_heatit_z_trm2fx_state) -> Node:
     """Mock a climate radio HEATIT Z-TRM2fx node."""
     node = Node(client, climate_heatit_z_trm2fx_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.fixture(name="climate_thermostat_namron_16a_touch")
+def climate_thermostat_namron_16a_touch_fixture(
+    client: MagicMock, climate_thermostat_namron_16a_touch_state: dict[str, Any]
+) -> Node:
+    """Mock a climate Namron 16A Touch node."""
+    node = Node(client, climate_thermostat_namron_16a_touch_state)
     client.driver.controller.nodes[node.node_id] = node
     return node
 
