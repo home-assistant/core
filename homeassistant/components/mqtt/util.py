@@ -6,9 +6,11 @@ from functools import lru_cache
 import logging
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Any
 
+from cryptography.x509 import Certificate, load_pem_x509_certificate
 import probatio
 
 from homeassistant import config as conf_util
@@ -46,7 +48,7 @@ from .const import (
     DEFAULT_QOS,
     DEFAULT_RETAIN,
     DOMAIN,
-    INVALID_PLATFORM_CONFIG_ISSUE_PREFIX,
+    YAML_ISSUE_PREFIXES,
 )
 from .models import DATA_MQTT, DATA_MQTT_AVAILABLE, ReceiveMessage
 
@@ -242,8 +244,9 @@ async def async_wait_for_mqtt_client(hass: HomeAssistant) -> bool:
 
     try:
         async with asyncio.timeout(AVAILABILITY_TIMEOUT):
-            # Await the client setup or an error state was received
-            return await state_reached_future
+            # Await the client setup or an error state was received,
+            # a timeout must not cancel the future for other waiters and retries
+            return await asyncio.shield(state_reached_future)
     except TimeoutError:
         return False
 
@@ -454,6 +457,19 @@ def get_file_path(option: str, default: str | None = None) -> str | None:
     return str(temp_dir / option)
 
 
+def load_certificate_file(certificate_file: str) -> Certificate | None:
+    """Load a PEM encoded certificate file."""
+    try:
+        with open(certificate_file, "rb") as file:
+            data = file.read()
+    except OSError:
+        return None
+    try:
+        return load_pem_x509_certificate(data)
+    except ValueError:
+        return None
+
+
 def migrate_certificate_file_to_content(file_name_or_auto: str) -> str | None:
     """Convert certificate file or setting to config entry setting."""
     if file_name_or_auto == "auto":
@@ -542,9 +558,11 @@ async def async_cleanup_device_registry(
 
 @callback
 def async_refresh_mqtt_issues(hass: HomeAssistant) -> ir.IssuesRefresh:
-    """Begin a refresh of the issues for invalid manually configured items."""
+    """Begin a refresh of the issues for manually configured items."""
     return ir.async_refresh_issues(
-        hass, DOMAIN, issue_id_pattern=INVALID_PLATFORM_CONFIG_ISSUE_PREFIX
+        hass,
+        DOMAIN,
+        issue_id_pattern="|".join(re.escape(prefix) for prefix in YAML_ISSUE_PREFIXES),
     )
 
 

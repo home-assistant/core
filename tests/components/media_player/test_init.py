@@ -28,7 +28,7 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.components.media_player.const import DATA_COMPONENT
 from homeassistant.components.websocket_api import TYPE_RESULT
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, TargetKey
+from homeassistant.const import STATE_OFF, TargetKey
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -278,7 +278,6 @@ async def test_get_image_http_fetch_failure_logging(
     debug_detail: str,
 ) -> None:
     """Test a failed fetch logs only the host at warning and the URL at debug."""
-    caplog.set_level(logging.DEBUG)
     with patch(
         "homeassistant.components.demo.media_player.DemoYoutubePlayer.media_image_url",
         url,
@@ -463,11 +462,16 @@ async def test_get_async_get_browse_image(
 
 
 async def test_media_browse(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
 ) -> None:
     """Test browsing media."""
     await async_setup_component(hass, DOMAIN, {"media_player": {"platform": "demo"}})
     await hass.async_block_till_done()
+
+    player = hass.data[DATA_COMPONENT].get_entity("media_player.browse")
+    player.async_set_context(Context(user_id="other-user-id"))
 
     client = await hass_ws_client(hass)
 
@@ -512,6 +516,7 @@ async def test_media_browse(
         "children": [],
     }
     assert mock_browse_media.mock_calls[0][1] == ("album", "abcd")
+    assert player._context.user_id == hass_admin_user.id
 
     with patch(
         "homeassistant.components.demo.media_player.DemoBrowsePlayer.async_browse_media",
@@ -762,7 +767,7 @@ async def test_group_members_available_when_off(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         "media_player",
         "turn_off",
-        {ATTR_ENTITY_ID: "media_player.group"},
+        {TargetKey.ENTITY_ID: "media_player.group"},
         blocking=True,
     )
     await hass.async_block_till_done()

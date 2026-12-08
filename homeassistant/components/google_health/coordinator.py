@@ -26,6 +26,8 @@ from google_health_api.model import (
     DailyVO2Max,
     DistanceRollupValue,
     FloorsRollupValue,
+    HeartRate,
+    HeartRateRollupValue,
     Height,
     HydrationLogRollupValue,
     NutritionLogRollupValue,
@@ -495,4 +497,52 @@ class GoogleHealthNutritionCoordinator(
         return GoogleHealthNutritionData(
             hydration=hydration_rollup.data if hydration_rollup else None,
             nutrition=nutrition_rollup.data if nutrition_rollup else None,
+        )
+
+
+@dataclass
+class GoogleHealthHeartRateData:
+    """Class to hold heart rate data."""
+
+    heart_rate: HeartRate | None = None
+    heart_rate_rollup: HeartRateRollupValue | None = None
+
+
+class GoogleHealthHeartRateCoordinator(
+    GoogleHealthDataUpdateCoordinator[GoogleHealthHeartRateData]
+):
+    """Coordinator to fetch heart rate data from Google Health API."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: GoogleHealthConfigEntry,
+        api_client: GoogleHealthApi,
+    ) -> None:
+        """Initialize the coordinator."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=f"{DOMAIN}_heart_rate",
+            update_interval=POLLING_INTERVAL,
+            entry=entry,
+            api_client=api_client,
+        )
+
+    @override
+    async def _async_fetch_data(self) -> GoogleHealthHeartRateData:
+        """Fetch latest heart rate and daily rollup in parallel."""
+        heart_rate_result, heart_rate_rollup = await asyncio.gather(
+            self.api.heart_rate.list(page_size=DEFAULT_PAGE_SIZE),
+            self.api.heart_rate.today(self.hass.config.time_zone),
+        )
+
+        heart_rate = (
+            heart_rate_result.data_points[0].data
+            if heart_rate_result.data_points
+            else None
+        )
+        return GoogleHealthHeartRateData(
+            heart_rate=heart_rate,
+            heart_rate_rollup=heart_rate_rollup.data if heart_rate_rollup else None,
         )

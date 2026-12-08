@@ -10,13 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN, ValveService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_CLOSE_VALVE,
-    SERVICE_OPEN_VALVE,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -71,8 +65,8 @@ async def test_services(
 @pytest.mark.parametrize(
     ("service", "api_method"),
     [
-        (SERVICE_OPEN_VALVE, "start_zone"),
-        (SERVICE_CLOSE_VALVE, "stop_zone"),
+        (ValveService.OPEN, "start_zone"),
+        (ValveService.CLOSE, "stop_zone"),
     ],
 )
 @pytest.mark.usefixtures("mock_added_config_entry")
@@ -89,7 +83,7 @@ async def test_valve_api_error(
         await hass.services.async_call(
             VALVE_DOMAIN,
             service,
-            service_data={ATTR_ENTITY_ID: "valve.zone_one"},
+            service_data={TargetKey.ENTITY_ID: "valve.zone_one"},
             blocking=True,
         )
 
