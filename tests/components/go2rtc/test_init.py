@@ -7,11 +7,13 @@ from http import HTTPStatus
 import logging
 from pathlib import Path
 import re
+import shutil
+import threading
 import traceback
-from typing import NamedTuple
+from typing import Any, NamedTuple
 from unittest.mock import ANY, AsyncMock, Mock, patch
 
-from aiohttp import ClientResponseError, UnixConnector, encode_basic_auth
+from aiohttp import ClientResponseError, ClientSession, UnixConnector, encode_basic_auth
 from aiohttp.client_exceptions import ClientConnectionError, ServerConnectionError
 from awesomeversion import AwesomeVersion
 from freezegun.api import FrozenDateTimeFactory
@@ -1640,6 +1642,155 @@ async def test_working_dir_removed_on_cancelled_start(
     for task in tasks:
         task.cancel()
     await asyncio.wait(tasks, timeout=5)
+
+    assert not server_dir.exists()
+
+
+@pytest.mark.usefixtures("mock_get_binary", "mock_is_docker_env", "server")
+@pytest.mark.parametrize("start_fails", [False, True])
+async def test_working_dir_removed_when_cancelled_while_session_closes(
+    hass: HomeAssistant, rest_client: AsyncMock, server_dir: Path, start_fails: bool
+) -> None:
+    """Test the working directory is removed when cancelled while the session closes."""
+    validating = asyncio.Event()
+    closing = asyncio.Event()
+
+    async def validate_server_version() -> None:
+        validating.set()
+        if start_fails:
+            raise Go2RtcVersionError("1.9.4", "1.9.5", "2.0.0")
+        await asyncio.Event().wait()
+
+    async def close(_session: object) -> None:
+        closing.set()
+        await asyncio.Event().wait()
+
+    rest_client.validate_server_version.side_effect = validate_server_version
+
+    before = asyncio.all_tasks()
+    with patch("homeassistant.components.go2rtc.ClientSession.close", close):
+        hass.async_create_task(async_setup_component(hass, DOMAIN, {DOMAIN: {}}))
+        async with asyncio.timeout(5):
+            await validating.wait()
+        tasks = asyncio.all_tasks() - before
+        assert tasks
+        if not start_fails:
+            for task in tasks:
+                task.cancel()
+        async with asyncio.timeout(5):
+            await closing.wait()
+        # Cancelled again while the session closes, as when every task is
+        # cancelled on a second SIGINT
+        tasks = asyncio.all_tasks() - before
+        for task in tasks:
+            task.cancel()
+        await asyncio.wait(tasks, timeout=5)
+        await hass.async_block_till_done()
+
+    assert not server_dir.exists()
+
+
+@pytest.mark.usefixtures("mock_get_binary", "mock_is_docker_env", "server")
+@pytest.mark.parametrize("session_closes", [True, False])
+async def test_cancelled_setup_waits_for_working_dir_removal(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    server_dir: Path,
+    session_closes: bool,
+) -> None:
+    """Test a cancelled setup waits until the working directory is removed."""
+    removing = threading.Event()
+    release = threading.Event()
+    rmtree = shutil.rmtree
+
+    def blocked_rmtree(*args: Any, **kwargs: Any) -> None:
+        removing.set()
+        release.wait(5)
+        rmtree(*args, **kwargs)
+
+    session_close = ClientSession.close
+
+    async def close(session: ClientSession) -> None:
+        if session_closes:
+            await session_close(session)
+        else:
+            await asyncio.Event().wait()
+
+    rest_client.validate_server_version.side_effect = Go2RtcVersionError(
+        "1.9.4", "1.9.5", "2.0.0"
+    )
+
+    before = asyncio.all_tasks()
+    with (
+        patch("homeassistant.components.go2rtc.shutil.rmtree", blocked_rmtree),
+        patch("homeassistant.components.go2rtc.ClientSession.close", close),
+    ):
+        hass.async_create_task(async_setup_component(hass, DOMAIN, {DOMAIN: {}}))
+        assert await hass.async_add_executor_job(removing.wait, 5)
+        tasks = asyncio.all_tasks() - before
+        assert tasks
+        for task in tasks:
+            task.cancel()
+        try:
+            _, pending = await asyncio.wait(tasks, timeout=0.2)
+        finally:
+            release.set()
+        # Still running, so the runner's cancellation waits for the removal
+        assert pending
+        await asyncio.wait(tasks, timeout=5)
+        await hass.async_block_till_done()
+
+    assert not server_dir.exists()
+
+
+@pytest.mark.usefixtures(
+    "mock_get_binary",
+    "mock_is_docker_env",
+    "mock_go2rtc_entry",
+    "rest_client",
+    "server",
+)
+async def test_working_dir_removed_when_stop_cancelled_twice(
+    hass: HomeAssistant, server_dir: Path, mock_create_subprocess: AsyncMock
+) -> None:
+    """Test the working directory is removed when the stop is cancelled twice."""
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    process = mock_create_subprocess.return_value
+    waiting = asyncio.Event()
+    exited = asyncio.Event()
+    closing = asyncio.Event()
+
+    async def wait() -> None:
+        waiting.set()
+        await exited.wait()
+
+    async def close(_session: object) -> None:
+        closing.set()
+        await asyncio.Event().wait()
+
+    process.wait.side_effect = wait
+
+    before = asyncio.all_tasks()
+    with patch("homeassistant.components.go2rtc.ClientSession.close", close):
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        try:
+            async with asyncio.timeout(5):
+                await waiting.wait()
+            # Cancelled while the stop waits for the process to exit, and
+            # again while the session closes, as on a second SIGINT
+            for task in asyncio.all_tasks() - before:
+                task.cancel()
+            async with asyncio.timeout(5):
+                await closing.wait()
+            tasks = asyncio.all_tasks() - before
+            for task in tasks:
+                task.cancel()
+            await asyncio.wait(tasks, timeout=5)
+            await hass.async_block_till_done()
+        finally:
+            exited.set()
 
     assert not server_dir.exists()
 

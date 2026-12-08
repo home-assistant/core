@@ -182,26 +182,40 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             working_dir=temp_dir,
         )
         remove_temp_dir = partial(shutil.rmtree, temp_dir, ignore_errors=True)
+
+        async def clean_up_working_dir() -> None:
+            # The removal is always waited for, so a further cancellation
+            # doesn't leave the working directory behind
+            removal = hass.loop.run_in_executor(None, remove_temp_dir)
+            try:
+                await session.close()
+            finally:
+                cancelled = False
+                while not removal.done():
+                    try:
+                        await asyncio.wait([removal])
+                    except asyncio.CancelledError:
+                        cancelled = True
+                if cancelled:
+                    raise asyncio.CancelledError
+
         try:
             await server.start()
         except asyncio.CancelledError:
             # The server is stopped or killed, but the working directory is
             # not removed yet
-            await session.close()
-            await hass.loop.run_in_executor(None, remove_temp_dir)
+            await clean_up_working_dir()
             raise
         except Exception:
             _LOGGER.warning("Could not start go2rtc server", exc_info=True)
-            await session.close()
-            await hass.loop.run_in_executor(None, remove_temp_dir)
+            await clean_up_working_dir()
             return False
 
         async def on_stop(event: Event) -> None:
             try:
                 await server.stop()
             finally:
-                await session.close()
-                await hass.loop.run_in_executor(None, remove_temp_dir)
+                await clean_up_working_dir()
 
         hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, on_stop)
 
