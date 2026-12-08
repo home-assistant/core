@@ -14,7 +14,7 @@ class Consolidation:
     moves: dict[str, tuple[str, str]] = field(default_factory=dict)
     # Entities an earlier bridge shares too, whose extra copy goes away
     dropped: set[str] = field(default_factory=set)
-    # Removed bridge: the bridge its buttons and doorbells go to
+    # Button or doorbell device of a removed bridge: the bridge it goes to
     device_moves: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -27,7 +27,7 @@ def plan_consolidation(
     bridges: Mapping[str, list[str]],
     order: list[str],
     capacity: Callable[[str], int],
-    devices: Mapping[str, int],
+    devices: Mapping[str, list[str]],
 ) -> Consolidation:
     """Pack the shared entities onto as few bridges as they need.
 
@@ -35,7 +35,7 @@ def plan_consolidation(
     already hold the most, so as few entities as possible move. Every move
     makes the Apple Home app see a new device, which is why the user is
     warned. `capacity` excludes the buttons and doorbells of a bridge, which
-    `devices` counts.
+    `devices` lists by device.
     """
     seen: set[str] = set()
     dropped: set[str] = set()
@@ -50,10 +50,10 @@ def plan_consolidation(
             current[entry_id].append(entity_id)
 
     def slots(entry_id: str) -> int:
-        return capacity(entry_id) + devices.get(entry_id, 0)
+        return capacity(entry_id) + len(devices.get(entry_id, []))
 
     def load(entry_id: str) -> int:
-        return len(current[entry_id]) + devices.get(entry_id, 0)
+        return len(current[entry_id]) + len(devices.get(entry_id, []))
 
     total = sum(load(entry_id) for entry_id in order)
     keep = order[:1]
@@ -66,17 +66,25 @@ def plan_consolidation(
 
     free = {entry_id: capacity(entry_id) - len(current[entry_id]) for entry_id in keep}
     device_moves: dict[str, str] = {}
-    # Buttons and doorbells first: unlike entities, no new bridge takes them
+    # Buttons and doorbells first: unlike entities, no new bridge takes them.
+    # Each is its own accessory, so they spread over the bridges with room.
     for entry_id in order:
-        if entry_id in keep or not (count := devices.get(entry_id, 0)):
+        if entry_id in keep or not (bridge_devices := devices.get(entry_id)):
             continue
-        target = next((k for k in keep if free[k] >= count), None)
-        if target is None:
+        left = dict(free)
+        targets: dict[str, str] = {}
+        for device_id in bridge_devices:
+            if (target := next((k for k in keep if left[k] > 0), None)) is None:
+                break
+            left[target] -= 1
+            targets[device_id] = target
+        if len(targets) < len(bridge_devices):
+            # The bridge stays rather than leave a button without one
             keep.append(entry_id)
             free[entry_id] = capacity(entry_id) - len(current[entry_id])
             continue
-        free[target] -= count
-        device_moves[entry_id] = target
+        free = left
+        device_moves.update(targets)
 
     entities = {entry_id: list(current[entry_id]) for entry_id in keep}
     moves: dict[str, tuple[str, str]] = {}

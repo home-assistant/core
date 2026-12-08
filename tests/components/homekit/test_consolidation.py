@@ -65,9 +65,23 @@ def test_plan_consolidation(
                 entities={"main": ["light.a", "light.b"]},
                 removed_bridges=["other"],
                 moves={"light.b": ("other", "main")},
-                device_moves={"other": "main"},
+                device_moves={"button_1": "main", "button_2": "main"},
             ),
             id="devices_fit",
+        ),
+        # One button to each bridge, rather than keep a bridge for them
+        pytest.param(
+            {"main": ["light.a", "light.b"], "big": ["light.c", "light.d"]},
+            {"main": 3, "big": 3, "other": 2},
+            Consolidation(
+                entities={
+                    "main": ["light.a", "light.b"],
+                    "big": ["light.c", "light.d"],
+                },
+                removed_bridges=["other"],
+                device_moves={"button_1": "main", "button_2": "big"},
+            ),
+            id="devices_spread",
         ),
         pytest.param(
             {"main": ["light.a", "light.b"], "other": ["light.c"]},
@@ -86,7 +100,13 @@ def test_plan_consolidation_moves_devices(
     expected: Consolidation,
 ) -> None:
     """Test buttons and doorbells of a removed bridge take room where they go."""
+    bridges = {**bridges, "other": bridges.get("other", [])}
     assert (
-        plan_consolidation(bridges, list(bridges), capacity.__getitem__, {"other": 2})
+        plan_consolidation(
+            bridges,
+            list(bridges),
+            capacity.__getitem__,
+            {"other": ["button_1", "button_2"]},
+        )
         == expected
     )
