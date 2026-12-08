@@ -70,7 +70,7 @@ async def test_setup_minimum(hass: HomeAssistant) -> None:
     """Test setup with the minimum configuration."""
     await setup_sensor_platform(hass)
 
-    state = hass.states.get("sensor.google_wifi_uptime")
+    state = hass.states.get("sensor.uptime")
     assert state is not None
     assert state.name == "Uptime"
     assert state.state == "1.0"
@@ -163,7 +163,7 @@ async def test_setup_get(hass: HomeAssistant) -> None:
         name="Test Wifi",
     )
 
-    state = hass.states.get("sensor.test_wifi_current_version")
+    state = hass.states.get("sensor.current_version")
     assert state is not None
     assert state.name == "Current version"
 
@@ -274,8 +274,8 @@ async def test_sensor_states_for_limited_device_data(
     """Test sensor states with leaf and speaker responses."""
     await setup_sensor_platform(hass, name="Test Wifi")
 
-    status = hass.states.get("sensor.test_wifi_status")
-    local_ip = hass.states.get("sensor.test_wifi_local_ip")
+    status = hass.states.get("sensor.status")
+    local_ip = hass.states.get("sensor.local_ip")
     assert status is not None
     assert status.state == expected_status
     assert local_ip is not None
@@ -302,7 +302,7 @@ async def test_local_ip_sensor_is_created_when_router_is_offline(
     aioclient_mock.get(RESOURCE_URL, json=UPDATED_RESPONSE)
     await setup_sensor_platform(hass)
 
-    local_ip = hass.states.get("sensor.google_wifi_local_ip")
+    local_ip = hass.states.get("sensor.local_ip")
     assert local_ip is not None
     assert local_ip.state == STATE_UNKNOWN
 
@@ -310,7 +310,7 @@ async def test_local_ip_sensor_is_created_when_router_is_offline(
     aioclient_mock.get(RESOURCE_URL, json=DEFAULT_RESPONSE)
     await fire_polling_update(hass, 31)
 
-    local_ip = hass.states.get("sensor.google_wifi_local_ip")
+    local_ip = hass.states.get("sensor.local_ip")
     assert local_ip is not None
     assert local_ip.state == "10.0.0.10"
 
@@ -331,18 +331,18 @@ async def test_sensor_updates_after_failure_and_recovery(
         exc=aiohttp.ClientConnectionError("connection refused"),
     )
     await fire_polling_update(hass, 31)
-    assert hass.states.get("sensor.test_wifi_uptime").state == STATE_UNAVAILABLE
-    assert hass.states.get("sensor.test_wifi_status").state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.uptime").state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.status").state == STATE_UNAVAILABLE
 
     aioclient_mock.clear_requests()
     aioclient_mock.get(RESOURCE_URL, json=UPDATED_RESPONSE)
     await fire_polling_update(hass, 62)
 
-    assert hass.states.get("sensor.test_wifi_current_version").state == "newVersion"
-    assert hass.states.get("sensor.test_wifi_new_version").state == "1.2.3.4"
-    assert hass.states.get("sensor.test_wifi_uptime").state == "2.0"
-    assert hass.states.get("sensor.test_wifi_local_ip").state == STATE_UNKNOWN
-    assert hass.states.get("sensor.test_wifi_status").state == "Offline"
+    assert hass.states.get("sensor.current_version").state == "newVersion"
+    assert hass.states.get("sensor.new_version").state == "1.2.3.4"
+    assert hass.states.get("sensor.uptime").state == "2.0"
+    assert hass.states.get("sensor.local_ip").state == STATE_UNKNOWN
+    assert hass.states.get("sensor.status").state == "Offline"
 
 
 @pytest.mark.usefixtures("mock_success")

@@ -189,12 +189,14 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
 
     @property
     @override
-    def suggested_object_id(self) -> str:
-        """Return an object id from the config entry title and sensor key."""
-        prefix = self.coordinator.config_entry.title
+    def suggested_object_id(self) -> str | None:
+        """Return the entity id, including a legacy YAML namespace."""
         if namespace := self.coordinator.config_entry.data.get(CONF_ENTITY_NAMESPACE):
-            prefix = f"{namespace} {prefix}"
-        return f"{prefix}_{self.entity_description.key}"
+            return (
+                f"{namespace} {self.coordinator.config_entry.title}_"
+                f"{self.entity_description.key}"
+            )
+        return super().suggested_object_id
 
     @property
     @override
