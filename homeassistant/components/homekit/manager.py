@@ -890,6 +890,8 @@ class AppleHomeManager:
             self._creating_bridge = False
         # The user may have taken over, or paused Apple Home, while it was added
         if self.data.management != MANAGEMENT_AUTO or self.paused:
+            # Done starting first, so its start does not outlive the entry
+            await self.async_wait_running(entry.entry_id)
             await self.hass.config_entries.async_remove(entry.entry_id)
             return
         if entry.entry_id not in self.data.bridges:
