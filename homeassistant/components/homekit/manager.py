@@ -1061,10 +1061,11 @@ class AppleHomeManager:
     def async_preview(self, entry_id: str | None, rules: Rules) -> Preview:
         """Return what saving the rules of a bridge, or Apple Home, would do."""
         data = self.data
-        if entry_id is None or data.management == MANAGEMENT_AUTO:
+        # The main bridge's rules stand for Apple Home while the user manages them
+        if (rules_entry := self._rules_entry(entry_id)) is None:
             scope = list(data.bridges)
         else:
-            scope = [entry_id]
+            scope = [rules_entry]
         return async_preview_rules(
             self.hass, rules, data.bridges, scope, self.accessory_entries()
         )
@@ -1073,6 +1074,8 @@ class AppleHomeManager:
         self, entry_id: str | None, rules: Rules, unmatched: Unmatched
     ) -> None:
         """Save the rules of a bridge, or Apple Home, deciding on paired entities."""
+        # The main bridge's rules stand for Apple Home while the user manages them
+        entry_id = self._rules_entry(entry_id)
         async with self._lock:
             preview = self.async_preview(entry_id, rules)
             if unmatched == Unmatched.KEEP:
@@ -1411,6 +1414,17 @@ class AppleHomeManager:
                     await self.hass.config_entries.async_set_disabled_by(
                         entry.entry_id, disabled_by
                     )
+            # One added while pausing switches off too
+            for entry in self.hass.config_entries.async_entries(
+                DOMAIN, include_ignore=False
+            ):
+                if not enabled and entry.disabled_by is None:
+                    data.paused_entries.add(entry.entry_id)
+                    self._store.async_schedule_save()
+                    with suppress(UnknownEntry):
+                        await self.hass.config_entries.async_set_disabled_by(
+                            entry.entry_id, disabled_by
+                        )
         finally:
             self._pausing = False
         if enabled:
