@@ -156,6 +156,7 @@ class NoLongerMatchesRepairFlow(RepairsFlow):
     def __init__(self, entry_id: str) -> None:
         """Initialize the flow."""
         self._entry_id = entry_id
+        self._entity_ids: set[str] = set()
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -169,7 +170,10 @@ class NoLongerMatchesRepairFlow(RepairsFlow):
 
     def _placeholders(self) -> dict[str, str]:
         manager = self.hass.data[DATA_MANAGER]
-        entity_ids = manager.no_longer_matching.get(self._entry_id, set())
+        # The choice is about these, also when more stop matching meanwhile
+        self._entity_ids = entity_ids = set(
+            manager.no_longer_matching.get(self._entry_id, set())
+        )
         return {
             "bridge": _entry_title(self.hass, self._entry_id),
             "entities": "\n".join(
@@ -183,7 +187,7 @@ class NoLongerMatchesRepairFlow(RepairsFlow):
     ) -> RepairsFlowResult:
         """Keep them shared, as exceptions."""
         await self.hass.data[DATA_MANAGER].async_resolve_no_longer_matching(
-            self._entry_id, Unmatched.KEEP
+            self._entry_id, Unmatched.KEEP, self._entity_ids
         )
         return self.async_create_entry(data={})
 
@@ -192,7 +196,7 @@ class NoLongerMatchesRepairFlow(RepairsFlow):
     ) -> RepairsFlowResult:
         """Remove them from Apple Home."""
         await self.hass.data[DATA_MANAGER].async_resolve_no_longer_matching(
-            self._entry_id, Unmatched.REMOVE
+            self._entry_id, Unmatched.REMOVE, self._entity_ids
         )
         return self.async_create_entry(data={})
 
@@ -277,6 +281,9 @@ class NewAccessoryRepairFlow(RepairsFlow):
     async def _async_add(self) -> str | None:
         """Add the accessory and wait until it runs, returning its entry."""
         manager = self.hass.data[DATA_MANAGER]
+        # Gone or renamed while the repair was open
+        if self.hass.states.get(self._entity_id) is None:
+            return None
         try:
             entry = await manager.async_create_accessory_entry(self._entity_id)
         except EntryNotCreated:
@@ -318,7 +325,9 @@ class NewAccessoryRepairFlow(RepairsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
         """Stop suggesting it."""
-        self.hass.data[DATA_MANAGER].async_dismiss_suggestion(self._entity_id)
+        # A rename meanwhile raised the repair again under the new name
+        if self.hass.states.get(self._entity_id) is not None:
+            self.hass.data[DATA_MANAGER].async_dismiss_suggestion(self._entity_id)
         return self.async_create_entry(data={})
 
 

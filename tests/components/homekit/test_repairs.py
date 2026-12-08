@@ -11,7 +11,7 @@ from pytest_homeassistant.components.repairs import (
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant.components.homekit.const import DOMAIN, STATUS_STOPPED
+from homeassistant.components.homekit.const import DATA_MANAGER, DOMAIN, STATUS_STOPPED
 from homeassistant.components.homekit.manager import AppleHomeManager
 from homeassistant.components.homekit.rules import Rules
 from homeassistant.core import HomeAssistant
@@ -309,3 +309,127 @@ async def test_new_accessory_repair_clears_when_added_elsewhere(
     )
 
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_no_longer_matches_repair_acts_on_what_it_showed(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    ws_client: AppleHomeClient,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test removing takes off only the entities the repair showed.
+
+    One that stopped matching while it was open is asked about again.
+    """
+    kitchen = area_registry.async_create("Kitchen")
+    garden = area_registry.async_create("Garden")
+    lamps = [
+        entity_registry.async_get_or_create(
+            "light", "demo", object_id, suggested_object_id=object_id
+        )
+        for object_id in ("lamp", "spot")
+    ]
+    for lamp in lamps:
+        entity_registry.async_update_entity(lamp.entity_id, area_id=kitchen.id)
+        hass.states.async_set(lamp.entity_id, "on")
+    assert await async_setup_component(hass, "repairs", {})
+    await async_setup_homekit(hass)
+    bridge_id = await async_set_up_apple_home(hass, "empty")
+    await ws_client.command(
+        type="homekit/rules/update",
+        rules=Rules(areas=frozenset({kitchen.id})).as_dict(),
+    )
+    entity_registry.async_update_entity("light.lamp", area_id=garden.id)
+    await async_reconcile(hass, freezer)
+    issue_id = f"no_longer_matches_{bridge_id}"
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    assert data["description_placeholders"]["entities"] == "- lamp"
+    entity_registry.async_update_entity("light.spot", area_id=garden.id)
+    await async_reconcile(hass, freezer)
+
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], json={"next_step_id": "remove"}
+    )
+    await hass.async_block_till_done()
+
+    assert data["type"] == "create_entry"
+    assert bridged_entities(hass, bridge_id) == {"light.spot"}
+    # Which the repair asks about again
+    assert hass.data[DATA_MANAGER].no_longer_matching == {bridge_id: {"light.spot"}}
+
+
+async def test_no_longer_matches_repair_for_a_deleted_bridge(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    ws_client: AppleHomeClient,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the repair ends quietly when its bridge was deleted while it was open."""
+    kitchen = area_registry.async_create("Kitchen")
+    lamp = entity_registry.async_get_or_create(
+        "light", "demo", "1", suggested_object_id="lamp"
+    )
+    entity_registry.async_update_entity(lamp.entity_id, area_id=kitchen.id)
+    hass.states.async_set(lamp.entity_id, "on")
+    assert await async_setup_component(hass, "repairs", {})
+    await async_setup_homekit(hass)
+    bridge_id = await async_set_up_apple_home(hass, "empty")
+    await ws_client.command(
+        type="homekit/rules/update",
+        rules=Rules(areas=frozenset({kitchen.id})).as_dict(),
+    )
+    entity_registry.async_update_entity(lamp.entity_id, area_id=None)
+    await async_reconcile(hass, freezer)
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, f"no_longer_matches_{bridge_id}")
+    await hass.config_entries.async_remove(bridge_id)
+    await hass.async_block_till_done()
+
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], json={"next_step_id": "remove"}
+    )
+
+    assert data["type"] == "create_entry"
+
+
+async def test_new_accessory_repair_for_an_entity_gone(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test adding an entity gone while the repair was open says it could not."""
+    issue_id = await _setup_with_new_lock(hass, freezer)
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    hass.states.async_remove("lock.back_door")
+
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], json={"next_step_id": "add"}
+    )
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "cannot_add"
+
+
+async def test_new_accessory_repair_ignore_after_a_rename(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test ignoring a lock renamed while the repair was open ignores no old ID."""
+    issue_id = await _setup_with_new_lock(hass, freezer)
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    hass.states.async_remove("lock.back_door")
+
+    await process_repair_fix_flow(
+        client, data["flow_id"], json={"next_step_id": "ignore"}
+    )
+
+    assert hass.data[DATA_MANAGER].data.dismissed_suggestions == set()
