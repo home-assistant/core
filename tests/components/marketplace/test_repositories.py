@@ -69,6 +69,7 @@ from homeassistant.components.marketplace.utils.validate import Validate
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir, translation
 from homeassistant.loader import IntegrationNotLoaded
+from homeassistant.util import dt as dt_util
 
 from . import (
     CategoryTestData,
@@ -3746,6 +3747,7 @@ async def test_refresh_without_the_tree_of_the_new_version(
     repository.data.last_version = "1.0.0"
     repository.data.published_tags = ["1.0.0"]
     repository.data.etag_repository = "1.0.0"
+    repository.data.default_branch = "main"
     repository.releases.objects = [GitHubReleaseModel({"tag_name": "1.0.0"})]
     repository.ref = "1.0.0"
     repository.tree = _tree(("custom_components/test/manifest.json", False))
@@ -3754,6 +3756,7 @@ async def test_refresh_without_the_tree_of_the_new_version(
 
     async def new_repository_object(*, ignore_issues: bool, force: bool) -> bool:
         repository.data.etag_repository = "2.0.0"
+        repository.data.default_branch = "next"
         return True
 
     with (
@@ -3784,9 +3787,44 @@ async def test_refresh_without_the_tree_of_the_new_version(
     assert repository.data.last_version == "1.0.0"
     assert repository.data.published_tags == ["1.0.0"]
     assert repository.data.etag_repository == "1.0.0"
+    assert repository.data.default_branch == "main"
     assert [release.tag_name for release in repository.releases.objects] == ["1.0.0"]
     assert repository.ref == "1.0.0"
     assert repository.tree_ref == "1.0.0"
+
+
+async def test_refresh_without_the_tree_keeps_a_newer_catalog_version(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a failed refresh does not put back what the catalog took over meanwhile."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.releases = True
+    repository.data.last_version = "1.0.0"
+    repository.data.last_fetched = dt_util.utc_from_timestamp(1000)
+    repository.ref = "1.0.0"
+
+    async def catalog_takes_over(_: str) -> None:
+        repository.data.last_version = "3.0.0"
+        repository.data.last_fetched = dt_util.utc_from_timestamp(2000)
+        raise MarketplaceError(
+            translation_domain=DOMAIN, translation_key="github_failed"
+        )
+
+    with (
+        patch.object(repository, "_async_update_repository_object", return_value=True),
+        patch.object(
+            repository,
+            "get_releases",
+            return_value=[GitHubReleaseModel({"tag_name": "2.0.0"})],
+        ),
+        patch.object(repository, "get_tree", side_effect=catalog_takes_over),
+    ):
+        assert await repository.common_update_data(ignore_issues=True) is False
+
+    assert repository.data.last_version == "3.0.0"
+    assert repository.data.last_fetched == dt_util.utc_from_timestamp(2000)
+    # The tree is still the one of the version the refresh started from
+    assert repository.ref == "1.0.0"
 
 
 async def test_update_that_fails_is_not_an_update(

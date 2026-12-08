@@ -1,6 +1,7 @@
 """Tests for the Marketplace setup."""
 
 import asyncio
+from contextlib import ExitStack
 from datetime import timedelta
 from http import HTTPStatus
 from pathlib import Path
@@ -304,32 +305,39 @@ async def test_custom_repository_update_waits_for_an_install(
     """Test the background refresh does not change the tree an install is reading."""
     await setup_integration(hass, mock_config_entry)
     marketplace = get_marketplace(hass)
-    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repositories = marketplace.repositories.list_installed
+    assert len(repositories) == 2
     lock = marketplace.filesystem_lock
+    # Whether each refresh held the lock, and how many waited for it then
+    refreshes: list[tuple[bool, int]] = []
 
     async def update_repository(**kwargs: Any) -> None:
-        # Held for this repository only, an install waits for one refresh
-        assert lock.locked()
+        refreshes.append((lock.locked(), len(lock._waiters or ())))
 
-    with (
-        patch.object(marketplace.repositories, "is_default", return_value=False),
-        patch.object(
-            repository, "update_repository", side_effect=update_repository
-        ) as update,
-    ):
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch.object(marketplace.repositories, "is_default", return_value=False)
+        )
+        for repository in repositories:
+            stack.enter_context(
+                patch.object(
+                    repository, "update_repository", side_effect=update_repository
+                )
+            )
         await marketplace.async_update_installed_custom_repositories()
         async with lock:
             execute = hass.async_create_task(marketplace.queue.execute())
             async with asyncio.timeout(5):
                 while not lock._waiters:
                     await asyncio.sleep(0)
-            update.assert_not_called()
+            assert not refreshes
 
         await execute
         async with asyncio.timeout(5):
             await hass.async_block_till_done(wait_background_tasks=True)
 
-    update.assert_called_once_with(ignore_issues=True)
+    # One refresh at a time waits for the lock, an install waits for that one only
+    assert refreshes == [(True, 0), (True, 0)]
     assert not lock.locked()
 
 

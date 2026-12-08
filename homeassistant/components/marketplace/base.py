@@ -1444,13 +1444,15 @@ class MarketplaceManager:
 
         repositories_to_update = 0
         repositories_updated = asyncio.Event()
+        # The queue starts them together, one at a time waits for the
+        # filesystem lock, so an install waits for one refresh, not the batch
+        refresh_lock = asyncio.Lock()
 
         async def update_repository(repository: Repository) -> None:
             """Update a repository."""
             nonlocal repositories_to_update
             try:
-                # Per repository, installs wait for one refresh, not the batch
-                async with self.filesystem_lock:
+                async with refresh_lock, self.filesystem_lock:
                     await repository.update_repository(ignore_issues=True)
             finally:
                 # A repository that fails still counts, or the wait never ends

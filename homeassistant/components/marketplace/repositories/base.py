@@ -390,6 +390,7 @@ class RepositoryData:
 # What a refresh changes before it has the tree of the version to install, the
 # etag too, or the next refresh would find nothing changed and skip it
 _REFRESHED_DATA = (
+    "default_branch",
     "downloads",
     "etag_repository",
     "last_version",
@@ -1639,6 +1640,7 @@ class Repository:
         # A new version with the tree of the old one would install the wrong files
         known = {key: getattr(self.data, key) for key in _REFRESHED_DATA}
         known_releases, known_ref = self.releases.objects, self.ref
+        known_fetched = self.data.last_fetched
 
         if not await self._async_update_repository_object(
             ignore_issues=ignore_issues, force=force
@@ -1658,8 +1660,10 @@ class Repository:
             fetched = await self._async_update_tree(ignore_issues=ignore_issues)
         finally:
             if not fetched:
-                for key, value in known.items():
-                    setattr(self.data, key, value)
+                # Unless the catalog took over a newer version meanwhile
+                if self.data.last_fetched == known_fetched:
+                    for key, value in known.items():
+                        setattr(self.data, key, value)
                 self.releases.objects, self.ref = known_releases, known_ref
         return fetched
 
