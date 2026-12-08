@@ -1,6 +1,6 @@
 """Support for KNX sensor entities."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -8,6 +8,7 @@ from typing import override
 
 from xknx.core.connection_state import XknxConnectionState, XknxConnectionType
 from xknx.devices import Device as XknxDevice, Sensor as XknxSensor
+from xknx.dpt import DPTDate, DPTDateTime
 from xknx.dpt.dpt_11 import KNXDate
 from xknx.dpt.dpt_19 import KNXDateTime
 
@@ -195,19 +196,13 @@ def _datetime_value(device: XknxSensor) -> datetime | None:
         return None
 
 
-# DPTs whose decoded value needs conversion to be used as sensor value
-_VALUE_FNS: Mapping[str, Callable[[XknxSensor], date | datetime | None]] = {
-    "11.001": _date_value,
-    "19.001": _datetime_value,
-}
-
-
-def _get_value_fn(
-    device: XknxSensor, dpt_string: str
-) -> Callable[[], StateType | date | datetime]:
+def _get_value_fn(device: XknxSensor) -> Callable[[], StateType | date | datetime]:
     """Return the function resolving the sensor value of a device."""
-    if (value_fn := _VALUE_FNS.get(dpt_string)) is not None:
-        return partial(value_fn, device)
+    dpt_class = device.sensor_value.dpt_class
+    if issubclass(dpt_class, DPTDateTime):
+        return partial(_datetime_value, device)
+    if issubclass(dpt_class, DPTDate):
+        return partial(_date_value, device)
     return device.resolve_state
 
 
@@ -269,7 +264,7 @@ class KnxYamlSensor(_KnxSensor, KnxYamlEntity):
         )
         dpt_string = self._device.sensor_value.dpt_class.dpt_number_str()
         dpt_info = get_supported_dpts()[dpt_string]
-        self._value_fn = _get_value_fn(self._device, dpt_string)
+        self._value_fn = _get_value_fn(self._device)
 
         self._attr_device_class = config.get(
             CONF_DEVICE_CLASS,
@@ -317,7 +312,7 @@ class KnxUiSensor(_KnxSensor, KnxUiEntity):
             always_callback=True,
             value_type=dpt_string,
         )
-        self._value_fn = _get_value_fn(self._device, dpt_string)
+        self._value_fn = _get_value_fn(self._device)
 
         if knx_conf.device_class:
             self._attr_device_class = try_parse_enum(
