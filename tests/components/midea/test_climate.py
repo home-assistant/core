@@ -16,17 +16,6 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_PRESET_MODE,
-    ATTR_SWING_MODE,
-    ATTR_TARGET_TEMP_STEP,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_HIGH,
@@ -38,6 +27,8 @@ from homeassistant.components.climate import (
     SWING_BOTH,
     SWING_ON,
     SWING_VERTICAL,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -103,10 +94,10 @@ async def test_midea_ac_climate_setup_and_services(
     state = hass.states.get(entity_entry.entity_id)
     assert state is not None
     assert state.state == HVACMode.AUTO
-    assert state.attributes[ATTR_CURRENT_HUMIDITY] == 50.0
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 21.0
-    assert state.attributes[ATTR_FAN_MODE] == "auto"
-    assert state.attributes[ATTR_HVAC_MODES] == [
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 50.0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 21.0
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "auto"
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
         HVACMode.OFF,
         HVACMode.AUTO,
         HVACMode.COOL,
@@ -114,12 +105,12 @@ async def test_midea_ac_climate_setup_and_services(
         HVACMode.HEAT,
         HVACMode.FAN_ONLY,
     ]
-    assert state.attributes[ATTR_MAX_TEMP] == 30
-    assert state.attributes[ATTR_MIN_TEMP] == 16
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
-    assert state.attributes[ATTR_SWING_MODE] == SWING_BOTH
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == 1.0
-    assert state.attributes[ATTR_TEMPERATURE] == 22.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 30
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 16
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] == SWING_BOTH
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 1.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.0
 
     await _assert_service_calls(
         hass,
@@ -272,8 +263,8 @@ async def test_midea_cc_climate_setup_and_services(
     state = hass.states.get(entity_entry.entity_id)
     assert state is not None
     assert state.state == HVACMode.AUTO
-    assert state.attributes[ATTR_FAN_MODE] == "high"
-    assert state.attributes[ATTR_HVAC_MODES] == [
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "high"
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
         HVACMode.OFF,
         HVACMode.FAN_ONLY,
         HVACMode.DRY,
@@ -281,9 +272,9 @@ async def test_midea_cc_climate_setup_and_services(
         HVACMode.COOL,
         HVACMode.AUTO,
     ]
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
-    assert state.attributes[ATTR_SWING_MODE] == SWING_ON
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == 0.5
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] == SWING_ON
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 0.5
 
     await _assert_service_calls(
         hass,
@@ -326,16 +317,16 @@ async def test_midea_cf_climate_setup_and_services(
     state = hass.states.get(entity_entry.entity_id)
     assert state is not None
     assert state.state == HVACMode.COOL
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 22.0
-    assert state.attributes[ATTR_HVAC_MODES] == [
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 22.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
         HVACMode.OFF,
         HVACMode.AUTO,
         HVACMode.COOL,
         HVACMode.HEAT,
     ]
-    assert state.attributes[ATTR_MAX_TEMP] == 30
-    assert state.attributes[ATTR_MIN_TEMP] == 16
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == 1.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 30
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 16
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 1.0
 
     await _assert_service_calls(
         hass,
@@ -389,17 +380,17 @@ async def test_midea_c3_climate_setup_and_services(
     state = hass.states.get(zone1.entity_id)
     assert state is not None
     assert state.state == HVACMode.AUTO
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 21.5
-    assert state.attributes[ATTR_HVAC_MODES] == [
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 21.5
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
         HVACMode.OFF,
         HVACMode.AUTO,
         HVACMode.COOL,
         HVACMode.HEAT,
     ]
-    assert state.attributes[ATTR_MAX_TEMP] == 30
-    assert state.attributes[ATTR_MIN_TEMP] == 16
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == 1.0
-    assert state.attributes[ATTR_TEMPERATURE] == 22.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 30
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 16
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 1.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.0
 
     await _assert_service_calls(
         hass,
@@ -456,12 +447,15 @@ async def test_midea_fb_climate_setup_and_services(
     state = hass.states.get(entity_entry.entity_id)
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 20.0
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.OFF, HVACMode.HEAT]
-    assert state.attributes[ATTR_MAX_TEMP] == 35
-    assert state.attributes[ATTR_MIN_TEMP] == 5
-    assert state.attributes[ATTR_PRESET_MODE] == "Comfort"
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == 1.0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.OFF,
+        HVACMode.HEAT,
+    ]
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 35
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 5
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "Comfort"
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 1.0
 
     await _assert_service_calls(
         hass,
@@ -526,7 +520,7 @@ async def test_ac_fan_mode_read_thresholds(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_climate"]
 
     assert (state := hass.states.get(entity_entry.entity_id))
-    assert state.attributes[ATTR_FAN_MODE] == expected_fan_mode
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == expected_fan_mode
 
 
 @pytest.mark.parametrize(
@@ -641,7 +635,10 @@ async def test_ac_current_humidity(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_climate"]
 
     assert (state := hass.states.get(entity_entry.entity_id))
-    assert state.attributes.get(ATTR_CURRENT_HUMIDITY) == expected_humidity
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.CURRENT_HUMIDITY)
+        == expected_humidity
+    )
 
 
 async def test_base_set_temperature_without_target_noop(
@@ -854,7 +851,7 @@ async def test_ac_hvac_action(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_climate"]
 
     assert (state := hass.states.get(entity_entry.entity_id))
-    assert state.attributes.get(ATTR_HVAC_ACTION) == expected
+    assert state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) == expected
 
 
 async def test_ac_hvac_action_follows_device_updates(
@@ -872,12 +869,17 @@ async def test_ac_hvac_action_follows_device_updates(
     ].entity_id
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes.get(ATTR_HVAC_ACTION) == HVACAction.IDLE
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) == HVACAction.IDLE
+    )
 
     device.hvac_actions[None] = MideaHVACAction.COOLING
     await set_device_attribute(device, ACAttributes.compressor_frequency, 52)
     assert (state := hass.states.get(entity_id))
-    assert state.attributes.get(ATTR_HVAC_ACTION) == HVACAction.COOLING
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION)
+        == HVACAction.COOLING
+    )
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -905,11 +907,16 @@ async def test_c3_hvac_action_per_zone(
     assert (
         zone1 := hass.states.get(entries[f"{TEST_DEVICE_ID}_climate_zone1"].entity_id)
     )
-    assert zone1.attributes.get(ATTR_HVAC_ACTION) == HVACAction.HEATING
+    assert (
+        zone1.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION)
+        == HVACAction.HEATING
+    )
     assert (
         zone2 := hass.states.get(entries[f"{TEST_DEVICE_ID}_climate_zone2"].entity_id)
     )
-    assert zone2.attributes.get(ATTR_HVAC_ACTION) == HVACAction.IDLE
+    assert (
+        zone2.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) == HVACAction.IDLE
+    )
 
 
 async def test_ac_fan_mode_invalid_type_returns_none(
@@ -934,7 +941,7 @@ async def test_ac_fan_mode_invalid_type_returns_none(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_climate"]
 
     assert (state := hass.states.get(entity_entry.entity_id))
-    assert state.attributes.get(ATTR_FAN_MODE) is None
+    assert state.attributes.get(ClimateEntityStateAttribute.FAN_MODE) is None
 
 
 async def test_cf_min_max_temperature_from_device(
@@ -1335,8 +1342,8 @@ async def test_cf_temperature_range_fallback_when_unset(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_climate"]
 
     assert (state := hass.states.get(entity_entry.entity_id))
-    assert state.attributes[ATTR_MIN_TEMP] == 16.0
-    assert state.attributes[ATTR_MAX_TEMP] == 30.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 16.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 30.0
 
 
 async def test_cc_fan_and_swing_invalid_types_return_none(
@@ -1359,8 +1366,8 @@ async def test_cc_fan_and_swing_invalid_types_return_none(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_climate"]
 
     assert (state := hass.states.get(entity_entry.entity_id))
-    assert state.attributes.get(ATTR_FAN_MODE) is None
-    assert state.attributes.get(ATTR_SWING_MODE) is None
+    assert state.attributes.get(ClimateEntityStateAttribute.FAN_MODE) is None
+    assert state.attributes.get(ClimateEntityStateAttribute.SWING_MODE) is None
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -1463,7 +1470,7 @@ async def test_fb_invalid_attribute_types_return_none(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_climate"]
 
     assert (state := hass.states.get(entity_entry.entity_id))
-    assert state.attributes.get(ATTR_PRESET_MODE) is None
+    assert state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) is None
     assert state.state == "unknown"
 
 

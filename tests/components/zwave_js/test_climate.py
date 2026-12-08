@@ -1,10 +1,12 @@
 """Test the Z-Wave JS climate platform."""
 
 import copy
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 from zwave_js_server.const import CommandClass
 from zwave_js_server.const.command_class.thermostat import (
     THERMOSTAT_OPERATING_STATE_PROPERTY,
@@ -36,6 +38,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_conversion import TemperatureConverter
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
@@ -1046,6 +1049,54 @@ async def test_thermostat_heatit_z_trm2fx(
     node.receive_event(event)
     state = hass.states.get(CLIMATE_FLOOR_THERMOSTAT_ENTITY)
     assert state
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 0
+
+
+@pytest.mark.parametrize(
+    "heatit_trm_node",
+    [
+        pytest.param("climate_heatit_z_trm6", id="z-trm6"),
+        pytest.param("climate_heatit_z_trm7", id="z-trm7"),
+        pytest.param("climate_heatit_z_trm3", id="z-trm3"),
+        pytest.param("climate_heatit_z_trm3_no_value", id="z-trm3-no-value"),
+        pytest.param("climate_heatit_z_trm2fx", id="z-trm2fx"),
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("heatit_trm_node")
+async def test_thermostat_heatit_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    integration: MockConfigEntry,
+) -> None:
+    """Test Heatit thermostats get one climate entity."""
+    await snapshot_platform(hass, entity_registry, snapshot, integration.entry_id)
+
+
+@pytest.fixture(name="climate_heatit_z_trm2fx_old_firmware")
+def climate_heatit_z_trm2fx_old_firmware_fixture(
+    client: MagicMock, climate_heatit_z_trm2fx_state: dict[str, Any]
+) -> Node:
+    """Mock a Heatit Z-TRM2fx node with firmware older than 3.0."""
+    node_state = copy.deepcopy(climate_heatit_z_trm2fx_state)
+    node_state["firmwareVersion"] = "2.9"
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.mark.usefixtures("climate_heatit_z_trm2fx_old_firmware", "integration")
+async def test_thermostat_heatit_z_trm2fx_old_firmware(hass: HomeAssistant) -> None:
+    """Test a Heatit Z-TRM2fx with firmware older than 3.0 gets a generic entity."""
+    assert hass.states.async_entity_ids(CLIMATE_DOMAIN) == [
+        CLIMATE_FLOOR_THERMOSTAT_ENTITY
+    ]
+    state = hass.states.get(CLIMATE_FLOOR_THERMOSTAT_ENTITY)
+    assert state
+    # The sensor mode parameter selects the floor sensor (endpoint 3, 28.8), but
+    # the generic climate entity does not follow it and uses the first air
+    # temperature sensor (endpoint 2).
     assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 0
 
 
