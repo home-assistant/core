@@ -11,17 +11,16 @@ from midealocal.devices.ed import DeviceAttributes as EDAttributes
 from midealocal.devices.fb import DeviceAttributes as FBAttributes
 from midealocal.exceptions import SocketException
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberEntityCapabilityAttribute,
+    NumberService,
+    NumberServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -29,8 +28,6 @@ from homeassistant.helpers import entity_registry as er
 from . import setup_integration
 from .conftest import DummyDevice, entity_entries
 from .const import TEST_DEVICE_ID
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 def _c2_device() -> DummyDevice:
@@ -62,6 +59,7 @@ def _ed_device() -> DummyDevice:
             EDAttributes.water_hardness: 120,
             EDAttributes.flushing_days: 14,
             EDAttributes.leak_water_protection_value: 500,
+            EDAttributes.salt_setting: 25,
         },
     )
 
@@ -84,8 +82,11 @@ async def _assert_service_call(
     device.calls.clear()
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            NumberServiceArgument.VALUE: value,
+        },
         blocking=True,
     )
     assert device.calls == expected_calls
@@ -129,9 +130,9 @@ async def test_c2_number_dynamic_max_and_services(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_dry_level"]
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert float(state.state) == 1
-    assert state.attributes[ATTR_MIN] == 0
-    assert state.attributes[ATTR_MAX] == 3
-    assert state.attributes[ATTR_STEP] == 1
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == 0
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 3
+    assert state.attributes[NumberEntityCapabilityAttribute.STEP] == 1
 
     await _assert_service_call(
         hass,
@@ -145,11 +146,11 @@ async def test_c2_number_dynamic_max_and_services(
         f"{TEST_DEVICE_ID}_water_temp_level"
     ]
     assert (water_state := hass.states.get(water_entry.entity_id)) is not None
-    assert water_state.attributes[ATTR_MAX] == 5
+    assert water_state.attributes[NumberEntityCapabilityAttribute.MAX] == 5
 
     seat_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_seat_temp_level"]
     assert (seat_state := hass.states.get(seat_entry.entity_id)) is not None
-    assert seat_state.attributes[ATTR_MAX] == 5
+    assert seat_state.attributes[NumberEntityCapabilityAttribute.MAX] == 5
 
 
 async def test_cd_number_static_range(
@@ -165,8 +166,8 @@ async def test_cd_number_static_range(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_vacation_days"]
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert float(state.state) == 7
-    assert state.attributes[ATTR_MIN] == 1
-    assert state.attributes[ATTR_MAX] == 360
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == 1
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 360
 
     await _assert_service_call(
         hass,
@@ -181,7 +182,7 @@ async def test_ed_number_entities(
     hass: HomeAssistant,
     mock_config_entry: Callable[[DummyDevice], MockConfigEntry],
 ) -> None:
-    """Test ED exposes water_hardness, flushing_days and leak_water_protection_value."""
+    """Test ED exposes water_hardness, flushing_days, leak_water_protection_value and salt_setting."""
     device = _ed_device()
     config_entry = mock_config_entry(device)
     with patch("homeassistant.components.midea._PLATFORMS", [Platform.NUMBER]):
@@ -191,6 +192,7 @@ async def test_ed_number_entities(
     assert f"{TEST_DEVICE_ID}_water_hardness" in entities
     assert f"{TEST_DEVICE_ID}_flushing_days" in entities
     assert f"{TEST_DEVICE_ID}_leak_water_protection_value" in entities
+    assert f"{TEST_DEVICE_ID}_salt_setting" in entities
 
     leak_entry = entities[f"{TEST_DEVICE_ID}_leak_water_protection_value"]
     await _assert_service_call(
@@ -198,6 +200,20 @@ async def test_ed_number_entities(
         leak_entry.entity_id,
         550,
         [("set_attribute", "leak_water_protection_value", 550)],
+        device,
+    )
+
+    salt_entry = entities[f"{TEST_DEVICE_ID}_salt_setting"]
+    assert (salt_state := hass.states.get(salt_entry.entity_id)) is not None
+    assert float(salt_state.state) == 25
+    assert salt_state.attributes[NumberEntityCapabilityAttribute.MIN] == 0
+    assert salt_state.attributes[NumberEntityCapabilityAttribute.MAX] == 255
+
+    await _assert_service_call(
+        hass,
+        salt_entry.entity_id,
+        30,
+        [("set_attribute", "salt_setting", 30)],
         device,
     )
 
@@ -300,7 +316,10 @@ async def test_number_set_value_raises_on_device_communication_error(
     ):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_ENTITY_ID: entity_entry.entity_id, ATTR_VALUE: 3},
+            NumberService.SET_VALUE,
+            {
+                TargetKey.ENTITY_ID: entity_entry.entity_id,
+                NumberServiceArgument.VALUE: 3,
+            },
             blocking=True,
         )

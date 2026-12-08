@@ -3,15 +3,15 @@
 import math
 from typing import Any, override
 
-from enocean_async import ERP1Telegram
-from enocean_async.esp3.packet import ESP3PacketType
-import voluptuous as vol
+from enocean_async.protocol.erp1.telegram import ERP1Telegram
+from enocean_async.protocol.esp3.packet import ESP3PacketType
+import probatio
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_ID, CONF_NAME
 from homeassistant.core import HomeAssistant
@@ -27,9 +27,13 @@ DEFAULT_NAME = "EnOcean Light"
 
 PLATFORM_SCHEMA = LIGHT_PLATFORM_SCHEMA.extend(
     {
-        vol.Optional(CONF_ID, default=[]): vol.All(cv.ensure_list, [vol.Coerce(int)]),
-        vol.Required(CONF_SENDER_ID): vol.All(cv.ensure_list, [vol.Coerce(int)]),
-        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+        probatio.Optional(CONF_ID, default=[]): probatio.All(
+            probatio.EnsureList(), [probatio.Coerce(int)]
+        ),
+        probatio.Required(CONF_SENDER_ID): probatio.All(
+            probatio.EnsureList(), [probatio.Coerce(int)]
+        ),
+        probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
     }
 )
 
@@ -66,7 +70,7 @@ class EnOceanLight(EnOceanEntity, LightEntity):
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the light source on or sets a specific dimmer value."""
-        if (brightness := kwargs.get(ATTR_BRIGHTNESS)) is not None:
+        if (brightness := kwargs.get(LightServiceArgument.BRIGHTNESS)) is not None:
             self._attr_brightness = brightness
 
         bval = math.floor(self._attr_brightness / 256.0 * 100.0)

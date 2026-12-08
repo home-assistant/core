@@ -17,17 +17,17 @@ from homeassistant.components.climate import (
     PRESET_HOME,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import AirobotConfigEntry
 from .const import DOMAIN
-from .coordinator import AirobotDataUpdateCoordinator
+from .coordinator import AirobotConfigEntry, AirobotDataUpdateCoordinator
 from .entity import AirobotEntity
 
 PARALLEL_UPDATES = 1
@@ -53,7 +53,7 @@ class AirobotClimate(AirobotEntity, ClimateEntity):
 
     _attr_name = None
     _attr_translation_key = "thermostat"
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = [HVACMode.HEAT]
     _attr_preset_modes = [PRESET_HOME, PRESET_AWAY, PRESET_BOOST]
     _attr_supported_features = (
@@ -79,7 +79,7 @@ class AirobotClimate(AirobotEntity, ClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature.
 
         If floor temperature is available, thermostat is set up for floor heating.
@@ -96,7 +96,7 @@ class AirobotClimate(AirobotEntity, ClimateEntity):
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the target temperature."""
         if self._settings.is_home_mode:
             return self._settings.setpoint_temp
@@ -131,7 +131,7 @@ class AirobotClimate(AirobotEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        temperature = kwargs[ATTR_TEMPERATURE]
+        temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
 
         try:
             if self._settings.is_home_mode:

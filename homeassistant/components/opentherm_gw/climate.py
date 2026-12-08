@@ -13,11 +13,12 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_TEMPERATURE, CONF_ID, UnitOfTemperature
+from homeassistant.const import CONF_ID, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -74,7 +75,7 @@ class OpenThermClimate(OpenThermStatusEntity, ClimateEntity):
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = [HVACMode.HEAT]
     _attr_name = None
     _attr_preset_modes = []
@@ -139,9 +140,9 @@ class OpenThermClimate(OpenThermStatusEntity, ClimateEntity):
         else:
             self._attr_hvac_action = HVACAction.IDLE
 
-        self._attr_current_temperature = status[OpenThermDataSource.THERMOSTAT].get(
-            gw_vars.DATA_ROOM_TEMP
-        )
+        self._attr_native_current_temperature = status[
+            OpenThermDataSource.THERMOSTAT
+        ].get(gw_vars.DATA_ROOM_TEMP)
         temp_upd = status[OpenThermDataSource.THERMOSTAT].get(
             gw_vars.DATA_ROOM_SETPOINT
         )
@@ -176,7 +177,7 @@ class OpenThermClimate(OpenThermStatusEntity, ClimateEntity):
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         return self._new_target_temperature or self._target_temperature
 
@@ -204,9 +205,9 @@ class OpenThermClimate(OpenThermStatusEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if ATTR_TEMPERATURE in kwargs:
-            temp = float(kwargs[ATTR_TEMPERATURE])
-            if temp == self.target_temperature:
+        if ClimateServiceArgument.TEMPERATURE in kwargs:
+            temp = float(kwargs[ClimateServiceArgument.TEMPERATURE])
+            if temp == self.native_target_temperature:
                 return
             self._new_target_temperature = await self._gateway.set_room_setpoint(temp)
             self.async_write_ha_state()

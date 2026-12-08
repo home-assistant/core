@@ -3,13 +3,18 @@
 from dataclasses import dataclass
 import re
 
-import httpx
+import httpx2
 from yarl import URL
 
 # Headers and regex for WWW-Authenticate parsing for rfc9728
 WWW_AUTHENTICATE_HEADER = "WWW-Authenticate"
 RESOURCE_METADATA_REGEXP = r'resource_metadata="([^"]+)"'
 SCOPES_REGEXP = r'scope="([^"]+)"'
+
+
+def canonical_resource_uri(url: str) -> str:
+    """Return the canonical RFC 8707 resource URI without userinfo or fragment."""
+    return str(URL(url.strip()).with_user(None).with_fragment(None))
 
 
 @dataclass
@@ -21,7 +26,7 @@ class AuthenticateHeader:
 
     @classmethod
     def from_header(
-        cls, url: str, error_response: httpx.Response
+        cls, url: str, error_response: httpx2.Response
     ) -> AuthenticateHeader | None:
         """Create AuthenticateHeader from WWW-Authenticate header."""
         if not (header := error_response.headers.get(WWW_AUTHENTICATE_HEADER)) or not (

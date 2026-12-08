@@ -6,14 +6,13 @@ from typing import TYPE_CHECKING, Any, override
 from pushover_complete import BadAPIRequestError, PushoverAPI
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.os_error import os_read_error
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from .const import (
@@ -30,6 +29,7 @@ from .const import (
     ATTR_URL,
     ATTR_URL_TITLE,
     CONF_USER_KEY,
+    DOMAIN,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -77,8 +77,8 @@ class PushoverNotificationService(BaseNotificationService):
         """Send a message to a user."""
 
         # Extract params from data dict
-        title = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
-        data = kwargs.get(ATTR_DATA) or {}
+        title = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
+        data = kwargs.get(NotifyServiceArgument.DATA) or {}
         url = data.get(ATTR_URL)
         url_title = data.get(ATTR_URL_TITLE)
         priority = data.get(ATTR_PRIORITY)
@@ -97,28 +97,25 @@ class PushoverNotificationService(BaseNotificationService):
         # Check for attachment
         if (image := data.get(ATTR_ATTACHMENT)) is not None:
             # Only allow attachments from whitelisted paths, check valid path
-            if self._hass.config.is_allowed_path(data[ATTR_ATTACHMENT]):
-                # try to open it as a normal file.
-                try:
-                    # pylint: disable-next=consider-using-with
-                    file_handle = open(data[ATTR_ATTACHMENT], "rb")
-                    # Replace the attachment identifier with file object.
-                    image = file_handle
-                # pylint: disable-next=home-assistant-action-swallowed-exception
-                except OSError as ex_val:
-                    _LOGGER.error(ex_val)
-                    # Remove attachment key to send without attachment.
-                    image = None
-            else:
-                _LOGGER.error("Path is not whitelisted")
-                # Remove attachment key to send without attachment.
-                image = None
+            if not self._hass.config.is_allowed_path(data[ATTR_ATTACHMENT]):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="attachment_not_allowed",
+                    translation_placeholders={"attachment": data[ATTR_ATTACHMENT]},
+                )
+            try:
+                # pylint: disable-next=consider-using-with
+                file_handle = open(data[ATTR_ATTACHMENT], "rb")
+            except OSError as err:
+                raise os_read_error(err, data[ATTR_ATTACHMENT]) from err
+            # Replace the attachment identifier with file object.
+            image = file_handle
 
         try:
             result = self.pushover.send_message(
                 user=self._user_key,
                 message=message,
-                device=",".join(kwargs.get(ATTR_TARGET, [])),
+                device=",".join(kwargs.get(NotifyServiceArgument.TARGET, [])),
                 title=title,
                 url=url,
                 url_title=url_title,

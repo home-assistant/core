@@ -9,6 +9,11 @@ from unittest.mock import patch
 
 from gazetteer_matcher import GazetteerMatcher, TargetReference
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
 
 from homeassistant.components import conversation
 from homeassistant.components.conversation import default_agent, gazetteer
@@ -19,13 +24,7 @@ from homeassistant.components.conversation.gazetteer import (
     join_speech,
 )
 from homeassistant.components.conversation.models import ConversationInput
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    STATE_CLOSED,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.const import STATE_CLOSED, STATE_OFF, STATE_ON, EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -39,8 +38,6 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import expose_entity
-
-from tests.common import MockConfigEntry, async_fire_time_changed, async_mock_service
 
 KITCHEN_LIGHT = "light.kitchen_ceiling"
 BEDROOM_BLINDS = "cover.bedroom_blinds"
@@ -87,9 +84,9 @@ def home(
         entity_registry.async_update_entity(
             entity_id, name=name, area_id=area.id, aliases=[er.COMPUTED_NAME]
         )
-        attributes: dict[str, str] = {ATTR_FRIENDLY_NAME: name}
+        attributes: dict[str, str] = {EntityStateAttribute.FRIENDLY_NAME: name}
         if device_class:
-            attributes[ATTR_DEVICE_CLASS] = device_class
+            attributes[EntityStateAttribute.DEVICE_CLASS] = device_class
         hass.states.async_set(entity_id, state, attributes=attributes)
 
     return kitchen
@@ -111,8 +108,8 @@ async def test_recognizes_a_misheard_name(hass: HomeAssistant) -> None:
         language="en",
         agent_id=conversation.HOME_ASSISTANT_AGENT,
     )
-    hassil_result = await agent.async_recognize_intent(user_input)
-    assert hassil_result is None or hassil_result.unmatched_entities
+    hassil_results = await agent.async_recognize_intents(user_input)
+    assert not hassil_results or hassil_results[0].unmatched_entities
 
     result = await conversation.async_converse(
         hass, "turn on the kichen lights", None, Context(), None
@@ -174,11 +171,17 @@ async def test_refusal_names_the_target(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("init_components", "home")
-@pytest.mark.parametrize("text", ["asdfgh", "do something"])
+@pytest.mark.parametrize(
+    "text", ["asdfgh", "do something", "asdfgh it", "do something with it"]
+)
 async def test_refusal_that_explains_nothing_keeps_the_default_error(
     hass: HomeAssistant, text: str
 ) -> None:
-    """Test noise still gets Home Assistant's own translated error."""
+    """Test noise still gets Home Assistant's own translated error.
+
+    A pronoun is tagged wherever it appears, so noise carrying one must not be
+    taken for a follow-up the matcher understood.
+    """
     result = await conversation.async_converse(hass, text, None, Context(), None)
 
     assert result.response.response_type is intent.IntentResponseType.ERROR
@@ -205,7 +208,7 @@ async def test_not_used_when_prefer_local_intents(hass: HomeAssistant) -> None:
         agent_id=conversation.HOME_ASSISTANT_AGENT,
     )
     with (
-        chat_session.async_get_chat_session(hass) as session,
+        chat_session.async_get_chat_session(hass, context=None) as session,
         async_get_chat_log(hass, session, user_input) as chat_log,
     ):
         assert await agent.async_handle_intents(user_input, chat_log) is None
@@ -227,10 +230,11 @@ async def test_not_used_for_other_languages(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("init_components", "home")
+@pytest.mark.parametrize("text", ["close them", "close them again", "close it now"])
 async def test_follow_up_pronoun_reuses_the_previous_target(
-    hass: HomeAssistant,
+    hass: HomeAssistant, text: str
 ) -> None:
-    """Test "them" refers to what the last successful turn targeted."""
+    """Test a follow-up pronoun refers to what the last successful turn targeted."""
     async_mock_service(hass, "cover", "open_cover")
     close_cover = async_mock_service(hass, "cover", "close_cover")
 
@@ -240,12 +244,149 @@ async def test_follow_up_pronoun_reuses_the_previous_target(
     assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
 
     result = await conversation.async_converse(
-        hass, "close them", result.conversation_id, Context(), None
+        hass, text, result.conversation_id, Context(), None
     )
 
     assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
     assert len(close_cover) == 1
     assert close_cover[0].data["entity_id"] == BEDROOM_BLINDS
+
+
+@pytest.mark.usefixtures("init_components", "home")
+@pytest.mark.parametrize("text", ["set it to red", "how hot is it"])
+async def test_a_pronoun_the_matcher_leaves_alone_is_not_a_follow_up(
+    hass: HomeAssistant, text: str
+) -> None:
+    """Test "it" the matcher never resolved does not displace hassil's error.
+
+    Only some actions take a follow-up, and "it" is a grammatical subject besides,
+    so a tagged pronoun is not on its own a sentence the gazetteer understood.
+    """
+    agent = conversation.async_get_agent(hass)
+    assert isinstance(agent, default_agent.DefaultAgent)
+
+    _, interpretation = await agent._gazetteer.async_interpret(text, "test", None)
+
+    assert not interpretation.accepted
+    assert not gazetteer.async_refers_back(interpretation)
+    assert gazetteer.async_refusal(interpretation) is None
+
+
+@pytest.mark.usefixtures("init_components", "home")
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("turn them back on", "Sorry, I'm not sure what them refers to."),
+        ("turn it off again", "Sorry, I'm not sure what it refers to."),
+    ],
+)
+async def test_an_unplaceable_pronoun_explains_itself(
+    hass: HomeAssistant, text: str, expected: str
+) -> None:
+    """Test a follow-up with nothing behind it is answered about the pronoun.
+
+    hassil reads "them back" as the name of a device and reports one nobody named.
+    """
+    result = await conversation.async_converse(hass, text, None, Context(), None)
+
+    assert result.response.response_type is intent.IntentResponseType.ERROR
+    assert result.response.error_code is intent.IntentResponseErrorCode.NO_INTENT_MATCH
+    assert result.response.speech["plain"]["speech"] == expected
+
+
+@pytest.mark.usefixtures("init_components", "home")
+async def test_a_pronoun_refused_over_the_action_names_the_target(
+    hass: HomeAssistant,
+) -> None:
+    """Test an action the antecedent cannot take is refused by naming it."""
+    async_mock_service(hass, "light", "turn_on")
+
+    result = await conversation.async_converse(
+        hass, "turn on the kichen lights", None, Context(), None
+    )
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+
+    result = await conversation.async_converse(
+        hass, "open them again", result.conversation_id, Context(), None
+    )
+
+    assert result.response.response_type is intent.IntentResponseType.ERROR
+    assert (
+        result.response.speech["plain"]["speech"]
+        == "Sorry, I can't open the lights in Kitchen; that action doesn't apply."
+    )
+
+
+@pytest.mark.usefixtures("init_components", "home")
+async def test_them_reaches_every_target_a_coordinated_command_named(
+    hass: HomeAssistant,
+) -> None:
+    """Test "them" after two commands in one sentence acts on both targets."""
+    async_mock_service(hass, "cover", "open_cover")
+    close_cover = async_mock_service(hass, "cover", "close_cover")
+
+    result = await conversation.async_converse(
+        hass, "open the garage door and side window", None, Context(), None
+    )
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+
+    result = await conversation.async_converse(
+        hass, "close them", result.conversation_id, Context(), None
+    )
+
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert [call.data["entity_id"] for call in close_cover] == [
+        GARAGE_DOOR,
+        GARAGE_SHUTTERS,
+    ]
+
+
+@pytest.mark.usefixtures("init_components", "home")
+async def test_it_is_refused_after_a_coordinated_command(hass: HomeAssistant) -> None:
+    """Test "it" names one thing, and two were named, so it picks out nothing."""
+    async_mock_service(hass, "cover", "open_cover")
+    close_cover = async_mock_service(hass, "cover", "close_cover")
+
+    result = await conversation.async_converse(
+        hass, "open the garage door and side window", None, Context(), None
+    )
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+
+    result = await conversation.async_converse(
+        hass, "close it", result.conversation_id, Context(), None
+    )
+
+    assert result.response.response_type is intent.IntentResponseType.ERROR
+    assert (
+        result.response.speech["plain"]["speech"]
+        == "Sorry, it could refer to more than one previous target."
+    )
+    assert not close_cover
+
+
+@pytest.mark.usefixtures("init_components", "home")
+async def test_them_acts_on_every_target_or_on_none(hass: HomeAssistant) -> None:
+    """Test one target the action cannot apply to holds back the rest."""
+    async_mock_service(hass, "light", "turn_off")
+    open_cover = async_mock_service(hass, "cover", "open_cover")
+
+    result = await conversation.async_converse(
+        hass,
+        "switch off the kichen lights and open the bedrom blinds",
+        None,
+        Context(),
+        None,
+    )
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+    open_cover.clear()
+
+    result = await conversation.async_converse(
+        hass, "open them", result.conversation_id, Context(), None
+    )
+
+    assert result.response.response_type is intent.IntentResponseType.ERROR
+    # The blinds could have been opened, but half a command is worse than none.
+    assert not open_cover
 
 
 @pytest.mark.usefixtures("init_components", "home")
@@ -295,7 +436,9 @@ async def test_unexposed_entities_are_not_targets(
         entry.entity_id, name="Wine Cellar Lamp", aliases=[er.COMPUTED_NAME]
     )
     hass.states.async_set(
-        entry.entity_id, STATE_ON, attributes={ATTR_FRIENDLY_NAME: "Wine Cellar Lamp"}
+        entry.entity_id,
+        STATE_ON,
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "Wine Cellar Lamp"},
     )
     expose_entity(hass, entry.entity_id, False)
     await hass.async_block_till_done()
@@ -386,7 +529,9 @@ async def test_pronoun_follows_the_area_a_turn_named(
         second, name="Kitchen Lamp", area_id="kitchen_id", aliases=[er.COMPUTED_NAME]
     )
     hass.states.async_set(
-        second, STATE_OFF, attributes={ATTR_FRIENDLY_NAME: "Kitchen Lamp"}
+        second,
+        STATE_OFF,
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "Kitchen Lamp"},
     )
     await hass.async_block_till_done()
 
@@ -532,8 +677,25 @@ async def test_a_custom_sentence_still_leaves_an_antecedent(
             "Hello from Home Assistant. Opening.",
         ),
         (["Opening", "", "  "], "Opening."),
+        (
+            ["Turned off the light", "Turned off the light"],
+            "Turned off the light.",
+        ),
+        (["Turned off the light", "Turned off the light."], "Turned off the light."),
+        (
+            ["Turned off the light", "Opening", "Turned off the light"],
+            "Turned off the light. Opening.",
+        ),
     ],
-    ids=["two_acknowledgements", "mixed_with_a_query", "already_punctuated", "empties"],
+    ids=[
+        "two_acknowledgements",
+        "mixed_with_a_query",
+        "already_punctuated",
+        "empties",
+        "repeated",
+        "repeated_with_punctuation",
+        "repeated_apart",
+    ],
 )
 def test_join_speech(parts: list[str], expected: str) -> None:
     """Test the frames of one command are spoken as sentences, not one clause."""

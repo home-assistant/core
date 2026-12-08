@@ -63,17 +63,11 @@ class ActionDPCodeNotFoundError(ServiceValidationError):
         )
 
 
-def get_device_info(device: CustomerDevice, *, initial: bool = False) -> DeviceInfo:
+def get_device_info(device: CustomerDevice) -> DeviceInfo:
     """Get device info."""
     manufacturer = "Tuya"
     model: str | None = device.product_name
     model_id: str | None = device.product_id
-
-    if initial:
-        # Note: the model is overridden via entity.device_info property
-        # when the entity is created. If no entities are generated, it will
-        # stay as unsupported
-        model = f"{device.product_name} (unsupported)"
 
     if (
         quirk := TUYA_QUIRKS_REGISTRY.get_quirk_for_device(device)
@@ -89,4 +83,14 @@ def get_device_info(device: CustomerDevice, *, initial: bool = False) -> DeviceI
         name=device.name,
         model=model,
         model_id=model_id,
+    )
+
+
+def has_multiple_switch_channels(device: CustomerDevice, channels: int) -> bool:
+    """Return if the device reports more than one indexed switch channel."""
+    return (
+        sum(
+            f"switch_{index}" in device.status_range for index in range(1, channels + 1)
+        )
+        > 1
     )

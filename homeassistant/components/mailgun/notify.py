@@ -3,20 +3,19 @@
 import logging
 from typing import Any, override
 
+import probatio
 from pymailgunner import (
     Client,
     MailgunCredentialsError,
     MailgunDomainError,
     MailgunError,
 )
-import voluptuous as vol
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_API_KEY, CONF_DOMAIN, CONF_RECIPIENT, CONF_SENDER
 from homeassistant.core import HomeAssistant
@@ -34,7 +33,10 @@ ATTR_IMAGES = "images"
 DEFAULT_SANDBOX = False
 
 PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
-    {vol.Required(CONF_RECIPIENT): vol.Email(), vol.Optional(CONF_SENDER): vol.Email()}
+    {
+        probatio.Required(CONF_RECIPIENT): probatio.Email(),
+        probatio.Optional(CONF_SENDER): probatio.Email(),
+    }
 )
 
 
@@ -96,8 +98,8 @@ class MailgunNotificationService(BaseNotificationService):
     def send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a mail to the recipient."""
 
-        subject = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
-        data = kwargs.get(ATTR_DATA)
+        subject = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
+        data = kwargs.get(NotifyServiceArgument.DATA)
         files = data.get(ATTR_IMAGES) if data else None
 
         try:

@@ -22,6 +22,7 @@
       "yd\u00b2"
     ],
     "atmospheric_pressure": [
+      "atm",
       "bar",
       "cbar",
       "hPa",
@@ -122,6 +123,7 @@
       "MJ",
       "MWh",
       "mWh",
+      "thm",
       "TWh",
       "Wh"
     ],
@@ -144,6 +146,7 @@
       "MJ",
       "MWh",
       "mWh",
+      "thm",
       "TWh",
       "Wh"
     ],
@@ -199,6 +202,7 @@
       "mm/h"
     ],
     "pressure": [
+      "atm",
       "bar",
       "cbar",
       "hPa",
@@ -279,6 +283,7 @@
       "m\u00b3"
     ],
     "volume_flow_rate": [
+      "ft\u00b3/h",
       "ft\u00b3/min",
       "gal/d",
       "gal/h",
@@ -356,6 +361,7 @@
       "yd\u00b2"
     ],
     "atmospheric_pressure": [
+      "atm",
       "bar",
       "cbar",
       "hPa",
@@ -462,6 +468,7 @@
       "MJ",
       "MWh",
       "mWh",
+      "thm",
       "TWh",
       "Wh"
     ],
@@ -484,6 +491,7 @@
       "MJ",
       "MWh",
       "mWh",
+      "thm",
       "TWh",
       "Wh"
     ],
@@ -570,6 +578,7 @@
       "mm/h"
     ],
     "pressure": [
+      "atm",
       "bar",
       "cbar",
       "hPa",
@@ -658,6 +667,7 @@
       "m\u00b3"
     ],
     "volume_flow_rate": [
+      "ft\u00b3/h",
       "ft\u00b3/min",
       "gal/d",
       "gal/h",

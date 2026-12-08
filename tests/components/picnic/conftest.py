@@ -2,23 +2,22 @@
 
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
-import json
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
+from pytest_homeassistant.typing import WebSocketGenerator
 from python_picnic_api2.models import Cart, DeliverySummary, Eta, User
 
 from homeassistant.components.picnic import CONF_COUNTRY_CODE, DOMAIN
+from homeassistant.components.picnic.const import CONF_PICNIC_DEVICE_ID
 from homeassistant.const import CONF_ACCESS_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from tests.common import MockConfigEntry, load_fixture
-from tests.typing import WebSocketGenerator
-
 ENTITY_ID = "todo.mock_title_shopping_cart"
 
-SetupDeliveryFixture = Callable[
+type SetupDeliveryFixture = Callable[
     [str, tuple[timedelta, timedelta] | None, tuple[timedelta, timedelta]],
     Awaitable[DeliverySummary],
 ]
@@ -32,8 +31,10 @@ def mock_config_entry() -> MockConfigEntry:
         data={
             CONF_ACCESS_TOKEN: "x-original-picnic-auth-token",
             CONF_COUNTRY_CODE: "NL",
+            CONF_PICNIC_DEVICE_ID: "0123456789ABCDEF",
         },
         unique_id="295-6y3-1nf4",
+        minor_version=2,
     )
 
 
@@ -44,13 +45,13 @@ def mock_picnic_api():
         client = mock.return_value
         client.session.auth_token = "3q29fpwhulzes"
         client.get_cart.return_value = Cart.from_api(
-            json.loads(load_fixture("picnic/cart.json"))
+            load_json_object_fixture("picnic/cart.json")
         )
         client.get_user.return_value = User.from_api(
-            json.loads(load_fixture("picnic/user.json"))
+            load_json_object_fixture("picnic/user.json")
         )
         client.get_deliveries.return_value = [
-            DeliverySummary.from_api(json.loads(load_fixture("picnic/delivery.json")))
+            DeliverySummary.from_api(load_json_object_fixture("picnic/delivery.json"))
         ]
         client.get_delivery_position.return_value = {}
         yield client

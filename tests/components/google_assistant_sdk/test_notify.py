@@ -9,6 +9,7 @@ from homeassistant.components import notify
 from homeassistant.components.google_assistant_sdk import DOMAIN
 from homeassistant.components.google_assistant_sdk.const import SUPPORTED_LANGUAGE_CODES
 from homeassistant.components.google_assistant_sdk.notify import broadcast_commands
+from homeassistant.components.notify import NotifyServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -41,19 +42,19 @@ async def test_broadcast_no_targets(
     )
 
     with patch(
-        "homeassistant.components.google_assistant_sdk.helpers.TextAssistant"
+        "homeassistant.components.google_assistant_sdk.helpers.TextAssistantAsync"
     ) as mock_text_assistant:
         await hass.services.async_call(
             notify.DOMAIN,
             DOMAIN,
-            {notify.ATTR_MESSAGE: message},
+            {NotifyServiceArgument.MESSAGE: message},
             blocking=True,
         )
     mock_text_assistant.assert_called_once_with(
         ExpectedCredentials(), language_code, audio_out=False
     )
     # pylint:disable-next=unnecessary-dunder-call
-    mock_text_assistant.assert_has_calls([call().__enter__().assist(expected_command)])
+    mock_text_assistant.assert_has_calls([call().__aenter__().assist(expected_command)])
 
 
 async def test_broadcast_grpc_error(
@@ -65,7 +66,7 @@ async def test_broadcast_grpc_error(
 
     with (
         patch(
-            "homeassistant.components.google_assistant_sdk.helpers.TextAssistant.assist",
+            "homeassistant.components.google_assistant_sdk.helpers.TextAssistantAsync.assist",
             side_effect=RpcError(),
         ) as mock_assist_call,
         pytest.raises(HomeAssistantError),
@@ -73,7 +74,7 @@ async def test_broadcast_grpc_error(
         await hass.services.async_call(
             notify.DOMAIN,
             DOMAIN,
-            {notify.ATTR_MESSAGE: "Dinner is served"},
+            {NotifyServiceArgument.MESSAGE: "Dinner is served"},
             blocking=True,
         )
 
@@ -122,13 +123,16 @@ async def test_broadcast_one_target(
     )
 
     with patch(
-        "homeassistant.components.google_assistant_sdk.helpers.TextAssistant.assist",
+        "homeassistant.components.google_assistant_sdk.helpers.TextAssistantAsync.assist",
         return_value=("text_response", None, b""),
     ) as mock_assist_call:
         await hass.services.async_call(
             notify.DOMAIN,
             DOMAIN,
-            {notify.ATTR_MESSAGE: message, notify.ATTR_TARGET: [target]},
+            {
+                NotifyServiceArgument.MESSAGE: message,
+                NotifyServiceArgument.TARGET: [target],
+            },
             blocking=True,
         )
     mock_assist_call.assert_called_once_with(expected_command)
@@ -146,13 +150,16 @@ async def test_broadcast_two_targets(
     expected_command1 = "broadcast to basement time for dinner"
     expected_command2 = "broadcast to master bedroom time for dinner"
     with patch(
-        "homeassistant.components.google_assistant_sdk.helpers.TextAssistant.assist",
+        "homeassistant.components.google_assistant_sdk.helpers.TextAssistantAsync.assist",
         return_value=("text_response", None, b""),
     ) as mock_assist_call:
         await hass.services.async_call(
             notify.DOMAIN,
             DOMAIN,
-            {notify.ATTR_MESSAGE: message, notify.ATTR_TARGET: [target1, target2]},
+            {
+                NotifyServiceArgument.MESSAGE: message,
+                NotifyServiceArgument.TARGET: [target1, target2],
+            },
             blocking=True,
         )
     mock_assist_call.assert_has_calls(
@@ -167,13 +174,13 @@ async def test_broadcast_empty_message(
     await setup_integration()
 
     with patch(
-        "homeassistant.components.google_assistant_sdk.helpers.TextAssistant.assist",
+        "homeassistant.components.google_assistant_sdk.helpers.TextAssistantAsync.assist",
         return_value=("text_response", None, b""),
     ) as mock_assist_call:
         await hass.services.async_call(
             notify.DOMAIN,
             DOMAIN,
-            {notify.ATTR_MESSAGE: ""},
+            {NotifyServiceArgument.MESSAGE: ""},
             blocking=True,
         )
     mock_assist_call.assert_not_called()

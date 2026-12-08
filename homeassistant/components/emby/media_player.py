@@ -1,10 +1,12 @@
 """Support to interface with the Emby API."""
 
+from collections.abc import Awaitable, Callable, Coroutine
+from functools import wraps
 import logging
-from typing import override
+from typing import Any, Concatenate, override
 
-from pyemby import EmbyServer
-import voluptuous as vol
+import probatio
+from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError, EmbyServer
 
 from homeassistant.components.media_player import (
     PLATFORM_SCHEMA as MEDIA_PLAYER_PLATFORM_SCHEMA,
@@ -22,12 +24,15 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 
 _LOGGER = logging.getLogger(__name__)
+
+DOMAIN = "emby"
 
 MEDIA_TYPE_TRAILER = "trailer"
 
@@ -47,10 +52,10 @@ SUPPORT_EMBY = (
 
 PLATFORM_SCHEMA = MEDIA_PLAYER_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_API_KEY): cv.string,
-        vol.Optional(CONF_HOST, default=DEFAULT_HOST): cv.string,
-        vol.Optional(CONF_PORT): cv.port,
-        vol.Optional(CONF_SSL, default=DEFAULT_SSL): cv.boolean,
+        probatio.Required(probatio.Secret(CONF_API_KEY)): cv.string,
+        probatio.Optional(CONF_HOST, default=DEFAULT_HOST): cv.string,
+        probatio.Optional(CONF_PORT): probatio.Port(),
+        probatio.Optional(CONF_SSL, default=DEFAULT_SSL): cv.boolean,
     }
 )
 
@@ -126,6 +131,31 @@ async def async_setup_platform(
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_START, start_emby)
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop_emby)
+
+
+def emby_command[_EmbyDeviceT: EmbyDevice, **_P](
+    func: Callable[Concatenate[_EmbyDeviceT, _P], Awaitable[None]],
+) -> Callable[Concatenate[_EmbyDeviceT, _P], Coroutine[Any, Any, None]]:
+    """Raise HomeAssistantError when an Emby command fails."""
+
+    @wraps(func)
+    async def wrapper(self: _EmbyDeviceT, *args: _P.args, **kwargs: _P.kwargs) -> None:
+        try:
+            await func(self, *args, **kwargs)
+        except EmbyAuthError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from err
+        except EmbyConnectionError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="cannot_connect"
+            ) from err
+        except EmbyError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="command_failed"
+            ) from err
+
+    return wrapper
 
 
 class EmbyDevice(MediaPlayerEntity):
@@ -307,31 +337,37 @@ class EmbyDevice(MediaPlayerEntity):
         return MediaPlayerEntityFeature(0)
 
     @override
+    @emby_command
     async def async_media_play(self) -> None:
         """Play media."""
         await self.device.media_play()
 
     @override
+    @emby_command
     async def async_media_pause(self) -> None:
         """Pause the media player."""
         await self.device.media_pause()
 
     @override
+    @emby_command
     async def async_media_stop(self) -> None:
         """Stop the media player."""
         await self.device.media_stop()
 
     @override
+    @emby_command
     async def async_media_next_track(self) -> None:
         """Send next track command."""
         await self.device.media_next()
 
     @override
+    @emby_command
     async def async_media_previous_track(self) -> None:
         """Send next track command."""
         await self.device.media_previous()
 
     @override
+    @emby_command
     async def async_media_seek(self, position: float) -> None:
         """Send seek command."""
         await self.device.media_seek(position)

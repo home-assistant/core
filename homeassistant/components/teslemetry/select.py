@@ -2,28 +2,33 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from itertools import chain
 from typing import Any, override
 
 from tesla_fleet_api import firmware_at_least
 from tesla_fleet_api.const import EnergyExportMode, EnergyOperationMode, Scope, Seat
+from tesla_fleet_api.router import VehicleRouter
 from tesla_fleet_api.teslemetry import Vehicle
 from teslemetry_stream import TeslemetryStreamVehicle
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from . import TeslemetryConfigEntry
+from .const import STEERING_WHEEL_HEAT_UNSUPPORTED_CAR_TYPES
 from .entity import (
     TeslemetryEnergyInfoEntity,
     TeslemetryRootEntity,
     TeslemetryVehiclePollingEntity,
     TeslemetryVehicleStreamEntity,
 )
-from .helpers import handle_command, handle_vehicle_command
-from .models import TeslemetryEnergyData, TeslemetryVehicleData
+from .helpers import (
+    async_remove_stale_vehicle_entities,
+    handle_command,
+    handle_vehicle_command,
+)
+from .models import TeslemetryConfigEntry, TeslemetryEnergyData, TeslemetryVehicleData
 
 OFF = "off"
 LOW = "low"
@@ -39,7 +44,7 @@ LEVEL = {OFF: 0, LOW: 1, MEDIUM: 2, HIGH: 3}
 class TeslemetrySelectEntityDescription(SelectEntityDescription):
     """Seat Heater entity description."""
 
-    select_fn: Callable[[Vehicle, int], Awaitable[Any]]
+    select_fn: Callable[[Vehicle | VehicleRouter, int], Awaitable[Any]]
     supported_fn: Callable[[dict], bool] = lambda _: True
     streaming_listener: (
         Callable[
@@ -132,10 +137,8 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetrySelectEntityDescription, ...] = (
         ),
         # Heated third row only on Model X (value 3) that actually has a third
         # row; some 5-seat Model X also report 3 but have no third row.
-        # third_row_seats is a string ("None" when absent), not a bool.
         supported_fn=lambda data: (
-            data.get("rear_seat_heaters") == 3
-            and data.get("third_row_seats", "None") != "None"
+            data.get("rear_seat_heaters") == 3 and bool(data.get("third_row_seats"))
         ),
         entity_registry_enabled_default=False,
         options=[
@@ -152,10 +155,8 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetrySelectEntityDescription, ...] = (
         ),
         # Heated third row only on Model X (value 3) that actually has a third
         # row; some 5-seat Model X also report 3 but have no third row.
-        # third_row_seats is a string ("None" when absent), not a bool.
         supported_fn=lambda data: (
-            data.get("rear_seat_heaters") == 3
-            and data.get("third_row_seats", "None") != "None"
+            data.get("rear_seat_heaters") == 3 and bool(data.get("third_row_seats"))
         ),
         entity_registry_enabled_default=False,
         options=[
@@ -171,6 +172,10 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetrySelectEntityDescription, ...] = (
             level
         ),
         streaming_listener=lambda x, y: x.listen_HvacSteeringWheelHeatLevel(y),
+        # Older Model S and X never report the level and reject the command.
+        supported_fn=lambda data: (
+            data.get("car_type") not in STEERING_WHEEL_HEAT_UNSUPPORTED_CAR_TYPES
+        ),
         options=[
             OFF,
             LOW,
@@ -214,45 +219,62 @@ async def async_setup_entry(
 ) -> None:
     """Set up the Teslemetry select platform from a config entry."""
 
-    async_add_entities(
-        chain(
-            (
-                TeslemetryVehiclePollingSelectEntity(
-                    vehicle, description, entry.runtime_data.scopes
+    vehicles_metadata = entry.runtime_data.metadata_coordinator.data.get("vehicles", {})
+    entities: list[SelectEntity] = []
+    for description in VEHICLE_DESCRIPTIONS:
+        for vehicle in entry.runtime_data.vehicles:
+            if not description.supported_fn(
+                vehicles_metadata.get(vehicle.vin, {}).get("config", {})
+            ):
+                continue
+            if description.streaming_listener is None:
+                # Polling-only feature; poll may be None (unknown), only an
+                # explicit False marks a stream-only vehicle.
+                if vehicle.poll is not False:
+                    entities.append(
+                        TeslemetryVehiclePollingSelectEntity(
+                            vehicle, description, entry.runtime_data.scopes
+                        )
+                    )
+            elif vehicle.poll or not firmware_at_least(vehicle.firmware, "2024.26"):
+                entities.append(
+                    TeslemetryVehiclePollingSelectEntity(
+                        vehicle, description, entry.runtime_data.scopes
+                    )
                 )
-                if vehicle.poll
-                or not firmware_at_least(vehicle.firmware, "2024.26")
-                or description.streaming_listener is None
-                else TeslemetryStreamingSelectEntity(
-                    vehicle, description, entry.runtime_data.scopes
+            else:
+                entities.append(
+                    TeslemetryStreamingSelectEntity(
+                        vehicle, description, entry.runtime_data.scopes
+                    )
                 )
-                for description in VEHICLE_DESCRIPTIONS
-                for vehicle in entry.runtime_data.vehicles
-                if description.supported_fn(
-                    entry.runtime_data.metadata_coordinator.data.get("vehicles", {})
-                    .get(vehicle.vin, {})
-                    .get("config", {})
-                )
-            ),
-            (
-                TeslemetryOperationSelectEntity(energysite, entry.runtime_data.scopes)
-                for energysite in entry.runtime_data.energysites
-                if energysite.info_coordinator.data.get("components_battery")
-            ),
-            (
-                TeslemetryExportRuleSelectEntity(energysite, entry.runtime_data.scopes)
-                for energysite in entry.runtime_data.energysites
-                if energysite.info_coordinator.data.get("components_battery")
-                and energysite.info_coordinator.data.get("components_solar")
-            ),
-        )
+
+    entities.extend(
+        TeslemetryOperationSelectEntity(energysite, entry.runtime_data.scopes)
+        for energysite in entry.runtime_data.energysites
+        if energysite.info_coordinator.data.get("components_battery")
     )
+    entities.extend(
+        TeslemetryExportRuleSelectEntity(energysite, entry.runtime_data.scopes)
+        for energysite in entry.runtime_data.energysites
+        if energysite.info_coordinator.data.get("components_battery")
+        and energysite.info_coordinator.data.get("components_solar")
+    )
+
+    async_remove_stale_vehicle_entities(
+        hass,
+        entry.entry_id,
+        Platform.SELECT,
+        {vehicle.vin for vehicle in entry.runtime_data.vehicles},
+        {entity.unique_id for entity in entities if entity.unique_id},
+    )
+    async_add_entities(entities)
 
 
 class TeslemetrySelectEntity(TeslemetryRootEntity, SelectEntity):
     """Parent vehicle select entity class."""
 
-    api: Vehicle
+    api: Vehicle | VehicleRouter
     entity_description: TeslemetrySelectEntityDescription
     _climate: bool = False
 
@@ -263,8 +285,14 @@ class TeslemetrySelectEntity(TeslemetryRootEntity, SelectEntity):
         level = LEVEL[option]
         # AC must be on to turn on heaters
         if level and not self._climate:
-            await handle_vehicle_command(self.api.auto_conditioning_start())
-        await handle_vehicle_command(self.entity_description.select_fn(self.api, level))
+            await handle_vehicle_command(
+                self.hass, self.config_entry, self.api.auto_conditioning_start()
+            )
+        await handle_vehicle_command(
+            self.hass,
+            self.config_entry,
+            self.entity_description.select_fn(self.api, level),
+        )
         self._attr_current_option = option
         self.async_write_ha_state()
 
@@ -335,7 +363,7 @@ class TeslemetryStreamingSelectEntity(
         )
 
         self.async_on_remove(
-            self.vehicle.stream_vehicle.listen_HvacACEnabled(self._climate_callback)
+            self.vehicle.stream_vehicle.listen_HvacPower(self._climate_callback)
         )
 
     def _value_callback(self, value: int | None) -> None:
@@ -349,9 +377,9 @@ class TeslemetryStreamingSelectEntity(
             self._attr_current_option = None
         self.async_write_ha_state()
 
-    def _climate_callback(self, value: bool | None) -> None:
+    def _climate_callback(self, value: str | None) -> None:
         """Update the value of the entity."""
-        self._climate = bool(value)
+        self._climate = value in {"On", "Precondition"}
 
 
 class TeslemetryOperationSelectEntity(TeslemetryEnergyInfoEntity, SelectEntity):
@@ -381,8 +409,9 @@ class TeslemetryOperationSelectEntity(TeslemetryEnergyInfoEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
         self.raise_for_scope(Scope.ENERGY_CMDS)
-        await handle_command(self.api.operation(option))
+        await handle_command(self.hass, self.config_entry, self.api.operation(option))
         self._attr_current_option = option
+        self.coordinator.async_set_command_value(self.key, option)
         self.async_write_ha_state()
 
 
@@ -436,7 +465,10 @@ class TeslemetryExportRuleSelectEntity(
         """Change the selected option."""
         self.raise_for_scope(Scope.ENERGY_CMDS)
         await handle_command(
-            self.api.grid_import_export(customer_preferred_export_rule=option)
+            self.hass,
+            self.config_entry,
+            self.api.grid_import_export(customer_preferred_export_rule=option),
         )
         self._attr_current_option = option
+        self.coordinator.async_set_command_value(self.key, option)
         self.async_write_ha_state()

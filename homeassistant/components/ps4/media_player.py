@@ -9,8 +9,6 @@ from pyps4_2ndscreen.media_art import TYPE_APP as PS_TYPE_APP
 import pyps4_2ndscreen.ps4 as pyps4
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_TITLE,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
@@ -32,7 +30,9 @@ from homeassistant.util.json import JsonObjectType
 
 from . import format_unique_id, load_games, save_games
 from .const import (
+    ATTR_MEDIA_CONTENT_TYPE,
     ATTR_MEDIA_IMAGE_URL,
+    ATTR_MEDIA_TITLE,
     DEFAULT_ALIAS,
     DOMAIN,
     PS4_DATA,
@@ -282,7 +282,12 @@ class PS4Device(MediaPlayerEntity):
             self._attr_media_content_type = media_type
 
             await self.hass.async_add_executor_job(self.update_list)
-            self.async_write_ha_state()
+
+            # Entities are added with update_before_add, so the poll that
+            # started this fetch can run before the entity has an entity_id.
+            # The platform writes the state it collected once it adds us.
+            if self.entity_id:
+                self.async_write_ha_state()
 
     def update_list(self) -> None:
         """Update Game List, Correct data if different."""

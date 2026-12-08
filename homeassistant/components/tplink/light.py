@@ -8,31 +8,24 @@ from typing import Any, override
 from kasa import Device, DeviceType, KasaException, LightState, Module
 from kasa.interfaces import LightEffect
 from kasa.iot import IotDevice
-import voluptuous as vol
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
     ColorMode,
     LightEntity,
     LightEntityDescription,
     LightEntityFeature,
+    LightServiceArgument,
     filter_supported_color_modes,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.typing import VolDictType
 
-from . import TPLinkConfigEntry, legacy_device_id
+from . import legacy_device_id
 from .const import DOMAIN
-from .coordinator import TPLinkDataUpdateCoordinator
+from .coordinator import TPLinkConfigEntry, TPLinkDataUpdateCoordinator
 from .entity import (
     CoordinatedTPLinkModuleEntity,
     TPLinkModuleEntityDescription,
@@ -44,80 +37,6 @@ from .entity import (
 PARALLEL_UPDATES = 0
 
 _LOGGER = logging.getLogger(__name__)
-
-SERVICE_RANDOM_EFFECT = "random_effect"
-SERVICE_SEQUENCE_EFFECT = "sequence_effect"
-
-HUE = vol.Range(min=0, max=360)
-SAT = vol.Range(min=0, max=100)
-VAL = vol.Range(min=0, max=100)
-TRANSITION = vol.Range(min=0, max=6000)
-HSV_SEQUENCE = vol.ExactSequence((HUE, SAT, VAL))
-
-BASE_EFFECT_DICT: VolDictType = {
-    vol.Optional("brightness", default=100): vol.All(
-        vol.Coerce(int), vol.Range(min=0, max=100)
-    ),
-    vol.Optional("duration", default=0): vol.All(
-        vol.Coerce(int), vol.Range(min=0, max=5000)
-    ),
-    vol.Optional("transition", default=0): vol.All(vol.Coerce(int), TRANSITION),
-    vol.Optional("segments", default=[0]): vol.All(
-        cv.ensure_list_csv,
-        vol.Length(min=1, max=80),
-        [vol.All(vol.Coerce(int), vol.Range(min=0, max=80))],
-    ),
-}
-
-SEQUENCE_EFFECT_DICT: VolDictType = {
-    **BASE_EFFECT_DICT,
-    vol.Required("sequence"): vol.All(
-        cv.ensure_list,
-        vol.Length(min=1, max=16),
-        [vol.All(vol.Coerce(tuple), HSV_SEQUENCE)],
-    ),
-    vol.Optional("repeat_times", default=0): vol.All(
-        vol.Coerce(int), vol.Range(min=0, max=10)
-    ),
-    vol.Optional("spread", default=1): vol.All(
-        vol.Coerce(int), vol.Range(min=1, max=16)
-    ),
-    vol.Optional("direction", default=4): vol.All(
-        vol.Coerce(int), vol.Range(min=1, max=4)
-    ),
-}
-
-RANDOM_EFFECT_DICT: VolDictType = {
-    **BASE_EFFECT_DICT,
-    vol.Optional("fadeoff", default=0): vol.All(
-        vol.Coerce(int), vol.Range(min=0, max=3000)
-    ),
-    vol.Optional("hue_range"): vol.All(
-        cv.ensure_list_csv, [vol.Coerce(int)], vol.ExactSequence((HUE, HUE))
-    ),
-    vol.Optional("saturation_range"): vol.All(
-        cv.ensure_list_csv, [vol.Coerce(int)], vol.ExactSequence((SAT, SAT))
-    ),
-    vol.Optional("brightness_range"): vol.All(
-        cv.ensure_list_csv, [vol.Coerce(int)], vol.ExactSequence((VAL, VAL))
-    ),
-    vol.Optional("transition_range"): vol.All(
-        cv.ensure_list_csv,
-        [vol.Coerce(int)],
-        vol.ExactSequence((TRANSITION, TRANSITION)),
-    ),
-    vol.Required("init_states"): vol.All(
-        cv.ensure_list_csv, [vol.Coerce(int)], HSV_SEQUENCE
-    ),
-    vol.Optional("random_seed", default=100): vol.All(
-        vol.Coerce(int), vol.Range(min=1, max=600)
-    ),
-    vol.Optional("backgrounds"): vol.All(
-        cv.ensure_list,
-        vol.Length(min=1, max=16),
-        [vol.All(vol.Coerce(tuple), HSV_SEQUENCE)],
-    ),
-}
 
 
 @callback
@@ -276,10 +195,10 @@ class TPLinkLightEntity(CoordinatedTPLinkModuleEntity, LightEntity):
     def _async_extract_brightness_transition(
         self, **kwargs: Any
     ) -> tuple[int | None, int | None]:
-        if (transition := kwargs.get(ATTR_TRANSITION)) is not None:
+        if (transition := kwargs.get(LightServiceArgument.TRANSITION)) is not None:
             transition = int(transition * 1_000)
 
-        if (brightness := kwargs.get(ATTR_BRIGHTNESS)) is not None:
+        if (brightness := kwargs.get(LightServiceArgument.BRIGHTNESS)) is not None:
             brightness = round((brightness * 100.0) / 255.0)
 
         if self._device.device_type is DeviceType.Dimmer and transition is None:
@@ -337,12 +256,14 @@ class TPLinkLightEntity(CoordinatedTPLinkModuleEntity, LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
         brightness, transition = self._async_extract_brightness_transition(**kwargs)
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             await self._async_set_color_temp(
-                kwargs[ATTR_COLOR_TEMP_KELVIN], brightness, transition
+                kwargs[LightServiceArgument.COLOR_TEMP_KELVIN], brightness, transition
             )
-        if ATTR_HS_COLOR in kwargs:
-            await self._async_set_hsv(kwargs[ATTR_HS_COLOR], brightness, transition)
+        if LightServiceArgument.HS_COLOR in kwargs:
+            await self._async_set_hsv(
+                kwargs[LightServiceArgument.HS_COLOR], brightness, transition
+            )
         else:
             await self._async_turn_on_with_brightness(brightness, transition)
 
@@ -350,7 +271,7 @@ class TPLinkLightEntity(CoordinatedTPLinkModuleEntity, LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        if (transition := kwargs.get(ATTR_TRANSITION)) is not None:
+        if (transition := kwargs.get(LightServiceArgument.TRANSITION)) is not None:
             transition = int(transition * 1_000)
         await self._light_module.set_state(
             LightState(light_on=False, transition=transition)
@@ -407,26 +328,6 @@ class TPLinkLightEffectEntity(TPLinkLightEntity):
 
         self._effect_module = device.modules[Module.LightEffect]
 
-    @override
-    async def async_added_to_hass(self) -> None:
-        """Call update attributes after the device is added to the platform."""
-        await super().async_added_to_hass()
-
-        self._register_effects_services()
-
-    def _register_effects_services(self) -> None:
-        if self._effect_module.has_custom_effects:
-            self.platform.async_register_entity_service(
-                SERVICE_RANDOM_EFFECT,
-                RANDOM_EFFECT_DICT,
-                "async_set_random_effect",
-            )
-            self.platform.async_register_entity_service(
-                SERVICE_SEQUENCE_EFFECT,
-                SEQUENCE_EFFECT_DICT,
-                "async_set_sequence_effect",
-            )
-
     @callback
     @override
     def _async_update_attrs(self) -> bool:
@@ -450,7 +351,7 @@ class TPLinkLightEffectEntity(TPLinkLightEntity):
         """Turn the light on."""
         brightness, transition = self._async_extract_brightness_transition(**kwargs)
         effect_off_called = False
-        if effect := kwargs.get(ATTR_EFFECT):
+        if effect := kwargs.get(LightServiceArgument.EFFECT):
             if effect in {LightEffect.LIGHT_EFFECTS_OFF, EFFECT_OFF}:
                 if self._effect_module.effect is not LightEffect.LIGHT_EFFECTS_OFF:
                     await self._effect_module.set_effect(LightEffect.LIGHT_EFFECTS_OFF)
@@ -459,24 +360,28 @@ class TPLinkLightEffectEntity(TPLinkLightEntity):
                     return
             elif effect in self._effect_module.effect_list:
                 await self._effect_module.set_effect(
-                    kwargs[ATTR_EFFECT], brightness=brightness, transition=transition
+                    kwargs[LightServiceArgument.EFFECT],
+                    brightness=brightness,
+                    transition=transition,
                 )
                 return
             else:
                 _LOGGER.error("Invalid effect %s for %s", effect, self._device.host)
                 return
 
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             if self.effect and self.effect != EFFECT_OFF and not effect_off_called:
                 # If there is an effect in progress
                 # we have to clear the effect
                 # before we can set a color temp
                 await self._effect_module.set_effect(LightEffect.LIGHT_EFFECTS_OFF)
             await self._async_set_color_temp(
-                kwargs[ATTR_COLOR_TEMP_KELVIN], brightness, transition
+                kwargs[LightServiceArgument.COLOR_TEMP_KELVIN], brightness, transition
             )
-        elif ATTR_HS_COLOR in kwargs:
-            await self._async_set_hsv(kwargs[ATTR_HS_COLOR], brightness, transition)
+        elif LightServiceArgument.HS_COLOR in kwargs:
+            await self._async_set_hsv(
+                kwargs[LightServiceArgument.HS_COLOR], brightness, transition
+            )
         else:
             await self._async_turn_on_with_brightness(brightness, transition)
 

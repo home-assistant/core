@@ -14,7 +14,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
-from homeassistant.const import ATTR_BATTERY_CHARGING, EntityCategory, Platform
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -128,7 +128,7 @@ BINARY_SENSOR_DESCRIPTIONS = [
         value_fn=lambda data: data.status.in_cleaning,
     ),
     RoborockBinarySensorDescription(
-        key=ATTR_BATTERY_CHARGING,
+        key="battery_charging",
         device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: (
@@ -278,7 +278,10 @@ class RoborockBinarySensorEntityA01(RoborockCoordinatedEntityA01, BinarySensorEn
 
     @property
     @override
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return the value reported by the sensor."""
-        value = self.coordinator.data[self.entity_description.data_protocol]
+        if (
+            value := self.coordinator.data.get(self.entity_description.data_protocol)
+        ) is None:
+            return None
         return self.entity_description.value_fn(value)

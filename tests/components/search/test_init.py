@@ -1,8 +1,12 @@
 """Tests for Search integration."""
 
 import attr
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 from pytest_unordered import unordered
 
+from homeassistant.components import automation, script
 from homeassistant.components.search import DOMAIN, ItemType, Searcher
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -14,9 +18,6 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.entity import EntityInfo
 from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry
-from tests.typing import WebSocketGenerator
 
 
 async def test_search(
@@ -107,6 +108,7 @@ async def test_search(
         suggested_object_id="wled segment 2",
         config_entry=wled_config_entry,
         device_id=wled_device.id,
+        original_name="Segment 2",
     )
     entity_registry.async_update_entity(
         wled_segment_2_entity.entity_id, area_id=bedroom_area.id
@@ -1112,6 +1114,101 @@ async def test_search(
     }
 
 
+async def test_search_script_reference_cycle(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test search follows scripts that reference each other only once."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    assert await async_setup_component(
+        hass,
+        "script",
+        {
+            "script": {
+                "script_a": {
+                    "sequence": [
+                        {
+                            "condition": "state",
+                            "entity_id": "script.script_b",
+                            "state": "on",
+                        },
+                        {"action": "light.turn_on", "entity_id": "light.kitchen"},
+                    ]
+                },
+                "script_b": {
+                    "sequence": [
+                        {
+                            "condition": "state",
+                            "entity_id": "script.script_a",
+                            "state": "on",
+                        },
+                        {"action": "light.turn_on", "entity_id": "light.hallway"},
+                    ]
+                },
+            }
+        },
+    )
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "id": "calls_script_a",
+                "alias": "Calls script A",
+                "triggers": {"trigger": "event", "event_type": "test_event"},
+                "actions": {
+                    "action": "script.turn_on",
+                    "target": {"entity_id": "script.script_a"},
+                },
+            }
+        },
+    )
+
+    client = await hass_ws_client(hass)
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "search/related",
+            "item_type": "script",
+            "item_id": "script.script_a",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    assert response["result"] == {
+        ItemType.ENTITY: unordered(
+            [
+                "light.hallway",
+                "light.kitchen",
+                "script.script_a",
+                "script.script_b",
+            ]
+        ),
+        ItemType.SCRIPT: ["script.script_b"],
+    }
+
+    await client.send_json(
+        {
+            "id": 2,
+            "type": "search/related",
+            "item_type": "automation",
+            "item_id": "automation.calls_script_a",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    assert response["result"] == {
+        ItemType.ENTITY: unordered(
+            [
+                "light.hallway",
+                "light.kitchen",
+                "script.script_a",
+                "script.script_b",
+            ]
+        ),
+        ItemType.SCRIPT: unordered(["script.script_a", "script.script_b"]),
+    }
+
+
 async def test_search_pre_migration_composite_device(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -1123,9 +1220,11 @@ async def test_search_pre_migration_composite_device(
     device records the id of the pre-migration composite. Automations and scripts
     created before the split still reference the composite id, so:
     - searching a split device must return them, but not automations or scripts
-      referencing only a sibling split, and
+      referencing only a sibling split,
     - searching such an automation or script must return the live split devices, not
-      the virtual composite id.
+      the virtual composite id, and
+    - searching the composite id itself must return the union of the splits' config
+      entries and integrations, since the restored composite spans them all.
     """
     assert await async_setup_component(hass, DOMAIN, {})
 
@@ -1219,6 +1318,16 @@ async def test_search_pre_migration_composite_device(
     }
     assert search(ItemType.AUTOMATION, "automation.composite") == expected_reverse
     assert search(ItemType.SCRIPT, "script.composite") == expected_reverse
+
+    # Searching the composite id itself resolves it to the read-only composite device,
+    # which belongs to every split's config entry, not just the base split's. Only
+    # references to the composite id match; the splits' own references do not.
+    assert search(ItemType.DEVICE, composite_device_id) == {
+        ItemType.AUTOMATION: {"automation.composite"},
+        ItemType.SCRIPT: {"script.composite"},
+        ItemType.CONFIG_ENTRY: {entry_1.entry_id, entry_2.entry_id},
+        ItemType.INTEGRATION: {"test1", "test2"},
+    }
 
 
 async def test_search_label_on_child_device(
@@ -1359,3 +1468,227 @@ async def test_search_child_devices(
         ItemType.CONFIG_ENTRY: {config_entry.entry_id},
         ItemType.INTEGRATION: {"test"},
     }
+
+
+ALL_ENTITIES = {
+    "light.enabled",
+    "light.disabled",
+    "light.disabled_area_override",
+    "light.child_enabled",
+    "light.child_disabled",
+}
+PARENT_DEVICE_DEFAULT = {"light.enabled", "light.child_enabled"}
+AREA_DEFAULT = {"light.enabled", "light.disabled_area_override", "light.child_enabled"}
+
+
+@pytest.mark.parametrize(
+    ("item_type", "item_key", "expected_default", "expected_included"),
+    [
+        pytest.param(
+            ItemType.DEVICE, "device", PARENT_DEVICE_DEFAULT, ALL_ENTITIES, id="device"
+        ),
+        pytest.param(
+            ItemType.DEVICE,
+            "child_device",
+            {"light.child_enabled"},
+            {"light.child_enabled", "light.child_disabled"},
+            id="child_device",
+        ),
+        pytest.param(ItemType.AREA, "area", AREA_DEFAULT, ALL_ENTITIES, id="area"),
+        pytest.param(ItemType.FLOOR, "floor", AREA_DEFAULT, ALL_ENTITIES, id="floor"),
+    ],
+)
+async def test_search_include_disabled_entities(
+    hass: HomeAssistant,
+    search_item_ids: dict[str, str],
+    item_type: ItemType,
+    item_key: str,
+    expected_default: set[str],
+    expected_included: set[str],
+) -> None:
+    """Test device-inherited disabled entities are only returned when requested.
+
+    A child device is searched both directly and through the area and floor it
+    inherits from its parent. Searching the child does not return the parent's
+    entities, because the parent is only resolved up.
+    """
+    item_id = search_item_ids[item_key]
+
+    searcher = Searcher(hass, {})
+    assert (
+        searcher.async_search(item_type, item_id)[ItemType.ENTITY] == expected_default
+    )
+
+    searcher = Searcher(hass, {}, include_disabled_entities=True)
+    assert (
+        searcher.async_search(item_type, item_id)[ItemType.ENTITY] == expected_included
+    )
+
+
+@pytest.mark.parametrize(
+    ("extra_msg", "expected"),
+    [
+        pytest.param({}, PARENT_DEVICE_DEFAULT, id="key_omitted"),
+        pytest.param(
+            {"include_disabled_entities": False},
+            PARENT_DEVICE_DEFAULT,
+            id="explicit_false",
+        ),
+        pytest.param(
+            {"include_disabled_entities": True}, ALL_ENTITIES, id="explicit_true"
+        ),
+    ],
+)
+async def test_search_related_include_disabled_entities_websocket(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    search_item_ids: dict[str, str],
+    extra_msg: dict[str, bool],
+    expected: set[str],
+) -> None:
+    """Test the websocket command accepts the new option, and defaults it to False."""
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "search/related",
+            "item_type": "device",
+            "item_id": search_item_ids["device"],
+        }
+        | extra_msg
+    )
+    response = await client.receive_json()
+
+    assert response["success"]
+    assert response["result"][ItemType.ENTITY] == unordered(list(expected))
+
+
+@pytest.mark.parametrize(
+    ("item_type", "extractor_name"),
+    [
+        (ItemType.AUTOMATION, "entities_in_automation"),
+        (ItemType.SCRIPT, "entities_in_script"),
+    ],
+)
+async def test_search_related_resolves_entity_registry_ids(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    item_type: ItemType,
+    extractor_name: str,
+) -> None:
+    """Related search resolves registry IDs from automations and scripts."""
+    entity = entity_registry.async_get_or_create(
+        "light", "test", "search-reference", suggested_object_id="reference"
+    )
+    module = automation if item_type == ItemType.AUTOMATION else script
+    monkeypatch.setattr(
+        module,
+        extractor_name,
+        lambda *_: [entity.id, "light.missing", "0" * 32],
+    )
+
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    result = Searcher(hass, {}).async_search(item_type, f"{item_type}.test")
+    assert result[ItemType.ENTITY] == {entity.entity_id, "light.missing"}
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "search/related",
+            "item_type": item_type,
+            "item_id": f"{item_type}.test",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    assert response["result"][ItemType.ENTITY] == unordered(
+        [entity.entity_id, "light.missing"]
+    )
+
+
+@pytest.mark.parametrize("item_type", [ItemType.AUTOMATION, ItemType.SCRIPT])
+async def test_search_related_real_device_action_registry_ids(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
+    item_type: ItemType,
+) -> None:
+    """Find entities from real automation and script device-action configs."""
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={("test", "search-registry-device-action")},
+    )
+    entity = entity_registry.async_get_or_create(
+        "light",
+        "test",
+        "search-registry-device-action",
+        suggested_object_id="registry_device_action",
+        config_entry=config_entry,
+        device_id=device.id,
+    )
+
+    # UI-created device actions store registry UUIDs rather than entity IDs.
+    device_action = {
+        "domain": "light",
+        "device_id": device.id,
+        "entity_id": entity.id,
+        "type": "turn_on",
+    }
+    assert entity.id != entity.entity_id
+
+    if item_type == ItemType.AUTOMATION:
+        component = "automation"
+        config = {
+            component: [
+                {
+                    "alias": "registry_device_action",
+                    "trigger": {
+                        "platform": "template",
+                        "value_template": "true",
+                    },
+                    "action": [device_action],
+                }
+            ]
+        }
+    else:
+        component = "script"
+        config = {
+            component: {
+                "registry_device_action": {"sequence": [device_action]},
+            }
+        }
+
+    assert await async_setup_component(hass, component, config)
+    await hass.async_block_till_done()
+    item_id = f"{component}.registry_device_action"
+    assert hass.states.get(item_id) is not None
+
+    # Read references from actual loaded configurations, not mocked extractors.
+    references = (
+        automation.entities_in_automation(hass, item_id)
+        if item_type == ItemType.AUTOMATION
+        else script.entities_in_script(hass, item_id)
+    )
+    assert entity.id in references or entity.entity_id in references
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    assert Searcher(hass, {}).async_search(item_type, item_id)[ItemType.ENTITY] == {
+        entity.entity_id
+    }
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "search/related",
+            "item_type": item_type,
+            "item_id": item_id,
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"], response
+    assert response["result"][ItemType.ENTITY] == unordered([entity.entity_id])

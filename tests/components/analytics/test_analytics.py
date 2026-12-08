@@ -9,6 +9,15 @@ from unittest.mock import AsyncMock, Mock, patch
 import aiohttp
 from awesomeversion import AwesomeVersion
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockModule,
+    async_fire_time_changed,
+    mock_integration,
+    mock_platform,
+)
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 from syrupy.matchers import path_type
 
@@ -35,23 +44,13 @@ from homeassistant.components.analytics.const import (
 from homeassistant.components.number import NumberDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
-from homeassistant.const import ATTR_ASSUMED_STATE, EntityCategory
+from homeassistant.const import EntityCategory, EntityStateAttribute
 from homeassistant.core import HomeAssistant, ReleaseChannel
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.loader import IntegrationNotFound
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-
-from tests.common import (
-    MockConfigEntry,
-    MockModule,
-    async_fire_time_changed,
-    mock_integration,
-    mock_platform,
-)
-from tests.test_util.aiohttp import AiohttpClientMocker
-from tests.typing import ClientSessionGenerator
 
 SNAPSHOT_ENDPOINT_URL = SNAPSHOT_DEFAULT_URL + SNAPSHOT_URL_PATH
 
@@ -1234,7 +1233,9 @@ async def test_devices_payload_with_entities(
         has_entity_name=True,
         suggested_object_id="hue_2",
     )
-    hass.states.async_set("light.hue_2", "on", {ATTR_ASSUMED_STATE: True})
+    hass.states.async_set(
+        "light.hue_2", "on", {EntityStateAttribute.ASSUMED_STATE: True}
+    )
     # Entity from a different integration
     entity_registry.async_get_or_create(
         domain="light",

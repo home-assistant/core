@@ -18,28 +18,33 @@ from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.value import Value as ZwaveValue
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_NONE,
     ClimateEntity,
+    ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
+from homeassistant.const import PRECISION_TENTHS, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import DOMAIN
-from .discovery import ZwaveDiscoveryInfo
 from .discovery_data_template import DynamicCurrentTempClimateDataTemplate
-from .entity import ZWaveBaseEntity
+from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .helpers import get_value_of_zwave_value
-from .models import ZwaveJSConfigEntry
+from .models import (
+    FirmwareVersionRange,
+    NewZWaveDiscoverySchema,
+    ValueType,
+    ZwaveJSConfigEntry,
+    ZWaveValueDiscoverySchema,
+    ZwaveValueID,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -100,16 +105,13 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_climate(info: ZwaveDiscoveryInfo) -> None:
+    def async_add_climate(info: NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Climate."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        entities: list[ZWaveBaseEntity] = []
-        if info.platform_hint == "dynamic_current_temp":
-            entities.append(DynamicCurrentTempClimate(config_entry, driver, info))
-        else:
-            entities.append(ZWaveClimate(config_entry, driver, info))
-
+        entities: list[ZWaveBaseEntity] = [
+            info.entity_class(config_entry, driver, info)
+        ]
         async_add_entities(entities)
 
     config_entry.async_on_unload(
@@ -127,7 +129,10 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
     _attr_precision = PRECISION_TENTHS
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize thermostat."""
         super().__init__(config_entry, driver, info)
@@ -271,8 +276,8 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
     @property
     @override
-    def temperature_unit(self) -> str:
-        """Return the unit of measurement used by the platform."""
+    def native_temperature_unit(self) -> str:
+        """Return the unit of measurement the entity reports temperatures in."""
         if (
             self._unit_value
             and self._unit_value.metadata.unit
@@ -322,13 +327,13 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return get_value_of_zwave_value(self._current_temp)
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         if (
             self._current_mode and self._current_mode.value is None
@@ -343,7 +348,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
     @property
     @override
-    def target_temperature_high(self) -> float | None:
+    def native_target_temperature_high(self) -> float | None:
         """Return the highbound target temperature we try to reach."""
         if (
             self._current_mode and self._current_mode.value is None
@@ -358,7 +363,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
     @property
     @override
-    def target_temperature_low(self) -> float | None:
+    def native_target_temperature_low(self) -> float | None:
         """Return the lowbound target temperature we try to reach."""
         if (
             self._current_mode and self._current_mode.value is None
@@ -439,12 +444,14 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
             temp = self._setpoint_value_or_raise(self._current_mode_setpoint_enums[0])
             if temp.metadata.min:
                 min_temp = temp.metadata.min
-                base_unit = self.temperature_unit
+                base_unit = self.native_temperature_unit
         # In case of any error, we fallback to the default
         except IndexError, ValueError, TypeError:
             pass
 
-        return TemperatureConverter.convert(min_temp, base_unit, self.temperature_unit)
+        return TemperatureConverter.convert(
+            min_temp, base_unit, self.native_temperature_unit
+        )
 
     @property
     @override
@@ -456,12 +463,14 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
             temp = self._setpoint_value_or_raise(self._current_mode_setpoint_enums[0])
             if temp.metadata.max:
                 max_temp = temp.metadata.max
-                base_unit = self.temperature_unit
+                base_unit = self.native_temperature_unit
         # In case of any error, we fallback to the default
         except IndexError, ValueError, TypeError:
             pass
 
-        return TemperatureConverter.convert(max_temp, base_unit, self.temperature_unit)
+        return TemperatureConverter.convert(
+            max_temp, base_unit, self.native_temperature_unit
+        )
 
     @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
@@ -480,10 +489,25 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
         await self._async_set_value(self._fan_mode, new_state)
 
+    def _round_setpoint(self, temp: float) -> float:
+        """Round Fahrenheit setpoints to the nearest half degree.
+
+        Z-Wave derives the encoded precision from the float itself, so an
+        unrounded unit conversion becomes a 4-byte payload some nodes
+        mis-parse. Fahrenheit thermostats step in half degrees at best.
+        Precision for other units is left to Z-Wave JS. Clamp afterwards in
+        case rounding pushed an already-validated value outside the device's
+        range.
+        """
+        if self.native_temperature_unit != UnitOfTemperature.FAHRENHEIT:
+            return temp
+        rounded = round(temp * 2) / 2
+        return min(max(rounded, self.min_temp), self.max_temp)
+
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        hvac_mode: HVACMode | None = kwargs.get(ATTR_HVAC_MODE)
+        hvac_mode: HVACMode | None = kwargs.get(ClimateServiceArgument.HVAC_MODE)
 
         if hvac_mode is not None:
             await self.async_set_hvac_mode(hvac_mode)
@@ -491,9 +515,9 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
             setpoint: ZwaveValue = self._setpoint_value_or_raise(
                 self._current_mode_setpoint_enums[0]
             )
-            target_temp: float | None = kwargs.get(ATTR_TEMPERATURE)
+            target_temp: float | None = kwargs.get(ClimateServiceArgument.TEMPERATURE)
             if target_temp is not None:
-                await self._async_set_value(setpoint, target_temp)
+                await self._async_set_value(setpoint, self._round_setpoint(target_temp))
         elif len(self._current_mode_setpoint_enums) == 2:
             setpoint_low: ZwaveValue = self._setpoint_value_or_raise(
                 self._current_mode_setpoint_enums[0]
@@ -501,12 +525,20 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
             setpoint_high: ZwaveValue = self._setpoint_value_or_raise(
                 self._current_mode_setpoint_enums[1]
             )
-            target_temp_low: float | None = kwargs.get(ATTR_TARGET_TEMP_LOW)
-            target_temp_high: float | None = kwargs.get(ATTR_TARGET_TEMP_HIGH)
+            target_temp_low: float | None = kwargs.get(
+                ClimateServiceArgument.TARGET_TEMP_LOW
+            )
+            target_temp_high: float | None = kwargs.get(
+                ClimateServiceArgument.TARGET_TEMP_HIGH
+            )
             if target_temp_low is not None:
-                await self._async_set_value(setpoint_low, target_temp_low)
+                await self._async_set_value(
+                    setpoint_low, self._round_setpoint(target_temp_low)
+                )
             if target_temp_high is not None:
-                await self._async_set_value(setpoint_high, target_temp_high)
+                await self._async_set_value(
+                    setpoint_high, self._round_setpoint(target_temp_high)
+                )
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
@@ -590,7 +622,10 @@ class DynamicCurrentTempClimate(ZWaveClimate):
     """Thermostat that dynamically uses a different Zwave Value for current temp."""
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize thermostat."""
         super().__init__(config_entry, driver, info)
@@ -600,10 +635,186 @@ class DynamicCurrentTempClimate(ZWaveClimate):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         assert self.info.platform_data
         val = get_value_of_zwave_value(
             self.data_template.current_temperature_value(self.info.platform_data)
         )
-        return val if val is not None else super().current_temperature
+        return val if val is not None else super().native_current_temperature
+
+
+THERMOSTAT_MODE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.THERMOSTAT_MODE},
+    property={THERMOSTAT_MODE_PROPERTY},
+    type={ValueType.NUMBER},
+)
+
+DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION = ClimateEntityDescription(
+    key="dynamic_current_temp"
+)
+
+# The device-specific schemas must come before the generic ones, since the
+# generic thermostat mode schema also matches their primary value.
+DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    # Heatit Z-TRM6 / Z-TRM7 (same sensor-mode / endpoint mapping)
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        manufacturer_id={0x019B},
+        product_id={0x3001, 0x3006},
+        product_type={0x0030},
+        primary_value=THERMOSTAT_MODE_SCHEMA,
+        data_template=DynamicCurrentTempClimateDataTemplate(
+            lookup_table={
+                # Floor sensor
+                "Floor": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=4,
+                ),
+                # Internal sensor
+                "Internal": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                # Internal with limit by floor sensor
+                "Internal with floor limit": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                # External sensor (connected to device)
+                "External": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=3,
+                ),
+                # External sensor (connected to device) with
+                # limit by floor sensor (2x sensors)
+                "External with floor limit": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=3,
+                ),
+                # PWER - Power regulator mode (no sensor used).
+                # This mode is not supported by the climate entity.
+                # Heating is set by adjusting parameter 25.
+                # P25: Set % of time the relay should be active when using PWER mode.
+                # (30-minute duty cycle)
+                # Use the air temperature as current temperature in the climate entity
+                # as we have nothing else.
+                "Power regulator": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+            },
+            dependent_value=ZwaveValueID(
+                property_=2, command_class=CommandClass.CONFIGURATION, endpoint=0
+            ),
+        ),
+        entity_description=DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION,
+        entity_class=DynamicCurrentTempClimate,
+    ),
+    # Heatit Z-TRM3
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        manufacturer_id={0x019B},
+        product_id={0x0203},
+        product_type={0x0003},
+        primary_value=THERMOSTAT_MODE_SCHEMA,
+        data_template=DynamicCurrentTempClimateDataTemplate(
+            lookup_table={
+                # Internal Sensor
+                "A": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                "AF": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                # External Sensor
+                "A2": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=3,
+                ),
+                "A2F": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=3,
+                ),
+                # Floor sensor
+                "F": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=4,
+                ),
+            },
+            dependent_value=ZwaveValueID(
+                property_=2, command_class=CommandClass.CONFIGURATION, endpoint=0
+            ),
+        ),
+        entity_description=DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION,
+        entity_class=DynamicCurrentTempClimate,
+    ),
+    # Heatit Z-TRM2fx
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        manufacturer_id={0x019B},
+        product_id={0x0202},
+        product_type={0x0003},
+        firmware_version_range=FirmwareVersionRange(min="3.0"),
+        primary_value=THERMOSTAT_MODE_SCHEMA,
+        data_template=DynamicCurrentTempClimateDataTemplate(
+            lookup_table={
+                # External Sensor
+                "A2": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                "A2F": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                # Floor sensor
+                "F": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=3,
+                ),
+            },
+            dependent_value=ZwaveValueID(
+                property_=2, command_class=CommandClass.CONFIGURATION, endpoint=0
+            ),
+        ),
+        entity_description=DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION,
+        entity_class=DynamicCurrentTempClimate,
+    ),
+    # thermostats supporting mode (and optional setpoint)
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        primary_value=THERMOSTAT_MODE_SCHEMA,
+        entity_description=ClimateEntityDescription(key="thermostat_mode"),
+        entity_class=ZWaveClimate,
+    ),
+    # thermostats supporting setpoint only (and thus not mode)
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.THERMOSTAT_SETPOINT},
+            property={THERMOSTAT_SETPOINT_PROPERTY},
+            type={ValueType.NUMBER},
+        ),
+        # mode must not be present to prevent dupes
+        absent_values=[THERMOSTAT_MODE_SCHEMA],
+        entity_description=ClimateEntityDescription(key="thermostat_setpoint"),
+        entity_class=ZWaveClimate,
+    ),
+]

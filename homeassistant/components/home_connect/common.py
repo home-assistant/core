@@ -1,16 +1,16 @@
 """Common callbacks for all Home Connect platforms."""
 
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from functools import partial
 from typing import cast
 
 from aiohomeconnect.model import EventKey
 
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.entity import Entity, EntityDescription
+from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
@@ -48,7 +48,7 @@ def _create_option_entities(
     known_entity_unique_ids: dict[str, str],
     get_option_entities_for_appliance: Callable[
         [HomeConnectApplianceCoordinator, er.EntityRegistry],
-        Sequence[HomeConnectEntity],
+        list[HomeConnectEntity],
     ],
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
@@ -74,11 +74,11 @@ def _handle_paired_or_connected_appliance(
     entry: HomeConnectConfigEntry,
     known_entity_unique_ids: dict[str, str],
     get_entities_for_appliance: Callable[
-        [HomeConnectApplianceCoordinator], Sequence[Entity]
+        [HomeConnectApplianceCoordinator], list[HomeConnectEntity]
     ],
     get_option_entities_for_appliance: Callable[
         [HomeConnectApplianceCoordinator, er.EntityRegistry],
-        Sequence[HomeConnectEntity],
+        list[HomeConnectEntity],
     ]
     | None,
     changed_options_listener_remove_callbacks: dict[str, list[Callable[[], None]]],
@@ -91,7 +91,7 @@ def _handle_paired_or_connected_appliance(
     when they are turned off, so we need to check if the entities have been added
     already or it is the first time we see them when the appliance is connected.
     """
-    entities: list[Entity] = []
+    entities: list[HomeConnectEntity] = []
     entity_registry = er.async_get(hass)
     for appliance_coordinator in entry.runtime_data.appliance_coordinators.values():
         appliance_ha_id = appliance_coordinator.data.info.ha_id
@@ -130,7 +130,6 @@ def _handle_paired_or_connected_appliance(
                             event_key,
                         )
                     )
-                    entry.async_on_unload(changed_options_listener_remove_callback)
                     callbacks_for_appliance.append(
                         changed_options_listener_remove_callback
                     )
@@ -161,12 +160,12 @@ def setup_home_connect_entry(
     hass: HomeAssistant,
     entry: HomeConnectConfigEntry,
     get_entities_for_appliance: Callable[
-        [HomeConnectApplianceCoordinator], Sequence[Entity]
+        [HomeConnectApplianceCoordinator], list[HomeConnectEntity]
     ],
     async_add_entities: AddConfigEntryEntitiesCallback,
     get_option_entities_for_appliance: Callable[
         [HomeConnectApplianceCoordinator, er.EntityRegistry],
-        Sequence[HomeConnectEntity],
+        list[HomeConnectEntity],
     ]
     | None = None,
 ) -> None:
@@ -175,6 +174,15 @@ def setup_home_connect_entry(
     changed_options_listener_remove_callbacks: dict[str, list[Callable[[], None]]] = (
         defaultdict(list)
     )
+
+    @callback
+    def _remove_changed_options_listeners() -> None:
+        """Remove the option listeners of appliances that are still paired."""
+        for listeners in changed_options_listener_remove_callbacks.values():
+            for listener in listeners:
+                listener()
+
+    entry.async_on_unload(_remove_changed_options_listeners)
 
     entry.async_on_unload(
         entry.runtime_data.async_add_global_listener(

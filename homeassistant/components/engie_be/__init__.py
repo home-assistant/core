@@ -1,0 +1,435 @@
+"""The ENGIE Belgium integration."""
+
+import asyncio
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from functools import partial
+from typing import TYPE_CHECKING
+
+from aioengiebelgium import (
+    BusinessAgreement,
+    EngieBeAuthenticationError,
+    EngieBeClient,
+    EngieBeError,
+)
+
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.const import CONF_ACCESS_TOKEN, Platform
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_track_time_interval
+
+from .const import CONF_REFRESH_TOKEN, CONTRACTS_RETRY_INTERVAL, DOMAIN, LOGGER
+from .coordinator import (
+    EngieBeEpexCoordinator,
+    EngieBePeaksCoordinator,
+    EngieBePricesCoordinator,
+    EngieBeRelationsCoordinator,
+    invalid_auth_error,
+    mask_identifier,
+)
+
+_PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
+
+
+@dataclass
+class EngieBeHouseholdCoordinators:
+    """Per-household coordinators and tariff state."""
+
+    prices: EngieBePricesCoordinator
+    peaks: EngieBePeaksCoordinator
+    is_dynamic: bool | None
+
+
+@dataclass
+class EngieBeRuntimeData:
+    """Runtime data for the ENGIE Belgium integration."""
+
+    client: EngieBeClient
+    relations: EngieBeRelationsCoordinator
+    epex: EngieBeEpexCoordinator | None
+    households: dict[str, EngieBeHouseholdCoordinators]
+    households_changed_listeners: list[Callable[[], None]] = field(default_factory=list)
+    household_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    cancel_tariff_retry: Callable[[], None] | None = None
+
+    @property
+    def tariff_retry_active(self) -> bool:
+        """Return whether the tariff lookup is being retried."""
+        return self.cancel_tariff_retry is not None
+
+    @callback
+    def async_notify_households_changed(self) -> None:
+        """Tell the platforms that households or their tariffs changed."""
+        for listener in self.households_changed_listeners:
+            listener()
+
+    @callback
+    def async_add_household_entities(
+        self, add_entities: Callable[[list[str]], None]
+    ) -> None:
+        """Add entities for the households now and whenever more are found."""
+        self._async_add_entities_for_new_bans(
+            lambda: list(self.households), add_entities
+        )
+
+    @callback
+    def async_add_epex_entities(
+        self, add_entities: Callable[[EngieBeEpexCoordinator, list[str]], None]
+    ) -> None:
+        """Add EPEX entities for the dynamic households now and whenever more are found."""
+
+        def _dynamic_bans() -> list[str]:
+            """Return the households with a dynamic tariff."""
+            return [
+                ban
+                for ban, household in self.households.items()
+                if household.is_dynamic
+            ]
+
+        @callback
+        def _async_add_epex_entities(bans: list[str]) -> None:
+            """Pass the EPEX coordinator along with the new dynamic households."""
+            if TYPE_CHECKING:
+                assert self.epex is not None
+            add_entities(self.epex, bans)
+
+        self._async_add_entities_for_new_bans(_dynamic_bans, _async_add_epex_entities)
+
+    @callback
+    def _async_add_entities_for_new_bans(
+        self,
+        select_bans: Callable[[], list[str]],
+        add_entities: Callable[[list[str]], None],
+    ) -> None:
+        """Pass each selected household to add_entities once while it is tracked."""
+        known_bans: set[str] = set()
+
+        @callback
+        def _async_add_new_bans() -> None:
+            """Forget the removed households and pass the new ones to add_entities."""
+            known_bans.intersection_update(self.households)
+            new_bans = [ban for ban in select_bans() if ban not in known_bans]
+            if not new_bans:
+                return
+            known_bans.update(new_bans)
+            add_entities(new_bans)
+
+        self.households_changed_listeners.append(_async_add_new_bans)
+        _async_add_new_bans()
+
+
+type EngieBeConfigEntry = ConfigEntry[EngieBeRuntimeData]
+
+
+def _is_loaded(entry: EngieBeConfigEntry) -> bool:
+    """Return whether the entry is loaded."""
+    return entry.state is ConfigEntryState.LOADED
+
+
+def _needs_epex(households: Iterable[EngieBeHouseholdCoordinators]) -> bool:
+    """Return whether any of the households has or might have a dynamic tariff."""
+    return any(household.is_dynamic is not False for household in households)
+
+
+async def _async_is_dynamic(client: EngieBeClient, ban: str) -> bool | None:
+    """Return whether one business agreement has a dynamic electricity tariff."""
+    try:
+        contracts = await client.async_get_energy_contracts(ban)
+    except EngieBeAuthenticationError as err:
+        raise invalid_auth_error() from err
+    except EngieBeError as err:
+        LOGGER.debug(
+            "Fetching energy contracts for %s failed: %s",
+            mask_identifier(ban),
+            err,
+        )
+        return None
+    return contracts.is_dynamic()
+
+
+async def _async_create_households(
+    hass: HomeAssistant,
+    entry: EngieBeConfigEntry,
+    client: EngieBeClient,
+    agreements: Mapping[str, BusinessAgreement],
+) -> dict[str, EngieBeHouseholdCoordinators]:
+    """Look up the tariffs, register the devices and refresh the coordinators of the agreements."""
+    dynamic_flags = await asyncio.gather(
+        *(_async_is_dynamic(client, ban) for ban in agreements)
+    )
+    device_registry = dr.async_get(hass)
+    households: dict[str, EngieBeHouseholdCoordinators] = {}
+    for (ban, agreement), is_dynamic in zip(
+        agreements.items(), dynamic_flags, strict=True
+    ):
+        household = EngieBeHouseholdCoordinators(
+            prices=EngieBePricesCoordinator(hass, entry, client, ban, agreement),
+            peaks=EngieBePeaksCoordinator(hass, entry, client, ban),
+            is_dynamic=is_dynamic,
+        )
+        device_registry.async_get_or_create_from_info(
+            config_entry_id=entry.entry_id, device_info=household.prices.device_info
+        )
+        households[ban] = household
+    await asyncio.gather(
+        *(
+            refresh
+            for household in households.values()
+            for refresh in (
+                household.prices.async_refresh(),
+                household.peaks.async_refresh(),
+            )
+        )
+    )
+    return households
+
+
+@callback
+def _async_remove_stale_devices(
+    device_registry: dr.DeviceRegistry, entry: EngieBeConfigEntry, bans: set[str]
+) -> None:
+    """Remove the devices of business agreements the account no longer lists."""
+    identifiers = {(DOMAIN, ban) for ban in bans}
+    for device_entry in dr.async_entries_for_config_entry(
+        device_registry, entry.entry_id
+    ):
+        if device_entry.identifiers.isdisjoint(identifiers):
+            device_registry.async_remove_device(device_entry.id)
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: EngieBeConfigEntry) -> None:
+    """Set up ENGIE Belgium from a config entry."""
+
+    async def _persist_tokens(access_token: str, refresh_token: str) -> None:
+        """Persist rotated tokens to the config entry."""
+        if (
+            entry.data[CONF_ACCESS_TOKEN] == access_token
+            and entry.data[CONF_REFRESH_TOKEN] == refresh_token
+        ):
+            return
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                **entry.data,
+                CONF_ACCESS_TOKEN: access_token,
+                CONF_REFRESH_TOKEN: refresh_token,
+            },
+        )
+
+    client = EngieBeClient(
+        session=async_get_clientsession(hass),
+        access_token=entry.data[CONF_ACCESS_TOKEN],
+        refresh_token=entry.data[CONF_REFRESH_TOKEN],
+        on_token_refresh=_persist_tokens,
+    )
+
+    relations = EngieBeRelationsCoordinator(hass, entry, client)
+    await relations.async_config_entry_first_refresh()
+
+    if relations.any_agreements:
+        _async_remove_stale_devices(dr.async_get(hass), entry, set(relations.data))
+
+    households = await _async_create_households(hass, entry, client, relations.data)
+
+    epex: EngieBeEpexCoordinator | None = None
+    if _needs_epex(households.values()):
+        epex = EngieBeEpexCoordinator(hass, entry, client)
+        try:
+            await epex.async_config_entry_first_refresh()
+        except ConfigEntryNotReady as err:
+            LOGGER.warning("EPEX prices unavailable at setup: %s", err.__cause__)
+
+    entry.runtime_data = EngieBeRuntimeData(
+        client=client,
+        relations=relations,
+        epex=epex,
+        households=households,
+    )
+    entry.async_on_unload(partial(_async_stop_tariff_retry, entry.runtime_data))
+
+    if epex is not None and any(
+        household.is_dynamic is None for household in households.values()
+    ):
+        LOGGER.warning("Tariff lookup failed, EPEX entities wait for a retry")
+        _async_start_tariff_retry(hass, entry)
+
+    @callback
+    def _async_schedule_household_sync() -> None:
+        """Run a household sync as a task that stops when the entry unloads."""
+        entry.async_create_background_task(
+            hass, _async_sync_households(hass, entry), "engie_be household sync"
+        )
+
+    entry.async_on_unload(relations.async_add_listener(_async_schedule_household_sync))
+
+    await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
+
+
+async def _async_sync_households(
+    hass: HomeAssistant, entry: EngieBeConfigEntry
+) -> None:
+    """Add and remove households and devices to match the business agreements of the account."""
+    runtime_data = entry.runtime_data
+    async with runtime_data.household_lock:
+        if not runtime_data.relations.any_agreements:
+            return
+        agreements = dict(runtime_data.relations.data)
+        if removed_bans := runtime_data.households.keys() - agreements.keys():
+            await _async_remove_households(runtime_data, removed_bans)
+        _async_remove_stale_devices(dr.async_get(hass), entry, set(agreements))
+        if new_agreements := {
+            ban: agreement
+            for ban, agreement in agreements.items()
+            if ban not in runtime_data.households
+        }:
+            await _async_add_households(hass, entry, new_agreements)
+
+
+async def _async_remove_households(
+    runtime_data: EngieBeRuntimeData, bans: set[str]
+) -> None:
+    """Stop tracking the households and shut down their coordinators."""
+    removed = [runtime_data.households.pop(ban) for ban in bans]
+    runtime_data.async_notify_households_changed()
+    await asyncio.gather(
+        *(
+            coordinator.async_shutdown()
+            for household in removed
+            for coordinator in (household.prices, household.peaks)
+        )
+    )
+
+
+async def _async_add_households(
+    hass: HomeAssistant,
+    entry: EngieBeConfigEntry,
+    agreements: dict[str, BusinessAgreement],
+) -> None:
+    """Create the households of new agreements and tell the platforms."""
+    runtime_data = entry.runtime_data
+    try:
+        households = await _async_create_households(
+            hass, entry, runtime_data.client, agreements
+        )
+    except ConfigEntryAuthFailed:
+        entry.async_start_reauth(hass)
+        return
+    if not _is_loaded(entry):
+        return
+    if _needs_epex(households.values()):
+        epex = runtime_data.epex or EngieBeEpexCoordinator(
+            hass, entry, runtime_data.client
+        )
+        await epex.async_refresh()
+        if not _is_loaded(entry):
+            return
+        runtime_data.epex = epex
+    runtime_data.households.update(households)
+    runtime_data.async_notify_households_changed()
+    if any(household.is_dynamic is None for household in households.values()):
+        _async_start_tariff_retry(hass, entry)
+
+
+@callback
+def _async_stop_tariff_retry(runtime_data: EngieBeRuntimeData) -> None:
+    """Stop retrying the tariff lookup."""
+    if runtime_data.cancel_tariff_retry is not None:
+        runtime_data.cancel_tariff_retry()
+        runtime_data.cancel_tariff_retry = None
+
+
+@callback
+def _async_start_tariff_retry(hass: HomeAssistant, entry: EngieBeConfigEntry) -> None:
+    """Retry the tariff lookup of the households whose lookup failed."""
+    runtime_data = entry.runtime_data
+    if runtime_data.tariff_retry_active:
+        return
+    households = runtime_data.households
+
+    async def _async_retry_classification() -> None:
+        """Classify the pending households and stop once none is left."""
+        async with runtime_data.household_lock:
+            if not runtime_data.tariff_retry_active:
+                return
+            pending = [
+                ban
+                for ban, household in households.items()
+                if household.is_dynamic is None
+            ]
+            try:
+                results = await asyncio.gather(
+                    *(_async_is_dynamic(runtime_data.client, ban) for ban in pending)
+                )
+            except ConfigEntryAuthFailed:
+                _async_stop_tariff_retry(runtime_data)
+                entry.async_start_reauth(hass)
+                return
+            if not _is_loaded(entry):
+                return
+            epex = runtime_data.epex
+            if TYPE_CHECKING:
+                assert epex is not None
+            for ban, is_dynamic in zip(pending, results, strict=True):
+                households[ban].is_dynamic = is_dynamic
+            if any(results):
+                await epex.async_request_refresh()
+                if not _is_loaded(entry):
+                    return
+                runtime_data.async_notify_households_changed()
+            if any(household.is_dynamic is None for household in households.values()):
+                return
+            _async_stop_tariff_retry(runtime_data)
+            if not any(household.is_dynamic for household in households.values()):
+                await epex.async_shutdown()
+                runtime_data.epex = None
+
+    @callback
+    def _start_retry_classification(_now: datetime) -> None:
+        """Run a tariff retry as a task that stops when the entry unloads."""
+        entry.async_create_background_task(
+            hass, _async_retry_classification(), "engie_be tariff retry"
+        )
+
+    runtime_data.cancel_tariff_retry = async_track_time_interval(
+        hass, _start_retry_classification, CONTRACTS_RETRY_INTERVAL
+    )
+
+
+def _raise_if_removal_not_allowed(entry: EngieBeConfigEntry) -> None:
+    """Refuse a device removal while the entry is not loaded."""
+    if not _is_loaded(entry):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="remove_device_not_loaded"
+        )
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: EngieBeConfigEntry, device_entry: dr.AnyDeviceEntry
+) -> bool:
+    """Allow removing the device of a business agreement that is no longer active."""
+    _raise_if_removal_not_allowed(entry)
+    runtime_data = entry.runtime_data
+    bans = {ban for domain, ban in device_entry.identifiers if domain == DOMAIN}
+    async with runtime_data.household_lock:
+        _raise_if_removal_not_allowed(entry)
+        if not bans.isdisjoint(runtime_data.relations.data):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="remove_device_active_agreement",
+            )
+        if tracked_bans := bans & runtime_data.households.keys():
+            await _async_remove_households(runtime_data, tracked_bans)
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: EngieBeConfigEntry) -> None:
+    """Unload a config entry."""
+    await hass.config_entries.async_unload_platforms_or_raise(entry, _PLATFORMS)

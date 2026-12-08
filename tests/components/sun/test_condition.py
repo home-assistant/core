@@ -2,12 +2,15 @@
 
 from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime, timedelta
+from typing import Any
 
 from freezegun import freeze_time
+import probatio
 import pytest
-import voluptuous as vol
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import automation
+from homeassistant.components.sun.const import SunEntityStateAttribute
 from homeassistant.const import SUN_EVENT_SUNRISE, SUN_EVENT_SUNSET
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import trace
@@ -15,8 +18,6 @@ from homeassistant.helpers.condition import async_validate_condition_config
 from homeassistant.helpers.sun import get_astral_event_next
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-
-from tests.typing import WebSocketGenerator
 
 # San Diego (default test location), Kotzebue, Alaska (just inside the Arctic
 # Circle - brief midnight sun in June) and Longyearbyen, Svalbard (deep polar -
@@ -1457,7 +1458,7 @@ async def test_sun_state_condition_takes_no_options(
 ) -> None:
     """Test the sun state conditions accept no target and reject options."""
     await async_validate_condition_config(hass, {"condition": condition_key})
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         await async_validate_condition_config(
             hass, {"condition": condition_key, "options": {"unknown": True}}
         )
@@ -1539,7 +1540,9 @@ async def test_elevation_condition(
     expected: bool,
 ) -> None:
     """Test the elevation condition compares the sun's elevation to a threshold."""
-    hass.states.async_set("sun.sun", "above_horizon", {"elevation": elevation})
+    hass.states.async_set(
+        "sun.sun", "above_horizon", {SunEntityStateAttribute.ELEVATION: elevation}
+    )
     await async_setup_component(
         hass,
         automation.DOMAIN,
@@ -1917,11 +1920,11 @@ async def test_midnight_sun_polar_night_condition_flips_at_crossing(
         ("sun.is_golden_hour", "any", nullcontext()),
         ("sun.is_golden_hour", "morning", nullcontext()),
         ("sun.is_golden_hour", "evening", nullcontext()),
-        ("sun.is_golden_hour", "invalid", pytest.raises(vol.Invalid)),
+        ("sun.is_golden_hour", "invalid", pytest.raises(probatio.Invalid)),
         ("sun.is_blue_hour", "any", nullcontext()),
         ("sun.is_blue_hour", "morning", nullcontext()),
         ("sun.is_blue_hour", "evening", nullcontext()),
-        ("sun.is_blue_hour", "invalid", pytest.raises(vol.Invalid)),
+        ("sun.is_blue_hour", "invalid", pytest.raises(probatio.Invalid)),
     ],
 )
 async def test_golden_blue_hour_condition_period_validation(
@@ -1934,3 +1937,61 @@ async def test_golden_blue_hour_condition_period_validation(
     config = {"condition": condition_key, "options": {"period": period}}
     with expectation:
         await async_validate_condition_config(hass, config)
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"condition": "sun", "after": "bad"},
+            [(["after"], "expected 'sunset' or 'sunrise' at 'after'")],
+            id="top_level",
+        ),
+        pytest.param(
+            {"condition": "sun", "after": "bad", "before_offset": "bad"},
+            [
+                (
+                    ["before_offset"],
+                    "offset bad should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at 'before_offset'",
+                ),
+                (["after"], "expected 'sunset' or 'sunrise' at 'after'"),
+            ],
+            id="top_level_multiple",
+        ),
+        pytest.param(
+            {"condition": "sun", "options": {"after": "bad"}},
+            [
+                (
+                    ["options", "after"],
+                    "expected 'sunset' or 'sunrise' at 'options.after'",
+                )
+            ],
+            id="options",
+        ),
+        pytest.param(
+            {"condition": "sun"},
+            [([], "at least one of ['before', 'after'] is required")],
+            id="top_level_missing_fields",
+        ),
+        pytest.param(
+            {"condition": "sun", "options": {}},
+            [
+                (
+                    ["options"],
+                    "at least one of ['before', 'after'] is required at 'options'",
+                )
+            ],
+            id="options_missing_fields",
+        ),
+    ],
+)
+async def test_legacy_condition_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_condition_config(hass, config)
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors

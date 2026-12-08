@@ -4,7 +4,8 @@ import logging
 import subprocess as sp
 from typing import Any, override
 
-import voluptuous as vol
+import probatio
+from probatio.humanize import humanize_error
 import wakeonlan
 
 from homeassistant.components.switch import (
@@ -19,9 +20,10 @@ from homeassistant.const import (
     CONF_NAME,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.script import Script
+from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from .const import CONF_OFF_ACTION, DEFAULT_NAME, DEFAULT_PING_TIMEOUT, DOMAIN
@@ -30,12 +32,12 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORM_SCHEMA = SWITCH_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_MAC): cv.string,
-        vol.Optional(CONF_BROADCAST_ADDRESS): cv.string,
-        vol.Optional(CONF_BROADCAST_PORT): cv.port,
-        vol.Optional(CONF_HOST): cv.string,
-        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-        vol.Optional(CONF_OFF_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Required(CONF_MAC): cv.string,
+        probatio.Optional(CONF_BROADCAST_ADDRESS): cv.string,
+        probatio.Optional(CONF_BROADCAST_PORT): probatio.Port(),
+        probatio.Optional(CONF_HOST): cv.string,
+        probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+        probatio.Optional(CONF_OFF_ACTION): cv.SCRIPT_SCHEMA,
     }
 )
 
@@ -53,6 +55,20 @@ async def async_setup_platform(
     mac_address: str = config[CONF_MAC]
     name: str = config[CONF_NAME]
     off_action: list[Any] | None = config.get(CONF_OFF_ACTION)
+
+    if off_action:
+        try:
+            off_action = await async_validate_actions_config(hass, off_action)
+        except (probatio.Invalid, HomeAssistantError) as err:
+            _LOGGER.error(
+                "Invalid %s for %s: %s",
+                CONF_OFF_ACTION,
+                name,
+                humanize_error(off_action, err)
+                if isinstance(err, probatio.Invalid)
+                else err,
+            )
+            return
 
     async_add_entities(
         [
@@ -128,13 +144,8 @@ class WolSwitch(SwitchEntity):
     @override
     async def async_will_remove_from_hass(self) -> None:
         """Clean up script when removing from Home Assistant."""
-        if self._off_script is None:
-            return
-        if self.registry_entry and self.registry_entry.entity_id != self.entity_id:
-            # Entity ID change, do not unload the script as it will be reused.
-            await self._off_script.async_stop()
-            return
-        await self._off_script.async_unload()
+        if self._off_script is not None:
+            await self._off_script.async_unload()
 
     @override
     def turn_off(self, **kwargs: Any) -> None:

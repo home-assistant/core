@@ -2,30 +2,29 @@
 
 from collections.abc import Callable, Coroutine
 from datetime import datetime
+import errno
 import textwrap
 from typing import Any
+from unittest.mock import patch
 
 from freezegun import freeze_time
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.local_todo.store import LocalTodoListStore
 from homeassistant.components.todo import (
-    ATTR_DESCRIPTION,
-    ATTR_DUE_DATE,
-    ATTR_DUE_DATETIME,
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
+    TodoServiceArgument,
     TodoServices,
 )
-from homeassistant.const import ATTR_ENTITY_ID
-from homeassistant.core import HomeAssistant
+from homeassistant.const import TargetKey
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
-from .conftest import TEST_ENTITY
-
-from tests.typing import WebSocketGenerator
+from .conftest import STORAGE_KEY, TEST_ENTITY, TODO_NAME
 
 type WsGetItemsType = Callable[[], Coroutine[Any, Any, list[dict[str, str]]]]
 type WsMoveItemType = Callable[[str, str | None], Coroutine[Any, Any, dict[str, Any]]]
@@ -83,21 +82,67 @@ EXPECTED_ADD_ITEM = {
 }
 
 
+@pytest.mark.usefixtures("setup_integration")
+@pytest.mark.parametrize(
+    ("error", "translation_key"),
+    [
+        pytest.param(
+            errno.EACCES, "os_write_permission_denied", id="permission_denied"
+        ),
+        pytest.param(errno.ENOSPC, "os_write_no_space", id="no_space"),
+        pytest.param(errno.EROFS, "os_write_read_only", id="read_only"),
+        pytest.param(errno.ENOENT, "os_write_dir_not_found", id="dir_not_found"),
+        pytest.param(errno.EIO, "os_write_error", id="other"),
+    ],
+)
+async def test_add_item_write_error(
+    hass: HomeAssistant, error: int, translation_key: str
+) -> None:
+    """Test adding a todo item when the list can't be written."""
+    with (
+        patch.object(LocalTodoListStore, "_store", side_effect=OSError(error, "Error")),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            TODO_DOMAIN,
+            TodoServices.ADD_ITEM,
+            {TodoServiceArgument.ITEM: "replace batteries"},
+            target={TargetKey.ENTITY_ID: TEST_ENTITY},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_domain == HOMEASSISTANT_DOMAIN
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {
+        "path": hass.config.path(f".storage/local_todo.{STORAGE_KEY}.ics")
+    }
+
+
 @pytest.mark.parametrize(
     ("item_data", "expected_item_data"),
     [
         ({}, EXPECTED_ADD_ITEM),
-        ({ATTR_DUE_DATE: "2023-11-17"}, {**EXPECTED_ADD_ITEM, "due": "2023-11-17"}),
         (
-            {ATTR_DUE_DATETIME: "2023-11-17T11:30:00+00:00"},
+            {TodoServiceArgument.DUE_DATE: "2023-11-17"},
+            {**EXPECTED_ADD_ITEM, "due": "2023-11-17"},
+        ),
+        (
+            {TodoServiceArgument.DUE_DATETIME: "2023-11-17T11:30:00+00:00"},
             {**EXPECTED_ADD_ITEM, "due": "2023-11-17T05:30:00-06:00"},
         ),
         (
-            {ATTR_DESCRIPTION: "Additional detail"},
+            {TodoServiceArgument.DESCRIPTION: "Additional detail"},
             {**EXPECTED_ADD_ITEM, "description": "Additional detail"},
         ),
-        ({ATTR_DESCRIPTION: ""}, {**EXPECTED_ADD_ITEM, "description": ""}),
-        ({ATTR_DESCRIPTION: None}, EXPECTED_ADD_ITEM),
+        (
+            {TodoServiceArgument.DESCRIPTION: ""},
+            {**EXPECTED_ADD_ITEM, "description": ""},
+        ),
+        ({TodoServiceArgument.DESCRIPTION: None}, EXPECTED_ADD_ITEM),
+        (
+            {TodoServiceArgument.ITEM: "测试主卧清扫"},
+            {**EXPECTED_ADD_ITEM, "summary": "测试主卧清扫"},
+        ),
     ],
 )
 async def test_add_item(
@@ -117,8 +162,8 @@ async def test_add_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "replace batteries", **item_data},
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        {TodoServiceArgument.ITEM: "replace batteries", **item_data},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -138,12 +183,15 @@ async def test_add_item(
     ("item_data", "expected_item_data"),
     [
         ({}, {}),
-        ({ATTR_DUE_DATE: "2023-11-17"}, {"due": "2023-11-17"}),
+        ({TodoServiceArgument.DUE_DATE: "2023-11-17"}, {"due": "2023-11-17"}),
         (
             {"due_datetime": "2023-11-17T11:30:00+00:00"},
             {"due": "2023-11-17T05:30:00-06:00"},
         ),
-        ({ATTR_DESCRIPTION: "Additional detail"}, {"description": "Additional detail"}),
+        (
+            {TodoServiceArgument.DESCRIPTION: "Additional detail"},
+            {"description": "Additional detail"},
+        ),
     ],
 )
 async def test_remove_item(
@@ -157,8 +205,8 @@ async def test_remove_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "replace batteries", **item_data},
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        {TodoServiceArgument.ITEM: "replace batteries", **item_data},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -177,8 +225,8 @@ async def test_remove_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: [items[0]["uid"]]},
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        {TodoServiceArgument.ITEM: [items[0]["uid"]]},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -200,8 +248,8 @@ async def test_bulk_remove(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.ADD_ITEM,
-            {ATTR_ITEM: f"soda #{i}"},
-            target={ATTR_ENTITY_ID: TEST_ENTITY},
+            {TodoServiceArgument.ITEM: f"soda #{i}"},
+            target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
 
@@ -216,8 +264,8 @@ async def test_bulk_remove(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: uids},
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        {TodoServiceArgument.ITEM: uids},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -239,7 +287,7 @@ EXPECTED_UPDATE_ITEM = {
     ("item_data", "expected_item_data", "expected_state"),
     [
         (
-            {ATTR_STATUS: "completed"},
+            {TodoServiceArgument.STATUS: "completed"},
             {
                 **EXPECTED_UPDATE_ITEM,
                 "status": "completed",
@@ -248,17 +296,17 @@ EXPECTED_UPDATE_ITEM = {
             "0",
         ),
         (
-            {ATTR_DUE_DATE: "2023-11-17"},
+            {TodoServiceArgument.DUE_DATE: "2023-11-17"},
             {**EXPECTED_UPDATE_ITEM, "due": "2023-11-17"},
             "1",
         ),
         (
-            {ATTR_DUE_DATETIME: "2023-11-17T11:30:00+00:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2023-11-17T11:30:00+00:00"},
             {**EXPECTED_UPDATE_ITEM, "due": "2023-11-17T05:30:00-06:00"},
             "1",
         ),
         (
-            {ATTR_DESCRIPTION: "Additional detail"},
+            {TodoServiceArgument.DESCRIPTION: "Additional detail"},
             {**EXPECTED_UPDATE_ITEM, "description": "Additional detail"},
             "1",
         ),
@@ -278,8 +326,8 @@ async def test_update_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "soda"},
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        {TodoServiceArgument.ITEM: "soda"},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -301,8 +349,8 @@ async def test_update_item(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: item["uid"], **item_data},
-            target={ATTR_ENTITY_ID: TEST_ENTITY},
+            {TodoServiceArgument.ITEM: item["uid"], **item_data},
+            target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
 
@@ -324,7 +372,7 @@ async def test_update_item(
     ("item_data", "expected_item_data"),
     [
         (
-            {ATTR_STATUS: "completed"},
+            {TodoServiceArgument.STATUS: "completed"},
             {
                 "summary": "soda",
                 "status": "completed",
@@ -334,7 +382,7 @@ async def test_update_item(
             },
         ),
         (
-            {ATTR_DUE_DATE: "2024-01-02"},
+            {TodoServiceArgument.DUE_DATE: "2024-01-02"},
             {
                 "summary": "soda",
                 "status": "needs_action",
@@ -343,7 +391,7 @@ async def test_update_item(
             },
         ),
         (
-            {ATTR_DUE_DATE: None},
+            {TodoServiceArgument.DUE_DATE: None},
             {
                 "summary": "soda",
                 "status": "needs_action",
@@ -351,7 +399,7 @@ async def test_update_item(
             },
         ),
         (
-            {ATTR_DUE_DATETIME: "2024-01-01 10:30:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2024-01-01 10:30:00"},
             {
                 "summary": "soda",
                 "status": "needs_action",
@@ -360,7 +408,7 @@ async def test_update_item(
             },
         ),
         (
-            {ATTR_DUE_DATETIME: None},
+            {TodoServiceArgument.DUE_DATETIME: None},
             {
                 "summary": "soda",
                 "status": "needs_action",
@@ -368,7 +416,7 @@ async def test_update_item(
             },
         ),
         (
-            {ATTR_DESCRIPTION: "updated description"},
+            {TodoServiceArgument.DESCRIPTION: "updated description"},
             {
                 "summary": "soda",
                 "status": "needs_action",
@@ -377,7 +425,7 @@ async def test_update_item(
             },
         ),
         (
-            {ATTR_DESCRIPTION: None},
+            {TodoServiceArgument.DESCRIPTION: None},
             {"summary": "soda", "status": "needs_action", "due": "2024-01-01"},
         ),
     ],
@@ -405,11 +453,11 @@ async def test_update_existing_field(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
         {
-            ATTR_ITEM: "soda",
-            ATTR_DESCRIPTION: "Additional detail",
-            ATTR_DUE_DATE: "2024-01-01",
+            TodoServiceArgument.ITEM: "soda",
+            TodoServiceArgument.DESCRIPTION: "Additional detail",
+            TodoServiceArgument.DUE_DATE: "2024-01-01",
         },
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -427,8 +475,8 @@ async def test_update_existing_field(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: item["uid"], **item_data},
-            target={ATTR_ENTITY_ID: TEST_ENTITY},
+            {TodoServiceArgument.ITEM: item["uid"], **item_data},
+            target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
 
@@ -453,8 +501,8 @@ async def test_rename(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "soda"},
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        {TodoServiceArgument.ITEM: "soda"},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -473,8 +521,8 @@ async def test_rename(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: item["uid"], ATTR_RENAME: "water"},
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        {TodoServiceArgument.ITEM: item["uid"], TodoServiceArgument.RENAME: "water"},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -530,8 +578,8 @@ async def test_move_item(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.ADD_ITEM,
-            {ATTR_ITEM: f"item {i}"},
-            target={ATTR_ENTITY_ID: TEST_ENTITY},
+            {TodoServiceArgument.ITEM: f"item {i}"},
+            target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
 
@@ -562,7 +610,7 @@ async def test_move_item_unknown(
     resp = await ws_move_item("unknown", "item-2")
     assert not resp.get("success")
     assert resp.get("error", {}).get("code") == "failed"
-    assert "not found in todo list" in resp["error"]["message"]
+    assert "not found in to-do list" in resp["error"]["message"]
 
 
 async def test_move_item_previous_unknown(
@@ -576,8 +624,8 @@ async def test_move_item_previous_unknown(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "item 1"},
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        {TodoServiceArgument.ITEM: "item 1"},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
     items = await ws_get_items()
@@ -586,7 +634,7 @@ async def test_move_item_previous_unknown(
     resp = await ws_move_item(items[0]["uid"], "unknown")
     assert not resp.get("success")
     assert resp.get("error", {}).get("code") == "failed"
-    assert "not found in todo list" in resp["error"]["message"]
+    assert "not found in to-do list" in resp["error"]["message"]
 
 
 @pytest.mark.parametrize(
@@ -739,8 +787,8 @@ async def test_susbcribe(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "soda"},
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        {TodoServiceArgument.ITEM: "soda"},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -772,8 +820,8 @@ async def test_susbcribe(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: uid, ATTR_RENAME: "milk"},
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        {TodoServiceArgument.ITEM: uid, TodoServiceArgument.RENAME: "milk"},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -800,8 +848,8 @@ async def test_reset_item_via_update(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "soda"},
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        {TodoServiceArgument.ITEM: "soda"},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -824,8 +872,11 @@ async def test_reset_item_via_update(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: item_uid, ATTR_STATUS: "completed"},
-            target={ATTR_ENTITY_ID: TEST_ENTITY},
+            {
+                TodoServiceArgument.ITEM: item_uid,
+                TodoServiceArgument.STATUS: "completed",
+            },
+            target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
 
@@ -852,8 +903,11 @@ async def test_reset_item_via_update(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: item_uid, ATTR_STATUS: "needs_action"},
-            target={ATTR_ENTITY_ID: TEST_ENTITY},
+            {
+                TodoServiceArgument.ITEM: item_uid,
+                TodoServiceArgument.STATUS: "needs_action",
+            },
+            target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
 
@@ -873,3 +927,219 @@ async def test_reset_item_via_update(
     state = hass.states.get(TEST_ENTITY)
     assert state
     assert state.state == "1"
+
+
+@pytest.mark.parametrize(
+    ("ics_content", "expected_description"),
+    [
+        pytest.param(
+            (
+                "BEGIN:VCALENDAR\n"
+                "PRODID:-//homeassistant.io//local_todo 2.0//EN\n"
+                "VERSION:2.0\n"
+                "BEGIN:VTODO\n"
+                "DTSTAMP:20260205T183141Z\n"
+                "UID:077cb7f2-6c89-11ee-b2a9-0242ac110002\n"
+                "CREATED:20260205T183141Z\n"
+                "SEQUENCE:0\n"
+                "STATUS:NEEDS-ACTION\n"
+                "SUMMARY:Notizen\n"
+                "DESCRIPTION:Einkaufsliste\n\\nMilch\n\\nBrot\n"
+                "END:VTODO\n"
+                "END:VCALENDAR\n"
+            ),
+            "Einkaufsliste\nMilch\nBrot",
+            id="universal_newlines",
+        ),
+        pytest.param(
+            (
+                "BEGIN:VCALENDAR\r\n"
+                "PRODID:-//homeassistant.io//local_todo 2.0//EN\r\n"
+                "VERSION:2.0\r\n"
+                "BEGIN:VTODO\r\n"
+                "DTSTAMP:20260205T183141Z\r\n"
+                "UID:077cb7f2-6c89-11ee-b2a9-0242ac110002\r\n"
+                "CREATED:20260205T183141Z\r\n"
+                "SEQUENCE:0\r\n"
+                "STATUS:NEEDS-ACTION\r\n"
+                "SUMMARY:Notizen\r\n"
+                "DESCRIPTION:Einkaufsliste\r\\nMilch\r\\nBrot\r\n"
+                "END:VTODO\r\n"
+                "END:VCALENDAR\r\n"
+            ),
+            "Einkaufsliste\nMilch\nBrot",
+            id="raw_crlf",
+        ),
+        pytest.param(
+            (
+                "BEGIN:VCALENDAR\n"
+                "PRODID:-//homeassistant.io//local_todo 2.0//EN\n"
+                "VERSION:2.0\n"
+                "BEGIN:VTODO\n"
+                "DTSTAMP:20260205T183141Z\n"
+                "UID:077cb7f2-6c89-11ee-b2a9-0242ac110002\n"
+                "CREATED:20260205T183141Z\n"
+                "SEQUENCE:0\n"
+                "STATUS:NEEDS-ACTION\n"
+                "SUMMARY:Notizen\n"
+                "DESCRIPTION:Line 1\n\\n\n\\nLine 2\n"
+                "END:VTODO\n"
+                "END:VCALENDAR\n"
+            ),
+            "Line 1\n\nLine 2",
+            id="consecutive_newlines",
+        ),
+    ],
+)
+async def test_repair_legacy_crlf_on_setup(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    ws_get_items: WsGetItemsType,
+    caplog: pytest.LogCaptureFixture,
+    expected_description: str,
+) -> None:
+    """Test repairing malformed ICS content from ical <= 12.1.3 CRLF bug on setup."""
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        f"Repaired malformed iCalendar file for to-do list {TODO_NAME}" in caplog.text
+    )
+
+    state = hass.states.get(TEST_ENTITY)
+    assert state is not None
+    assert state.state == "1"
+
+    items = await ws_get_items()
+    assert len(items) == 1
+    assert items[0]["summary"] == "Notizen"
+    assert items[0]["description"] == expected_description
+
+    # Verify that the file was re-saved cleanly to storage without any invalid lines
+    store = config_entry.runtime_data
+    re_saved = store._mock_path.read_text.return_value
+    assert "\r" not in re_saved
+    assert "\n\\n" not in re_saved
+
+
+@pytest.mark.parametrize(
+    "ics_content",
+    [
+        (
+            "BEGIN:VCALENDAR\n"
+            "PRODID:-//homeassistant.io//local_todo 1.0//EN\n"
+            "VERSION:2.0\n"
+            "BEGIN:VTODO\n"
+            "DTSTAMP:20231024T014011\n"
+            "UID:077cb7f2-6c89-11ee-b2a9-0242ac110002\n"
+            "CREATED:20231017T010348\n"
+            "SEQUENCE:1\n"
+            "STATUS:NEEDS-ACTION\n"
+            "SUMMARY:Task\n"
+            "DESCRIPTION:Line 1\n\\nLine 2\n"
+            "DUE:20231023\n"
+            "END:VTODO\n"
+            "END:VCALENDAR\n"
+        )
+    ],
+)
+async def test_repair_and_migrate_legacy_due_date(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    ws_get_items: WsGetItemsType,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that repaired legacy 1.0 calendars also undergo due date migration."""
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        f"Repaired malformed iCalendar file for to-do list {TODO_NAME}" in caplog.text
+    )
+
+    items = await ws_get_items()
+    assert len(items) == 1
+    assert items[0]["description"] == "Line 1\nLine 2"
+    assert items[0]["due"] == "2023-10-23"
+
+    store = config_entry.runtime_data
+    re_saved = store._mock_path.read_text.return_value
+    assert "PRODID:-//homeassistant.io//local_todo 2.0//EN" in re_saved
+    assert "DUE;VALUE=DATE:20231024" in re_saved
+
+
+async def test_description_newlines_preserved(
+    hass: HomeAssistant,
+    setup_integration: None,
+    config_entry: MockConfigEntry,
+    ws_get_items: WsGetItemsType,
+) -> None:
+    """Test that newlines in descriptions are preserved through service calls and reload."""
+    description = "Line 1\nLine 2\n\nLine 3"
+    await hass.services.async_call(
+        TODO_DOMAIN,
+        TodoServices.ADD_ITEM,
+        {
+            TodoServiceArgument.ITEM: "Item 1",
+            TodoServiceArgument.DESCRIPTION: description,
+        },
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
+        blocking=True,
+    )
+
+    items = await ws_get_items()
+    assert len(items) == 1
+    assert items[0]["description"] == description
+
+    await hass.services.async_call(
+        TODO_DOMAIN,
+        TodoServices.UPDATE_ITEM,
+        {
+            TodoServiceArgument.ITEM: items[0]["uid"],
+            TodoServiceArgument.DESCRIPTION: f"Updated\n{description}",
+        },
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
+        blocking=True,
+    )
+
+    items = await ws_get_items()
+    assert len(items) == 1
+    assert items[0]["description"] == f"Updated\n{description}"
+
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    items = await ws_get_items()
+    assert len(items) == 1
+    assert items[0]["description"] == f"Updated\n{description}"
+
+
+async def test_crlf_description_preserved_on_reload(
+    hass: HomeAssistant,
+    setup_integration: None,
+    config_entry: MockConfigEntry,
+    ws_get_items: WsGetItemsType,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that items added with CRLF descriptions are saved cleanly and load on reload."""
+    await hass.services.async_call(
+        TODO_DOMAIN,
+        TodoServices.ADD_ITEM,
+        {
+            TodoServiceArgument.ITEM: "Item CRLF",
+            TodoServiceArgument.DESCRIPTION: "Line 1\r\nLine 2\r\n\r\nLine 3",
+        },
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
+        blocking=True,
+    )
+
+    # After reload from storage, newlines are preserved as LF and no repair warning is logged
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    items = await ws_get_items()
+    assert len(items) == 1
+    assert items[0]["description"] == "Line 1\nLine 2\n\nLine 3"
+    assert "Repaired malformed iCalendar file" not in caplog.text

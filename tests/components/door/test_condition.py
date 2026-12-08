@@ -3,22 +3,24 @@
 from typing import Any
 
 import pytest
-
-from homeassistant.components.cover import ATTR_IS_CLOSED, CoverState
-from homeassistant.const import ATTR_DEVICE_CLASS, CONF_ENTITY_ID, STATE_OFF, STATE_ON
-from homeassistant.core import HomeAssistant
-
-from tests.components.common import (
+from pytest_homeassistant.components.common import (
     ConditionStateDescription,
+    TargetSupport,
     assert_condition_behavior_all,
     assert_condition_behavior_any,
     assert_condition_options_supported,
+    assert_conditions_target_support,
     create_target_condition,
     parametrize_condition_states_all,
     parametrize_condition_states_any,
     parametrize_target_entities,
     target_entities,
 )
+
+from homeassistant.components.cover import CoverEntityStateAttribute, CoverState
+from homeassistant.components.door.condition import CONDITIONS
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute, TargetKey
+from homeassistant.core import HomeAssistant
 
 
 @pytest.fixture
@@ -31,6 +33,12 @@ async def target_binary_sensors(hass: HomeAssistant) -> dict[str, list[str]]:
 async def target_covers(hass: HomeAssistant) -> dict[str, list[str]]:
     """Create multiple cover entities associated with different targets."""
     return await target_entities(hass, "cover")
+
+
+_CONDITION_TARGET_SUPPORT: dict[str, TargetSupport] = {
+    "is_closed": TargetSupport.STANDARD,
+    "is_open": TargetSupport.STANDARD,
+}
 
 
 @pytest.mark.parametrize(
@@ -57,6 +65,11 @@ async def test_door_condition_options_validation(
     )
 
 
+def test_condition_target_support() -> None:
+    """Certify the condition registry matches its declared target support."""
+    assert_conditions_target_support(CONDITIONS, _CONDITION_TARGET_SUPPORT)
+
+
 # --- binary_sensor tests ---
 
 
@@ -71,13 +84,13 @@ async def test_door_condition_options_validation(
             condition="door.is_open",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "door"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "door"},
         ),
         *parametrize_condition_states_any(
             condition="door.is_closed",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "door"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "door"},
         ),
     ],
 )
@@ -115,13 +128,13 @@ async def test_door_binary_sensor_condition_behavior_any(
             condition="door.is_open",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "door"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "door"},
         ),
         *parametrize_condition_states_all(
             condition="door.is_closed",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "door"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "door"},
         ),
     ],
 )
@@ -161,28 +174,28 @@ async def test_door_binary_sensor_condition_behavior_all(
         *parametrize_condition_states_any(
             condition="door.is_open",
             target_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             other_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "door"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "door"},
         ),
         *parametrize_condition_states_any(
             condition="door.is_closed",
             target_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             other_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "door"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "door"},
         ),
     ],
 )
@@ -219,28 +232,28 @@ async def test_door_cover_condition_behavior_any(
         *parametrize_condition_states_all(
             condition="door.is_open",
             target_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             other_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "door"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "door"},
         ),
         *parametrize_condition_states_all(
             condition="door.is_closed",
             target_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             other_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "door"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "door"},
         ),
     ],
 )
@@ -326,27 +339,37 @@ async def test_door_condition_excludes_non_door_device_class(
 
     # Set matching states on all entities
     hass.states.async_set(
-        entity_id_door, binary_sensor_matching, {ATTR_DEVICE_CLASS: "door"}
+        entity_id_door,
+        binary_sensor_matching,
+        {EntityStateAttribute.DEVICE_CLASS: "door"},
     )
     hass.states.async_set(
-        entity_id_window, binary_sensor_matching, {ATTR_DEVICE_CLASS: "window"}
+        entity_id_window,
+        binary_sensor_matching,
+        {EntityStateAttribute.DEVICE_CLASS: "window"},
     )
     hass.states.async_set(
         entity_id_cover_door,
         cover_matching,
-        {ATTR_DEVICE_CLASS: "door", ATTR_IS_CLOSED: cover_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "door",
+            CoverEntityStateAttribute.IS_CLOSED: cover_matching_is_closed,
+        },
     )
     hass.states.async_set(
         entity_id_cover_garage,
         cover_matching,
-        {ATTR_DEVICE_CLASS: "garage", ATTR_IS_CLOSED: cover_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "garage",
+            CoverEntityStateAttribute.IS_CLOSED: cover_matching_is_closed,
+        },
     )
     await hass.async_block_till_done()
 
     condition_any = await create_target_condition(
         hass,
         condition=condition_key,
-        target={CONF_ENTITY_ID: all_entities},
+        target={TargetKey.ENTITY_ID: all_entities},
         behavior="any",
     )
 
@@ -355,12 +378,17 @@ async def test_door_condition_excludes_non_door_device_class(
 
     # Set matching entities to non-matching state
     hass.states.async_set(
-        entity_id_door, binary_sensor_non_matching, {ATTR_DEVICE_CLASS: "door"}
+        entity_id_door,
+        binary_sensor_non_matching,
+        {EntityStateAttribute.DEVICE_CLASS: "door"},
     )
     hass.states.async_set(
         entity_id_cover_door,
         cover_non_matching,
-        {ATTR_DEVICE_CLASS: "door", ATTR_IS_CLOSED: cover_non_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "door",
+            CoverEntityStateAttribute.IS_CLOSED: cover_non_matching_is_closed,
+        },
     )
     await hass.async_block_till_done()
 

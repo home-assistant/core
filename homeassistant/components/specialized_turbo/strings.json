@@ -3,12 +3,11 @@
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
       "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
-      "not_encrypted": "This bike has no stored encryption key to reconfigure.",
-      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]",
-      "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]"
+      "not_encrypted": "This bike has no stored encryption key to reconfigure."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "incomplete_advertisement": "Home Assistant did not receive the Bluetooth data it needs to identify your bike. Keep the bike awake and in range, then try again.",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "invalid_wrapped_key": "The wrapped key is invalid.",
       "key_unavailable": "The Specialized encryption key could not be retrieved."

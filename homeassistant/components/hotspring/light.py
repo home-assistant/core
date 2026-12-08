@@ -4,12 +4,7 @@ from typing import Any, cast, override
 
 from hotspring import LightColor, LightZone, Spa
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_RGB_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.color import brightness_to_value, value_to_brightness
@@ -40,7 +35,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     async_add_entities(
         HotSpringLightEntity(coordinator, zone.zone_id)
-        for zone in coordinator.data.light_zones
+        for zone in coordinator.data.light_zones.values()
         if zone.is_enabled
     )
 
@@ -65,10 +60,7 @@ class HotSpringLightEntity(HotSpringEntity, LightEntity):
     @property
     def _zone(self) -> LightZone:
         """Return the light zone data."""
-        for zone in self.coordinator.data.light_zones:
-            if zone.zone_id == self._zone_id:
-                return zone
-        raise AssertionError("Light zone must exist in coordinator data")
+        return self.coordinator.data.light_zones[self._zone_id]
 
     @property
     @override
@@ -95,10 +87,10 @@ class HotSpringLightEntity(HotSpringEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        if (rgb_color := kwargs.get(ATTR_RGB_COLOR)) is not None:
+        if (rgb_color := kwargs.get(LightServiceArgument.RGB_COLOR)) is not None:
             await self.coordinator.hotspring.set_light_rgb(self._zone_id, *rgb_color)
 
-        if (brightness := kwargs.get(ATTR_BRIGHTNESS)) is not None:
+        if (brightness := kwargs.get(LightServiceArgument.BRIGHTNESS)) is not None:
             intensity = max(1, round(brightness_to_value((1, 5), brightness)))
             await self.coordinator.hotspring.set_light_brightness(
                 self._zone_id, intensity

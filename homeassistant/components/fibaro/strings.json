@@ -1,8 +1,7 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
@@ -33,6 +32,13 @@
           "url": "The URL of the Fibaro hub in the format `http(s)://IP`.",
           "username": "The username of the Fibaro hub user."
         }
+      }
+    }
+  },
+  "entity": {
+    "event": {
+      "button": {
+        "name": "Button {key}"
       }
     }
   }
