@@ -3778,27 +3778,10 @@ async def test_async_set_updates_last_reported(hass: HomeAssistant) -> None:
 async def test_eventbus_job_error_does_not_log_auth_secrets(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
+    linked_auth_models: tuple[models.User, models.RefreshToken, models.Credentials],
 ) -> None:
     """Test that event job errors do not disclose authentication secrets."""
-    user = models.User(name="Test User", perm_lookup=None)
-
-    credentials = models.Credentials(
-        auth_provider_type="test",
-        auth_provider_id=None,
-        data={"secret": "synthetic-credential-secret"},
-    )
-
-    refresh_token = models.RefreshToken(
-        user=user,
-        client_id=None,
-        access_token_expiration=timedelta(minutes=30),
-        token="synthetic-refresh-token",
-        jwt_key="synthetic-jwt-key",
-        credential=credentials,
-    )
-
-    user.credentials.append(credentials)
-    user.refresh_tokens[refresh_token.id] = refresh_token
+    user, _, _ = linked_auth_models
 
     @ha.callback
     def failing_callback(_user: models.User, _event: ha.Event) -> None:

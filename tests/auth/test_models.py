@@ -97,29 +97,14 @@ def test_credentials_repr_excludes_sensitive_data() -> None:
     assert "synthetic-credential-secret" not in repr(credentials)
 
 
-def test_user_repr_excludes_auth_secrets() -> None:
+def test_user_repr_excludes_auth_secrets(
+    linked_auth_models: tuple[models.User, models.RefreshToken, models.Credentials],
+) -> None:
     """Test that user representations do not expose authentication secrets."""
-    user = models.User(name="Test User", perm_lookup=None)
-
-    credentials = models.Credentials(
-        auth_provider_type="test",
-        auth_provider_id=None,
-        data={"secret": "synthetic-credential-secret"},
-    )
-
-    refresh_token = models.RefreshToken(
-        user=user,
-        client_id=None,
-        access_token_expiration=timedelta(minutes=30),
-        token="synthetic-refresh-token",
-        jwt_key="synthetic-jwt-key",
-        credential=credentials,
-    )
-
-    user.credentials.append(credentials)
-    user.refresh_tokens[refresh_token.id] = refresh_token
+    user, _, _ = linked_auth_models
 
     representation = repr(user)
+
     assert "credentials=" not in representation
     assert "refresh_tokens=" not in representation
 
@@ -130,27 +115,10 @@ def test_user_repr_excludes_auth_secrets() -> None:
 
 def test_auth_models_logging_excludes_secrets(
     caplog: pytest.LogCaptureFixture,
+    linked_auth_models: tuple[models.User, models.RefreshToken, models.Credentials],
 ) -> None:
     """Test that logging auth models does not disclose secrets."""
-    user = models.User(name="Test User", perm_lookup=None)
-
-    credentials = models.Credentials(
-        auth_provider_type="test",
-        auth_provider_id=None,
-        data={"secret": "synthetic-credential-secret"},
-    )
-
-    refresh_token = models.RefreshToken(
-        user=user,
-        client_id=None,
-        access_token_expiration=timedelta(minutes=30),
-        token="synthetic-refresh-token",
-        jwt_key="synthetic-jwt-key",
-        credential=credentials,
-    )
-
-    user.credentials.append(credentials)
-    user.refresh_tokens[refresh_token.id] = refresh_token
+    user, refresh_token, credentials = linked_auth_models
 
     logger = logging.getLogger(__name__)
 
