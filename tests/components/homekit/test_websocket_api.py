@@ -2924,6 +2924,11 @@ async def test_move_to_an_accessory_follows_a_rename(
         entity_registry.async_update_entity(
             "media_player.tv", new_entity_id="media_player.living_room"
         )
+        # Its state moves along, as the entity writes it under the new ID
+        tv = hass.states.get("media_player.tv")
+        assert tv is not None
+        hass.states.async_remove("media_player.tv")
+        hass.states.async_set("media_player.living_room", tv.state, tv.attributes)
         await asyncio.sleep(0)
     await hass.async_block_till_done()
 
@@ -5744,3 +5749,107 @@ async def test_move_of_an_entry_switched_to_a_bridge_moves_nothing(
     await async_setup_homekit(hass)
 
     assert bridged_entities(hass, main.entry_id) == {"light.kitchen"}
+
+
+@pytest.mark.usefixtures("bridge_size")
+async def test_bridge_converted_after_taking_over_leaves_moved_entities(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test a bridge converting late does not take back what went elsewhere.
+
+    What its rules pick beyond what fits stays in Apple Home's rules.
+    """
+    for entity_id in ("switch.fountain", "switch.pump", "switch.sprinkler"):
+        hass.states.async_set(entity_id, "off")
+    hass.states.async_set("light.kitchen", "on")
+    main = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
+    )
+    main.add_to_hass(hass)
+    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
+    other.add_to_hass(hass)
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        main.entry_id,
+        # Taken by Home Assistant while the other bridge was not converted
+        {main.entry_id: ["light.kitchen", "switch.fountain"], other.entry_id: []},
+        rules=Rules(domains=frozenset({"light"})).as_dict(),
+    )
+
+    await async_setup_homekit(hass)
+
+    manager = hass.data[DATA_MANAGER]
+    assert "switch.fountain" not in manager.data.bridges[other.entry_id]
+    assert {"switch.pump", "switch.sprinkler"} <= set(manager.data.rules.always)
+
+
+@pytest.mark.usefixtures("bridge_size")
+async def test_extra_bridge_given_a_button_while_it_is_removed_stays(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an empty bridge given a doorbell while it stops to be removed stays."""
+    entity_registry.async_get_or_create(
+        "switch", "demo", "fountain", suggested_object_id="fountain"
+    )
+    _set_states(hass)
+    doorbell = _add_device(hass, device_registry, "Doorbell")
+    await _set_up_recommended(hass, ws_client)
+    await async_reconcile(hass, freezer)
+    extra = (await ws_client.overview())["bridges"][1]["entry_id"]
+    entry = hass.config_entries.async_get_entry(extra)
+    assert entry is not None
+    unload = hass.config_entries.async_unload
+
+    async def _button_added_as_it_unloads(entry_id: str, **kwargs: Any) -> bool:
+        unloaded = await unload(entry_id, **kwargs)
+        if entry_id == extra:
+            hass.config_entries.async_update_entry(
+                entry, options={**entry.options, "devices": [doorbell.id]}
+            )
+        return unloaded
+
+    entity_registry.async_remove("switch.fountain")
+    hass.states.async_remove("switch.fountain")
+    with patch.object(hass.config_entries, "async_unload", _button_added_as_it_unloads):
+        await async_reconcile(hass, freezer)
+
+    assert hass.config_entries.async_get_entry(extra) is entry
+
+
+async def test_waiting_accessory_starts_with_its_fixed_options(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a waiting accessory checks support with the options as they are now."""
+    hass.states.async_set(
+        "media_player.speaker", "on", {EntityStateAttribute.SUPPORTED_FEATURES: 384}
+    )
+    accessory = _legacy_accessory("media_player.speaker", 21080)
+    accessory.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        accessory,
+        options={
+            **accessory.options,
+            CONF_ENTITY_CONFIG: {
+                "media_player.speaker": {"feature_list": [{"feature": "play_pause"}]}
+            },
+        },
+    )
+    await async_setup_homekit(hass)
+    assert accessory.runtime_data.homekit.start_stalled
+
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id="media_player.speaker",
+        changes={"feature_list": ["on_off"]},
+    )
+    hass.states.async_set(
+        "media_player.speaker", "on", {EntityStateAttribute.SUPPORTED_FEATURES: 392}
+    )
+    await hass.async_block_till_done()
+
+    assert accessory.runtime_data.homekit.status == STATUS_RUNNING
