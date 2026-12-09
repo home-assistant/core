@@ -78,7 +78,7 @@ from homeassistant.helpers import (
     selector,
     translation,
 )
-from homeassistant.helpers.entity import entity_sources
+from homeassistant.helpers.entity import EntityInfo, entity_sources
 from homeassistant.setup import async_setup_component
 
 TEST_DOMAIN = "test_llm_config"
@@ -5323,10 +5323,10 @@ async def test_get_entity_details_entry_differs_from_device(
 
 
 @pytest.mark.parametrize(
-    ("source", "expected_entity", "expected_integrations", "expected_notes"),
+    ("sources", "expected_entity", "expected_integrations", "expected_notes"),
     [
         pytest.param(
-            {"domain": "test", "config_entry": ENTRY_ID},
+            {"light.porch": {"domain": "test", "config_entry": ENTRY_ID}},
             {"platform": "test"},
             [
                 {
@@ -5341,7 +5341,7 @@ async def test_get_entity_details_entry_differs_from_device(
             id="config_entry",
         ),
         pytest.param(
-            {"domain": "template"},
+            {"light.porch": {"domain": "template"}},
             {"platform": "template"},
             [{"domain": "template", "provides": ["entity"]}],
             [
@@ -5351,7 +5351,7 @@ async def test_get_entity_details_entry_differs_from_device(
             id="yaml",
         ),
         pytest.param(
-            None,
+            {},
             {},
             None,
             ["The integration of the entity is unknown."],
@@ -5363,15 +5363,14 @@ async def test_get_entity_details_entry_differs_from_device(
 async def test_get_entity_details_without_registry_entry(
     hass: HomeAssistant,
     llm_context: llm.LLMContext,
-    source: dict[str, str] | None,
+    sources: dict[str, EntityInfo],
     expected_entity: dict[str, Any],
     expected_integrations: list[dict[str, Any]] | None,
     expected_notes: list[str],
 ) -> None:
     """Test an entity without a unique ID, which has only a state."""
     hass.states.async_set("light.porch", "off", {"friendly_name": "Porch"})
-    entity_sources(hass).pop("light.porch", None)
-    entity_sources(hass).update({"light.porch": source} if source else {})
+    entity_sources(hass).update(sources)
 
     result = await _get_entity_details(hass, llm_context, "light.porch")
     assert result["entity"] == {
@@ -5612,3 +5611,58 @@ async def test_get_entity_details_entity_area(
     result = await _get_entity_details(hass, llm_context, "sensor.temperature")
     assert result["entity"]["area_id"] == office.id
     assert result["entity"]["area"] == "Office"
+
+
+async def test_get_entity_details_subentries(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test only the subentry of the entity and its device is returned."""
+    entry = MockConfigEntry(
+        domain="test",
+        title="Broker",
+        entry_id=ENTRY_ID,
+        state=ConfigEntryState.LOADED,
+        subentries_data=[
+            ConfigSubentryData(
+                data={},
+                subentry_id=f"01J000000000000000000{index}A001",
+                subentry_type="device",
+                title=f"Plug {index}",
+                unique_id=None,
+            )
+            for index in range(1, 4)
+        ],
+    )
+    entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        config_subentry_id="01J0000000000000000002A001",
+        identifiers={("test", "plug_2")},
+        name="Plug 2",
+    )
+    entity_registry.async_get_or_create(
+        "switch",
+        "test",
+        "plug_2",
+        config_entry=entry,
+        config_subentry_id="01J0000000000000000002A001",
+        device_id=device.id,
+        suggested_object_id="plug_2",
+    )
+    hass.states.async_set("switch.plug_2", "on")
+
+    result = await _get_entity_details(hass, llm_context, "switch.plug_2")
+    assert [
+        subentry["title"] for subentry in result["integrations"][0]["subentries"]
+    ] == ["Plug 2"]
+
+    # An entity of the entry outside its subentries gets no subentries
+    entity_registry.async_get_or_create(
+        "sensor", "test", "broker", config_entry=entry, suggested_object_id="broker"
+    )
+    hass.states.async_set("sensor.broker", "ok")
+    result = await _get_entity_details(hass, llm_context, "sensor.broker")
+    assert "subentries" not in result["integrations"][0]

@@ -154,8 +154,13 @@ def _error_result(error: str) -> ToolResult:
     return ToolResult(data={"error": error}, error=True)
 
 
-def _format_config_entry(entry: ConfigEntry, short_id: str) -> JsonObjectType:
-    """Format a ConfigEntry into a compact dictionary for LLM consumption."""
+def _format_config_entry(
+    entry: ConfigEntry, short_id: str, subentry_ids: set[str] | None = None
+) -> JsonObjectType:
+    """Format a ConfigEntry into a compact dictionary for LLM consumption.
+
+    With subentry_ids, only those subentries are included.
+    """
     result: JsonObjectType = {
         "entry_id": short_id,
         "domain": entry.domain,
@@ -197,7 +202,10 @@ def _format_config_entry(entry: ConfigEntry, short_id: str) -> JsonObjectType:
                 "title": subentry.title,
             }
             for subentry in entry.subentries.values()
+            if subentry_ids is None or subentry.subentry_id in subentry_ids
         ]
+        if not result["subentries"]:
+            del result["subentries"]
     return result
 
 
@@ -1676,10 +1684,20 @@ class GetEntityDetailsTool(Tool):
             notes.append("The entity has no device.")
 
         provides: dict[str, list[str]] = {}
+        # Only the subentries of the entity and device, not all of the entry's
+        subentry_ids: dict[str, set[str]] = {}
         if entity_config_entry_id is not None:
             provides.setdefault(entity_config_entry_id, []).append("entity")
+            subentry_ids.setdefault(entity_config_entry_id, set())
+            if registry_entry and registry_entry.config_subentry_id:
+                subentry_ids[entity_config_entry_id].add(
+                    registry_entry.config_subentry_id
+                )
         if device is not None:
             provides.setdefault(device.config_entry_id, []).append("device")
+            subentry_ids.setdefault(device.config_entry_id, set())
+            if device.config_subentry_id:
+                subentry_ids[device.config_entry_id].add(device.config_subentry_id)
         short_ids = _format_short_entry_ids(
             hass.config_entries.async_entries(
                 include_ignore=True, include_disabled=True
@@ -1694,7 +1712,9 @@ class GetEntityDetailsTool(Tool):
                     f"The config entry of the {' and '.join(parts)} no longer exists."
                 )
                 continue
-            item = _format_config_entry(config_entry, short_ids[config_entry_id])
+            item = _format_config_entry(
+                config_entry, short_ids[config_entry_id], subentry_ids[config_entry_id]
+            )
             item["provides"] = list[JsonValueType](parts)
             integrations.append(item)
         if entity_config_entry_id is None:
