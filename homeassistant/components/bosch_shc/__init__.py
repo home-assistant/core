@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .const import CONF_SSL_CERTIFICATE, CONF_SSL_KEY, DOMAIN, LIGHT_ATTACHED_MODEL
+from .const import CONF_SSL_CERTIFICATE, CONF_SSL_KEY, DOMAIN
 from .entity import light_attached_child_lock_suffix
 
 PLATFORMS = [
@@ -33,6 +33,8 @@ PLATFORMS = [
 ]
 
 _LOGGER = logging.getLogger(__name__)
+
+LIGHT_ATTACHED_MODEL = "MICROMODULE_LIGHT_ATTACHED"
 
 
 type BoschConfigEntry = ConfigEntry[SHCSession]
