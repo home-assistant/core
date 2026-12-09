@@ -10,12 +10,16 @@ from homeassistant.const import CONF_API_KEY, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
-from .const import CONF_BACKEND, CONF_VOICE_ID, FREE_BACKEND, RETIRED_FREE_BACKEND
+from .const import CONF_BACKEND, CONF_VOICE_ID
 from .types import FishAudioConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.TTS]
+
+# Replaced by s3-pro-free; voices saved with it are migrated.
+RETIRED_FREE_BACKEND = "s2.1-pro-free"
+FREE_BACKEND = "s3-pro-free"
 
 
 async def async_create_client(hass: HomeAssistant, api_key: str) -> AsyncFishAudio:
