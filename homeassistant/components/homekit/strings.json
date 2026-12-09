@@ -102,7 +102,7 @@
     "option_conflict": {
       "fix_flow": {
         "step": {
-          "init": {
+          "choose": {
             "data": {
               "entry_id": "Settings to use"
             },
