@@ -168,8 +168,6 @@ async def test_account_discovered_during_initial_webhook_registration(
     }
     monzo.user_account.accounts.return_value = [*TEST_ACCOUNTS, new_account]
     resource_discovered = asyncio.Event()
-    # Without callback, the listener runs in the executor, where
-    # asyncio.Event.set is not thread-safe.
     hass.bus.async_listen_once(
         er.EVENT_ENTITY_REGISTRY_UPDATED,
         callback(lambda _: resource_discovered.set()),
