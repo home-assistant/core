@@ -110,12 +110,14 @@ pytest.register_assert_rewrite("pytest_homeassistant.components.common")
 RE_REQUEST_DOMAIN = re.compile(r".*tests\/components\/([^/]+)\/.*")
 
 
-@pytest.fixture(scope="session", autouse=find_spec("zeroconf") is not None)
+# Function scoped, as a session scoped fixture stays active for the remaining tests
+# outside tests/components once a test here has run
+@pytest.fixture(autouse=find_spec("zeroconf") is not None)
 def patch_zeroconf_multiple_catcher() -> Generator[None]:
     """Patch zeroconf wrapper that detects multiple instances."""
     with patch(
         "homeassistant.components.zeroconf.install_multiple_zeroconf_catcher",
-        side_effect=lambda zc: None,
+        side_effect=lambda zc: lambda: None,
     ):
         yield
 
