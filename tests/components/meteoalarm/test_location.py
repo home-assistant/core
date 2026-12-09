@@ -3,7 +3,7 @@
 from unittest.mock import AsyncMock, MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
-from meteoalarmapi import ServerError, UnexpectedError
+from meteoalarmapi import ServerError, UnexpectedError, WrongCountry
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
@@ -105,18 +105,29 @@ async def test_location_flow_home(hass: HomeAssistant) -> None:
     assert result["title"] == "MeteoAlarm test home"
 
 
-async def test_location_flow_cannot_connect(
-    hass: HomeAssistant, mock_meteoalert: MagicMock, mock_setup_entry: AsyncMock
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        (WrongCountry("no feed"), "invalid_country"),
+        (ServerError("500"), "cannot_connect"),
+    ],
+)
+async def test_location_flow_errors(
+    hass: HomeAssistant,
+    mock_meteoalert: MagicMock,
+    mock_setup_entry: AsyncMock,
+    side_effect: Exception,
+    error: str,
 ) -> None:
-    """Test the location form shows an error when the feed can't be fetched."""
-    mock_meteoalert.return_value.async_get_alert.side_effect = ServerError("500")
+    """Test the location form shows each error, then recovers."""
+    mock_meteoalert.return_value.async_get_alert.side_effect = side_effect
     result = await start_flow(hass, "location")
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], LOCATION_INPUT
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": error}
     assert _suggested(result, CONF_LOCATION) == LOCATION_INPUT[CONF_LOCATION]
     # The client was asked for the point, without a region name
     assert mock_meteoalert.call_args.args == ("united-kingdom", None, "en")
