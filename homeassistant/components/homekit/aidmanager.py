@@ -245,19 +245,23 @@ class AccessoryAidStorage:
         self.store.async_delay_save(self._data_to_save, AID_MANAGER_SAVE_DELAY)
 
     async def async_save_pending(self) -> None:
-        """Save now what is waiting to be saved, if anything."""
+        """Save now what was changed since the last save, if anything.
+
+        Also after a scheduled save, which may still be writing: this waits
+        for that write.
+        """
         if self._save_pending:
             await self.async_save()
 
     async def async_save(self) -> None:
         """Save the entity map cache."""
         assert self.store is not None
+        self._save_pending = False
         return await self.store.async_save(self._data_to_save())
 
     @callback
     def _data_to_save(self) -> dict[str, dict[str, int] | dict[str, str]]:
         """Return data of entity map to store in a file."""
-        self._save_pending = False
         data: dict[str, dict[str, int] | dict[str, str]] = {
             ALLOCATIONS_KEY: self.allocations
         }

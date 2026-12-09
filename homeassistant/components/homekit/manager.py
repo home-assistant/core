@@ -451,7 +451,9 @@ class AppleHomeManager:
     ) -> bool:
         """Keep the entity options an entry has, as YAML and the options flow add them.
 
-        Replace when they are all of them, as the options flow saves. Returns
+        Replace when they are all of them, as the options flow saves, which
+        starts from the ones the entry uses: what it changed is shared, and
+        options the entry keeps of its own stay where it left them. Returns
         whether it had any.
         """
         if CONF_ENTITY_CONFIG not in entry.data | entry.options:
@@ -459,8 +461,18 @@ class AppleHomeManager:
         if not replace:
             await self._async_take_entity_configs([entry], with_defaults=False)
             return True
-        self.data.entity_config = dict(entry_config(entry)[CONF_ENTITY_CONFIG])
-        self.data.entity_config_overrides.pop(entry.entry_id, None)
+        before = self.entity_config_for(entry.entry_id)
+        after = entry_config(entry)[CONF_ENTITY_CONFIG]
+        shared = self.data.entity_config
+        overrides = self.data.entity_config_overrides.get(entry.entry_id, {})
+        for entity_id in before.keys() | after.keys():
+            if before.get(entity_id) == after.get(entity_id):
+                continue
+            if entity_id in after:
+                shared[entity_id] = after[entity_id]
+            else:
+                shared.pop(entity_id, None)
+            overrides.pop(entity_id, None)
         await self._async_drop_entity_config(entry)
         return True
 
@@ -1018,14 +1030,19 @@ class AppleHomeManager:
         """Remove a bridge that is not paired, returning whether it was.
 
         It stops first, so it cannot be paired while it is being removed; one
-        paired meanwhile starts again.
+        paired meanwhile, or that the user manages or that takes entities
+        again by then, starts again.
         """
         entry_data = loaded_entry_data(self.hass, entry_id)
         if entry_data is None or (driver := entry_data.homekit.driver) is None:
             return False
         if not await self.hass.config_entries.async_unload(entry_id):
             return False
-        if driver.state.paired:
+        if (
+            driver.state.paired
+            or self.data.management != MANAGEMENT_AUTO
+            or entry_id in self.data.bridges
+        ):
             await self.hass.config_entries.async_setup(entry_id)
             return False
         await self.async_remove_entry(entry_id)
