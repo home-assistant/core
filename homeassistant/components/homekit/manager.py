@@ -1465,14 +1465,16 @@ class AppleHomeManager:
             and entity_id not in self.data.entity_config
             and split_entity_id(entity_id)[0] == CAMERA_DOMAIN
         )
+        seeded = {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY}
         if camera_defaults:
-            self.data.entity_config[entity_id] = {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY}
+            self.data.entity_config[entity_id] = seeded
         try:
             entry = await self._async_create_entry("accessory", flow_data)
         except EntryNotCreated:
-            # A later try is a first time too
-            if camera_defaults:
-                self.data.entity_config.pop(entity_id, None)
+            # A later try is a first time too, unless options were saved
+            # meanwhile
+            if camera_defaults and self.data.entity_config.get(entity_id) is seeded:
+                self.data.entity_config.pop(entity_id)
             raise
         self.data.dismissed_suggestions.discard(entity_id)
         self._store.async_schedule_save()
@@ -1498,9 +1500,12 @@ class AppleHomeManager:
         async with self._lock:
             self.data.pending_moves.discard(entry_id)
             self._store.async_schedule_save()
+            # Also one switched to a bridge since, which moves nothing
             if (
-                entry := self.hass.config_entries.async_get_entry(entry_id)
-            ) is None or (entity_id := accessory_entity_id(entry)) is None:
+                (entry := self.hass.config_entries.async_get_entry(entry_id)) is None
+                or not entry_is_accessory(entry)
+                or (entity_id := accessory_entity_id(entry)) is None
+            ):
                 return
             bridged_on = self.bridges_sharing(entity_id)
             targets: list[str | None] = (
