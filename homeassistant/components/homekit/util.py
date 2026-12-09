@@ -793,6 +793,11 @@ def get_min_max(value1: float, value2: float) -> tuple[float, float]:
     return min(value1, value2), max(value1, value2)
 
 
+def mdns_name(name: str) -> str:
+    """Return a name with only the characters a HomeKit mDNS name can have."""
+    return re.sub("[^A-Za-z0-9 ]+", " ", name).strip()
+
+
 def with_yaml_identity(
     entry: HomeKitConfigEntry, data: dict[str, Any]
 ) -> dict[str, Any]:

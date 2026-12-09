@@ -199,6 +199,7 @@ def stored_apple_home(
             "dismissed_suggestions": [],
             "known_suggestions": None,
             "new_accessories": [],
+            "pending_moves": [],
             "imported_yaml": [],
             **data,
         },
