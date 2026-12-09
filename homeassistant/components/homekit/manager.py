@@ -1,11 +1,18 @@
 """Share entities with Apple Home across bridges and accessories."""
 
 import asyncio
-from collections.abc import Collection, Coroutine, Iterable, Mapping
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Coroutine,
+    Iterable,
+    Mapping,
+)
 from contextlib import suppress
 from copy import deepcopy
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import probatio
 
@@ -78,6 +85,7 @@ from .const import (
 from .models import EntryNotCreated, HomeKitConfigEntry, loaded_entry_data
 from .repairs import (
     async_create_new_bridge_issue,
+    async_create_not_converted_issue,
     async_delete_bridge_issues,
     async_delete_new_bridge_issue,
     async_update_bridge_issues,
@@ -95,6 +103,9 @@ from .rules import (
 )
 from .store import AppleHomeData, AppleHomeStore
 from .util import validate_entity_config, with_yaml_identity
+
+if TYPE_CHECKING:
+    from . import HomeKit
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -369,15 +380,14 @@ class AppleHomeManager:
             aid_storage = AccessoryAidStorage(self.hass, entry_id)
             try:
                 await aid_storage.async_initialize()
+                if aid_storage.async_rename_entity_id(old_entity_id, new_entity_id):
+                    await aid_storage.async_save()
             except Exception:
                 _LOGGER.exception(
                     "Could not keep the HomeKit accessory of %s, renamed to %s",
                     old_entity_id,
                     new_entity_id,
                 )
-                return
-            if aid_storage.async_rename_entity_id(old_entity_id, new_entity_id):
-                await aid_storage.async_save()
 
     def aid_lock(self, entry_id: str) -> asyncio.Lock:
         """Return the lock for the stored accessory types and IDs of an entry."""
@@ -492,6 +502,10 @@ class AppleHomeManager:
         changed = False
         for entity_id in {e for own in overrides.values() for e in own}:
             sharing = self._shared_by(entity_id)
+            # Not loaded yet, or its bridge is not converted yet: kept until
+            # something shares it again
+            if not sharing:
+                continue
             used = [
                 overrides.get(entry_id, {}).get(
                     entity_id, data.entity_config.get(entity_id, {})
@@ -546,15 +560,41 @@ class AppleHomeManager:
 
     async def async_push_entity_config(self) -> None:
         """Bring the entity options of the running bridges and accessories in line."""
-        await asyncio.gather(
-            *(
-                entry_data.homekit.async_update_entity_config(
-                    self.entity_config_for(entry.entry_id)
-                )
+        await self._async_on_each_running(
+            [
+                entry.entry_id
                 for entry in self.hass.config_entries.async_entries(DOMAIN)
-                if (entry_data := loaded_entry_data(self.hass, entry.entry_id))
-            )
+            ],
+            lambda entry_id, homekit: homekit.async_update_entity_config(
+                self.entity_config_for(entry_id)
+            ),
+            "Could not update the entity options of %s",
         )
+
+    async def _async_on_each_running(
+        self,
+        entry_ids: Iterable[str],
+        action: Callable[[str, HomeKit], Awaitable[Any]],
+        failure: str,
+    ) -> None:
+        """Run an action on each running bridge or accessory.
+
+        One that fails is logged, and does not keep the others from it.
+        """
+        running = [
+            (entry_data, entry_id)
+            for entry_id in entry_ids
+            if (entry_data := loaded_entry_data(self.hass, entry_id))
+        ]
+        results = await asyncio.gather(
+            *(action(entry_id, entry_data.homekit) for entry_data, entry_id in running),
+            return_exceptions=True,
+        )
+        for (_, entry_id), result in zip(running, results, strict=True):
+            if isinstance(result, Exception) and (
+                entry := self.hass.config_entries.async_get_entry(entry_id)
+            ):
+                _LOGGER.error(failure, entry.title, exc_info=result)
 
     async def _async_started(self, _hass: HomeAssistant) -> None:
         """Convert legacy bridges once every entity had the chance to load."""
@@ -568,7 +608,7 @@ class AppleHomeManager:
         """Wait until a bridge can start complete, returning whether it can."""
         await self._converted.wait()
         if tasks := self._pending.get(entry_id):
-            await asyncio.gather(*tasks)
+            await asyncio.gather(*tasks, return_exceptions=True)
         return entry_id not in self._not_converted
 
     async def _async_convert(self, entry: HomeKitConfigEntry) -> None:
@@ -590,6 +630,7 @@ class AppleHomeManager:
                 entry.title,
             )
             self._not_converted.add(entry.entry_id)
+            async_create_not_converted_issue(self.hass, entry)
             return
         self._not_converted.discard(entry.entry_id)
         self.data.bridges[entry.entry_id] = shared
@@ -891,12 +932,10 @@ class AppleHomeManager:
 
     async def _async_push(self, entry_ids: Iterable[str]) -> None:
         """Bring running bridges in line with their entities."""
-        await asyncio.gather(
-            *(
-                entry_data.homekit.async_sync_bridged_entities()
-                for entry_id in entry_ids
-                if (entry_data := loaded_entry_data(self.hass, entry_id))
-            )
+        await self._async_on_each_running(
+            entry_ids,
+            lambda _, homekit: homekit.async_sync_bridged_entities(),
+            "Could not update the entities of %s",
         )
 
     @callback
@@ -1210,10 +1249,10 @@ class AppleHomeManager:
 
     @callback
     def _async_drop_bridge(self, entry_id: str) -> None:
+        async_delete_bridge_issues(self.hass, entry_id)
         if self.data.bridges.pop(entry_id, None) is None:
             return
         self._rules_cache.pop(entry_id, None)
-        async_delete_bridge_issues(self.hass, entry_id)
         if self.data.main_bridge == entry_id:
             self.data.main_bridge = next(iter(self.data.bridges), None)
 

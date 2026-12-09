@@ -15,6 +15,7 @@ ISSUE_NO_LONGER_MATCHES = "no_longer_matches"
 ISSUE_NEW_BRIDGE = "new_bridge_to_pair"
 ISSUE_BRIDGE_FULL = "bridge_full"
 ISSUE_OPTION_CONFLICT = "option_conflict"
+ISSUE_NOT_CONVERTED = "not_converted"
 
 
 def _entry_title(hass: HomeAssistant, entry_id: str) -> str:
@@ -98,6 +99,24 @@ def async_create_new_bridge_issue(
 
 
 @callback
+def async_create_not_converted_issue(
+    hass: HomeAssistant, entry: HomeKitConfigEntry
+) -> None:
+    """Tell that a bridge from before could not move to Apple Home, so it is off."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"{ISSUE_NOT_CONVERTED}_{entry.entry_id}",
+        config_entry_id=entry.entry_id,
+        is_fixable=False,
+        is_persistent=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=ISSUE_NOT_CONVERTED,
+        translation_placeholders={"bridge": entry.title},
+    )
+
+
+@callback
 def async_delete_new_bridge_issue(hass: HomeAssistant, entry_id: str) -> None:
     """Drop the reminder to pair a bridge."""
     ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_NEW_BRIDGE}_{entry_id}")
@@ -106,7 +125,12 @@ def async_delete_new_bridge_issue(hass: HomeAssistant, entry_id: str) -> None:
 @callback
 def async_delete_bridge_issues(hass: HomeAssistant, entry_id: str) -> None:
     """Drop every repair about a bridge."""
-    for issue in (ISSUE_NO_LONGER_MATCHES, ISSUE_NEW_BRIDGE, ISSUE_BRIDGE_FULL):
+    for issue in (
+        ISSUE_NO_LONGER_MATCHES,
+        ISSUE_NEW_BRIDGE,
+        ISSUE_BRIDGE_FULL,
+        ISSUE_NOT_CONVERTED,
+    ):
         ir.async_delete_issue(hass, DOMAIN, f"{issue}_{entry_id}")
 
 
