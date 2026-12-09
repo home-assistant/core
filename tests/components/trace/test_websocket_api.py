@@ -2001,7 +2001,7 @@ async def test_not_triggered_trace_serialization(
 
     # Restored traces are routed back into their separate buckets.
     trace_bucket = hass.data[DATA_TRACE]["automation.diag"]
-    assert list(trace_bucket.buckets["unknown"]) == [run["short_dict"]["run_id"]]
+    assert list(trace_bucket.buckets["other"]) == [run["short_dict"]["run_id"]]
     assert list(trace_bucket.buckets["not_triggered"]) == [
         not_triggered["short_dict"]["run_id"]
     ]
@@ -2028,17 +2028,22 @@ async def test_not_triggered_trace_serialization(
     ("script_execution", "errors", "bucket"),
     [
         pytest.param("finished", (), "finished", id="finished"),
-        pytest.param("failed_conditions", (), "failed_conditions", id="conditions"),
+        pytest.param("failed_conditions", (), "not_run", id="conditions"),
+        pytest.param("failed_single", (), "not_run", id="single"),
+        pytest.param("failed_max_runs", (), "not_run", id="max_runs"),
+        pytest.param("aborted", (), "aborted", id="aborted"),
+        pytest.param("cancelled", (), "other", id="cancelled"),
         pytest.param("error", (ValueError(),), "error", id="script_error"),
         pytest.param(None, (ValueError(),), "error", id="error_before_script"),
-        pytest.param("disallowed_recursion_detected", (), "unknown", id="recursion"),
-        pytest.param(None, (), "unknown", id="unknown"),
+        pytest.param("disallowed_recursion_detected", (), "other", id="recursion"),
+        pytest.param(None, (), "other", id="none"),
     ],
 )
-def test_restored_trace_keeps_bucket(
+async def test_restored_trace_keeps_bucket(
     script_execution: str | None, errors: tuple[Exception, ...], bucket: str
 ) -> None:
     """Test a trace restores into the bucket it was stored in while live."""
+    # Async so the context vars set here and by ActionTrace don't leak into later tests
     stop_reason = StopReason()
     stop_reason.script_execution = script_execution
     script_execution_cv.set(stop_reason)
@@ -2092,7 +2097,7 @@ async def test_traces_kept_in_start_order(
     hass.states.async_set("switch.test", "off")
     await hass.async_block_till_done()
 
-    finished = hass.data[DATA_TRACE]["script.moon"].bucket("finished")
+    finished = hass.data[DATA_TRACE]["script.moon"].buckets["finished"]
     # The waiting run finished last, but started first so it is evicted first
     start_order = [
         trace.run_id
@@ -2106,5 +2111,5 @@ async def test_traces_kept_in_start_order(
     hass.data[DATA_TRACE] = {}
     await async_restore_traces(hass)
 
-    restored = hass.data[DATA_TRACE]["script.moon"].bucket("finished")
+    restored = hass.data[DATA_TRACE]["script.moon"].buckets["finished"]
     assert list(restored) == start_order

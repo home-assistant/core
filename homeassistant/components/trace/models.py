@@ -24,39 +24,38 @@ type TraceBucketKey = Literal[
     "not_triggered",
     "finished",
     "aborted",
-    "cancelled",
-    "failed_conditions",
-    "failed_single",
-    "failed_max_runs",
+    "not_run",
     "error",
-    "unknown",
+    "other",
 ]
-
-FINAL_TRACE_BUCKETS: tuple[TraceBucketKey, ...] = (
-    "finished",
-    "aborted",
-    "cancelled",
-    "failed_conditions",
-    "failed_single",
-    "failed_max_runs",
-    "error",
-)
 
 TRACE_BUCKET_KEYS: tuple[TraceBucketKey, ...] = (
     "running",
     "not_triggered",
-    *FINAL_TRACE_BUCKETS,
-    "unknown",
+    "finished",
+    "aborted",
+    "not_run",
+    "error",
+    "other",
 )
+
+_SCRIPT_EXECUTION_BUCKETS: dict[str, TraceBucketKey] = {
+    "finished": "finished",
+    "aborted": "aborted",
+    "failed_conditions": "not_run",
+    "failed_single": "not_run",
+    "failed_max_runs": "not_run",
+    "error": "error",
+}
 
 
 def _final_bucket_key(script_execution: str | None, has_error: bool) -> TraceBucketKey:
     """Return the outcome bucket for a stopped trace."""
     if has_error:
         return "error"
-    if script_execution in FINAL_TRACE_BUCKETS:
-        return script_execution
-    return "unknown"
+    if script_execution is None:
+        return "other"
+    return _SCRIPT_EXECUTION_BUCKETS.get(script_execution, "other")
 
 
 class BaseTrace(abc.ABC):
@@ -99,10 +98,6 @@ class TraceBuckets:
     """Independently retained trace buckets for one automation/script."""
 
     buckets: dict[TraceBucketKey, LimitedSizeDict[str, BaseTrace]]
-
-    def bucket(self, key: TraceBucketKey) -> LimitedSizeDict[str, BaseTrace]:
-        """Return a trace bucket."""
-        return self.buckets[key]
 
     def set_size_limit(self, size_limit: int) -> None:
         """Apply the configured retention limit to every bucket."""
@@ -281,17 +276,9 @@ class RestoredTrace(BaseTrace):
         self.run_id = extended_dict["run_id"]
         self.not_triggered = short_dict.get("not_triggered", False)
 
-        timestamp_start = short_dict["timestamp"]["start"]
-
-        parsed_timestamp_start: dt.datetime | None = None
-        if isinstance(timestamp_start, dt.datetime):
-            parsed_timestamp_start = timestamp_start
-        else:
-            parsed_timestamp_start = dt_util.parse_datetime(timestamp_start)
-
-        if parsed_timestamp_start is None:
-            raise ValueError(f"Invalid trace start timestamp: {timestamp_start!r}")
-        self._timestamp_start = parsed_timestamp_start
+        self._timestamp_start = dt_util.parse_datetime(
+            short_dict["timestamp"]["start"], raise_on_error=True
+        )
 
         self._dict = extended_dict
         self._short_dict = short_dict

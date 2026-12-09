@@ -112,7 +112,7 @@ def async_store_trace(
     trace_buckets = traces[key]
     trace_buckets.set_size_limit(stored_traces)
 
-    trace_buckets.bucket(trace.bucket_key())[trace.run_id] = trace
+    trace_buckets.buckets[trace.bucket_key()][trace.run_id] = trace
 
 
 def async_move_trace_to_final_bucket(hass: HomeAssistant, trace: ActionTrace) -> None:
@@ -124,13 +124,13 @@ def async_move_trace_to_final_bucket(hass: HomeAssistant, trace: ActionTrace) ->
     if trace_buckets is None:
         return
 
-    running = trace_buckets.bucket("running")
+    running = trace_buckets.buckets["running"]
     if running.get(trace.run_id) is trace:
         del running[trace.run_id]
 
     # Keep buckets in start order, so runs that finish out of order are evicted
     # in the same order before and after a restart
-    bucket = trace_buckets.bucket(trace.bucket_key())
+    bucket = trace_buckets.buckets[trace.bucket_key()]
     started_later: list[BaseTrace] = []
     for later in reversed(bucket.values()):
         if later.timestamp_start <= trace.timestamp_start:
@@ -152,7 +152,7 @@ def _async_store_restored_trace(hass: HomeAssistant, trace: RestoredTrace) -> No
     if key not in traces:
         traces[key] = _create_trace_buckets()
 
-    bucket = traces[key].bucket(trace.bucket_key())
+    bucket = traces[key].buckets[trace.bucket_key()]
     bucket[trace.run_id] = trace
     bucket.move_to_end(trace.run_id, last=False)
 
@@ -182,7 +182,7 @@ async def async_restore_traces(hass: HomeAssistant) -> None:
                 continue
 
             if (trace_buckets := hass.data[DATA_TRACE].get(key)) is not None:
-                bucket = trace_buckets.bucket(trace.bucket_key())
+                bucket = trace_buckets.buckets[trace.bucket_key()]
                 if bucket.size_limit is not None and len(bucket) >= bucket.size_limit:
                     continue
 
