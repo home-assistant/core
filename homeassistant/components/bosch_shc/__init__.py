@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .const import CONF_SSL_CERTIFICATE, CONF_SSL_KEY, DOMAIN
+from .const import CONF_SSL_CERTIFICATE, CONF_SSL_KEY, DOMAIN, LIGHT_ATTACHED_MODEL
 from .entity import light_attached_child_lock_suffix
 
 PLATFORMS = [
@@ -76,8 +76,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: BoschConfigEntry) -> Non
         sw_version=shc_info.version,
     )
 
-    _async_migrate_light_attached_child_locks(hass, session)
-
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     async def stop_polling(event):
@@ -90,49 +88,62 @@ async def async_setup_entry(hass: HomeAssistant, entry: BoschConfigEntry) -> Non
     )
 
 
-@callback
-def _async_migrate_light_attached_child_locks(
-    hass: HomeAssistant, session: SHCSession
-) -> None:
-    """Move shared Light Control II child locks to their channel's unique ID.
-
-    Before each channel had its own unique ID, all channels of a module shared
-    ``{serial}_child_lock`` and only one of them got an entity. Give that
-    entity the unique ID of the channel whose device it is attached to, so it
-    keeps its entity ID and history.
-    """
-    entity_registry = er.async_get(hass)
-    device_registry = dr.async_get(hass)
-    for device in session.device_helper.micromodule_light_attached:
-        old_unique_id = f"{device.serial}_child_lock"
-        new_unique_id = f"{device.serial}_{light_attached_child_lock_suffix(device)}"
-        if (
-            new_unique_id == old_unique_id
-            or (
-                entity_id := entity_registry.async_get_entity_id(
-                    Platform.SWITCH, DOMAIN, old_unique_id
-                )
-            )
-            is None
-            or entity_registry.async_get_entity_id(
-                Platform.SWITCH, DOMAIN, new_unique_id
-            )
-            is not None
-        ):
-            continue
-        entity_entry = entity_registry.async_get(entity_id)
-        if (
-            entity_entry is None
-            or entity_entry.device_id is None
-            or (ha_device := device_registry.async_get(entity_entry.device_id)) is None
-            or (DOMAIN, device.id) not in ha_device.identifiers
-        ):
-            continue
-        entity_registry.async_update_entity(entity_id, new_unique_id=new_unique_id)
-
-
 async def async_unload_entry(hass: HomeAssistant, entry: BoschConfigEntry) -> None:
     """Unload a config entry."""
     await hass.async_add_executor_job(entry.runtime_data.stop_polling)
 
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: BoschConfigEntry) -> None:
+    """Migrate an old config entry."""
+    if entry.version == 1:
+        device_registry = dr.async_get(hass)
+        entity_registry = er.async_get(hass)
+
+        @callback
+        def _migrate_unique_id(
+            entity_entry: er.RegistryEntry,
+        ) -> dict[str, str] | None:
+            """Give a shared Light Control II child lock its channel's unique ID.
+
+            All channels of a Light/shutter control II module used to share
+            ``{serial}_child_lock``, so only one of them got an entity. Move
+            that entity to the unique ID of the channel whose device it is
+            attached to, so it keeps its entity ID and history.
+            """
+            if (
+                entity_entry.domain != Platform.SWITCH
+                or not entity_entry.unique_id.endswith("_child_lock")
+                or entity_entry.device_id is None
+                or not isinstance(
+                    device := device_registry.async_get(entity_entry.device_id),
+                    dr.DeviceEntry,
+                )
+                or device.model != LIGHT_ATTACHED_MODEL
+                or (
+                    device_id := next(
+                        (
+                            identifier
+                            for domain, identifier in device.identifiers
+                            if domain == DOMAIN
+                        ),
+                        None,
+                    )
+                )
+                is None
+            ):
+                return None
+            suffix = light_attached_child_lock_suffix(device_id)
+            if suffix == "child_lock" or entity_entry.unique_id.endswith(f"_{suffix}"):
+                return None
+            serial = entity_entry.unique_id.removesuffix("_child_lock")
+            new_unique_id = f"{serial}_{suffix}"
+            if entity_registry.async_get_entity_id(
+                Platform.SWITCH, DOMAIN, new_unique_id
+            ):
+                return None
+            return {"new_unique_id": new_unique_id}
+
+        await er.async_migrate_entries(hass, entry.entry_id, _migrate_unique_id)
+        hass.config_entries.async_update_entry(entry, version=2, minor_version=1)

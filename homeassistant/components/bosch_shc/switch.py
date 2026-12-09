@@ -457,7 +457,7 @@ async def async_setup_entry(
             parent_id=shc_info.unique_id,
             entry_id=config_entry.entry_id,
             description=SWITCH_TYPES["child_lock"],
-            unique_id_suffix=light_attached_child_lock_suffix(switch),
+            unique_id_suffix=light_attached_child_lock_suffix(switch.id),
         )
         for switch in session.device_helper.micromodule_light_attached
         if "ChildProtection" in switch.device_service_ids

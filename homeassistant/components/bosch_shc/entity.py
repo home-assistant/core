@@ -13,7 +13,7 @@ from homeassistant.helpers.entity import Entity
 from .const import DOMAIN
 
 
-def light_attached_child_lock_suffix(device: SHCDevice) -> str:
+def light_attached_child_lock_suffix(device_id: str) -> str:
     """Return the child lock unique ID suffix of a Light Control II channel.
 
     The channels of one Light/shutter control II module share the module's
@@ -22,7 +22,7 @@ def light_attached_child_lock_suffix(device: SHCDevice) -> str:
     (``hdm:ZigBee:<serial>#<channel>``), so the unique ID does not depend on
     which other channels the controller reports.
     """
-    _, separator, channel = device.id.rpartition("#")
+    _, separator, channel = device_id.rpartition("#")
     if not separator:
         return "child_lock"
     return f"{channel}_child_lock"
