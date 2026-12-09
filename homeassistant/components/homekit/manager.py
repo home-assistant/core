@@ -134,6 +134,9 @@ _ENTITY_CHANGES_THAT_MATTER = frozenset(
         "entity_id",
         "hidden_by",
         "labels",
+        # A TV or camera that only now says what it is
+        "original_device_class",
+        "supported_features",
     }
 )
 _DEVICE_CHANGES_THAT_MATTER = frozenset({"area_id", "disabled_by", "labels"})
@@ -271,12 +274,11 @@ class AppleHomeManager:
             self._added_states.add(entity_id)
             # An accessory whose entity was gone while it started starts now,
             # which also takes a moved entity off its bridges
-            if (
-                (entry := self.accessory_entries().get(entity_id))
-                and (entry_data := loaded_entry_data(hass, entry.entry_id))
-                and entry_data.homekit.start_stalled
-            ):
-                hass.config_entries.async_schedule_reload(entry.entry_id)
+            for entry in self.accessory_entries_of(entity_id):
+                if (
+                    entry_data := loaded_entry_data(hass, entry.entry_id)
+                ) and entry_data.homekit.start_stalled:
+                    hass.config_entries.async_schedule_reload(entry.entry_id)
             _schedule(event)
 
         @callback
