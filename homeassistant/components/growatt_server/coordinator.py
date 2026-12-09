@@ -235,13 +235,8 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if not isinstance(max_info, dict):
             # Rate-limited calls return a string in "data" instead of an
-            # object. Keep the last values rather than failing the update.
-            if self.data:
-                _LOGGER.debug(
-                    "MAX data for %s was rate limited, keeping last values",
-                    self.device_id,
-                )
-                return self.data
+            # object. Fail the update so entities become unavailable
+            # instead of showing stale readings.
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="fetch_data_failed",

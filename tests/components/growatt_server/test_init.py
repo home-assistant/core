@@ -665,12 +665,13 @@ async def test_v1_api_max_device_type_mapped_to_max(
         assert state.state == expected
 
 
-async def test_v1_api_max_rate_limited_keeps_last_values(
+async def test_v1_api_max_rate_limited_marks_entities_unavailable(
     hass: HomeAssistant,
     mock_growatt_v1_api,
     freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a rate-limited MAX response keeps the last values."""
+    """Test a rate-limited MAX response marks entities unavailable."""
     config = {
         CONF_TOKEN: "test_token_123",
         CONF_URL: "https://openapi.growatt.com/",
@@ -695,14 +696,22 @@ async def test_v1_api_max_rate_limited_keeps_last_values(
     await setup_integration(hass, mock_config_entry)
 
     coordinator = mock_config_entry.runtime_data.devices["MOD123456"]
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, "MOD123456-tlx_energy_today"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == "1.0"
+
     freezer.tick(timedelta(minutes=5))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    # The refresh made a second MAX request, which was rate limited.
+    # The refresh made a second MAX request, which was rate limited, so
+    # the update fails and entities become unavailable instead of
+    # showing stale readings.
     assert mock_growatt_v1_api.session.post.call_count == 2
-    assert coordinator.last_update_success
-    assert coordinator.data == {"eacToday": 1.0, "eacTotal": 686.5}
+    assert not coordinator.last_update_success
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
 
 @pytest.mark.parametrize(
@@ -782,8 +791,8 @@ async def test_v1_api_max_rate_limited_first_response_retries_setup(
     mock_growatt_v1_api.device_list.return_value = {
         "devices": [{"device_sn": "MOD123456", "type": 4}]
     }
-    # With no previous values to keep, a rate-limited string response is
-    # an update failure rather than a successful empty update.
+    # A rate-limited string response is an update failure rather than a
+    # successful empty update.
     mock_growatt_v1_api.process_response.side_effect = (
         lambda _response, _operation_name="": "Too frequent, please try again later"
     )
