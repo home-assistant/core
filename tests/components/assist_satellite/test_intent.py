@@ -135,6 +135,46 @@ async def test_broadcast_intent_reports_announce_error(
     assert str(exc_info.value.__cause__) == "Offline"
 
 
+async def test_broadcast_intent_reports_error_while_other_satellite_plays(
+    hass: HomeAssistant,
+    init_components: ConfigEntry,
+    entity: MockAssistSatellite,
+    entity2: MockAssistSatellite,
+    mock_tts: None,
+) -> None:
+    """Test a failed satellite fails the intent while another one still plays."""
+    playback_done = asyncio.Event()
+
+    async def _async_play(*_: Any) -> None:
+        await playback_done.wait()
+
+    with (
+        patch(
+            "homeassistant.components.tts.async_resolve_engine",
+            return_value="tts.cloud",
+        ),
+        patch.object(entity, "async_announce", side_effect=_async_play),
+        patch.object(
+            entity2, "async_announce", side_effect=HomeAssistantError("Offline")
+        ),
+    ):
+        async with asyncio.timeout(1):
+            with pytest.raises(intent.IntentUnexpectedError) as exc_info:
+                await intent.async_handle(
+                    hass,
+                    "test",
+                    intent.INTENT_BROADCAST,
+                    {"message": {"value": "Hello"}},
+                )
+
+        assert str(exc_info.value.__cause__) == "Offline"
+        assert (state := hass.states.get("assist_satellite.test_entity"))
+        assert state.state == AssistSatelliteState.RESPONDING
+
+        playback_done.set()
+        await hass.async_block_till_done()
+
+
 async def test_broadcast_intent_does_not_wait_for_playback(
     hass: HomeAssistant,
     init_components: ConfigEntry,

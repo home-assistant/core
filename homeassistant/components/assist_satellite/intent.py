@@ -67,20 +67,29 @@ async def async_broadcast(
     context: Context | None,
 ) -> None:
     """Announce a message on the satellites without waiting for playback."""
-    announce_task = hass.async_create_task(
-        hass.services.async_call(
-            DOMAIN,
-            AssistSatelliteService.ANNOUNCE,
-            {AssistSatelliteServiceArgument.MESSAGE: message},
-            blocking=True,
-            context=context,
-            target={TargetKey.ENTITY_ID: entity_ids},
-        ),
-        f"{DOMAIN}_broadcast",
-    )
-    done, _ = await asyncio.wait({announce_task}, timeout=ANNOUNCE_ERROR_TIMEOUT)
-    if done:
-        announce_task.result()
+    if not entity_ids:
+        return
+
+    # One call for all satellites reports an error only when the last satellite
+    # finishes playback
+    announce_tasks = [
+        hass.async_create_task(
+            hass.services.async_call(
+                DOMAIN,
+                AssistSatelliteService.ANNOUNCE,
+                {AssistSatelliteServiceArgument.MESSAGE: message},
+                blocking=True,
+                context=context,
+                target={TargetKey.ENTITY_ID: entity_id},
+            ),
+            f"{DOMAIN}_broadcast_{entity_id}",
+        )
+        for entity_id in entity_ids
+    ]
+    await asyncio.wait(announce_tasks, timeout=ANNOUNCE_ERROR_TIMEOUT)
+    for announce_task in announce_tasks:
+        if announce_task.done():
+            announce_task.result()
 
 
 class BroadcastIntentHandler(intent.IntentHandler):
