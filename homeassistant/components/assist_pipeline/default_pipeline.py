@@ -29,7 +29,15 @@ from homeassistant.helpers import (
 )
 
 from .audio_enhancer import EnhancedAudioChunk
+from .audio_input import AudioInput
 from .const import ACKNOWLEDGE_PATH, SAMPLE_RATE, SAMPLE_WIDTH, SAMPLES_PER_CHUNK
+from .controller import PipelineController
+from .conversation_helpers import (
+    PipelineConversationData,
+    async_get_intent_agent,
+    async_get_pipeline_conversation_data,
+    intent_input_language,
+)
 from .error import (
     IntentRecognitionError,
     PipelineRunValidationError,
@@ -45,16 +53,7 @@ from .models import (
     PipelineStage,
     WakeWordSettings,
 )
-from .stages import (
-    AudioInput,
-    PipelineConversationData,
-    _PipelineController,
-    async_create_tts_stream,
-    async_get_intent_agent,
-    async_get_pipeline_conversation_data,
-    async_text_to_speech,
-    intent_input_language,
-)
+from .response_audio import async_create_tts_stream, async_text_to_speech
 from .vad import VoiceActivityTimeout, VoiceCommandSegmenter
 
 if TYPE_CHECKING:
@@ -82,7 +81,7 @@ def _async_local_fallback_intent_filter(result: RecognizeResult) -> bool:
 class _DefaultPipelineProcessor:
     """Process the stages in a default Assist pipeline."""
 
-    host: _PipelineController
+    host: PipelineController
     stt_provider: stt.SpeechToTextEntity | stt.Provider = field(init=False, repr=False)
     tts_stream: tts.ResultStream | None = field(init=False, default=None)
     wake_word_entity_id: str | None = field(init=False, default=None, repr=False)
@@ -100,7 +99,7 @@ class _DefaultPipelineProcessor:
 
     def __post_init__(self) -> None:
         """Initialize audio processing."""
-        self._audio_input = AudioInput(self.host)
+        self._audio_input = AudioInput(self.host, find_command_end=True)
 
     @property
     def response_audio(self) -> tts.ResultStream | None:
@@ -958,9 +957,7 @@ class _DefaultPipelineProcessor:
         stt_processed_stream: AsyncIterable[EnhancedAudioChunk] | None = None
 
         if request.stt_stream is not None:
-            stt_processed_stream = await self._audio_input.async_open(
-                request, find_command_end=True
-            )
+            stt_processed_stream = await self._audio_input.async_open(request)
             if stt_processed_stream is None:
                 # The wake word that starts the audio was refused
                 self.cleanup()

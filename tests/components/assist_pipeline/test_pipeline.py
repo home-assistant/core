@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable, Callable, Generator
+from contextvars import ContextVar
 from dataclasses import FrozenInstanceError, replace
 import io
 from pathlib import Path
@@ -27,17 +28,21 @@ from homeassistant.components import (
     tts,
     voice_support,
 )
-from homeassistant.components.assist_pipeline.agent_pipeline import _async_until
+from homeassistant.components.assist_pipeline.agent_pipeline import (
+    _async_stream_until_stopped,
+)
 from homeassistant.components.assist_pipeline.const import (
     ACKNOWLEDGE_PATH,
     CONF_DEBUG_RECORDING_DIR,
     DATA_CONFIG,
     DOMAIN,
 )
+from homeassistant.components.assist_pipeline.conversation_helpers import (
+    async_get_pipeline_conversation_data,
+)
 from homeassistant.components.assist_pipeline.default_pipeline import (
     _async_local_fallback_intent_filter,
     _DefaultPipelineProcessor,
-    async_get_pipeline_conversation_data,
 )
 from homeassistant.components.assist_pipeline.error import (
     PipelineRunValidationError,
@@ -3440,7 +3445,7 @@ async def test_pipeline_audio_agent_cancelled_run_ends_response_audio(
         chat_log.async_add_user_content(
             conversation.UserContent(content="tell me a story")
         )
-        user_input.audio_output.async_set_audio_stream(
+        user_input.audio_output.async_set_response_audio_stream(
             tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1),
             response_audio(),
         )
@@ -3476,8 +3481,10 @@ async def test_stop_closes_audio_with_a_buffered_chunk() -> None:
     """Test a stop closes audio that already gave its next chunk."""
     stop = asyncio.Event()
     closed = asyncio.Event()
+    context = ContextVar("audio_context")
 
     async def audio() -> AsyncGenerator[bytes]:
+        token = context.set(True)
         try:
             yield b"first"
             # The stop comes while the next chunk is already given
@@ -3485,9 +3492,12 @@ async def test_stop_closes_audio_with_a_buffered_chunk() -> None:
             yield b"buffered"
             await asyncio.Event().wait()
         finally:
+            context.reset(token)
             closed.set()
 
-    assert [chunk async for chunk in _async_until(audio(), stop)] == [b"first"]
+    assert [chunk async for chunk in _async_stream_until_stopped(audio(), stop)] == [
+        b"first"
+    ]
     assert closed.is_set()
 
 
@@ -3551,7 +3561,7 @@ async def test_pipeline_audio_agent_response_audio_set_twice(
             yield b"\x01\x02"
 
         for _ in range(2):
-            user_input.audio_output.async_set_audio_stream(
+            user_input.audio_output.async_set_response_audio_stream(
                 tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1),
                 response_audio(),
             )
@@ -3669,6 +3679,9 @@ async def test_pipeline_audio_agent_ends_the_command(
         patch(
             "homeassistant.components.assist_pipeline.default_pipeline.VoiceCommandSegmenter"
         ) as mock_vad,
+        patch(
+            "homeassistant.components.assist_pipeline.audio_enhancer.MicroVad"
+        ) as mock_micro_vad,
     ):
         await assist_pipeline.async_pipeline_from_audio_stream(
             hass,
@@ -3682,6 +3695,7 @@ async def test_pipeline_audio_agent_ends_the_command(
         )
 
     mock_vad.assert_not_called()
+    mock_micro_vad.assert_not_called()
     assert len(received_audio) == 5
     assert chunks_read < 20
     # Satellites stop listening when the input ends
@@ -3723,7 +3737,7 @@ async def test_pipeline_audio_agent_first_audio_ends_input(
         async def response_audio() -> AsyncGenerator[bytes]:
             yield b"\x01\x02"
 
-        user_input.audio_output.async_set_audio_stream(
+        user_input.audio_output.async_set_response_audio_stream(
             tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1),
             response_audio(),
         )
@@ -3975,4 +3989,147 @@ async def test_pipeline_audio_agent_no_transcript(
     with conversation.async_get_chat_log(hass, mock_chat_session) as chat_log:
         assert [(c.role, c.content) for c in chat_log.content[1:]] == [
             ("assistant", "(no response)"),
+        ]
+
+
+@pytest.mark.usefixtures("init_audio_agent")
+@pytest.mark.parametrize("with_tools_api", [False, True])
+async def test_review_direct_response_ends_input(
+    hass: HomeAssistant,
+    mock_audio_agent: MockAudioConversationEntity,
+    with_tools_api: bool,
+) -> None:
+    """Direct assistant responses close input before the agent returns."""
+    events: list[assist_pipeline.PipelineEvent] = []
+    ended_after_response: list[bool] = []
+
+    async def respond(
+        user_input: conversation.ConversationInput, chat_log: conversation.ChatLog
+    ) -> conversation.ConversationResult:
+        chat_log.async_add_user_content(conversation.UserContent(content="hello"))
+        response = conversation.AssistantContent(
+            agent_id=user_input.agent_id, content="Hi"
+        )
+        if with_tools_api:
+            async for _ in chat_log.async_add_assistant_content(response):
+                pass
+        else:
+            chat_log.async_add_assistant_content_without_tools(response)
+        ended_after_response.append(
+            any(event.type == PipelineEventType.STT_VAD_END for event in events)
+        )
+        return conversation.ConversationResult(
+            response=intent.IntentResponse(language=user_input.language),
+            conversation_id=chat_log.conversation_id,
+        )
+
+    with patch.object(mock_audio_agent, "_async_handle_message", side_effect=respond):
+        await assist_pipeline.async_pipeline_from_audio_stream(
+            hass,
+            context=Context(),
+            event_callback=events.append,
+            stt_metadata=_stt_metadata(),
+            stt_stream=_audio_agent_input(),
+            pipeline_id=AUDIO_AGENT_ID,
+            tts_audio_output="wav",
+            audio_settings=assist_pipeline.AudioSettings(is_vad_enabled=False),
+        )
+    assert ended_after_response == [True]
+
+
+@pytest.mark.parametrize("transcript", ["", "   "])
+@pytest.mark.usefixtures("init_audio_agent")
+async def test_audio_agent_empty_transcript(
+    hass: HomeAssistant,
+    mock_audio_agent: MockAudioConversationEntity,
+    transcript: str,
+) -> None:
+    """Empty transcripts must not complete speech recognition."""
+    events: list[assist_pipeline.PipelineEvent] = []
+
+    async def respond(
+        user_input: conversation.ConversationInput, chat_log: conversation.ChatLog
+    ) -> conversation.ConversationResult:
+        chat_log.async_add_user_content(conversation.UserContent(content=transcript))
+        return conversation.ConversationResult(
+            response=intent.IntentResponse(language=user_input.language),
+            conversation_id=chat_log.conversation_id,
+        )
+
+    with patch.object(mock_audio_agent, "_async_handle_message", side_effect=respond):
+        await assist_pipeline.async_pipeline_from_audio_stream(
+            hass,
+            context=Context(),
+            event_callback=events.append,
+            stt_metadata=_stt_metadata(),
+            stt_stream=_audio_agent_input(),
+            pipeline_id=AUDIO_AGENT_ID,
+        )
+
+    assert PipelineEventType.STT_END not in [event.type for event in events]
+    assert next(
+        event.data for event in events if event.type == PipelineEventType.ERROR
+    ) == {
+        "code": "stt-no-text-recognized",
+        "message": "No text recognized",
+    }
+
+
+async def test_audio_iterator_preserves_context() -> None:
+    """Source completion and iteration use the same context."""
+    context = ContextVar("audio_context")
+
+    async def audio() -> AsyncGenerator[bytes]:
+        token = context.set(True)
+        try:
+            yield b"one"
+            yield b"two"
+        finally:
+            context.reset(token)
+
+    assert [
+        chunk async for chunk in _async_stream_until_stopped(audio(), asyncio.Event())
+    ] == [
+        b"one",
+        b"two",
+    ]
+
+
+async def test_audio_iterator_propagates_error() -> None:
+    """Source errors reach the consumer."""
+
+    async def audio() -> AsyncGenerator[bytes]:
+        yield b"one"
+        raise ValueError("source failed")
+
+    with pytest.raises(ValueError, match="source failed"):
+        _ = [
+            chunk
+            async for chunk in _async_stream_until_stopped(audio(), asyncio.Event())
+        ]
+
+
+@pytest.mark.usefixtures("init_audio_agent")
+async def test_audio_agent_returned_error_history(
+    hass: HomeAssistant, mock_chat_session: chat_session.ChatSession
+) -> None:
+    """Error speech is recorded even when no transcript exists."""
+    pipeline_input = _stt_to_intent_input(
+        hass, mock_chat_session, async_get_pipeline(hass, AUDIO_AGENT_ID)
+    )
+    await pipeline_input.validate()
+    response = intent.IntentResponse(language=hass.config.language)
+    response.async_set_error(intent.IntentResponseErrorCode.UNKNOWN, "Provider is down")
+    response.async_set_speech("Provider is down")
+    with patch(
+        "homeassistant.components.assist_pipeline.agent_pipeline.conversation.async_converse",
+        return_value=conversation.ConversationResult(response=response),
+    ):
+        await pipeline_input.execute()
+
+    with conversation.async_get_chat_log(hass, mock_chat_session) as chat_log:
+        assert [
+            (content.role, content.content) for content in chat_log.content[1:]
+        ] == [
+            ("assistant", "Provider is down"),
         ]

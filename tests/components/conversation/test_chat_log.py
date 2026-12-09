@@ -1705,6 +1705,7 @@ async def test_chat_log_audio_input(
             agent_chat_log.async_add_user_content(UserContent(content="transcript"))
 
     assert deltas == [{"role": "user", "content": "transcript", "created": ANY}]
+    audio_input.audio.async_end_input.assert_called_once()
 
 
 def _spoken_input(conversation_input: ConversationInput) -> ConversationInput:

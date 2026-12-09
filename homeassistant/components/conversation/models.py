@@ -50,7 +50,7 @@ class ConversationAudioInput:
 class ConversationAudioOutput(Protocol):
     """Destination for the spoken response of an agent."""
 
-    def async_set_audio_stream(
+    def async_set_response_audio_stream(
         self, pcm_format: PcmFormat, audio_stream: AsyncGenerator[bytes]
     ) -> None:
         """Set the raw PCM audio of the spoken response.

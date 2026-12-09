@@ -239,7 +239,7 @@ class MockAudioConversationEntity(conversation.ConversationEntity):
             async def audio_stream() -> AsyncGenerator[bytes]:
                 yield response_audio
 
-            user_input.audio_output.async_set_audio_stream(
+            user_input.audio_output.async_set_response_audio_stream(
                 tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1),
                 audio_stream(),
             )

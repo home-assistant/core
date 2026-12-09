@@ -152,7 +152,7 @@ def async_get_chat_log(
         raise
     finally:
         chat_log.transcript_index = None
-        chat_log.end_audio_input = None
+        chat_log._async_end_audio_input()  # noqa: SLF001
         chat_log.turn_active = False
         current_chat_log.reset(token)
         chat_log.delta_listener = None

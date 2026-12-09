@@ -22,9 +22,9 @@ from homeassistant.util import language as language_util, ulid as ulid_util
 from . import (
     error as _error,
     models as _models,
+    response_audio as _response_audio,
     run as _run,
     runtime as _runtime,
-    stages as _stages,
 )
 from .const import DOMAIN
 
@@ -150,7 +150,7 @@ def _async_resolve_default_pipeline_settings(
             )
             stt_engine_id = None
 
-    if tts_settings := _stages.async_resolve_tts_engine_language_voice(
+    if tts_settings := _response_audio.async_resolve_tts_engine_language_voice(
         hass, pipeline_language, tts_engine_id
     ):
         tts_engine_id, tts_language, tts_voice = tts_settings
