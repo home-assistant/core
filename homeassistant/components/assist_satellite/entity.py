@@ -223,6 +223,10 @@ class AssistSatelliteEntity(entity.Entity):
 
         Calls async_announce with message and media id.
         """
+        # A busy satellite keeps its pipeline, which can hold the answer to a question
+        if self._is_announcing:
+            raise SatelliteBusyError
+
         await self._cancel_running_pipeline()
 
         if message is None:
@@ -275,6 +279,10 @@ class AssistSatelliteEntity(entity.Entity):
 
         Calls async_start_conversation.
         """
+        # A busy satellite keeps its pipeline, which can hold the answer to a question
+        if self._is_announcing:
+            raise SatelliteBusyError
+
         await self._cancel_running_pipeline()
 
         # The Home Assistant built-in agent doesn't support conversations.
@@ -359,6 +367,10 @@ class AssistSatelliteEntity(entity.Entity):
 
         Calls async_start_conversation.
         """
+        # A busy satellite keeps its pipeline, which can hold the answer to a question
+        if self._is_announcing:
+            raise SatelliteBusyError
+
         await self._cancel_running_pipeline()
 
         if question is None:

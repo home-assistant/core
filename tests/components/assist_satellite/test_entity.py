@@ -1141,6 +1141,75 @@ async def test_ask_question_no_answer(
     assert entity.state == AssistSatelliteState.IDLE
 
 
+async def test_ask_question_busy_keeps_answer(
+    hass: HomeAssistant,
+    init_components: ConfigEntry,
+    entity: MockAssistSatellite,
+) -> None:
+    """Test an announcement fails while the satellite listens for an answer."""
+    await async_update_pipeline(
+        hass, async_get_pipeline(hass), stt_engine="test-stt-engine", stt_language="en"
+    )
+    listening = asyncio.Event()
+    answered = asyncio.Event()
+
+    async def speech_to_text(self, *args, **kwargs):
+        listening.set()
+        await answered.wait()
+        self.host.process_event(
+            PipelineEvent(PipelineEventType.STT_END, {"stt_output": {"text": "jazz"}})
+        )
+        return "jazz"
+
+    async def async_start_conversation(start_announcement):
+        # The satellite starts the pipeline for the answer after the question
+        hass.async_create_task(
+            entity.async_accept_pipeline_from_satellite(
+                object(), start_stage=PipelineStage.STT
+            )
+        )
+
+    with (
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            return_value=PlayMedia(
+                url="https://www.home-assistant.io/resolved.mp3",
+                mime_type="audio/mp3",
+            ),
+        ),
+        patch.object(entity, "async_start_conversation", new=async_start_conversation),
+        patch(
+            "homeassistant.components.assist_pipeline.default_pipeline._DefaultPipelineProcessor.prepare_speech_to_text"
+        ),
+        patch(
+            "homeassistant.components.assist_pipeline.default_pipeline._DefaultPipelineProcessor.speech_to_text",
+            speech_to_text,
+        ),
+    ):
+        question_task = hass.async_create_task(
+            hass.services.async_call(
+                DOMAIN,
+                "ask_question",
+                {"entity_id": ENTITY_ID, "question_media_id": "media-source://given"},
+                blocking=True,
+                return_response=True,
+            )
+        )
+        async with asyncio.timeout(1):
+            await listening.wait()
+
+            with pytest.raises(SatelliteBusyError):
+                await entity.async_internal_announce(
+                    media_id="https://www.home-assistant.io/resolved.mp3"
+                )
+
+            answered.set()
+            response = await question_task
+
+    assert response == asdict(AssistSatelliteAnswer(id=None, sentence="jazz"))
+    assert entity.announcements == []
+
+
 async def test_ask_question_service_no_answer(
     hass: HomeAssistant,
     init_components: ConfigEntry,
