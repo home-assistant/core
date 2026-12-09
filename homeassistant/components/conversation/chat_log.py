@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable, Callable, Generator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -822,12 +822,13 @@ class ChatLog:
                     if self.delta_listener:
                         self.delta_listener(self, tool_result.as_dict())
         finally:
-            if read_task.cancel():
-                with suppress(asyncio.CancelledError):
-                    await read_task
+            # Stop the reader first, so it starts no more tool calls
+            read_task.cancel()
+            await asyncio.gather(read_task, return_exceptions=True)
             # No tool call keeps running for a turn that ended early
-            if pending := [task for task in tool_call_tasks.values() if task.cancel()]:
-                await asyncio.gather(*pending, return_exceptions=True)
+            for task in tool_call_tasks.values():
+                task.cancel()
+            await asyncio.gather(*tool_call_tasks.values(), return_exceptions=True)
 
     async def _async_expand_prompt_template(
         self,

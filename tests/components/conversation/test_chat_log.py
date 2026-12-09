@@ -1518,9 +1518,11 @@ async def test_add_delta_content_stream_closed(
     assert stream_closed
 
 
+@pytest.mark.parametrize("stream_close_fails", [False, True])
 async def test_add_delta_content_stream_closed_cancels_tool_calls(
     hass: HomeAssistant,
     mock_conversation_input: ConversationInput,
+    stream_close_fails: bool,
 ) -> None:
     """Test closing the content stream cancels the tool calls that still run."""
     mock_tool = AsyncMock()
@@ -1549,7 +1551,12 @@ async def test_add_delta_content_stream_closed_cancels_tool_calls(
                     llm.ToolInput(id=call_id, tool_name="test_tool", tool_args={})
                 ]
             }
-        await asyncio.Future()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            if stream_close_fails:
+                raise RuntimeError("Close failed") from None
+            raise
 
     with (
         patch(
