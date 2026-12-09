@@ -1083,7 +1083,15 @@ class StatisticsSensor(SensorEntity):
             entity_id=lower_entity_id,
             descending=True,
             limit=self._samples_max_buffer_size,
-            include_start_time_state=False,
+            # With keep_last_sample, also load the last state from before
+            # the window: otherwise a source that has not changed within
+            # max_age initializes with no samples at all and the sensor
+            # stays unavailable until the source changes again.
+            # The start-time state is unioned in addition to the limited
+            # in-window query, so it never displaces a newer sample, and
+            # _purge_old_states drops it again as soon as in-window
+            # samples exist (matching the runtime keep-last behaviour).
+            include_start_time_state=self.samples_keep_last,
         ).get(lower_entity_id, [])
 
     async def _initialize_from_database(self) -> None:
