@@ -802,7 +802,12 @@ async def _post_webhook_steps(
     """Send webhooks that leave the lock online or offline, one at a time."""
     for online, event_data in steps:
 
-        async def receive_webhook(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        async def receive_webhook(
+            *args: Any,
+            online: bool = online,
+            event_data: dict[str, Any] = event_data,
+            **kwargs: Any,
+        ) -> dict[str, Any]:
             lock.online = online
             return event_data
 
