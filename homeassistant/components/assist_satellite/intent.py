@@ -1,7 +1,9 @@
 """Assist Satellite intents."""
 
 import asyncio
-from typing import Final, override
+from functools import partial
+import logging
+from typing import Any, Final, override
 
 import probatio
 
@@ -15,6 +17,8 @@ from .const import (
     AssistSatelliteService,
     AssistSatelliteServiceArgument,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 EXCLUDED_DOMAINS: Final[set[str]] = {"voip"}
 
@@ -60,6 +64,13 @@ def async_get_broadcast_entity_ids(
     return entity_ids
 
 
+@callback
+def _async_log_announce_error(entity_id: str, announce_task: asyncio.Task[Any]) -> None:
+    """Log the error of an announcement that the broadcast did not wait for."""
+    if not announce_task.cancelled() and (err := announce_task.exception()):
+        _LOGGER.error("Error broadcasting on %s", entity_id, exc_info=err)
+
+
 async def async_broadcast(
     hass: HomeAssistant,
     message: str,
@@ -87,9 +98,18 @@ async def async_broadcast(
         for entity_id in entity_ids
     ]
     await asyncio.wait(announce_tasks, timeout=ANNOUNCE_ERROR_TIMEOUT)
-    for announce_task in announce_tasks:
-        if announce_task.done():
-            announce_task.result()
+
+    early_error: BaseException | None = None
+    for entity_id, announce_task in zip(entity_ids, announce_tasks, strict=True):
+        if not announce_task.done():
+            announce_task.add_done_callback(
+                partial(_async_log_announce_error, entity_id)
+            )
+        elif not announce_task.cancelled() and (err := announce_task.exception()):
+            early_error = early_error or err
+
+    if early_error is not None:
+        raise early_error
 
 
 class BroadcastIntentHandler(intent.IntentHandler):

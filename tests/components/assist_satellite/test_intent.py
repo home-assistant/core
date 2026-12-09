@@ -175,6 +175,42 @@ async def test_broadcast_intent_reports_error_while_other_satellite_plays(
         await hass.async_block_till_done()
 
 
+async def test_broadcast_intent_logs_error_after_playback_started(
+    hass: HomeAssistant,
+    init_components: ConfigEntry,
+    entity: MockAssistSatellite,
+    mock_tts: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an announcement that fails during playback is logged."""
+    playback_failed = asyncio.Event()
+
+    async def _async_play(*_: Any) -> None:
+        await playback_failed.wait()
+        raise HomeAssistantError("Offline")
+
+    with (
+        patch(
+            "homeassistant.components.tts.async_resolve_engine",
+            return_value="tts.cloud",
+        ),
+        patch.object(entity, "async_announce", side_effect=_async_play),
+    ):
+        async with asyncio.timeout(1):
+            result = await intent.async_handle(
+                hass, "test", intent.INTENT_BROADCAST, {"message": {"value": "Hello"}}
+            )
+
+        assert result.response_type is intent.IntentResponseType.ACTION_DONE
+        assert "Error broadcasting" not in caplog.text
+
+        playback_failed.set()
+        await hass.async_block_till_done()
+
+    assert "Error broadcasting on assist_satellite.test_entity" in caplog.text
+    assert "Offline" in caplog.text
+
+
 async def test_broadcast_intent_does_not_wait_for_playback(
     hass: HomeAssistant,
     init_components: ConfigEntry,
