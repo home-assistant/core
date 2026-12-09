@@ -365,7 +365,7 @@ class AppleHomeManager:
     ) -> None:
         """Rename an entity in the aids of a bridge that is not running."""
         # One at a time, so renames do not save over each other
-        async with self._aid_locks.setdefault(entry_id, asyncio.Lock()):
+        async with self.aid_lock(entry_id):
             aid_storage = AccessoryAidStorage(self.hass, entry_id)
             try:
                 await aid_storage.async_initialize()
@@ -378,6 +378,10 @@ class AppleHomeManager:
                 return
             if aid_storage.async_rename_entity_id(old_entity_id, new_entity_id):
                 await aid_storage.async_save()
+
+    def aid_lock(self, entry_id: str) -> asyncio.Lock:
+        """Return the lock for the stored accessory types and IDs of an entry."""
+        return self._aid_locks.setdefault(entry_id, asyncio.Lock())
 
     @callback
     def _async_track(self, entry_id: str, target: Coroutine[Any, Any, None]) -> None:
@@ -844,8 +848,9 @@ class AppleHomeManager:
             for entry_id in unused:
                 self.data.bridges.pop(entry_id, None)
         for entry_id in unused:
-            # One paired while another was being removed stays
-            if not self._unpaired(entry_id):
+            # One paired while another was being removed stays, and so does
+            # one once the user manages the bridges
+            if self.data.management != MANAGEMENT_AUTO or not self._unpaired(entry_id):
                 self.data.bridges.setdefault(entry_id, [])
                 continue
             await self._async_remove_entry(entry_id)
@@ -1479,7 +1484,7 @@ class AppleHomeManager:
             if accessory_type is None:
                 continue
             # One at a time with renames, so neither saves over the other
-            async with self._aid_locks.setdefault(target_id, asyncio.Lock()):
+            async with self.aid_lock(target_id):
                 target = await self._async_aid_storage(target_id)
                 target.async_set_accessory_type(entity_id, accessory_type)
                 # Saved now, as renaming the bridge reloads it before a later save
