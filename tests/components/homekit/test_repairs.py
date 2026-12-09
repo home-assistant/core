@@ -502,3 +502,52 @@ async def test_option_conflict_repair(
         assert manager.entity_config_for(entry.entry_id)["light.kitchen"] == {
             CONF_NAME: "Kitchen"
         }
+
+
+async def test_option_conflict_repair_without_a_removed_bridge(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test choosing a bridge removed while the repair was open shows the choices again."""
+    hass.states.async_set("light.kitchen", "on")
+    entries = [
+        MockConfigEntry(
+            domain=DOMAIN,
+            title=name,
+            data={CONF_NAME: name, CONF_PORT: port},
+            options={
+                CONF_FILTER: {CONF_INCLUDE_ENTITIES: ["light.kitchen"]},
+                CONF_ENTITY_CONFIG: {"light.kitchen": {CONF_NAME: lamp}},
+            },
+        )
+        for name, port, lamp in (
+            ("First", 21063, "Lamp"),
+            ("Second", 21064, "Kitchen"),
+            ("Third", 21065, "Light"),
+        )
+    ]
+    for entry in entries:
+        entry.add_to_hass(hass)
+    assert await async_setup_component(hass, "repairs", {})
+    await async_setup_homekit(hass)
+    issue_id = "option_conflict_light.kitchen"
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+
+    await hass.config_entries.async_remove(entries[2].entry_id)
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], json={"entry_id": entries[2].entry_id}
+    )
+
+    assert data["type"] == "form"
+    assert data["description_placeholders"]["entries"] == (
+        "- First: name: Lamp\n- Second: name: Kitchen"
+    )
+    manager = hass.data[DATA_MANAGER]
+    assert manager.entity_config_for(entries[0].entry_id)["light.kitchen"] == {
+        CONF_NAME: "Lamp"
+    }
+    assert manager.entity_config_for(entries[1].entry_id)["light.kitchen"] == {
+        CONF_NAME: "Kitchen"
+    }

@@ -404,7 +404,13 @@ class OptionConflictRepairFlow(RepairsFlow):
             return self.async_abort(
                 reason="resolved", description_placeholders={"name": name}
             )
-        if user_input is not None:
+        # One removed while the form was open is no choice any more
+        entry_ids = [
+            entry_id
+            for entry_id in entry_ids
+            if self.hass.config_entries.async_get_entry(entry_id)
+        ]
+        if user_input is not None and user_input["entry_id"] in entry_ids:
             await manager.async_resolve_option_conflict(
                 self._entity_id, user_input["entry_id"]
             )
