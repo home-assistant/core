@@ -126,6 +126,77 @@ async def test_select_dryer_program(
     )
 
 
+@pytest.mark.parametrize("appliance_fixture", ["aeg_tumble_dryer"])
+@pytest.mark.usefixtures("appliances")
+async def test_select_aeg_dryer_programs_mapped(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test every program of the AEG dryer maps to an option, the running one too."""
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("select.aeg_dryer_program")
+    assert state
+    assert state.state == "cotton_eco"
+    assert "Unmapped Electrolux option" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    (
+        "appliance_fixture",
+        "entity_id",
+        "appliance_state",
+    ),
+    [
+        (
+            "aeg_tumble_dryer",
+            "select.aeg_dryer_program",
+            {"applianceState": "READY_TO_START"},
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("option", "commands"),
+    [
+        (
+            "bed_linen_xl",
+            [{"userSelections": {"programUID": "BED_LINEN_PLUS_PR_BEDLINENPLUS"}}],
+        ),
+        (
+            "business_shirt",
+            [{"userSelections": {"programUID": "SHIRTS_PR_BUSINESSSHIRT"}}],
+        ),
+        (
+            "cotton_eco",
+            [{"userSelections": {"programUID": "COTTON_PR_COTTONSECO"}}],
+        ),
+    ],
+)
+async def test_select_aeg_dryer_program(
+    hass: HomeAssistant,
+    appliances: AsyncMock,
+    appliance_fixture: str,
+    mock_config_entry: MockConfigEntry,
+    entity_id: str,
+    appliance_state: dict[str, Any],
+    option: str,
+    commands: list[dict[str, Any]],
+) -> None:
+    """Test AEG dryer program commands."""
+
+    await command_test(
+        hass,
+        appliances,
+        appliance_fixture,
+        mock_config_entry,
+        entity_id,
+        appliance_state,
+        {SelectServiceArgument.OPTION: option},
+        commands,
+    )
+
+
 @pytest.mark.parametrize(
     (
         "appliance_fixture",
