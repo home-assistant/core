@@ -99,7 +99,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: BoschConfigEntry) -> No
 
 async def async_migrate_entry(hass: HomeAssistant, entry: BoschConfigEntry) -> None:
     """Migrate an old config entry."""
-    if entry.version == 1:
+    if entry.version == 1 and entry.minor_version < 2:
         device_registry = dr.async_get(hass)
         entity_registry = er.async_get(hass)
 
@@ -148,4 +148,4 @@ async def async_migrate_entry(hass: HomeAssistant, entry: BoschConfigEntry) -> N
             return {"new_unique_id": new_unique_id}
 
         await er.async_migrate_entries(hass, entry.entry_id, _migrate_unique_id)
-        hass.config_entries.async_update_entry(entry, version=2, minor_version=1)
+        hass.config_entries.async_update_entry(entry, minor_version=2)

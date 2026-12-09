@@ -252,7 +252,7 @@ async def test_light_attached_child_lock_migration(
 ) -> None:
     """A child lock registered under the shared unique ID moves to its channel."""
     mock_config_entry.add_to_hass(hass)
-    hass.config_entries.async_update_entry(mock_config_entry, version=1)
+    hass.config_entries.async_update_entry(mock_config_entry, minor_version=1)
     device = device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id,
         identifiers={(DOMAIN, registered_channel)},
@@ -270,7 +270,8 @@ async def test_light_attached_child_lock_migration(
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert mock_config_entry.version == 2
+    assert mock_config_entry.version == 1
+    assert mock_config_entry.minor_version == 2
     entry = entity_registry.async_get("switch.old_child_lock")
     assert entry is not None
     assert entry.unique_id == expected_unique_id
@@ -293,7 +294,7 @@ async def test_child_lock_migration_skips_other_devices(
 ) -> None:
     """Child locks of other device models keep their unique ID."""
     mock_config_entry.add_to_hass(hass)
-    hass.config_entries.async_update_entry(mock_config_entry, version=1)
+    hass.config_entries.async_update_entry(mock_config_entry, minor_version=1)
     device = device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id,
         identifiers={(DOMAIN, "hdm:ZigBee:relay1#2")},
@@ -311,7 +312,8 @@ async def test_child_lock_migration_skips_other_devices(
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert mock_config_entry.version == 2
+    assert mock_config_entry.version == 1
+    assert mock_config_entry.minor_version == 2
     entry = entity_registry.async_get("switch.relay_child_lock")
     assert entry is not None
     assert entry.unique_id == "serial-relay1_child_lock"
