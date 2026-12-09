@@ -275,7 +275,7 @@ async def test_call_through_api(
 
 
 MOCK_EXCEPTION_TRANSLATIONS: dict[str, str] = {
-    "component.hue.exceptions.cannot_connect.message": (
+    "component.test_hue.exceptions.cannot_connect.message": (
         "Failed to connect to bridge at {host}."
     ),
 }
@@ -294,48 +294,48 @@ MOCK_EXCEPTION_TRANSLATIONS: dict[str, str] = {
                     "state": "loaded",
                 },
                 {
-                    "entry_id": "sun:1002",
-                    "domain": "sun",
+                    "entry_id": "test_sun:1002",
+                    "domain": "test_sun",
                     "title": "Sun",
                     "state": "not_loaded",
                 },
                 {
-                    "entry_id": "matter:1003",
-                    "domain": "matter",
+                    "entry_id": "test_matter:1003",
+                    "domain": "test_matter",
                     "title": "Matter",
                     "state": "setup_in_progress",
                 },
                 {
-                    "entry_id": "zwave_js:1004",
-                    "domain": "zwave_js",
+                    "entry_id": "test_zwave_js:1004",
+                    "domain": "test_zwave_js",
                     "title": "Z-Wave Stick",
                     "state": "setup_error",
                     "reason": "Failed to connect to Z-Wave stick",
                 },
                 {
-                    "entry_id": "hue:A8K2M",
-                    "domain": "hue",
+                    "entry_id": "test_hue:A8K2M",
+                    "domain": "test_hue",
                     "title": "Hue Bridge",
                     "state": "setup_retry",
                     "reason": "Failed to connect to bridge at 192.168.1.50",
                 },
                 {
-                    "entry_id": "hue:B8K2M",
-                    "domain": "hue",
+                    "entry_id": "test_hue:B8K2M",
+                    "domain": "test_hue",
                     "title": "Hue Bridge 2",
                     "state": "setup_error",
                     "reason": "auth_failed_key",
                 },
                 {
-                    "entry_id": "spotify:1005",
-                    "domain": "spotify",
+                    "entry_id": "test_spotify:1005",
+                    "domain": "test_spotify",
                     "title": "Spotify",
                     "state": "not_loaded",
                     "disabled_by": "user",
                 },
                 {
-                    "entry_id": "hue:1006",
-                    "domain": "hue",
+                    "entry_id": "test_hue:1006",
+                    "domain": "test_hue",
                     "title": "Ignored",
                     "state": "not_loaded",
                     "source": "ignore",
@@ -359,27 +359,27 @@ MOCK_EXCEPTION_TRANSLATIONS: dict[str, str] = {
             {"status": "not_loaded"},
             [
                 {
-                    "entry_id": "sun:1002",
-                    "domain": "sun",
+                    "entry_id": "test_sun:1002",
+                    "domain": "test_sun",
                     "title": "Sun",
                     "state": "not_loaded",
                 },
                 {
-                    "entry_id": "matter:1003",
-                    "domain": "matter",
+                    "entry_id": "test_matter:1003",
+                    "domain": "test_matter",
                     "title": "Matter",
                     "state": "setup_in_progress",
                 },
                 {
-                    "entry_id": "spotify:1005",
-                    "domain": "spotify",
+                    "entry_id": "test_spotify:1005",
+                    "domain": "test_spotify",
                     "title": "Spotify",
                     "state": "not_loaded",
                     "disabled_by": "user",
                 },
                 {
-                    "entry_id": "hue:1006",
-                    "domain": "hue",
+                    "entry_id": "test_hue:1006",
+                    "domain": "test_hue",
                     "title": "Ignored",
                     "state": "not_loaded",
                     "source": "ignore",
@@ -388,11 +388,11 @@ MOCK_EXCEPTION_TRANSLATIONS: dict[str, str] = {
             id="status_not_loaded",
         ),
         pytest.param(
-            {"domain": [TEST_DOMAIN, "  ZWAVE_JS  "], "status": "error"},
+            {"domain": [TEST_DOMAIN, "  TEST_ZWAVE_JS  "], "status": "error"},
             [
                 {
-                    "entry_id": "zwave_js:1004",
-                    "domain": "zwave_js",
+                    "entry_id": "test_zwave_js:1004",
+                    "domain": "test_zwave_js",
                     "title": "Z-Wave Stick",
                     "state": "setup_error",
                     "reason": "Failed to connect to Z-Wave stick",
@@ -401,18 +401,18 @@ MOCK_EXCEPTION_TRANSLATIONS: dict[str, str] = {
             id="domain_list_and_status_error",
         ),
         pytest.param(
-            {"domain": "  HUE  ", "status": "error"},
+            {"domain": "  TEST_HUE  ", "status": "error"},
             [
                 {
-                    "entry_id": "hue:A8K2M",
-                    "domain": "hue",
+                    "entry_id": "test_hue:A8K2M",
+                    "domain": "test_hue",
                     "title": "Hue Bridge",
                     "state": "setup_retry",
                     "reason": "Failed to connect to bridge at 192.168.1.50",
                 },
                 {
-                    "entry_id": "hue:B8K2M",
-                    "domain": "hue",
+                    "entry_id": "test_hue:B8K2M",
+                    "domain": "test_hue",
                     "title": "Hue Bridge 2",
                     "state": "setup_error",
                     "reason": "auth_failed_key",
@@ -438,7 +438,7 @@ async def test_get_config_entries_filtering_and_error_reasons(
     loaded_entry.add_to_hass(hass)
 
     not_loaded_entry = MockConfigEntry(
-        domain="sun",
+        domain="test_sun",
         title="Sun",
         entry_id="01J00000000000000000001002",
         state=ConfigEntryState.NOT_LOADED,
@@ -446,7 +446,7 @@ async def test_get_config_entries_filtering_and_error_reasons(
     not_loaded_entry.add_to_hass(hass)
 
     setup_in_progress_entry = MockConfigEntry(
-        domain="matter",
+        domain="test_matter",
         title="Matter",
         entry_id="01J00000000000000000001003",
         state=ConfigEntryState.SETUP_IN_PROGRESS,
@@ -454,7 +454,7 @@ async def test_get_config_entries_filtering_and_error_reasons(
     setup_in_progress_entry.add_to_hass(hass)
 
     error_entry = MockConfigEntry(
-        domain="zwave_js",
+        domain="test_zwave_js",
         title="Z-Wave Stick",
         entry_id="01J00000000000000000001004",
         state=ConfigEntryState.SETUP_ERROR,
@@ -463,7 +463,7 @@ async def test_get_config_entries_filtering_and_error_reasons(
     error_entry.add_to_hass(hass)
 
     translated_error_entry = MockConfigEntry(
-        domain="hue",
+        domain="test_hue",
         title="Hue Bridge",
         entry_id="01J000000000000000000A8K2M",
     )
@@ -474,11 +474,11 @@ async def test_get_config_entries_filtering_and_error_reasons(
         None,
         "cannot_connect",
         {"host": "192.168.1.50"},
-        "hue",
+        "test_hue",
     )
 
     untranslated_exc_entry = MockConfigEntry(
-        domain="hue",
+        domain="test_hue",
         title="Hue Bridge 2",
         entry_id="01J000000000000000000B8K2M",
     )
@@ -493,7 +493,7 @@ async def test_get_config_entries_filtering_and_error_reasons(
     )
 
     disabled_entry = MockConfigEntry(
-        domain="spotify",
+        domain="test_spotify",
         title="Spotify",
         entry_id="01J00000000000000000001005",
         state=ConfigEntryState.NOT_LOADED,
@@ -502,7 +502,7 @@ async def test_get_config_entries_filtering_and_error_reasons(
     disabled_entry.add_to_hass(hass)
 
     ignored_entry = MockConfigEntry(
-        domain="hue",
+        domain="test_hue",
         title="Ignored",
         entry_id="01J00000000000000000001006",
         source=config_entries.SOURCE_IGNORE,
