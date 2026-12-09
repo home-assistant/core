@@ -53,6 +53,7 @@ from homeassistant.components.homekit.util import (
     get_persist_fullpath_for_entry_id,
     validate_entity_config,
 )
+from homeassistant.components.lawn_mower import LawnMowerEntityFeature
 from homeassistant.components.media_player import (
     MediaPlayerDeviceClass,
     MediaPlayerEntityFeature,
@@ -125,6 +126,7 @@ DEFAULT_LISTEN = ["0.0.0.0", "::"]
 LEGACY_DEFAULT_DOMAINS = [
     "alarm_control_panel",
     "climate",
+    "camera",
     "cover",
     "humidifier",
     "fan",
@@ -134,8 +136,8 @@ LEGACY_DEFAULT_DOMAINS = [
     "remote",
     "switch",
     "vacuum",
+    "lawn_mower",
     "water_heater",
-    "device_tracker",
 ]
 
 
@@ -187,6 +189,14 @@ def _set_home(hass: HomeAssistant, entity_registry: er.EntityRegistry) -> None:
             "vacuum.robot",
             "docked",
             {EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.START},
+        ),
+        (
+            "lawn_mower.lawn",
+            "docked",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK
+                | LawnMowerEntityFeature.START_MOWING
+            },
         ),
         ("zone.home", "0", {}),
         ("sun.sun", "above_horizon", {}),
@@ -366,7 +376,7 @@ FILTERS = [
         id="include_accessory_mode_domains",
     ),
     pytest.param(
-        {CONF_INCLUDE_DOMAINS: LEGACY_DEFAULT_DOMAINS}, id="dev_default_domains"
+        {CONF_INCLUDE_DOMAINS: LEGACY_DEFAULT_DOMAINS}, id="legacy_default_domains"
     ),
     pytest.param(
         {CONF_INCLUDE_DOMAINS: ["input_boolean", "scene", "script", "automation"]},
