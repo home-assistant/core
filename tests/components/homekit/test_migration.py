@@ -1232,7 +1232,7 @@ async def test_entries_keep_their_identity(
             source,
             unique_id,
         )
-        assert (entry.version, entry.minor_version) == (1, 2)
+        assert (entry.version, entry.minor_version) == (2, 1)
         assert entry.state is ConfigEntryState.LOADED
         assert entry.data[CONF_UNIQUE_LINKED_SENSORS] is False
         migrated = {
@@ -2089,7 +2089,7 @@ async def test_bridge_from_dev_next_to_apple_home_keeps_what_it_shared(
             CONF_UNIQUE_LINKED_SENSORS: True,
         },
         options={CONF_RULES: Rules().as_dict()},
-        minor_version=2,
+        version=2,
     )
     main.add_to_hass(hass)
     hass_storage[STORAGE_KEY] = stored_apple_home(
