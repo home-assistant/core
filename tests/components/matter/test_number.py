@@ -738,6 +738,72 @@ async def test_thermostat_unoccupied_setpoint_fahrenheit(
     assert state.state == expected_state
 
 
+@pytest.mark.parametrize(
+    ("entity_id", "attribute_id"),
+    [
+        pytest.param(UNOCCUPIED_HEATING_SETPOINT_ENTITY_ID, 20, id="heating"),
+        pytest.param(UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID, 19, id="cooling"),
+    ],
+)
+@pytest.mark.parametrize(
+    "raw_value",
+    [
+        pytest.param(2223, id="72.01F"),
+        pytest.param(2220, id="72.0F_rounded_up"),
+        pytest.param(2167, id="71.01F"),
+        pytest.param(2333, id="73.99F"),
+    ],
+)
+@pytest.mark.parametrize("direction", [1, -1], ids=["increment", "decrement"])
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat"])
+async def test_thermostat_unoccupied_setpoint_fahrenheit_step(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    attribute_id: int,
+    raw_value: int,
+    direction: int,
+) -> None:
+    """Test one step in °F changes the setpoint after it is read back."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    # Widen the limits so every value can be set on both entities
+    for limit_id in (3, 5, 21, 23):
+        set_node_attribute(matter_node, 1, 513, limit_id, 700)
+    for limit_id in (4, 6, 22, 24):
+        set_node_attribute(matter_node, 1, 513, limit_id, 3200)
+    set_node_attribute(matter_node, 1, 513, attribute_id, raw_value)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["step"] == 0.1
+    before = float(state.state)
+
+    matter_client.write_attribute.return_value = [
+        {
+            "Path": {"EndpointId": 1, "ClusterId": 513, "AttributeId": attribute_id},
+            "Status": 0,
+        }
+    ]
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {
+            "entity_id": entity_id,
+            "value": before + direction * state.attributes["step"],
+        },
+        blocking=True,
+    )
+    written = matter_client.write_attribute.call_args.kwargs["value"]
+    assert (written - raw_value) * direction > 0
+
+    set_node_attribute(matter_node, 1, 513, attribute_id, written)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert (float(state.state) - before) * direction > 0
+
+
 # The fixture's FeatureMap is 423: Heating (1), Cooling (2) and Occupancy (4)
 @pytest.mark.parametrize(
     ("attributes", "heating", "cooling"),
