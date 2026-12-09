@@ -472,10 +472,17 @@ class AppleHomeManager:
 
     def _shared_by(self, entity_id: str) -> list[str]:
         """Return the bridges and accessory sharing an entity."""
-        sharing = self.bridges_sharing(entity_id)
-        if entry := self.accessory_entries().get(entity_id):
-            sharing.append(entry.entry_id)
-        return sharing
+        # Setups from before Apple Home can pair one more than once
+        return [
+            *self.bridges_sharing(entity_id),
+            *(
+                entry.entry_id
+                for entry in self.hass.config_entries.async_entries(
+                    DOMAIN, include_ignore=False
+                )
+                if entry_is_accessory(entry) and accessory_entity_id(entry) == entity_id
+            ),
+        ]
 
     @callback
     def _async_settle_option_conflicts(self) -> None:
