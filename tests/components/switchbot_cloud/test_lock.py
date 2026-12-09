@@ -25,6 +25,7 @@ from . import configure_integration
         ("Lock Vision Pro", 5),
         ("Smart Lock Pro Wifi", 6),
         ("Smart Lock Ultra Max", 7),
+        ("Smart Lock Ultra Max JP", 8),
     ],
 )
 async def test_lock(
@@ -76,6 +77,7 @@ async def test_lock(
         ("Smart Lock Pro", 1),
         ("Smart Lock Ultra", 2),
         ("Smart Lock Ultra Max", 3),
+        ("Smart Lock Ultra Max JP", 4),
         ("Smart Lock Pro Wifi", 5),
     ],
 )
