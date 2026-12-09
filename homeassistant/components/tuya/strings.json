@@ -794,6 +794,9 @@
       }
     },
     "sensor": {
+      "active_energy_total": {
+        "name": "Combined active energy"
+      },
       "air_pressure": {
         "name": "Air pressure"
       },
