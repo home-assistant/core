@@ -4,7 +4,7 @@ from collections.abc import Callable
 import time
 from unittest.mock import AsyncMock
 
-from aiogithubapi import GitHubAuthenticationException
+from aiogithubapi import GitHubAuthenticationException, GitHubException
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -62,6 +62,35 @@ async def test_subscription_setup(
     mock_config_entry.add_to_hass(hass)
     await setup_integration(hass, mock_config_entry)
     github_client.repos.events.subscribe.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("error", "flow_sources"),
+    [
+        pytest.param(
+            GitHubAuthenticationException("Bad credentials"),
+            [SOURCE_REAUTH],
+            id="authentication",
+        ),
+        pytest.param(GitHubException("Server error"), [], id="other"),
+    ],
+)
+async def test_subscription_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    github_client: AsyncMock,
+    error: GitHubException,
+    flow_sources: list[str],
+) -> None:
+    """Test that a rejected token in the event subscription starts reauthentication."""
+    await setup_integration(hass, mock_config_entry)
+
+    await github_client.repos.events.subscribe.call_args.kwargs["error_callback"](error)
+    await hass.async_block_till_done()
+
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == flow_sources
 
 
 async def test_subscription_setup_polling_disabled(

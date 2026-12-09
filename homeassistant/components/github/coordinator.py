@@ -223,10 +223,11 @@ class GitHubDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if event.type in REFRESH_EVENT_TYPES:
             await self.async_request_refresh()
 
-    @staticmethod
-    async def _handle_error(error: GitHubException) -> None:
+    async def _handle_error(self, error: GitHubException) -> None:
         """Handle an error."""
         LOGGER.error("An error occurred while processing new events - %s", error)
+        if isinstance(error, GitHubAuthenticationException):
+            self.config_entry.async_start_reauth(self.hass)
 
     async def subscribe(self) -> None:
         """Subscribe to repository events."""
