@@ -365,7 +365,9 @@ class HumidifierDehumidifier(HomeAccessory):
         """Handle linked water level sensor state change to update HomeKit value."""
         if new_state is None or new_state.state in IGNORED_STATES:
             return
-        if (water_level := convert_to_float(new_state.state)) is None:
+        if (
+            water_level := convert_to_float(new_state.state)
+        ) is None or not math.isfinite(water_level):
             _LOGGER.debug(
                 "%s: Unable to update from linked water level sensor %s: %s",
                 self.entity_id,
@@ -471,6 +473,18 @@ class HumidifierDehumidifier(HomeAccessory):
             f"{CHAR_ROTATION_SPEED} to {percentage}{PERCENTAGE}",
         )
 
+    async def _async_turn_on_and_set_fan_speed(
+        self, percentage: float, value: str
+    ) -> None:
+        """Turn on the humidifier, then set the linked fan speed."""
+        if await self.async_call_service_and_wait(
+            HUMIDIFIER_DOMAIN,
+            HumidifierService.TURN_ON,
+            {TargetKey.ENTITY_ID: self.entity_id},
+            value,
+        ):
+            self._set_fan_speed(percentage)
+
     def _set_chars(self, char_values: dict[str, Any]) -> None:
         """Set characteristics based on the data coming from HomeKit."""
         _LOGGER.debug("HumidifierDehumidifier _set_chars: %s", char_values)
@@ -492,17 +506,26 @@ class HumidifierDehumidifier(HomeAccessory):
                 )
 
         if CHAR_ACTIVE in char_values:
-            self.async_call_service(
-                HUMIDIFIER_DOMAIN,
-                HumidifierService.TURN_ON
-                if char_values[CHAR_ACTIVE]
-                else HumidifierService.TURN_OFF,
-                {TargetKey.ENTITY_ID: self.entity_id},
-                f"{CHAR_ACTIVE} to {char_values[CHAR_ACTIVE]}",
-            )
+            if char_values[CHAR_ACTIVE] and CHAR_ROTATION_SPEED in char_values:
+                # The device may ignore the speed until it is on
+                self.hass.async_create_task(
+                    self._async_turn_on_and_set_fan_speed(
+                        char_values[CHAR_ROTATION_SPEED],
+                        f"{CHAR_ACTIVE} to {char_values[CHAR_ACTIVE]}",
+                    ),
+                    eager_start=True,
+                )
+            else:
+                self.async_call_service(
+                    HUMIDIFIER_DOMAIN,
+                    HumidifierService.TURN_ON
+                    if char_values[CHAR_ACTIVE]
+                    else HumidifierService.TURN_OFF,
+                    {TargetKey.ENTITY_ID: self.entity_id},
+                    f"{CHAR_ACTIVE} to {char_values[CHAR_ACTIVE]}",
+                )
 
-        # Set the speed after turning on, same as fans
-        if CHAR_ROTATION_SPEED in char_values:
+        if CHAR_ROTATION_SPEED in char_values and not char_values.get(CHAR_ACTIVE):
             self._set_fan_speed(char_values[CHAR_ROTATION_SPEED])
 
         if self._target_humidity_char_name in char_values:
