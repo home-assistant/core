@@ -1,7 +1,7 @@
 """Classes for voice assistant pipelines."""
 
 import logging
-from typing import Any, override
+from typing import Any, TypedDict, Unpack, override
 
 import probatio
 
@@ -16,7 +16,7 @@ from homeassistant.helpers.collection import (
 )
 from homeassistant.helpers.singleton import singleton
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.typing import Undefined, VolDictType
+from homeassistant.helpers.typing import VolDictType
 from homeassistant.util import language as language_util, ulid as ulid_util
 
 from . import (
@@ -86,7 +86,6 @@ PIPELINE_FIELDS: VolDictType = {
     probatio.Required("wake_word_entity"): probatio.Any(str, None),
     probatio.Required("wake_word_id"): probatio.Any(str, None),
     probatio.Optional("prefer_local_intents"): bool,
-    probatio.Optional("acknowledge_media_id"): str,
 }
 
 
@@ -270,52 +269,33 @@ def async_get_pipelines(hass: HomeAssistant) -> list[Pipeline]:
     return list(pipeline_data.pipeline_store.data.values())
 
 
+class _PipelineUpdates(TypedDict, total=False):
+    """Fields of a pipeline that async_update_pipeline can change."""
+
+    conversation_engine: str
+    conversation_language: str
+    language: str
+    name: str
+    stt_engine: str | None
+    stt_language: str | None
+    tts_engine: str | None
+    tts_language: str | None
+    tts_voice: str | None
+    wake_word_entity: str | None
+    wake_word_id: str | None
+    prefer_local_intents: bool
+
+
 async def async_update_pipeline(
-    hass: HomeAssistant,
-    pipeline: Pipeline,
-    *,
-    conversation_engine: str | Undefined = Undefined,
-    conversation_language: str | Undefined = Undefined,
-    language: str | Undefined = Undefined,
-    name: str | Undefined = Undefined,
-    stt_engine: str | Undefined | None = Undefined,
-    stt_language: str | Undefined | None = Undefined,
-    tts_engine: str | Undefined | None = Undefined,
-    tts_language: str | Undefined | None = Undefined,
-    tts_voice: str | Undefined | None = Undefined,
-    wake_word_entity: str | Undefined | None = Undefined,
-    wake_word_id: str | Undefined | None = Undefined,
-    prefer_local_intents: bool | Undefined = Undefined,
+    hass: HomeAssistant, pipeline: Pipeline, **updates: Unpack[_PipelineUpdates]
 ) -> None:
     """Update a pipeline."""
     pipeline_data = hass.data[KEY_ASSIST_PIPELINE]
 
-    updates: dict[str, Any] = pipeline.to_json()
-    updates.pop("id")
-    # Refactor this once we bump to Python 3.12
-    # and have https://peps.python.org/pep-0692/
-    updates.update(
-        {
-            key: val
-            for key, val in (
-                ("conversation_engine", conversation_engine),
-                ("conversation_language", conversation_language),
-                ("language", language),
-                ("name", name),
-                ("stt_engine", stt_engine),
-                ("stt_language", stt_language),
-                ("tts_engine", tts_engine),
-                ("tts_language", tts_language),
-                ("tts_voice", tts_voice),
-                ("wake_word_entity", wake_word_entity),
-                ("wake_word_id", wake_word_id),
-                ("prefer_local_intents", prefer_local_intents),
-            )
-            if val is not Undefined
-        }
-    )
+    item: dict[str, Any] = pipeline.to_json()
+    item.pop("id")
 
-    await pipeline_data.pipeline_store.async_update_item(pipeline.id, updates)
+    await pipeline_data.pipeline_store.async_update_item(pipeline.id, item | updates)
 
 
 class PipelinePreferred(CollectionError):
