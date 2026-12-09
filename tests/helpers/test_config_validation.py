@@ -4568,6 +4568,7 @@ def test_choose_option_enabled(enabled: bool | str) -> None:
     )
 
 
+@pytest.mark.usefixtures("hass")
 def test_choose_option_enabled_invalid() -> None:
     """Test an invalid choose option enabled value is rejected."""
     with pytest.raises(probatio.Invalid, match="invalid boolean value {{ invalid"):
