@@ -440,11 +440,13 @@ def _async_should_use_agent_pipeline(
     """Return whether the run should use the agent pipeline."""
     if (pipeline.stt_engine is not None) or (pipeline.tts_engine is not None):
         return False
-    hears = (start_stage == PipelineStage.STT) and (end_stage != PipelineStage.STT)
-    speaks = (start_stage in (PipelineStage.STT, PipelineStage.INTENT)) and (
-        end_stage == PipelineStage.TTS
+    needs_agent_audio_input = (start_stage == PipelineStage.STT) and (
+        end_stage != PipelineStage.STT
     )
-    if not (hears or speaks):
+    needs_agent_audio_output = (
+        start_stage in (PipelineStage.STT, PipelineStage.INTENT)
+    ) and (end_stage == PipelineStage.TTS)
+    if not (needs_agent_audio_input or needs_agent_audio_output):
         return False
 
     agent_info = conversation.async_get_agent_info(
