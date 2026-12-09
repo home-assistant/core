@@ -603,12 +603,12 @@ async def test_v1_api_unsupported_device_type(
     assert "Device UNK999999 with type 3 not supported in Open API V1" in caplog.text
 
 
-async def test_v1_api_max_device_type_mapped_to_min(
+async def test_v1_api_max_device_type_mapped_to_max(
     hass: HomeAssistant,
     mock_growatt_v1_api,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test V1 API maps MAX (type 4) devices to MIN handling."""
+    """Test V1 API maps MAX (type 4) devices to MAX handling."""
     config = {
         CONF_TOKEN: "test_token_123",
         CONF_URL: "https://openapi.growatt.com/",
@@ -621,9 +621,10 @@ async def test_v1_api_max_device_type_mapped_to_min(
         unique_id="plant_123",
     )
 
-    # MOD inverters reclassified under MAX/MID-X/MOD are reported as type 4
-    # (and the same serial number can also appear as type 1, which must not
-    # warn since the device is already handled via type 4)
+    # MOD inverters reported as type 4 use the MAX endpoints; the MIN/TLX
+    # endpoints do not return data for them. The same serial number can
+    # also appear as type 1, which must not warn since the device is
+    # already handled via type 4.
     mock_growatt_v1_api.device_list.return_value = {
         "devices": [
             {"device_sn": "MOD123456", "type": 1},
@@ -636,8 +637,49 @@ async def test_v1_api_max_device_type_mapped_to_min(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     devices = mock_config_entry.runtime_data.devices
     assert list(devices) == ["MOD123456"]
-    assert devices["MOD123456"].device_type == "min"
+    assert devices["MOD123456"].device_type == "max"
+    assert devices["MOD123456"].data["eacToday"] == 1.0
+    assert devices["MOD123456"].data["eacTotal"] == 686.5
+    mock_growatt_v1_api.session.post.assert_called_once_with(
+        url="https://openapi.growatt.com/v1/device/max/max_last_data",
+        data={"max_sn": "MOD123456"},
+    )
+    mock_growatt_v1_api.min_detail.assert_not_called()
     assert "not supported in Open API V1" not in caplog.text
+
+
+async def test_v1_api_max_rate_limited_keeps_last_values(
+    hass: HomeAssistant,
+    mock_growatt_v1_api,
+) -> None:
+    """Test a rate-limited MAX response keeps the last values."""
+    config = {
+        CONF_TOKEN: "test_token_123",
+        CONF_URL: "https://openapi.growatt.com/",
+        "plant_id": "plant_123",
+        CONF_AUTH_TYPE: AUTH_API_TOKEN,
+    }
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=config,
+        unique_id="plant_123",
+    )
+    mock_growatt_v1_api.device_list.return_value = {
+        "devices": [{"device_sn": "MOD123456", "type": 4}]
+    }
+    # Rate-limited max_last_data calls return a string in "data".
+    mock_growatt_v1_api.process_response.side_effect = [
+        {"eacToday": 1.0, "eacTotal": 686.5},
+        "Too frequent, please try again later",
+    ]
+
+    await setup_integration(hass, mock_config_entry)
+
+    coordinator = mock_config_entry.runtime_data.devices["MOD123456"]
+    await coordinator.async_refresh()
+
+    assert coordinator.last_update_success
+    assert coordinator.data == {"eacToday": 1.0, "eacTotal": 686.5}
 
 
 async def test_migrate_version_bump(

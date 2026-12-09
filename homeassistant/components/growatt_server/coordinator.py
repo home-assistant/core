@@ -300,6 +300,48 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             min_info = {**min_details, **min_settings, **min_energy}
             self.data = min_info
             _LOGGER.debug("min_info for device %s: %r", self.device_id, min_info)
+        elif self.device_type == "max":
+            # Open API V1: MAX device. growattServer has no MAX device class
+            # yet, so call the endpoint through the library session, which
+            # carries the token header, timeout, and error handling.
+            try:
+                response = self.api.session.post(
+                    url=self.api.get_url("device/max/max_last_data"),
+                    data={"max_sn": self.device_id},
+                )
+                max_info = self.api.process_response(
+                    response.json(), "getting MAX inverter data"
+                )
+            except growattServer.GrowattV1ApiError as err:
+                if err.error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE:
+                    raise ConfigEntryAuthFailed(
+                        translation_domain=DOMAIN,
+                        translation_key="auth_failed",
+                        translation_placeholders={"error": err.error_msg or str(err)},
+                    ) from err
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="fetch_data_failed",
+                    translation_placeholders={"error": str(err)},
+                ) from err
+
+            if not isinstance(max_info, dict):
+                # Rate-limited calls return a string in "data" instead of an
+                # object. Keep the last values rather than failing the update.
+                if self.data:
+                    _LOGGER.debug(
+                        "MAX data for %s was rate limited, keeping last values",
+                        self.device_id,
+                    )
+                    return self.data
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="fetch_data_failed",
+                    translation_placeholders={"error": str(max_info)},
+                )
+
+            self.data = max_info
+            _LOGGER.debug("max_info for device %s: %r", self.device_id, max_info)
         elif self.device_type == "tlx":
             tlx_info = self.api.tlx_detail(self.device_id)
             self.data = tlx_info["data"]
