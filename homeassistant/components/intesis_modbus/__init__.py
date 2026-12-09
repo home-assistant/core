@@ -22,8 +22,9 @@ from .coordinator import (
     IntesisCoordinator,
     IntesisData,
     IntesisUnitCoordinator,
+    async_create_reconfigure_issue,
 )
-from .helpers import async_create_reconfigure_issue, create_modbus_params
+from .helpers import create_modbus_params
 
 GATEWAY_MANUFACTURER = "Intesis (HMS Networks)"
 

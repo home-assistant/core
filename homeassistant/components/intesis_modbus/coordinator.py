@@ -1,5 +1,6 @@
 """Data update coordinators for Intesis Modbus gateways."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
@@ -21,7 +22,6 @@ from homeassistant.helpers.update_coordinator import (
 )
 
 from .const import DOMAIN, ISSUE_WRONG_MODEL
-from .helpers import async_create_reconfigure_issue
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +43,27 @@ class IntesisData:
 
     gateway: IntesisCoordinator
     unit: IntesisUnitCoordinator
+
+
+@callback
+def async_create_reconfigure_issue(
+    hass: HomeAssistant,
+    entry: IntesisConfigEntry,
+    issue: str,
+    placeholders: Mapping[str, str] | None = None,
+) -> None:
+    """Raise a repair issue that is fixed by reconfiguring the entry."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"{issue}_{entry.entry_id}",
+        data={"entry_id": entry.entry_id},
+        is_fixable=True,
+        is_persistent=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=issue,
+        translation_placeholders={"name": entry.title, **(placeholders or {})},
+    )
 
 
 class IntesisCoordinator(DataUpdateCoordinator[UpdateReport]):
