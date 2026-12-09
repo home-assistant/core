@@ -6,6 +6,8 @@ from copy import deepcopy
 import logging
 from typing import Any
 
+import probatio
+
 from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     ConfigEntry,
@@ -75,6 +77,7 @@ from .rules import (
     legacy_filter_shares,
 )
 from .store import AppleHomeData, AppleHomeStore
+from .util import validate_entity_config
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -114,6 +117,21 @@ def accessory_entity_id(entry: HomeKitConfigEntry) -> str | None:
     """Return the entity an accessory entry pairs."""
     entity_ids = entry_config(entry).get(CONF_FILTER, {}).get(CONF_INCLUDE_ENTITIES)
     return entity_ids[0] if entity_ids else None
+
+
+def _same_options(entity_id: str, first: Any, second: Any) -> bool:
+    """Return if two sets of options of an entity work the same.
+
+    YAML stored them with the defaults filled in, the options flow without.
+    """
+    if first == second:
+        return True
+    try:
+        return validate_entity_config({entity_id: first}) == validate_entity_config(
+            {entity_id: second}
+        )
+    except probatio.Invalid:
+        return False
 
 
 def _renamed_in_options(
@@ -398,7 +416,7 @@ class AppleHomeManager:
                 ),
             )
             for entry_id, config in configs.items():
-                if config.get(entity_id, {}) != options:
+                if not _same_options(entity_id, config.get(entity_id, {}), options):
                     overrides.setdefault(entry_id, {})[entity_id] = config.get(
                         entity_id, {}
                     )
@@ -458,7 +476,9 @@ class AppleHomeManager:
                 )
                 for entry_id in sharing
             ]
-            if any(options != used[0] for options in used[1:]):
+            if any(
+                not _same_options(entity_id, options, used[0]) for options in used[1:]
+            ):
                 conflicts[entity_id] = sharing
                 # Ones not sharing it any more do not take part
                 for entry_id, own in overrides.items():
