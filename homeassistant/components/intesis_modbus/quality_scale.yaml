@@ -75,7 +75,11 @@ rules:
   reconfiguration-flow: done
   repair-issues:
     status: exempt
-    comment: This integration has no situation that needs the user to act through a repair issue.
+    comment: |
+      The states that need the user to act are a gateway of another model
+      at the configured address and a connection already in use with other
+      settings. Both fail the config entry with a translated error that says
+      what to do, and a repair issue could not offer a fix.
   stale-devices:
     status: exempt
     comment: An entry is one gateway and its indoor unit, both removed together with the entry.
