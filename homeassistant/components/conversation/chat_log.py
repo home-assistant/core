@@ -625,14 +625,22 @@ class ChatLog:
 
         The stream is also read while the results of a message are awaited,
         so the tool calls of later messages start right away.
+
+        Reading stops at a delta that async_add_delta_content_stream raises
+        for, so no tool call starts after it.
         """
+        current_native: Any = None
         try:
             async for delta in stream:
+                rejected = False
                 # ToolResultContentDeltaDict will always have a role
                 if "role" not in delta:
                     assistant_delta = cast(AssistantContentDeltaDict, delta)
+                    if delta_native := assistant_delta.get("native"):
+                        rejected = current_native is not None
+                        current_native = delta_native
                     for tool_call in assistant_delta.get("tool_calls") or ():
-                        if tool_call.external:
+                        if rejected or tool_call.external:
                             continue
                         if self.llm_api is None:
                             raise ValueError("No LLM API configured")
@@ -641,7 +649,14 @@ class ChatLog:
                             self.llm_api.async_call_tool(tool_call),
                             name=f"llm_tool_{tool_call.id}",
                         )
+                elif delta["role"] == "assistant":
+                    current_native = delta.get("native")
+                else:
+                    current_native = None
+                    rejected = delta["role"] != "tool_result"
                 deltas.put_nowait(delta)
+                if rejected:
+                    return
         finally:
             deltas.put_nowait(None)
 

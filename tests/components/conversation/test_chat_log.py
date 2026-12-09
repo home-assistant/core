@@ -1431,6 +1431,60 @@ async def test_add_delta_content_stream_parallel_messages(
         assert chat_log.content[2:] == results
 
 
+@pytest.mark.parametrize(
+    ("invalid_deltas", "error"),
+    [
+        ([{"role": "user"}], ValueError),
+        ([{"native": "Test Native"}, {"native": "Test Native 2"}], RuntimeError),
+    ],
+)
+async def test_add_delta_content_stream_error_stops_tool_calls(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+    invalid_deltas: list[dict],
+    error: type[Exception],
+) -> None:
+    """Test no tool call starts after a delta that raises."""
+    mock_tool = AsyncMock()
+    mock_tool.name = "test_tool"
+    mock_tool.description = "Test function"
+    mock_tool.parameters = probatio.Schema({})
+
+    async def stream() -> AsyncGenerator[dict]:
+        yield {"role": "assistant"}
+        for delta in invalid_deltas:
+            yield delta
+        yield {"role": "assistant"}
+        yield {
+            "tool_calls": [
+                llm.ToolInput(id="call-1", tool_name="test_tool", tool_args={})
+            ]
+        }
+
+    with (
+        patch(
+            "homeassistant.components.llm.async_get_tools",
+            new_callable=AsyncMock,
+            return_value=LLMTools(tools=[mock_tool]),
+        ),
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
+    ):
+        await chat_log.async_provide_llm_data(
+            mock_conversation_input.as_llm_context("test"),
+            user_llm_hass_api="assist",
+            user_llm_prompt=None,
+        )
+
+        with pytest.raises(error):
+            async for _content in chat_log.async_add_delta_content_stream(
+                "mock-agent-id", stream()
+            ):
+                pass
+
+    mock_tool.async_call.assert_not_called()
+
+
 async def test_add_delta_content_stream_closed(
     hass: HomeAssistant,
     mock_conversation_input: ConversationInput,
