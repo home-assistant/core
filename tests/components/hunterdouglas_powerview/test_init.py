@@ -94,6 +94,24 @@ async def test_setup_retry_when_room_data_fails(
 
 
 @pytest.mark.usefixtures("mock_hunterdouglas_hub")
+@pytest.mark.parametrize("api_version", [1, 2])
+async def test_setup_retry_when_schedule_scene_data_fails(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test setup retries when fetching a schedule's associated scene fails."""
+    mock_config_entry.add_to_hass(hass)
+
+    with patch(
+        "aiopvapi.resources.automation.Automation.fetch_associated_scene_data",
+        side_effect=TimeoutError,
+    ) as fetch_scene:
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    fetch_scene.assert_awaited_once()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.usefixtures("mock_hunterdouglas_hub")
 @pytest.mark.parametrize("api_version", [1, 2, 3])
 async def test_setup_sets_missing_unique_id(hass: HomeAssistant) -> None:
     """Test setup fills in a missing unique id on an up-to-date entry."""
