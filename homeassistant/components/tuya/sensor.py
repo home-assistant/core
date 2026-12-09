@@ -250,15 +250,6 @@ def _indexed_electricity_data(
     )
 
 
-def _has_multiple_energy_channels(device: CustomerDevice) -> bool:
-    """Return if the meter declares a second phase or energy channel."""
-    return (
-        _has_multiple_phase_channels(device)
-        or DPCode.FORWARD_ENERGY_2 in device.status_range
-        or DPCode.REVERSE_ENERGY_2 in device.status_range
-    )
-
-
 def _indexed_energy_data(index: int) -> tuple[TuyaSensorEntityDescription, ...]:
     """Build imported and exported energy sensors for a meter channel."""
     return tuple(
@@ -269,7 +260,7 @@ def _indexed_energy_data(index: int) -> tuple[TuyaSensorEntityDescription, ...]:
             state_class=SensorStateClass.TOTAL_INCREASING,
             native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
             channel_index=index,
-            channel_condition=_has_multiple_energy_channels,
+            channel_condition=_has_multiple_phase_channels,
         )
         for direction in ("forward", "reverse")
     )

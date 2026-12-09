@@ -147,6 +147,36 @@ async def test_indexed_energy_child_devices(
         } <= unique_ids
 
 
+@pytest.mark.usefixtures("no_quirk")
+@pytest.mark.parametrize("mock_device_code", ["zndb_4z5h9tewp1vdhyff"])
+async def test_three_phase_energy_on_parent_device(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that three-phase power and energy are on the meter itself."""
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    parent = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_device.id), mock_config_entry.entry_id
+    )
+    assert parent is not None
+    unique_ids = {
+        entry.unique_id
+        for entry in er.async_entries_for_device(entity_registry, parent.id)
+    }
+    assert {f"tuya.{mock_device.id}phase_{phase}power" for phase in "abc"} <= unique_ids
+    assert {
+        f"tuya.{mock_device.id}{direction}_energy_{index}"
+        for direction in ("forward", "reverse")
+        for index in range(1, 4)
+    } <= unique_ids
+    assert not dr.async_entries_for_parent_device(device_registry, parent.id)
+
+
 @pytest.mark.parametrize(
     "mock_device_code",
     ["mcs_8yhypbo7"],
