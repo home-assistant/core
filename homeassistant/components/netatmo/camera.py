@@ -80,6 +80,7 @@ class NetatmoCamera(NetatmoModuleEntity, Camera):
             f"{netatmo_device.device.entity_id}-{device_type_to_str(self.device_type)}"
         )
         self._light_state = None
+        self._vpn_url = self.device.vpn_url
 
         self._publishers.extend(
             [
@@ -258,7 +259,20 @@ class NetatmoCamera(NetatmoModuleEntity, Camera):
             self.device.events
         )
 
+        # The vpn_url expires, so move a running stream to the new one
+        if self.device.vpn_url != self._vpn_url:
+            self._vpn_url = self.device.vpn_url
+            if self.stream:
+                self.hass.async_create_task(self._async_update_stream_source())
+
         self.async_write_ha_state()
+
+    async def _async_update_stream_source(self) -> None:
+        """Move the existing stream to the current camera URL."""
+        if (stream := self.stream) is None:
+            return
+        if (source := await self.stream_source()) != stream.source:
+            stream.update_source(source)
 
     def process_events(self, event_list: list[NaEvent]) -> dict:
         """Add meta data to events."""
