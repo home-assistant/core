@@ -645,7 +645,6 @@ async def test_pipeline_udp_audio(
                     await pipeline_finished.wait()
                 assert satellite.state == AssistSatelliteState.IDLE
                 assert tts_finished.is_set()
-                assert not satellite._entry_data.assist_pipeline_state
             finally:
                 transport.close()
 
@@ -3070,7 +3069,6 @@ async def test_cancel_queued_pipeline(
     replacement.assert_not_awaited()
     assert transport.is_closing()
     assert satellite.state == AssistSatelliteState.IDLE
-    assert not satellite._entry_data.assist_pipeline_state
 
 
 async def test_ask_question_during_pipeline_replacement(

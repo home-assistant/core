@@ -424,7 +424,6 @@ class EsphomeAssistSatellite(
                     # Use non-enhanced audio
                     self._active_audio_channel = 1
 
-            self._entry_data.async_set_assist_pipeline_state(True)
         elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_STT_END:
             assert event.data is not None
             data_to_send = {"text": event.data["stt_output"]["text"]}
@@ -496,9 +495,6 @@ class EsphomeAssistSatellite(
                 path = tts_output["url"]
                 url = async_process_play_media_url(self.hass, path)
                 data_to_send = {"url": url}
-        elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END:
-            if self._tts_streaming_task is None:
-                self._entry_data.async_set_assist_pipeline_state(False)
 
         self.cli.send_voice_assistant_event(event_type, data_to_send)
 
@@ -718,7 +714,6 @@ class EsphomeAssistSatellite(
                     if audio_queue is not self._audio_queue:
                         # Playback from the replaced run can no longer report completion.
                         self.tts_response_finished()
-                        self._entry_data.async_set_assist_pipeline_state(False)
                 if audio_queue is self._audio_queue:
                     self.handle_pipeline_finished()
 
@@ -902,7 +897,6 @@ class EsphomeAssistSatellite(
 
         # State change
         self.tts_response_finished()
-        self._entry_data.async_set_assist_pipeline_state(False)
 
     def _send_tts_audio(self, payload: bytes) -> None:
         """Send TTS audio via API or UDP."""
