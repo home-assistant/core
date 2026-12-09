@@ -261,8 +261,8 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
             self.previous_devices = current_devices
 
             # sync data on first refresh and after the device list changes
-            # self.data is None only on the first refresh
-            if self.data is None or device_list_changed:
+            # self.data is also empty after a setup without online devices
+            if not self.data or device_list_changed:
                 await self._async_sync_on_device_list_change()
 
             current_routines = {
@@ -293,14 +293,13 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
     ) -> dict[str, AmazonDevice]:
         """Load without devices on setup, mark unavailable at runtime."""
         placeholders = {"count": str(err.devices_count)}
-        if self.last_update_success:
-            LOGGER.warning("%s devices found, none online", err.devices_count)
         if self.config_entry.state is not ConfigEntryState.SETUP_IN_PROGRESS:
             raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="no_online_devices",
                 translation_placeholders=placeholders,
             ) from err
+        LOGGER.info("%s devices found, none online", err.devices_count)
         # Previous devices are kept, so registered devices are not removed as stale
         ir.async_create_issue(
             self.hass,

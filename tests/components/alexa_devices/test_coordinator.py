@@ -15,7 +15,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from homeassistant.components.alexa_devices.const import DOMAIN
 from homeassistant.components.alexa_devices.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
@@ -32,6 +32,7 @@ SYNC_METHODS = ["sync_dnd_state", "sync_media_state", "sync_notifications"]
 
 ENTITY_ID_CONNECTIVITY = "binary_sensor.echo_test_connectivity"
 ENTITY_ID_DEFAULT_DEVICE = "select.fake_email_gmail_com_default_device"
+ENTITY_ID_DND = "switch.echo_test_do_not_disturb"
 
 
 async def test_coordinator_stale_device(
@@ -381,6 +382,10 @@ async def test_setup_without_online_devices(
 
     assert (state := hass.states.get(ENTITY_ID_CONNECTIVITY))
     assert state.state == STATE_ON
+    assert (state := hass.states.get(ENTITY_ID_DEFAULT_DEVICE))
+    assert state.state == TEST_DEVICE_1.account_name
+    assert (state := hass.states.get(ENTITY_ID_DND))
+    assert state.state == STATE_OFF
     assert not issue_registry.async_get_issue(DOMAIN, issue_id)
 
 
@@ -404,7 +409,7 @@ async def test_no_online_devices_at_runtime(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert (state := hass.states.get(ENTITY_ID_CONNECTIVITY))
     assert state.state == STATE_UNAVAILABLE
-    assert caplog.text.count("1 devices found, none online") == 2
+    assert caplog.text.count("1 devices found, none online") == 1
     assert "Traceback" not in caplog.text
     assert not issue_registry.async_get_issue(
         DOMAIN, f"no_online_devices_{mock_config_entry.entry_id}"
