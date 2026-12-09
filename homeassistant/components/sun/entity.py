@@ -14,7 +14,7 @@ from homeassistant.const import (
     SUN_EVENT_SUNSET,
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
-from homeassistant.helpers import event
+from homeassistant.helpers import entity_registry as er, event
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.sun import (
@@ -39,8 +39,6 @@ from .const import (
 type SunConfigEntry = ConfigEntry[Sun]
 
 _LOGGER = logging.getLogger(__name__)
-
-ENTITY_ID = "sun.sun"
 
 # The algorithm used here is somewhat complicated. It aims to cut down
 # the number of sensor updates over the day. It's documented best in
@@ -79,6 +77,14 @@ _PHASE_UPDATES = {
 }
 
 
+@callback
+def async_get_sun_entity_id(hass: HomeAssistant) -> str | None:
+    """Return the entity ID of the sun entity, if registered."""
+    if not (entries := hass.config_entries.async_entries(DOMAIN)):
+        return None
+    return er.async_get(hass).async_get_entity_id(DOMAIN, DOMAIN, entries[0].entry_id)
+
+
 class Sun(Entity):
     """Representation of the Sun."""
 
@@ -96,9 +102,8 @@ class Sun(Entity):
         }
     )
 
-    _attr_name = "Sun"
+    _attr_has_entity_name = True
     _attr_translation_key = DOMAIN
-    entity_id = ENTITY_ID
 
     observer: Observer
     next_rising: datetime

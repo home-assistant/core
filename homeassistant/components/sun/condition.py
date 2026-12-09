@@ -52,6 +52,7 @@ from .const import (
     ELEVATION_NAUTICAL,
     SunEntityStateAttribute,
 )
+from .entity import async_get_sun_entity_id
 
 # Names of the solar noon/midnight events in the astral.sun module.
 _SUN_EVENT_SOLAR_NOON: Final = "noon"
@@ -209,9 +210,8 @@ _STATE_CONDITION_SCHEMA = probatio.Schema(
     {probatio.Required(CONF_OPTIONS, default=dict): {}}
 )
 
-# The sun is a singleton, so the elevation condition always targets sun.sun
-# instead of asking the user to pick an entity.
-_SUN_ENTITY_ID = f"{DOMAIN}.{DOMAIN}"
+# The sun is a singleton, so the elevation condition always targets the sun
+# entity instead of asking the user to pick an entity.
 _ELEVATION_DOMAIN_SPECS = {
     DOMAIN: DomainSpec(value_source=SunEntityStateAttribute.ELEVATION)
 }
@@ -497,7 +497,8 @@ class _ElevationCondition(EntityNumericalConditionBase):
     ) -> ConfigType:
         """Validate config and target the singleton sun entity."""
         config = cast(ConfigType, cls._schema(config))
-        config[CONF_TARGET] = {CONF_ENTITY_ID: [_SUN_ENTITY_ID]}
+        entity_id = async_get_sun_entity_id(hass)
+        config[CONF_TARGET] = {CONF_ENTITY_ID: [entity_id] if entity_id else []}
         # `behavior` is needed by `EntityConditionBase.__init__`.
         config[CONF_OPTIONS][ATTR_BEHAVIOR] = BEHAVIOR_ANY
         return config
