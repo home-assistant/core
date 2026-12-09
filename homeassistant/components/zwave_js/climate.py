@@ -29,7 +29,6 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import PRECISION_TENTHS, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.unit_conversion import TemperatureConverter
@@ -535,8 +534,8 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
         await self._async_set_value(self._fan_mode, new_state)
 
-    def _convert_setpoint_temperature(self, setpoint: ZwaveValue, temp: float) -> float:
-        """Convert to setpoint unit and round Fahrenheit setpoints to half degrees.
+    def _round_setpoint(self, setpoint: ZwaveValue, temp: float) -> float:
+        """Convert to the setpoint's unit and round Fahrenheit to half degrees.
 
         Z-Wave derives the encoded precision from the float itself, so an
         unrounded unit conversion becomes a 4-byte payload some nodes
@@ -545,35 +544,29 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         case rounding pushed an already-validated value outside the device's
         range.
         """
-        setpoint_unit = _get_temperature_unit(setpoint) or self.native_temperature_unit
-        if setpoint_unit != self.native_temperature_unit:
-            temp = TemperatureConverter.convert(
-                temp, self.native_temperature_unit, setpoint_unit
-            )
-        if setpoint_unit == UnitOfTemperature.FAHRENHEIT:
-            temp = round(temp * 2) / 2
-        # Clamp to the setpoint's own limits (already in its unit). Fall back to
-        # the entity limits when the device reports none.
-        min_temp = setpoint.metadata.min
-        if min_temp is None:
-            min_temp = TemperatureConverter.convert(
-                self.min_temp, self.native_temperature_unit, setpoint_unit
-            )
-        max_temp = setpoint.metadata.max
-        if max_temp is None:
-            max_temp = TemperatureConverter.convert(
-                self.max_temp, self.native_temperature_unit, setpoint_unit
-            )
-        return min(max(temp, min_temp), max_temp)
-
-    def _setpoint_to_native(self, setpoint: ZwaveValue, temp: float) -> float:
-        """Convert a temperature in the setpoint's unit to the entity's native unit."""
-        setpoint_unit = _get_temperature_unit(setpoint) or self.native_temperature_unit
-        if setpoint_unit == self.native_temperature_unit:
+        native_unit = self.native_temperature_unit
+        setpoint_unit = _get_temperature_unit(setpoint) or native_unit
+        min_temp = self.min_temp
+        max_temp = self.max_temp
+        if setpoint_unit != native_unit:
+            temp = TemperatureConverter.convert(temp, native_unit, setpoint_unit)
+            # The setpoint's own limits are already in its unit.
+            if setpoint.metadata.min is not None:
+                min_temp = setpoint.metadata.min
+            else:
+                min_temp = TemperatureConverter.convert(
+                    min_temp, native_unit, setpoint_unit
+                )
+            if setpoint.metadata.max is not None:
+                max_temp = setpoint.metadata.max
+            else:
+                max_temp = TemperatureConverter.convert(
+                    max_temp, native_unit, setpoint_unit
+                )
+        if setpoint_unit != UnitOfTemperature.FAHRENHEIT:
             return temp
-        return TemperatureConverter.convert(
-            temp, setpoint_unit, self.native_temperature_unit
-        )
+        rounded = round(temp * 2) / 2
+        return min(max(rounded, min_temp), max_temp)
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
@@ -589,7 +582,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
             target_temp: float | None = kwargs.get(ClimateServiceArgument.TEMPERATURE)
             if target_temp is not None:
                 await self._async_set_value(
-                    setpoint, self._convert_setpoint_temperature(setpoint, target_temp)
+                    setpoint, self._round_setpoint(setpoint, target_temp)
                 )
         elif len(self._current_mode_setpoint_enums) == 2:
             setpoint_low: ZwaveValue = self._setpoint_value_or_raise(
@@ -604,30 +597,15 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
             target_temp_high: float | None = kwargs.get(
                 ClimateServiceArgument.TARGET_TEMP_HIGH
             )
-            converted_low = (
-                self._convert_setpoint_temperature(setpoint_low, target_temp_low)
-                if target_temp_low is not None
-                else None
-            )
-            converted_high = (
-                self._convert_setpoint_temperature(setpoint_high, target_temp_high)
-                if target_temp_high is not None
-                else None
-            )
-            if converted_low is not None and converted_high is not None:
-                # Each setpoint is clamped to its own limits and may use its own
-                # unit, so the range can invert after the service validated it.
-                if self._setpoint_to_native(
-                    setpoint_low, converted_low
-                ) > self._setpoint_to_native(setpoint_high, converted_high):
-                    raise ServiceValidationError(
-                        translation_domain=CLIMATE_DOMAIN,
-                        translation_key="low_temp_higher_than_high_temp",
-                    )
-            if converted_low is not None:
-                await self._async_set_value(setpoint_low, converted_low)
-            if converted_high is not None:
-                await self._async_set_value(setpoint_high, converted_high)
+            if target_temp_low is not None:
+                await self._async_set_value(
+                    setpoint_low, self._round_setpoint(setpoint_low, target_temp_low)
+                )
+            if target_temp_high is not None:
+                await self._async_set_value(
+                    setpoint_high,
+                    self._round_setpoint(setpoint_high, target_temp_high),
+                )
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
