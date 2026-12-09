@@ -34,6 +34,7 @@ from homeassistant.components.assist_pipeline import (
     PipelineNotFound,
     PipelineStage,
     async_get_pipeline,
+    indexed_select_key,
 )
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.media_player import async_process_play_media_url
@@ -50,6 +51,7 @@ from .const import (
     ASSIST_SATELLITE_KEY,
     DOMAIN,
     TIMER_LIST_KEY,
+    WAKE_WORD_SELECT_KEY,
     WAKE_WORDS_API_PATH,
     WAKE_WORDS_DIR_NAME,
 )
@@ -187,6 +189,28 @@ class EsphomeAssistSatellite(
         )
 
     @property
+    def _feature_flags(self) -> int:
+        """Return the voice assistant features of the device."""
+        assert self._entry_data.device_info is not None
+        return self._entry_data.device_info.voice_assistant_feature_flags_compat(
+            self._entry_data.api_version
+        )
+
+    @property
+    def _announcement_format(self) -> MediaPlayerSupportedFormat | None:
+        """Return the first announcement format of the media players."""
+        return next(
+            (
+                supported_format
+                for supported_format in chain(
+                    *self._entry_data.media_player_formats.values()
+                )
+                if supported_format.purpose == MediaPlayerFormatPurpose.ANNOUNCEMENT
+            ),
+            None,
+        )
+
+    @property
     @override
     def pipeline_entity_id(self) -> str | None:
         """Return the entity ID of the pipeline to use for the next conversation."""
@@ -194,13 +218,11 @@ class EsphomeAssistSatellite(
 
     def get_pipeline_entity(self, index: int) -> str | None:
         """Return the entity ID of a pipeline by index."""
-        id_suffix = "" if index < 1 else f"_{index + 1}"
-        return self._get_entity_id(f"pipeline{id_suffix}")
+        return self._get_entity_id(indexed_select_key("pipeline", index))
 
     def get_wake_word_entity(self, index: int) -> str | None:
         """Return the entity ID of a wake word by index."""
-        id_suffix = "" if index < 1 else f"_{index + 1}"
-        return self._get_entity_id(f"wake_word{id_suffix}")
+        return self._get_entity_id(indexed_select_key(WAKE_WORD_SELECT_KEY, index))
 
     @property
     @override
@@ -334,12 +356,7 @@ class EsphomeAssistSatellite(
             )
         )
 
-        assert self._entry_data.device_info is not None
-        feature_flags = (
-            self._entry_data.device_info.voice_assistant_feature_flags_compat(
-                self._entry_data.api_version
-            )
-        )
+        feature_flags = self._feature_flags
         if feature_flags & VoiceAssistantFeature.API_AUDIO:
             # TCP audio
             self._device_can_send_wake_word_audio = bool(
@@ -459,13 +476,7 @@ class EsphomeAssistSatellite(
                 url = async_process_play_media_url(self.hass, path)
                 data_to_send = {"url": url}
 
-                assert self._entry_data.device_info is not None
-                feature_flags = (
-                    self._entry_data.device_info.voice_assistant_feature_flags_compat(
-                        self._entry_data.api_version
-                    )
-                )
-                if feature_flags & VoiceAssistantFeature.SPEAKER and (
+                if self._feature_flags & VoiceAssistantFeature.SPEAKER and (
                     stream := tts.async_get_stream(self.hass, tts_output["token"])
                 ):
                     self._tts_streaming_task = (
@@ -536,15 +547,7 @@ class EsphomeAssistSatellite(
         preannounce_media_id = announcement.preannounce_media_id
         if (not is_media_tts) or preannounce_media_id:
             # Route media through the proxy
-            format_to_use: MediaPlayerSupportedFormat | None = None
-            for supported_format in chain(
-                *self._entry_data.media_player_formats.values()
-            ):
-                if supported_format.purpose == MediaPlayerFormatPurpose.ANNOUNCEMENT:
-                    format_to_use = supported_format
-                    break
-
-            if format_to_use is not None:
+            if (format_to_use := self._announcement_format) is not None:
                 assert (self.registry_entry is not None) and (
                     self.registry_entry.device_id is not None
                 )
@@ -598,12 +601,7 @@ class EsphomeAssistSatellite(
 
         # API or UDP output audio
         port: int = 0
-        assert self._entry_data.device_info is not None
-        feature_flags = (
-            self._entry_data.device_info.voice_assistant_feature_flags_compat(
-                self._entry_data.api_version
-            )
-        )
+        feature_flags = self._feature_flags
         if (feature_flags & VoiceAssistantFeature.SPEAKER) and not (
             feature_flags & VoiceAssistantFeature.API_AUDIO
         ):
@@ -804,29 +802,27 @@ class EsphomeAssistSatellite(
 
     def _update_tts_format(self) -> None:
         """Update the TTS format from the first media player."""
-        for supported_format in chain(*self._entry_data.media_player_formats.values()):
-            # Find first announcement format
-            if supported_format.purpose == MediaPlayerFormatPurpose.ANNOUNCEMENT:
-                self._attr_tts_options = {
-                    TextToSpeechCommonOption.PREFERRED_FORMAT: supported_format.format,
-                }
+        if (supported_format := self._announcement_format) is None:
+            return
 
-                if supported_format.sample_rate > 0:
-                    self._attr_tts_options[
-                        TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE
-                    ] = supported_format.sample_rate
+        self._attr_tts_options = {
+            TextToSpeechCommonOption.PREFERRED_FORMAT: supported_format.format,
+        }
 
-                if supported_format.num_channels > 0:
-                    self._attr_tts_options[
-                        TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS
-                    ] = supported_format.num_channels
+        if supported_format.sample_rate > 0:
+            self._attr_tts_options[TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE] = (
+                supported_format.sample_rate
+            )
 
-                if supported_format.sample_bytes > 0:
-                    self._attr_tts_options[
-                        TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES
-                    ] = supported_format.sample_bytes
+        if supported_format.num_channels > 0:
+            self._attr_tts_options[
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS
+            ] = supported_format.num_channels
 
-                break
+        if supported_format.sample_bytes > 0:
+            self._attr_tts_options[TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES] = (
+                supported_format.sample_bytes
+            )
 
     async def _stream_tts_audio(
         self,
