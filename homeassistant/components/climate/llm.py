@@ -12,7 +12,7 @@ from homeassistant.helpers.llm import (
     ToolAnnotations,
 )
 
-from .const import DOMAIN, INTENT_SET_TEMPERATURE
+from .const import DOMAIN, INTENT_SET_FAN_MODE, INTENT_SET_TEMPERATURE
 
 # Each intent sets a value on the user's own entities, so calling one again
 # with the same arguments has no further effect.
@@ -20,6 +20,7 @@ LLM_ANNOTATIONS = ToolAnnotations(idempotent=True, open_world=False)
 
 # Intents owned by this integration that are exposed as LLM tools.
 LLM_INTENTS = {
+    INTENT_SET_FAN_MODE: "Set fan mode",
     INTENT_SET_TEMPERATURE: "Set temperature",
 }
 

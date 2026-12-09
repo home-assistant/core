@@ -24,6 +24,13 @@
       }
     }
   },
+  "entity": {
+    "event": {
+      "button": {
+        "name": "Button {button_number}"
+      }
+    }
+  },
   "exceptions": {
     "cannot_connect": {
       "message": "Could not connect to the gateway at {host}. Please check that the device is powered on and reachable"

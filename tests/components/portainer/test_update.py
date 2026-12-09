@@ -35,13 +35,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.portainer.const import DOMAIN
 from homeassistant.components.portainer.coordinator import DEFAULT_SCAN_INTERVAL
-from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_RELEASE_URL,
-    ATTR_UPDATE_PERCENTAGE,
-)
+from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
@@ -149,7 +143,9 @@ async def test_update_install_progress(
 
     async def _container_recreate(**kwargs: Any) -> None:
         assert (state := hass.states.get(ENTITY_ID))
-        recreate_percentages.append(state.attributes[ATTR_UPDATE_PERCENTAGE])
+        recreate_percentages.append(
+            state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE]
+        )
 
     mock_portainer_client.image_pull.side_effect = _image_pull
     mock_portainer_client.container_recreate.side_effect = _container_recreate
@@ -172,16 +168,16 @@ async def test_update_install_progress(
 
     # Half of the only layer is downloaded, and the pull is 90% of the install
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 36
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 36
 
     resume.set()
     await install
 
     assert recreate_percentages == [90]
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
 
 @pytest.mark.parametrize(
@@ -286,8 +282,8 @@ async def test_update_install_pull_errors(
 
     mock_portainer_client.container_recreate.assert_not_called()
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
 
 async def test_update_install_pull_timeout(
@@ -413,7 +409,7 @@ async def test_update_installed_version_without_repo_digest(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INSTALLED_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] is None
 
 
 async def test_update_missing_local_image(
@@ -450,10 +446,13 @@ async def test_update_missing_local_image(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INSTALLED_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] is None
     state = hass.states.get("update.serene_banach_image_update_available")
     assert state is not None
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "sha256:afcc7f1ac1b4"
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == "sha256:afcc7f1ac1b4"
+    )
 
     # The missing image isn't cached, so the next poll fetches it again
     mock_portainer_client.get_image.side_effect = None
@@ -464,7 +463,10 @@ async def test_update_missing_local_image(
     mock_portainer_client.get_image.assert_called_with(1, missing_image)
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "sha256:afcc7f1ac1b4"
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == "sha256:afcc7f1ac1b4"
+    )
 
 
 async def test_update_using_cache(
@@ -578,7 +580,10 @@ async def test_update_recreated_container(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_LATEST_VERSION] == "sha256:afcc7f1ac1b4"
+    assert (
+        state.attributes[UpdateEntityStateAttribute.LATEST_VERSION]
+        == "sha256:afcc7f1ac1b4"
+    )
 
     # The result is kept until the watcher runs again, not fetched every poll
     freezer.tick(DEFAULT_SCAN_INTERVAL)
@@ -686,9 +691,9 @@ async def test_server_update_up_to_date(
 
     assert (state := hass.states.get(SERVER_UPDATE_ENTITY_ID))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "2.45.1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2.45.1"
-    assert state.attributes[ATTR_RELEASE_URL] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "2.45.1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2.45.1"
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] is None
 
 
 async def test_server_update_unavailable(
@@ -738,5 +743,11 @@ async def test_update_registry_digest_matches_other_repo_digest(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "sha256:b69959407d21"
-    assert state.attributes[ATTR_LATEST_VERSION] == "sha256:b69959407d21"
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == "sha256:b69959407d21"
+    )
+    assert (
+        state.attributes[UpdateEntityStateAttribute.LATEST_VERSION]
+        == "sha256:b69959407d21"
+    )
