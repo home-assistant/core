@@ -296,8 +296,6 @@ AGENTS.md @home-assistant/core
 /tests/components/brother/ @bieniu
 /homeassistant/components/brottsplatskartan/ @gjohansson-ST
 /tests/components/brottsplatskartan/ @gjohansson-ST
-/homeassistant/components/brunt/ @eavanvalkenburg
-/tests/components/brunt/ @eavanvalkenburg
 /homeassistant/components/bryant_evolution/ @danielsmyers
 /tests/components/bryant_evolution/ @danielsmyers
 /homeassistant/components/bsblan/ @liudger

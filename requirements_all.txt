@@ -792,9 +792,6 @@ brother==7.0.0
 # homeassistant.components.brottsplatskartan
 brottsplatskartan==1.0.5
 
-# homeassistant.components.brunt
-brunt==1.2.0
-
 # homeassistant.components.bthome
 bthome-ble==3.25.0
 
