@@ -1210,27 +1210,6 @@ async def test_ask_question_busy_keeps_answer(
     assert entity.announcements == []
 
 
-async def test_ask_question_service_no_answer(
-    hass: HomeAssistant,
-    init_components: ConfigEntry,
-    entity: MockAssistSatellite,
-) -> None:
-    """Test ask_question service raises a translated error without an answer."""
-    with (
-        patch.object(entity, "async_internal_ask_question", return_value=None),
-        pytest.raises(HomeAssistantError) as exc_info,
-    ):
-        await hass.services.async_call(
-            DOMAIN,
-            "ask_question",
-            {"entity_id": "assist_satellite.test_entity", "question": "Anything?"},
-            blocking=True,
-            return_response=True,
-        )
-    assert exc_info.value.translation_domain == DOMAIN
-    assert exc_info.value.translation_key == "no_answer"
-
-
 async def test_announce_tts_engine_not_found(
     hass: HomeAssistant,
     init_components: ConfigEntry,

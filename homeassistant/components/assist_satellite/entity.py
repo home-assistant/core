@@ -356,7 +356,7 @@ class AssistSatelliteEntity(entity.Entity):
         preannounce: bool = True,
         preannounce_media_id: str = PREANNOUNCE_URL,
         answers: list[dict[str, Any]] | None = None,
-    ) -> AssistSatelliteAnswer | None:
+    ) -> AssistSatelliteAnswer:
         """Ask a question and get a user's response from the satellite.
 
         If question_media_id is not provided, question is synthesized to audio
