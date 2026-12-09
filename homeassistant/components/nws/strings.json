@@ -8,6 +8,8 @@
       "entity_disabled": "The selected entity is disabled. Please enable it first.",
       "entity_no_coordinates": "The selected entity does not have location coordinates.",
       "entity_not_found": "The selected entity could not be found. Please choose a different entity.",
+      "invalid_point": "National Weather Service does not provide weather data for the selected location.",
+      "timeout_connect": "[%key:common::config_flow::error::timeout_connect%]",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
