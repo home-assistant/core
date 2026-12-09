@@ -4,7 +4,6 @@ from collections.abc import Iterable
 from copy import deepcopy
 from operator import itemgetter
 import random
-import re
 import string
 from typing import Any, Final, TypedDict, override
 
@@ -73,7 +72,7 @@ from .const import (
 from .manager import entry_is_accessory
 from .models import HomeKitConfigEntry, HomeKitEntryData
 from .rules import Rules
-from .util import async_find_next_available_port
+from .util import async_find_next_available_port, mdns_name
 
 CONF_SHARE = "share"
 SHARE_RECOMMENDED = "recommended"
@@ -354,7 +353,7 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
     def _async_available_name(self, requested_name: str) -> str:
         """Return an available for the bridge."""
         current_names = self._async_current_names()
-        valid_mdns_name = re.sub("[^A-Za-z0-9 ]+", " ", requested_name)
+        valid_mdns_name = mdns_name(requested_name)
 
         if valid_mdns_name not in current_names:
             return valid_mdns_name

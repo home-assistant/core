@@ -91,6 +91,18 @@ MIN_STREAM_HEIGHT = 180
 KEPT_CHOICES = (CONF_TYPE, CONF_VIDEO_CODEC, CONF_CAMERA_MODE)
 GROUP_LINKED = "linked"
 GROUP_VIDEO_STREAM = "video_stream"
+# The lowest and highest value of each number, in the form and in updates
+NUMBER_RANGES: dict[str, tuple[int, int | None]] = {
+    CONF_LOW_BATTERY_THRESHOLD: (0, 100),
+    CONF_THRESHOLD_CO: (0, None),
+    CONF_THRESHOLD_CO2: (0, None),
+    CONF_MAX_WIDTH: (MIN_STREAM_WIDTH, None),
+    CONF_MAX_HEIGHT: (MIN_STREAM_HEIGHT, None),
+    CONF_MAX_FPS: (1, None),
+    CONF_STREAM_COUNT: (1, MAX_STREAM_COUNT),
+    CONF_VIDEO_PACKET_SIZE: (1, None),
+    CONF_AUDIO_PACKET_SIZE: (1, None),
+}
 
 
 def _field(
@@ -134,12 +146,9 @@ def _select(
 
 
 def _number(
-    name: str,
-    group: str = GROUP_OPTIONS,
-    minimum: int = 0,
-    maximum: int | None = None,
-    unit: str | None = None,
+    name: str, group: str = GROUP_OPTIONS, unit: str | None = None
 ) -> dict[str, Any]:
+    minimum, maximum = NUMBER_RANGES[name]
     config = selector.NumberSelectorConfig(
         min=minimum, mode=selector.NumberSelectorMode.BOX
     )
@@ -159,10 +168,11 @@ def _text(
     return _field(name, selector.TextSelector(config), group)
 
 
-def entity_option_fields(state: State) -> list[dict[str, Any]]:
+def entity_option_fields(state: State, on_bridge: bool) -> list[dict[str, Any]]:
     """Return the fields of the options form for an entity.
 
-    The choices are the ones validate_entity_config accepts.
+    The choices are the ones validate_entity_config accepts. A camera on a
+    bridge cannot record, so it has no camera mode.
     """
     domain = state.domain
     device_class = state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
@@ -174,7 +184,7 @@ def entity_option_fields(state: State) -> list[dict[str, Any]]:
             [BINARY_SENSOR_DOMAIN],
             BinarySensorDeviceClass.BATTERY_CHARGING,
         ),
-        _number(CONF_LOW_BATTERY_THRESHOLD, GROUP_LINKED, maximum=100, unit="%"),
+        _number(CONF_LOW_BATTERY_THRESHOLD, GROUP_LINKED, unit="%"),
     ]
     if domain in (ALARM_CONTROL_PANEL_DOMAIN, LOCK_DOMAIN):
         fields.append(_text(ATTR_CODE, password=True))
@@ -194,9 +204,10 @@ def entity_option_fields(state: State) -> list[dict[str, Any]]:
         ):
             fields.append(_select(CONF_FEATURE_LIST, features, multiple=True))
     elif domain == CAMERA_DOMAIN:
+        if not on_bridge:
+            fields.append(_select(CONF_CAMERA_MODE, CAMERA_MODES))
         fields.extend(
             [
-                _select(CONF_CAMERA_MODE, CAMERA_MODES),
                 _entity(
                     CONF_LINKED_MOTION_SENSOR, [BINARY_SENSOR_DOMAIN, EVENT_DOMAIN]
                 ),
@@ -207,14 +218,10 @@ def entity_option_fields(state: State) -> list[dict[str, Any]]:
                 _select(CONF_AUDIO_CODEC, VALID_AUDIO_CODECS, GROUP_VIDEO_STREAM),
                 _text(CONF_STREAM_SOURCE, GROUP_VIDEO_STREAM),
                 _text(CONF_STREAM_ADDRESS, GROUP_VIDEO_STREAM),
-                _number(
-                    CONF_MAX_WIDTH, GROUP_VIDEO_STREAM, MIN_STREAM_WIDTH, unit="px"
-                ),
-                _number(
-                    CONF_MAX_HEIGHT, GROUP_VIDEO_STREAM, MIN_STREAM_HEIGHT, unit="px"
-                ),
-                _number(CONF_MAX_FPS, GROUP_VIDEO_STREAM, 1),
-                _number(CONF_STREAM_COUNT, GROUP_VIDEO_STREAM, 1, MAX_STREAM_COUNT),
+                _number(CONF_MAX_WIDTH, GROUP_VIDEO_STREAM, unit="px"),
+                _number(CONF_MAX_HEIGHT, GROUP_VIDEO_STREAM, unit="px"),
+                _number(CONF_MAX_FPS, GROUP_VIDEO_STREAM),
+                _number(CONF_STREAM_COUNT, GROUP_VIDEO_STREAM),
                 # Encoder names for the baseline, main and high profiles, in order
                 _field(
                     CONF_VIDEO_PROFILE_NAMES,
@@ -223,8 +230,8 @@ def entity_option_fields(state: State) -> list[dict[str, Any]]:
                 ),
                 _text(CONF_VIDEO_MAP, GROUP_VIDEO_STREAM),
                 _text(CONF_AUDIO_MAP, GROUP_VIDEO_STREAM),
-                _number(CONF_VIDEO_PACKET_SIZE, GROUP_VIDEO_STREAM, 1),
-                _number(CONF_AUDIO_PACKET_SIZE, GROUP_VIDEO_STREAM, 1),
+                _number(CONF_VIDEO_PACKET_SIZE, GROUP_VIDEO_STREAM),
+                _number(CONF_AUDIO_PACKET_SIZE, GROUP_VIDEO_STREAM),
             ]
         )
     elif domain in (SWITCH_DOMAIN, VALVE_DOMAIN):
@@ -308,9 +315,8 @@ def entity_option_defaults(state: State) -> dict[str, Any]:
 def to_form(config: Mapping[str, Any]) -> dict[str, Any]:
     """Return stored options in the shape the form edits them in."""
     values = dict(config)
-    if isinstance(features := values.get(CONF_FEATURE_LIST), dict):
-        values[CONF_FEATURE_LIST] = list(features)
-    elif isinstance(features, list):
+    # YAML stores an empty list when it lists no controls, which is unset here
+    if features := values.pop(CONF_FEATURE_LIST, None):
         values[CONF_FEATURE_LIST] = [
             item[CONF_FEATURE] if isinstance(item, dict) else item for item in features
         ]
@@ -343,12 +349,11 @@ def from_form(entity_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
         and len(validated[CONF_VIDEO_PROFILE_NAMES]) != 3
     ):
         raise probatio.Invalid("Video profiles need a name for each of the three")
-    if validated.get(CONF_MAX_WIDTH, MIN_STREAM_WIDTH) < MIN_STREAM_WIDTH or (
-        validated.get(CONF_MAX_HEIGHT, MIN_STREAM_HEIGHT) < MIN_STREAM_HEIGHT
-    ):
-        raise probatio.Invalid(
-            f"The stream needs at least {MIN_STREAM_WIDTH}x{MIN_STREAM_HEIGHT} pixels"
-        )
+    for key, (minimum, maximum) in NUMBER_RANGES.items():
+        if key in validated and not (
+            minimum <= validated[key] and (maximum is None or validated[key] <= maximum)
+        ):
+            raise probatio.Invalid(f"{key} is out of range")
     defaults = validate_entity_config({entity_id: {}})[entity_id]
     return {
         key: value

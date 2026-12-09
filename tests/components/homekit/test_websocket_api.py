@@ -1106,7 +1106,7 @@ async def test_entity_config_round_trip(
     await ws_client.command(
         type="homekit/entity_config/update",
         entity_id="switch.fountain",
-        config={"type": "sprinkler", "low_battery_threshold": 20},
+        changes={"type": "sprinkler", "low_battery_threshold": 20},
     )
 
     # Values equal to the defaults are not stored
@@ -1129,7 +1129,7 @@ async def test_entity_config_round_trip(
         await ws_client.error(
             type="homekit/entity_config/update",
             entity_id="switch.fountain",
-            config={"type": "not_a_type"},
+            changes={"type": "not_a_type"},
         )
         == "invalid_format"
     )
@@ -1152,7 +1152,7 @@ async def test_entity_config_before_apple_home_is_set_up(
     await ws_client.command(
         type="homekit/entity_config/update",
         entity_id="switch.fountain",
-        config={"type": "sprinkler"},
+        changes={"type": "sprinkler"},
     )
 
     assert _entity_config(hass) == {"switch.fountain": {"type": "sprinkler"}}
@@ -1889,7 +1889,7 @@ async def test_accessory_takes_its_options_along(
     await ws_client.command(
         type="homekit/entity_config/update",
         entity_id="media_player.tv",
-        config={"name": "Telly"},
+        changes={"name": "Telly"},
     )
 
     accessory = (
@@ -1918,7 +1918,7 @@ async def test_options_set_before_sharing_are_used(
     await ws_client.command(
         type="homekit/entity_config/update",
         entity_id="switch.fountain",
-        config={"type": "sprinkler"},
+        changes={"type": "sprinkler"},
     )
 
     await ws_client.command(
@@ -2294,7 +2294,7 @@ async def test_bridge_retries_entity_after_its_options_change(
         await ws_client.command(
             type="homekit/entity_config/update",
             entity_id="light.porch",
-            config={"name": "Porch lamp"},
+            changes={"name": "Porch lamp"},
         )
         await hass.async_block_till_done()
 
@@ -2319,7 +2319,7 @@ async def test_renamed_entity_keeps_its_options_and_accessory(
     await ws_client.command(
         type="homekit/entity_config/update",
         entity_id="light.porch",
-        config={"name": "Porch lamp"},
+        changes={"name": "Porch lamp"},
     )
 
     for old, new in (
@@ -2657,7 +2657,7 @@ async def test_removed_bridge_leaves_options_to_its_entities(
     await ws_client.command(
         type="homekit/entity_config/update",
         entity_id="switch.fountain",
-        config={"type": "sprinkler"},
+        changes={"type": "sprinkler"},
     )
 
     await hass.config_entries.async_remove(extra)
@@ -4194,6 +4194,9 @@ async def test_entry_update_of_a_yaml_bridge_not_set_up_since(
     )
     entry.add_to_hass(hass)
     await async_setup_homekit(hass)
+    [bridge] = (await ws_client.overview())["bridges"]
+    assert bridge["name"] == "Home Assistant Bridge"
+    assert bridge["port"] == 21063
 
     await ws_client.command(
         type="homekit/entry/update", entry_id=entry.entry_id, name="Garden bridge"
@@ -4201,6 +4204,30 @@ async def test_entry_update_of_a_yaml_bridge_not_set_up_since(
 
     assert entry.data[CONF_NAME] == "Garden bridge"
     assert entry.data[CONF_PORT] == 21063
+
+
+async def test_names_keep_what_mdns_allows(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test bridge names are changed as when they are created, and refused if empty."""
+    _set_states(hass)
+    main = await async_set_up_apple_home(hass, "empty")
+
+    await ws_client.command(
+        type="homekit/entry/update", entry_id=main, name="Garage-Bridge"
+    )
+    entry = hass.config_entries.async_get_entry(main)
+    assert entry is not None
+    assert entry.data[CONF_NAME] == "Garage Bridge"
+
+    assert (
+        await ws_client.error(type="homekit/entry/update", entry_id=main, name="車庫用")
+        == "invalid_format"
+    )
+    assert (
+        await ws_client.error(type="homekit/bridge/create", empty=True, name="車庫用")
+        == "invalid_format"
+    )
 
 
 async def test_entity_on_a_bridge_and_on_its_own(
@@ -4269,7 +4296,7 @@ async def test_entity_options_update_the_page(
     await ws_client.command(
         type="homekit/entity_config/update",
         entity_id="switch.fountain",
-        config={"type": "outlet"},
+        changes={"type": "outlet"},
     )
     await async_notify(hass, freezer)
 

@@ -26,7 +26,9 @@ from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     BRIDGE_NAME,
+    CAMERA_MODE_SECURE_VIDEO,
     CONF_ADVERTISE_IP,
+    CONF_CAMERA_MODE,
     CONF_UNIQUE_LINKED_SENSORS,
     DATA_MANAGER,
     DEFAULT_PORT,
@@ -59,6 +61,7 @@ from .rules import LocationLookup, Rules, async_state_is_bridgeable, entry_is_hi
 from .util import (
     async_get_trigger_devices,
     async_port_is_available,
+    mdns_name,
     state_needs_accessory_mode,
     with_yaml_identity,
 )
@@ -69,7 +72,7 @@ ERR_BRIDGE_FULL = "bridge_full"
 
 RULES_FIELD = probatio.All(dict, Rules.from_dict)
 UNMATCHED_FIELD = probatio.All(str, probatio.Coerce(Unmatched))
-NAME_FIELD = probatio.All(cv.string, probatio.Length(min=3, max=25))
+NAME_FIELD = probatio.All(cv.string, mdns_name, probatio.Length(min=3, max=25))
 MANAGEMENT_FIELD = probatio.In((MANAGEMENT_AUTO, MANAGEMENT_MANUAL))
 
 
@@ -128,7 +131,7 @@ def _bridge_found(
 
 def _entry_status(entry: HomeKitConfigEntry) -> dict[str, Any]:
     """Return the settings and pairing state of a bridge or accessory."""
-    config = entry_config(entry)
+    config = _with_name_and_port(entry_config(entry))
     status: dict[str, Any] = {
         "entry_id": entry.entry_id,
         "title": entry.title,
@@ -733,6 +736,7 @@ def ws_entity_config_get(
         return
     manager = hass.data[DATA_MANAGER]
     entry = _sharing_entry(hass, manager, entity_id)
+    on_bridge = entry is not None and entry.entry_id in manager.data.bridges
     values = to_form(manager.data.entity_config.get(entity_id, {}))
     # Detect as the bridge does; a disabled entry from before the setting
     # was added still links the last sensor of each kind
@@ -748,7 +752,7 @@ def ws_entity_config_get(
         msg["id"],
         {
             "entry_id": entry.entry_id if entry else None,
-            "fields": entity_option_fields(state),
+            "fields": entity_option_fields(state, on_bridge),
             "values": values,
             "defaults": entity_option_defaults(state),
             "detected": detected,
@@ -761,7 +765,9 @@ def ws_entity_config_get(
     {
         probatio.Required("type"): "homekit/entity_config/update",
         probatio.Required(CONF_ENTITY_ID): cv.entity_id,
-        probatio.Required("config"): dict,
+        # Only what changes, so another change saved meanwhile stays; None
+        # removes an option
+        probatio.Required("changes"): dict,
     }
 )
 @websocket_api.async_response
@@ -770,12 +776,26 @@ async def ws_entity_config_update(
 ) -> None:
     """Change the HomeKit options of an entity."""
     entity_id: str = msg[CONF_ENTITY_ID]
+    changes: dict[str, Any] = msg["changes"]
+    manager = hass.data[DATA_MANAGER]
+    if (
+        changes.get(CONF_CAMERA_MODE) == CAMERA_MODE_SECURE_VIDEO
+        and (entry := _sharing_entry(hass, manager, entity_id)) is not None
+        and entry.entry_id in manager.data.bridges
+    ):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_NOT_SUPPORTED,
+            "HomeKit Secure Video needs the camera paired on its own",
+        )
+        return
+    values = to_form(manager.data.entity_config.get(entity_id, {})) | changes
     try:
-        config = from_form(entity_id, msg["config"])
+        config = from_form(entity_id, values)
     except probatio.Invalid as err:
         connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
         return
-    await hass.data[DATA_MANAGER].async_set_entity_config(entity_id, config)
+    await manager.async_set_entity_config(entity_id, config)
     connection.send_result(msg["id"])
 
 
