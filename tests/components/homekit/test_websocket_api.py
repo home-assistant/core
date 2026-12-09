@@ -42,6 +42,7 @@ from homeassistant.components.homekit.models import EntryNotCreated
 from homeassistant.components.homekit.repairs import async_create_new_bridge_issue
 from homeassistant.components.homekit.rules import Rules, async_rules_from_legacy_config
 from homeassistant.components.homekit.store import STORAGE_KEY, AppleHomeStore
+from homeassistant.components.homekit.takeover import async_keep_climate_types
 from homeassistant.components.homekit.util import async_import_new_bridges_from_yaml
 from homeassistant.components.media_player import MediaPlayerDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass
@@ -3942,7 +3943,7 @@ async def test_rename_while_taking_over_is_kept(
     )
     second.add_to_hass(hass)
     await async_setup_homekit(hass)
-    keep = AppleHomeManager._async_keep_climate_types
+    keep = async_keep_climate_types
 
     async def _renaming_keep(manager: AppleHomeManager, moves: Any) -> None:
         if entity_registry.async_get("switch.fountain"):
@@ -3951,7 +3952,10 @@ async def test_rename_while_taking_over_is_kept(
             )
         await keep(manager, moves)
 
-    with patch.object(AppleHomeManager, "_async_keep_climate_types", _renaming_keep):
+    with patch(
+        "homeassistant.components.homekit.takeover.async_keep_climate_types",
+        _renaming_keep,
+    ):
         await ws_client.command(type="homekit/management/set", management="auto")
 
     shared = {
@@ -4692,8 +4696,9 @@ async def test_climate_type_kept_while_its_new_bridge_starts(
         await loading.wait()
         # As merging the bridges does for the bridge it moves to
         keep = hass.async_create_task(
-            hass.data[DATA_MANAGER]._async_keep_climate_types(
-                {"climate.office": (second.entry_id, first.entry_id)}
+            async_keep_climate_types(
+                hass.data[DATA_MANAGER],
+                {"climate.office": (second.entry_id, first.entry_id)},
             )
         )
         for _ in range(10):
