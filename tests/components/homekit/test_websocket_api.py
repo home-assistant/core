@@ -4330,6 +4330,47 @@ def _legacy_accessory(entity_id: str, port: int) -> MockConfigEntry:
     )
 
 
+async def test_stop_sharing_an_entity_paired_twice(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test switching sharing off removes every accessory a legacy setup has of it."""
+    _set_states(hass)
+    for port in (21080, 21081):
+        _legacy_accessory("media_player.tv", port).add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    await ws_client.command(
+        type="homekit/entity/share", entity_id="media_player.tv", share=False
+    )
+
+    assert hass.config_entries.async_entries(DOMAIN) == []
+
+
+async def test_share_a_disabled_camera(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test sharing a camera without a state is refused, not added to a bridge."""
+    _set_states(hass)
+    entity_registry.async_get_or_create(
+        "camera",
+        "demo",
+        "garden",
+        suggested_object_id="garden",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    await async_set_up_apple_home(hass, "empty")
+
+    assert (
+        await ws_client.error(
+            type="homekit/entity/share", entity_id="camera.garden", share=True
+        )
+        == "not_found"
+    )
+    assert (await ws_client.overview())["rules"]["always"] == []
+
+
 async def test_new_accessory_repairs_with_only_accessories(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
