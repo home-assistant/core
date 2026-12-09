@@ -5853,3 +5853,90 @@ async def test_waiting_accessory_starts_with_its_fixed_options(
     await hass.async_block_till_done()
 
     assert accessory.runtime_data.homekit.status == STATUS_RUNNING
+
+
+async def test_bridge_converted_after_taking_over_keeps_what_it_paired(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test a bridge converting late keeps its accessories another bridge shares too."""
+    _set_states(hass)
+    main = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
+    )
+    main.add_to_hass(hass)
+    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
+    other.add_to_hass(hass)
+    key = f"{DOMAIN}.{other.entry_id}.aids"
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": {"allocations": {"switch.fountain": 2}},
+    }
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        main.entry_id,
+        {main.entry_id: ["light.kitchen", "switch.fountain"], other.entry_id: []},
+        rules=Rules(domains=frozenset({"light"})).as_dict(),
+    )
+
+    await async_setup_homekit(hass)
+
+    assert hass.data[DATA_MANAGER].data.bridges[other.entry_id] == ["switch.fountain"]
+
+
+async def test_waiting_accessory_starts_once_its_options_are_fixed(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test fixing the options of a waiting accessory starts it, with no state change."""
+    hass.states.async_set(
+        "media_player.speaker", "on", {EntityStateAttribute.SUPPORTED_FEATURES: 384}
+    )
+    accessory = _legacy_accessory("media_player.speaker", 21080)
+    accessory.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        accessory,
+        options={
+            **accessory.options,
+            CONF_ENTITY_CONFIG: {
+                "media_player.speaker": {"feature_list": [{"feature": "play_pause"}]}
+            },
+        },
+    )
+    await async_setup_homekit(hass)
+    assert accessory.runtime_data.homekit.start_stalled
+
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id="media_player.speaker",
+        changes={"feature_list": ["on_off"]},
+    )
+    await hass.async_block_till_done()
+
+    assert accessory.runtime_data.homekit.status == STATUS_RUNNING
+
+
+async def test_hidden_tv_on_a_bridge_is_suggested_on_its_own(
+    hass: HomeAssistant, ws_client: AppleHomeClient, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a hidden TV a bridge shares, as named, is still suggested on its own."""
+    entity_registry.async_get_or_create(
+        "media_player",
+        "test",
+        "tv",
+        suggested_object_id="tv",
+        hidden_by=er.RegistryEntryHider.USER,
+    )
+    _set_states(hass)
+    _legacy_bridge(
+        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
+    ).add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    overview = await ws_client.overview()
+
+    assert {
+        suggestion["entity_id"]: suggestion["reason"]
+        for suggestion in overview["suggestions"]
+    } == {"media_player.tv": "on_bridge"}
