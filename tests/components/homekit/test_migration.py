@@ -26,10 +26,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.components.homekit import CONFIG_SCHEMA
-from homeassistant.components.homekit.accessories import (
-    HomeAccessory,
-    get_accessory_type,
-)
+from homeassistant.components.homekit.accessories import HomeAccessory
 from homeassistant.components.homekit.const import (
     BRIDGE_NAME,
     CONF_ADVERTISE_IP,
@@ -49,11 +46,10 @@ from homeassistant.components.homekit.const import (
     MANAGEMENT_MANUAL,
 )
 from homeassistant.components.homekit.rules import Rules
-from homeassistant.components.homekit.store import STORAGE_KEY
+from homeassistant.components.homekit.store import STORAGE_KEY, AppleHomeStore
 from homeassistant.components.homekit.type_triggers import DeviceTriggerAccessory
 from homeassistant.components.homekit.util import (
     get_persist_fullpath_for_entry_id,
-    state_needs_accessory_mode,
     validate_entity_config,
 )
 from homeassistant.components.media_player import (
@@ -100,6 +96,7 @@ from .util import (
     async_reconcile,
     async_setup_homekit,
     bridged_entities,
+    mock_device_triggers,
     stored_apple_home,
 )
 
@@ -274,11 +271,34 @@ def _dev_accessory(
     )
 
 
+# Of the entities these tests set up, what dev had no accessory for, and
+# what it paired only on its own; fixed, so a change to either is caught
+DEV_UNSUPPORTED = frozenset(
+    {
+        "media_player.no_features",
+        "sensor.unsupported",
+        "sun.sun",
+        "weather.home",
+        "zone.home",
+    }
+)
+DEV_ACCESSORY_MODE = frozenset(
+    {
+        "camera.garden",
+        "camera.porch",
+        "lock.back_door",
+        "lock.front_door",
+        "media_player.bedroom_tv",
+        "media_player.tv",
+        "remote.living_room",
+    }
+)
+
+
 def _dev_shares(
     hass: HomeAssistant,
     entity_filter: dict[str, list[str]],
     exclude_accessory_mode: bool = False,
-    entity_config: dict[str, Any] | None = None,
     entity_ids: Iterable[str] | None = None,
 ) -> set[str]:
     """Return what a dev bridge with the filter shared, as its start did.
@@ -286,11 +306,10 @@ def _dev_shares(
     Mirrors HomeKit.async_configure_accessories and add_bridge_accessory of
     dev: the filter, hidden and configuration entities only when named,
     accessory mode entities unless excluded, and only entities with an
-    accessory type; get_accessory_type is dev's get_accessory split in two.
+    accessory.
     """
     compiled = FILTER_SCHEMA(entity_filter)
     ent_reg = er.async_get(hass)
-    entity_config = entity_config or {}
     shared: set[str] = set()
     for state in hass.states.async_all():
         entity_id = state.entity_id
@@ -304,9 +323,9 @@ def _dev_shares(
             and not compiled.explicitly_included(entity_id)
         ):
             continue
-        if exclude_accessory_mode and state_needs_accessory_mode(state):
+        if exclude_accessory_mode and entity_id in DEV_ACCESSORY_MODE:
             continue
-        if get_accessory_type(state, entity_config.get(entity_id, {})) is None:
+        if entity_id in DEV_UNSUPPORTED:
             continue
         shared.add(entity_id)
     return shared
@@ -926,12 +945,11 @@ async def test_yaml_entries_from_dev_stay_as_they_are(
         assert entry.title == title
         assert entry.data == {**data, CONF_UNIQUE_LINKED_SENSORS: False}
         assert CONF_ENTITY_CONFIG not in entry.options
-        homekit = entry.runtime_data.homekit
-        assert homekit._ip_address == data.get(CONF_IP_ADDRESS, DEFAULT_LISTEN)
-        assert homekit._advertise_ips == data.get(CONF_ADVERTISE_IP, ["10.0.0.2"])
-        assert _shared(hass, entry) == _dev_shares(
-            hass, entry.options[CONF_FILTER], entity_config=entity_config
-        )
+        # The driver listens and announces where it did before
+        driver = entry.runtime_data.homekit.driver
+        assert driver.listen_address() == data.get(CONF_IP_ADDRESS, DEFAULT_LISTEN)
+        assert driver.state.addresses == data.get(CONF_ADVERTISE_IP, ["10.0.0.2"])
+        assert _shared(hass, entry) == _dev_shares(hass, entry.options[CONF_FILTER])
     assert manager.data.imported_yaml == {entry.title for entry in entries}
     assert _homekit_issues(issue_registry) == [
         f"deprecated_yaml_{DOMAIN}",
@@ -941,6 +959,7 @@ async def test_yaml_entries_from_dev_stay_as_they_are(
 
 async def _async_restart(
     hass: HomeAssistant,
+    hass_storage: dict[str, Any],
     freezer: FrozenDateTimeFactory,
     config: dict[str, Any] | None = None,
 ) -> None:
@@ -949,6 +968,21 @@ async def _async_restart(
         if entry.state is ConfigEntryState.LOADED:
             assert await hass.config_entries.async_unload(entry.entry_id)
     await _async_flush(hass, freezer)
+    # Each entry starts with what is saved on disk, not what is in memory
+    stored = {
+        stored_entry["entry_id"]: stored_entry
+        for stored_entry in hass_storage["core.config_entries"]["data"]["entries"]
+        if stored_entry["domain"] == DOMAIN
+    }
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert stored.keys() == {entry.entry_id for entry in entries}
+    for entry in entries:
+        hass.config_entries.async_update_entry(
+            entry,
+            title=stored[entry.entry_id]["title"],
+            data=stored[entry.entry_id]["data"],
+            options=stored[entry.entry_id]["options"],
+        )
     hass.data.pop(DATA_MANAGER).async_shutdown()
     hass.config.components.remove(DOMAIN)
     # Setting up again needs Home Assistant to forget it was set up
@@ -999,6 +1033,7 @@ async def test_yaml_changed_with_the_upgrade_is_ignored(
 
 async def test_yaml_bridge_without_entry_is_imported_once(
     hass: HomeAssistant,
+    hass_storage: dict[str, Any],
     entity_registry: er.EntityRegistry,
     issue_registry: ir.IssueRegistry,
     freezer: FrozenDateTimeFactory,
@@ -1040,7 +1075,7 @@ async def test_yaml_bridge_without_entry_is_imported_once(
     assert manager.data.imported_yaml == {"Garden:21070"}
     assert _homekit_issues(issue_registry) == [f"deprecated_yaml_{DOMAIN}"]
 
-    await _async_restart(hass, freezer, yaml)
+    await _async_restart(hass, hass_storage, freezer, yaml)
 
     assert hass.config_entries.async_entries(DOMAIN) == [entry]
     assert bridged_entities(hass, entry.entry_id) == {
@@ -1065,16 +1100,13 @@ async def test_yaml_removed_with_the_upgrade(
     entries = _dev_yaml_entries(YAML_TV_SPEAKER_CAMERA)
     for entry in entries:
         entry.add_to_hass(hass)
-    entity_config = entries[0].options[CONF_ENTITY_CONFIG]
 
     await _async_setup_yaml(hass, {}, freezer)
 
     assert hass.config_entries.async_entries(DOMAIN) == entries
     assert {entry.state for entry in entries} == {ConfigEntryState.LOADED}
     assert bridged_entities(hass, entries[0].entry_id) == _dev_shares(
-        hass,
-        entries[0].options[CONF_FILTER],
-        entity_config=entity_config,
+        hass, entries[0].options[CONF_FILTER]
     )
     assert _homekit_issues(issue_registry) == ["option_conflict_media_player.tv"]
 
@@ -1273,29 +1305,11 @@ async def test_accessories_keep_their_ids(
             "key": key,
             "data": {"allocations": aids[entry.entry_id]},
         }
-    triggers = [
-        {
-            "platform": "device",
-            "domain": "test",
-            "device_id": doorbell.id,
-            "type": "pressed",
-            "subtype": "button",
-        }
-    ]
+    hass.config.components.add("test")
+    mock_device_triggers(hass, {doorbell.id: [{"event_type": "ring"}]})
 
-    with (
-        patch(
-            "homeassistant.components.homekit.device_automation.async_get_device_automations",
-            return_value={doorbell.id: triggers},
-        ),
-        patch(
-            "homeassistant.components.homekit.async_supported_triggers",
-            return_value=triggers,
-        ),
-        patch.object(DeviceTriggerAccessory, "async_attach"),
-    ):
-        await async_setup_homekit(hass)
-        await async_reconcile(hass, freezer)
+    await async_setup_homekit(hass)
+    await async_reconcile(hass, freezer)
     await _async_flush(hass, freezer)
 
     assert _aids(hass, first.entry_id) == {
@@ -1328,7 +1342,7 @@ async def test_restart_after_the_migration_changes_nothing(
     entries = [
         _dev_bridge(
             "First",
-            21063,
+            21066,
             {CONF_INCLUDE_DOMAINS: ["light", "switch", "media_player"]},
             entity_config={"switch.fountain": {"type": "valve"}},
         ),
@@ -1339,6 +1353,26 @@ async def test_restart_after_the_migration_changes_nothing(
     for entry in entries:
         entry.add_to_hass(hass)
     yaml = {DOMAIN: YAML_TV_SPEAKER_CAMERA}
+    # IDs Apple Home knows the valve and its services and characteristics by
+    first = entries[0].entry_id
+    iids = {
+        "3E__14_": 12,
+        "3E__20_": 13,
+        "3E__21_": 14,
+        "3E__23_": 15,
+        "3E__30_": 16,
+        "3E__52_": 17,
+        "D0___": 20,
+        "D0__B0_": 21,
+        "D0__D2_": 22,
+        "D0__D5_": 23,
+    }
+    for kind, data, version in (
+        ("aids", {"allocations": {"switch.fountain": 3003}}, 1),
+        ("iids", {"allocations": {"3003": iids}}, 2),
+    ):
+        key = f"{DOMAIN}.{first}.{kind}"
+        hass_storage[key] = {"version": version, "key": key, "data": data}
 
     def _saved() -> dict[str, Any]:
         return {
@@ -1360,8 +1394,11 @@ async def test_restart_after_the_migration_changes_nothing(
     await _async_setup_yaml(hass, yaml, freezer)
     await _async_flush(hass, freezer)
     migrated = _saved()
+    storage = migrated["storage"]
+    assert storage[f"{DOMAIN}.{first}.aids"]["allocations"]["switch.fountain"] == 3003
+    assert storage[f"{DOMAIN}.{first}.iids"]["allocations"]["3003"] == iids
 
-    await _async_restart(hass, freezer, yaml)
+    await _async_restart(hass, hass_storage, freezer, yaml)
     await _async_flush(hass, freezer)
 
     assert _saved() == migrated
@@ -1404,6 +1441,7 @@ def _stored_pairing(hass: HomeAssistant, entry_id: str) -> tuple[Any, ...]:
 
 async def test_pairings_survive_the_migration_and_a_restart(
     hass: HomeAssistant,
+    hass_storage: dict[str, Any],
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
     tmp_path: Path,
@@ -1416,7 +1454,7 @@ async def test_pairings_survive_the_migration_and_a_restart(
     _set_home(hass, entity_registry)
     yaml_entries = _dev_yaml_entries(YAML_TV_SPEAKER_CAMERA)
     entries = [
-        _dev_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light", "switch"]}),
+        _dev_bridge("First", 21066, {CONF_INCLUDE_DOMAINS: ["light", "switch"]}),
         _dev_accessory("lock.front_door", 21065),
         *yaml_entries,
     ]
@@ -1432,7 +1470,8 @@ async def test_pairings_survive_the_migration_and_a_restart(
             assert entry.state is ConfigEntryState.LOADED
             driver = entry.runtime_data.homekit.driver
             assert _pairing(driver.state) == paired[entry.entry_id]
-            # A start with a state file does not save it, so save it now
+            # The file is checked as it is first, as saving it would repair it
+            assert _stored_pairing(hass, entry.entry_id) == paired[entry.entry_id]
             await hass.async_add_executor_job(driver.persist)
             assert _stored_pairing(hass, entry.entry_id) == paired[entry.entry_id]
 
@@ -1444,7 +1483,7 @@ async def test_pairings_survive_the_migration_and_a_restart(
         await _async_flush(hass, freezer)
         await _assert_paired()
 
-        await _async_restart(hass, freezer, yaml)
+        await _async_restart(hass, hass_storage, freezer, yaml)
         await _async_flush(hass, freezer)
         await _assert_paired()
 
@@ -1486,16 +1525,20 @@ async def test_sensors_are_linked_as_before(
     device = device_registry.async_get_or_create(
         config_entry_id=config_entry.entry_id, identifiers={("test", "lamp")}
     )
-    for unique_id in ("lamp", "battery_1", "battery_2"):
-        entity = entity_registry.async_get_or_create(
-            "sensor" if unique_id.startswith("battery") else "light",
+    lamp = entity_registry.async_get_or_create(
+        "light", "test", "lamp", suggested_object_id="lamp", device_id=device.id
+    )
+    hass.states.async_set(lamp.entity_id, "on")
+    for unique_id in ("battery_1", "battery_2"):
+        battery = entity_registry.async_get_or_create(
+            "sensor",
             "test",
             unique_id,
             suggested_object_id=unique_id,
             device_id=device.id,
-            original_device_class="battery" if unique_id != "lamp" else None,
+            original_device_class="battery",
         )
-        hass.states.async_set(entity.entity_id, "50")
+        hass.states.async_set(battery.entity_id, "50")
     bridge = _dev_bridge("Bridge", 21063, {CONF_INCLUDE_ENTITIES: ["light.lamp"]})
     bridge.add_to_hass(hass)
 
@@ -1547,9 +1590,14 @@ async def test_climate_keeps_its_accessory_type(
 
 
 def _accessory_of(entry: MockConfigEntry, entity_id: str) -> tuple[str, str]:
-    """Return the type and name of an entity's accessory on a running bridge."""
-    bridge = entry.runtime_data.homekit.bridge
-    [acc] = [acc for acc in bridge.accessories.values() if acc.entity_id == entity_id]
+    """Return the type and name of an entity's accessory on a bridge or its own."""
+    homekit = entry.runtime_data.homekit
+    accessories = (
+        homekit.bridge.accessories.values()
+        if homekit.bridge
+        else [homekit.driver.accessory]
+    )
+    [acc] = [acc for acc in accessories if acc.entity_id == entity_id]
     return type(acc).__name__, acc.display_name
 
 
@@ -1563,6 +1611,7 @@ def _accessory_of(entry: MockConfigEntry, entity_id: str) -> tuple[str, str]:
             {
                 "First": ("light.kitchen", "Light", "kitchen"),
                 "Second": ("light.kitchen", "Light", "Ceiling"),
+                "Accessory": ("media_player.tv", "TelevisionMediaPlayer", "tv"),
             },
             id="options_on_one_bridge",
         ),
@@ -1573,6 +1622,7 @@ def _accessory_of(entry: MockConfigEntry, entity_id: str) -> tuple[str, str]:
             {
                 "First": ("light.kitchen", "Light", "Kitchen lamp"),
                 "Second": ("light.kitchen", "Light", "Ceiling"),
+                "Accessory": ("media_player.tv", "TelevisionMediaPlayer", "tv"),
             },
             id="different_names",
         ),
@@ -1583,6 +1633,7 @@ def _accessory_of(entry: MockConfigEntry, entity_id: str) -> tuple[str, str]:
             {
                 "First": ("switch.fountain", "Switch", "Fountain"),
                 "Second": ("switch.fountain", "ValveSwitch", "fountain"),
+                "Accessory": ("media_player.tv", "TelevisionMediaPlayer", "tv"),
             },
             id="name_on_one_type_on_other",
         ),
@@ -1590,8 +1641,15 @@ def _accessory_of(entry: MockConfigEntry, entity_id: str) -> tuple[str, str]:
             {},
             {},
             {"media_player.tv": {CONF_NAME: "Television"}},
-            {"First": ("media_player.tv", "TelevisionMediaPlayer", "tv")},
-            id="accessory_options_reach_the_bridge",
+            {
+                "First": ("media_player.tv", "TelevisionMediaPlayer", "tv"),
+                "Accessory": (
+                    "media_player.tv",
+                    "TelevisionMediaPlayer",
+                    "Television",
+                ),
+            },
+            id="accessory_keeps_its_options",
         ),
     ],
 )
@@ -1613,19 +1671,19 @@ async def test_entity_options_stay_per_bridge(
     shared = {
         CONF_INCLUDE_ENTITIES: ["light.kitchen", "switch.fountain", "media_player.tv"]
     }
-    bridges = {
+    entries = {
         "First": _dev_bridge("First", 21063, shared, entity_config=first_config),
         "Second": _dev_bridge("Second", 21064, shared, entity_config=second_config),
+        "Accessory": _dev_accessory("media_player.tv", 21080, accessory_config),
     }
-    for bridge in bridges.values():
-        bridge.add_to_hass(hass)
-    _dev_accessory("media_player.tv", 21080, accessory_config).add_to_hass(hass)
+    for entry in entries.values():
+        entry.add_to_hass(hass)
 
     await async_setup_homekit(hass)
     await async_reconcile(hass, freezer)
 
     for title, (entity_id, accessory_type, name) in expected.items():
-        assert _accessory_of(bridges[title], entity_id) == (accessory_type, name)
+        assert _accessory_of(entries[title], entity_id) == (accessory_type, name)
 
 
 ENTITY_CONFIG = {
@@ -1685,6 +1743,29 @@ async def test_entity_options_move_to_apple_home_without_loss(
     assert _accessory_of(entry, "light.kitchen") == ("Light", "Kitchen lamp")
 
 
+async def test_entity_options_stay_in_the_entry_when_saving_fails(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test entity options leave an entry only after the store saved them.
+
+    Otherwise a save that fails, or is cut short, would lose them.
+    """
+    _set_home(hass, entity_registry)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Bridge",
+        data={CONF_NAME: "Bridge", CONF_PORT: 21063},
+        options={**LIGHTS, CONF_ENTITY_CONFIG: deepcopy(ENTITY_CONFIG)},
+    )
+    entry.add_to_hass(hass)
+
+    with patch.object(AppleHomeStore, "async_save", side_effect=OSError("Disk full")):
+        await async_setup_component(hass, DOMAIN, {})
+        await hass.async_block_till_done()
+
+    assert entry.options[CONF_ENTITY_CONFIG] == ENTITY_CONFIG
+
+
 def _store_aids(
     hass_storage: dict[str, Any], entry: MockConfigEntry, allocations: dict[str, int]
 ) -> None:
@@ -1699,29 +1780,26 @@ def _store_aids(
 
 
 @pytest.mark.parametrize(
-    ("unique_id", "state", "attributes", "aid_key"),
+    ("unique_ids", "states", "aid_key"),
     [
         pytest.param(
-            "speaker_uid", None, {}, "test.media_player.speaker_uid", id="not_loaded"
+            ["speaker_uid"], [], "test.media_player.speaker_uid", id="not_loaded"
         ),
         pytest.param(
-            "speaker_uid",
-            "unavailable",
-            {},
+            ["speaker_uid"],
+            [("unavailable", {})],
             "test.media_player.speaker_uid",
             id="unavailable_without_features",
         ),
         pytest.param(
-            "speaker_uid",
-            "unavailable",
-            SPEAKER,
+            ["speaker_uid"],
+            [("unavailable", SPEAKER)],
             "test.media_player.speaker_uid",
             id="unavailable",
         ),
         pytest.param(
-            None,
-            None,
-            {},
+            [],
+            [],
             "media_player.speaker",
             id="not_loaded_without_unique_id",
             # Kept, entities deleted while Home Assistant was off would stay
@@ -1737,20 +1815,19 @@ async def test_entity_not_ready_at_the_upgrade_stays_on_each_bridge(
     hass_storage: dict[str, Any],
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
-    unique_id: str | None,
-    state: str | None,
-    attributes: dict[str, Any],
+    unique_ids: list[str],
+    states: list[tuple[str, dict[str, Any]]],
     aid_key: str,
 ) -> None:
     """Test an entity both bridges had, not ready when Home Assistant starts, stays on both.
 
     Its integration may still be setting up, or retrying.
     """
-    if unique_id:
+    for unique_id in unique_ids:
         entity_registry.async_get_or_create(
             "media_player", "test", unique_id, suggested_object_id="speaker"
         )
-    if state:
+    for state, attributes in states:
         hass.states.async_set("media_player.speaker", state, attributes)
     hass.states.async_set("light.kitchen", "on")
     first = _dev_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["media_player"]})
@@ -2077,7 +2154,7 @@ async def test_migrated_setup(
     entries = [
         _dev_bridge(
             "Main",
-            21063,
+            21066,
             {CONF_INCLUDE_DOMAINS: DEV_DEFAULT_DOMAINS},
             exclude_accessory_mode=True,
             entity_config={"light.kitchen": {CONF_NAME: "Kitchen lamp"}},
