@@ -596,6 +596,15 @@ async def test_options_bridges_disagree_on_are_chosen_in_repairs(
         == "option_conflict"
     )
 
+    # Its own accessory would take the shared options
+    assert (
+        await ws_client.error(
+            type="homekit/accessory/create", entity_id="light.kitchen"
+        )
+        == "option_conflict"
+    )
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 2
+
     await hass.data[DATA_MANAGER].async_resolve_option_conflict(
         "light.kitchen", entries[1].entry_id
     )
