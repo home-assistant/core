@@ -669,19 +669,27 @@ class AppleHomeManager:
             async_create_not_converted_issue(self.hass, entry)
             return
         data = self.data
-        data.bridges[entry.entry_id] = shared
         # Home Assistant took over before it converted, so Apple Home's rules
-        # keep what it shares, as taking over does for the others
+        # keep what it shares and picks, as taking over does for the others;
+        # what went to another bridge meanwhile stays there
         if data.management == MANAGEMENT_AUTO:
+            elsewhere = {
+                entity_id
+                for entry_id, entities in data.bridges.items()
+                if entry_id != entry.entry_id
+                for entity_id in entities
+            }
+            shared = [entity_id for entity_id in shared if entity_id not in elsewhere]
             data.rules = data.rules.with_always(
                 async_merge_exceptions(
                     self.hass,
                     data.rules,
-                    [],
+                    [rules],
                     {entry.entry_id: shared},
                     self.accessory_entries(),
                 )
             )
+        data.bridges[entry.entry_id] = shared
         # Saved before the rules, which mark it converted
         await self._store.async_save()
         self._async_write_bridge_rules(entry.entry_id, rules)
@@ -1009,8 +1017,8 @@ class AppleHomeManager:
         """Remove a bridge that is not paired, returning whether it was.
 
         It stops first, so it cannot be paired while it is being removed; one
-        paired meanwhile, or that the user manages or that takes entities
-        again by then, starts again.
+        paired meanwhile, or that the user manages, or that takes entities,
+        buttons or doorbells again by then, starts again.
         """
         entry_data = loaded_entry_data(self.hass, entry_id)
         if entry_data is None or (driver := entry_data.homekit.driver) is None:
@@ -1021,6 +1029,7 @@ class AppleHomeManager:
             driver.state.paired
             or self.data.management != MANAGEMENT_AUTO
             or entry_id in self.data.bridges
+            or self.trigger_devices(entry_id)
         ):
             # Back first, so it starts as one that takes nothing new
             self._async_keep_unused_bridge(entry_id)
