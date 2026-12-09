@@ -130,8 +130,19 @@ async def test_switch_refresh(
     schedule = next(
         item for item in automation_json["scheduledEventData"] if item["id"] == 38971
     )
-    schedule["enabled"] = True
+    schedule.update(enabled=True, hour=8, daySaturday=True, daySunday=True)
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=1, seconds=1))
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).state == STATE_ON
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_ON
+    assert state.name.endswith("Open Bed 3 Every Day at 8:00 AM")
+
+    schedule["sceneId"] = 24626
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=2, seconds=2))
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.name.endswith("Close All Every Day at 8:00 AM")

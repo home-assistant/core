@@ -9,7 +9,7 @@ from aiopvapi.resources.automation import Automation
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import PowerviewScheduleUpdateCoordinator
@@ -80,6 +80,17 @@ class PowerViewSwitch(HDEntity[PowerviewScheduleUpdateCoordinator], SwitchEntity
         self._attr_translation_placeholders = {
             "schedule": automation.get_execution_string()
         }
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Update the schedule name and state."""
+        if (schedule := self.coordinator.data.get(self._schedule_id)) is not None and (
+            label := schedule.get_execution_string()
+        ) != self.translation_placeholders["schedule"]:
+            self._attr_translation_placeholders = {"schedule": label}
+            self.__dict__.pop("name", None)
+        super()._handle_coordinator_update()
 
     @property
     @override

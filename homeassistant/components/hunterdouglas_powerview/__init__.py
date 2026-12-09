@@ -95,7 +95,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PowerviewConfigEntry) ->
         schedule_coordinator = None
         if hub.api_version < 3:
             schedule_coordinator = PowerviewScheduleUpdateCoordinator(
-                hass, entry, pv_request, hub
+                hass, entry, pv_request, hub, scene_data.processed.keys()
             )
             await schedule_coordinator.async_config_entry_first_refresh()
             for automation in schedule_coordinator.data.values():

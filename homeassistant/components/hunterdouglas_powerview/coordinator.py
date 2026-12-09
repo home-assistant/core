@@ -1,6 +1,7 @@
 """Coordinate data for powerview devices."""
 
 import asyncio
+from collections.abc import Collection
 from copy import copy
 from datetime import timedelta
 import logging
@@ -104,6 +105,7 @@ class PowerviewScheduleUpdateCoordinator(DataUpdateCoordinator[dict[int, Automat
         entry: PowerviewConfigEntry,
         request: AioRequest,
         hub: Hub,
+        scene_ids: Collection[str],
     ) -> None:
         """Initialize the schedule coordinator."""
         super().__init__(
@@ -115,17 +117,34 @@ class PowerviewScheduleUpdateCoordinator(DataUpdateCoordinator[dict[int, Automat
         )
         self.hub = hub
         self._automations = Automations(request)
+        self._scene_ids = scene_ids
         self._schedule_lock = asyncio.Lock()
 
     @override
     async def _async_update_data(self) -> dict[int, Automation]:
-        """Fetch schedules without requesting each associated scene."""
+        """Fetch schedules and resolve new scene associations."""
+        schedules: dict[int, Automation] = {}
         async with self._schedule_lock:
+            previous = self.data or {}
             try:
                 data = await self._automations.get_automations(fetch_scene_data=False)
+                for schedule_id, automation in data.processed.items():
+                    if automation.scene_id not in self._scene_ids:
+                        continue
+                    existing = previous.get(schedule_id)
+                    if (
+                        existing is not None
+                        and existing.scene_id == automation.scene_id
+                    ):
+                        schedule = copy(existing)
+                        schedule.raw_data = automation.raw_data
+                    else:
+                        await automation.fetch_associated_scene_data()
+                        schedule = automation
+                    schedules[schedule_id] = schedule
             except HUB_EXCEPTIONS as err:
                 raise UpdateFailed(err) from err
-        return data.processed
+        return schedules
 
     async def async_set_schedule_state(self, schedule_id: int, enabled: bool) -> None:
         """Set the enabled state of a schedule."""
