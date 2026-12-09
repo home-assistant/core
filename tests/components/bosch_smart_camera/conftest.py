@@ -6,7 +6,13 @@ from unittest.mock import AsyncMock, patch
 from bosch_shc_camera_client.actions import ActionResult
 from bosch_shc_camera_client.cameras import Camera, CameraModel
 from bosch_shc_camera_client.cloud import CloudPutResult
-from bosch_shc_camera_client.states import CameraAccountStates, FirmwareStatus, WifiInfo
+from bosch_shc_camera_client.settings import SettingWriteResult
+from bosch_shc_camera_client.states import (
+    CameraAccountStates,
+    FirmwareStatus,
+    MotionSettings,
+    WifiInfo,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -90,12 +96,45 @@ def mock_set_privacy_mode() -> Generator[AsyncMock]:
 
 
 @pytest.fixture(autouse=True)
+def mock_get_motion_settings() -> Generator[AsyncMock]:
+    """Mock the motion settings read of the library."""
+    with patch(
+        "bosch_shc_camera_client.client.get_motion_settings",
+        autospec=True,
+        return_value=MotionSettings(enabled=False, sensitivity="MEDIUM"),
+    ) as mock:
+        yield mock
+
+
+@pytest.fixture
+def mock_set_motion_enabled() -> Generator[AsyncMock]:
+    """Mock the motion detection write of the library."""
+    with patch(
+        "bosch_shc_camera_client.client.set_motion_enabled",
+        autospec=True,
+        return_value=SettingWriteResult(status=204, response=None, sent=None),
+    ) as mock:
+        yield mock
+
+
+@pytest.fixture(autouse=True)
 def mock_get_wifi_info() -> Generator[AsyncMock]:
     """Mock the Wi-Fi signal strength of the library."""
     with patch(
         "homeassistant.components.bosch_smart_camera.coordinator.get_wifi_info",
         autospec=True,
         return_value=WifiInfo(signal_strength=72),
+    ) as mock:
+        yield mock
+
+
+@pytest.fixture
+def mock_set_notifications() -> Generator[AsyncMock]:
+    """Mock the notifications write of the library."""
+    with patch(
+        "bosch_shc_camera_client.client.cloud_set_notifications",
+        autospec=True,
+        return_value=CloudPutResult(ok=True, status=204),
     ) as mock:
         yield mock
 

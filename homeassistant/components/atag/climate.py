@@ -7,10 +7,10 @@ from homeassistant.components.climate import (
     PRESET_BOOST,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.enum import try_parse_enum
@@ -87,7 +87,9 @@ class AtagThermostat(AtagEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        await self.coordinator.atag.climate.set_temp(kwargs.get(ATTR_TEMPERATURE))
+        await self.coordinator.atag.climate.set_temp(
+            kwargs.get(ClimateServiceArgument.TEMPERATURE)
+        )
         self.async_write_ha_state()
 
     @override

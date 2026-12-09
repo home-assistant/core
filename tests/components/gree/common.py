@@ -9,7 +9,6 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.gree.const import DISCOVERY_TIMEOUT, DOMAIN
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -98,6 +97,6 @@ async def async_setup_gree(hass: HomeAssistant) -> MockConfigEntry:
     """Set up the gree platform."""
     entry = MockConfigEntry(domain=DOMAIN)
     entry.add_to_hass(hass)
-    await async_setup_component(hass, DOMAIN, {DOMAIN: {"climate": {}}})
+    await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     return entry
