@@ -5241,3 +5241,61 @@ async def test_rename_updates_every_accessory_of_the_entity(
         assert entry.options[CONF_FILTER][CONF_INCLUDE_ENTITIES] == [
             "media_player.living_room"
         ]
+
+
+async def test_accessory_starts_once_its_entity_is_supported(
+    hass: HomeAssistant,
+) -> None:
+    """Test an accessory whose entity was not supported yet starts once it is.
+
+    A media player can tell its controls only after it started.
+    """
+    hass.states.async_set("media_player.speaker", "on")
+    accessory = _legacy_accessory("media_player.speaker", 21080)
+    accessory.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    assert accessory.runtime_data.homekit.start_stalled
+
+    hass.states.async_set(
+        "media_player.speaker",
+        "on",
+        {EntityStateAttribute.SUPPORTED_FEATURES: 384},
+    )
+    await hass.async_block_till_done()
+
+    assert accessory.runtime_data.homekit.status == STATUS_RUNNING
+
+
+async def test_entities_lists_each_accessory_of_an_entity(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test every entry a legacy setup pairs an entity with is listed."""
+    _set_states(hass)
+    accessories = [
+        _legacy_accessory("media_player.tv", port) for port in (21080, 21081)
+    ]
+    for accessory in accessories:
+        accessory.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    entities = await ws_client.command(type="homekit/entities")
+
+    assert sorted(entities["media_player.tv"]["entry_ids"]) == sorted(
+        accessory.entry_id for accessory in accessories
+    )
+
+
+async def test_failed_bridge_keeps_home_assistant_managing(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a bridge that fails to be added in an unexpected way changes nothing."""
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    manager = hass.data[DATA_MANAGER]
+
+    with patch.object(
+        manager, "async_create_bridge_entry", side_effect=RuntimeError("Boom")
+    ):
+        await ws_client.error(type="homekit/bridge/create")
+
+    assert manager.data.management == MANAGEMENT_AUTO

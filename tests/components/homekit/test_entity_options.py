@@ -752,3 +752,39 @@ async def test_saving_options_drops_those_a_bridge_had_of_its_own(
 
     assert manager.data.entity_config_overrides[main] == {}
     assert manager.entity_config_for(main)[CAMERA][CONF_NAME] == "Porch"
+
+
+async def test_yaml_tv_with_controls_it_does_not_use_can_be_edited(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a TV with controls from YAML it does not report can still be edited.
+
+    A TV does not use the control list, so the form hides it.
+    """
+    hass.states.async_set("media_player.tv", "on", {ATTR_DEVICE_CLASS: "tv"})
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_NAME: "Main",
+            CONF_PORT: 21063,
+            CONF_ENTITY_CONFIG: {
+                "media_player.tv": {
+                    CONF_NAME: "TV",
+                    "feature_list": [{"feature": "play_pause"}],
+                }
+            },
+        },
+        options={CONF_FILTER: {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}},
+    ).add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id="media_player.tv",
+        changes={CONF_NAME: "Telly"},
+    )
+
+    assert (
+        hass.data[DATA_MANAGER].data.entity_config["media_player.tv"][CONF_NAME]
+        == "Telly"
+    )
