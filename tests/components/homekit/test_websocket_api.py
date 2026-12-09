@@ -1372,7 +1372,11 @@ async def test_pause_apple_home(
     assert all(entry.disabled_by is None for entry in entries)
     assert all(entry.state is ConfigEntryState.LOADED for entry in entries)
     assert all(entry.runtime_data.homekit.status != STATUS_RUNNING for entry in entries)
-    assert (await ws_client.overview())["enabled"] is False
+    overview = await ws_client.overview()
+    assert overview["enabled"] is False
+    # Its pairing is not known while it does not run
+    assert {entry["status"] for entry in overview["bridges"]} == {"paused"}
+    assert {entry["status"] for entry in overview["accessories"]} == {"paused"}
 
     # The added bridge has room for one light, the other waits for a new bridge
     hass.states.async_set("light.hall", "on")
