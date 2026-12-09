@@ -71,14 +71,15 @@ _LOGGER = logging.getLogger(__name__)
 
 DEFAULT_BACKEND = "s3-pro"
 
-# Plain labels: translation keys can't contain the "." in "s2.1-pro".
+# Product names, which are not translated. Translation keys can't contain
+# the "." in "s2.1-pro"; the notes on each model are in strings.json.
 BACKEND_MODEL_LABELS = {
-    "s3-pro": "S3 Pro (recommended)",
-    "s3-pro-free": "S3 Pro Free (no credit needed, fair use, can take many seconds to start)",
-    "drama-3": "Drama 3 (directable, billed by text size)",
-    "s2.1-pro": "S2.1 Pro (legacy)",
-    "s2-pro": "S2 Pro (legacy)",
-    "s1": "S1 (deprecated, retired 31 Dec 2026)",
+    "s3-pro": "S3 Pro",
+    "s3-pro-free": "S3 Pro Free",
+    "drama-3": "Drama 3",
+    "s2.1-pro": "S2.1 Pro",
+    "s2-pro": "S2 Pro",
+    "s1": "S1",
 }
 
 
@@ -144,6 +145,15 @@ def get_model_selection_schema(
     reconfigure: bool = False,
 ) -> probatio.Schema:
     """Return the schema for the model selection step."""
+    backend = options.get(CONF_BACKEND, DEFAULT_BACKEND)
+    backend_options = [
+        SelectOptionDict(value=opt, label=BACKEND_MODEL_LABELS[opt])
+        for opt in BACKEND_MODELS
+    ]
+    if backend not in BACKEND_MODEL_LABELS:
+        # Keep a saved model Fish Audio no longer offers selectable, so the
+        # voice's other settings can still be changed.
+        backend_options.append(SelectOptionDict(value=backend, label=backend))
     schema = probatio.Schema(
         {
             probatio.Required(
@@ -158,13 +168,10 @@ def get_model_selection_schema(
             ),
             probatio.Required(
                 CONF_BACKEND,
-                default=options.get(CONF_BACKEND, DEFAULT_BACKEND),
+                default=backend,
             ): SelectSelector(
                 SelectSelectorConfig(
-                    options=[
-                        SelectOptionDict(value=opt, label=BACKEND_MODEL_LABELS[opt])
-                        for opt in BACKEND_MODELS
-                    ],
+                    options=backend_options,
                     mode=SelectSelectorMode.DROPDOWN,
                 )
             ),
@@ -361,8 +368,12 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
                 title=title if title and title.strip() else None,
                 sort_by=sort_by,
             )
-        except Exception as exc:
+        except AuthenticationError as exc:
+            raise InvalidAuthError(exc) from exc
+        except FishAudioError as exc:
             raise CannotGetModelsError(exc) from exc
+        except Exception as exc:
+            raise UnexpectedError(exc) from exc
 
         voices = voices_response.items
 
@@ -380,12 +391,20 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
             return await self.client.voices.get(voice_id)
         except NotFoundError as exc:
             raise VoiceNotFoundError(exc) from exc
+        except AuthenticationError as exc:
+            raise InvalidAuthError(exc) from exc
         except APIError as exc:
             if exc.status in (400, 422):
                 raise VoiceNotFoundError(exc) from exc
             raise CannotGetModelsError(exc) from exc
-        except Exception as exc:
+        except FishAudioError as exc:
             raise CannotGetModelsError(exc) from exc
+        except Exception as exc:
+            raise UnexpectedError(exc) from exc
+
+    def _start_reauth(self) -> None:
+        """Start reauthentication of the account, whose API key was rejected."""
+        self._get_entry().async_start_reauth(self.hass)
 
     async def _async_check_voice(
         self, voice_id: str
@@ -395,8 +414,13 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
             voice = await self._async_get_voice(voice_id)
         except VoiceNotFoundError:
             return None, {CONF_VOICE_ID: "voice_not_found"}
+        except InvalidAuthError:
+            self._start_reauth()
+            return None, {"base": "invalid_auth"}
         except CannotGetModelsError:
             return None, {"base": "cannot_connect"}
+        except UnexpectedError:
+            return None, {"base": "unknown"}
         if voice.type != VOICE_TYPE_TTS:
             return None, {CONF_VOICE_ID: "not_tts_voice"}
         return voice, {}
@@ -441,12 +465,16 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
 
         subentry = self._get_reconfigure_subentry()
         self.config_data = dict(subentry.data)
-        self.config_data.setdefault(CONF_NAME, subentry.title)
+        # The title is the voice's name; it can be renamed outside this flow.
+        self.config_data[CONF_NAME] = subentry.title
 
         voice_id = self.config_data[CONF_VOICE_ID]
         try:
             label = (await self._async_get_voice(voice_id)).title
-        except VoiceNotFoundError, CannotGetModelsError:
+        except InvalidAuthError:
+            self._start_reauth()
+            return self.async_abort(reason="invalid_auth")
+        except VoiceNotFoundError, CannotGetModelsError, UnexpectedError:
             # Still allow changing the other settings.
             label = voice_id
         self.models = [SelectOptionDict(value=voice_id, label=label)]
@@ -482,8 +510,13 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
                     title=self.config_data.get(CONF_TITLE),
                     sort_by=self.config_data.get(CONF_SORT_BY, "task_count"),
                 )
+            except InvalidAuthError:
+                self._start_reauth()
+                return self.async_abort(reason="invalid_auth")
             except CannotGetModelsError:
                 return self.async_abort(reason="cannot_connect")
+            except UnexpectedError:
+                return self.async_abort(reason="unknown")
 
             if not self.models:
                 return self.async_abort(reason="no_models_found")
@@ -506,6 +539,14 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
                 if not errors:
                     self.config_data.update(user_input)
                     unique_id = f"{voice_id}-{backend}"
+                    if reconfigure:
+                        subentry = self._get_reconfigure_subentry()
+                        unchanged = voice_id == subentry.data.get(
+                            CONF_VOICE_ID
+                        ) and backend == subentry.data.get(CONF_BACKEND)
+                        if unchanged and subentry.unique_id is not None:
+                            # Keep the ID: a migrated voice can have an older one.
+                            unique_id = subentry.unique_id
 
                     if not reconfigure:
                         return self.async_create_entry(

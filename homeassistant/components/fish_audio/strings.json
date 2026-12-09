@@ -41,15 +41,19 @@
         "already_configured": "This TTS voice is already configured.",
         "cannot_connect": "Failed to connect to Fish Audio",
         "entry_not_loaded": "Cannot add TTS voice while the configuration is disabled.",
+        "invalid_auth": "Fish Audio rejected the API key. Re-authenticate the Fish Audio integration, then try again.",
         "no_models_found": "No voices found matching the specified filters. Please adjust your filters and try again.",
-        "reconfigure_successful": "Your TTS voice has been updated successfully. The integration will now reload with the new settings."
+        "reconfigure_successful": "Your TTS voice has been updated successfully. The integration will now reload with the new settings.",
+        "unknown": "[%key:common::config_flow::error::unknown%]"
       },
       "entry_type": "TTS voice",
       "error": {
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+        "invalid_auth": "[%key:component::fish_audio::config_subentries::tts::abort::invalid_auth%]",
         "no_model_selected": "You must select a voice to continue.",
         "no_models_found": "No voices found matching the specified filters.",
         "not_tts_voice": "This voice can't be used for text-to-speech. It is a singing voice conversion model.",
+        "unknown": "[%key:common::config_flow::error::unknown%]",
         "voice_not_found": "Fish Audio has no voice with this ID. Check the ID and try again."
       },
       "initiate_flow": {
@@ -83,7 +87,7 @@
             "voice_id": "Voice"
           },
           "data_description": {
-            "backend": "Select the AI model that will generate the audio.",
+            "backend": "Select the AI model that will generate the audio. S3 Pro is recommended. S3 Pro Free needs no credit, but has a fair-use limit and can take many seconds to start speaking. Drama 3 can be directed and is billed by text size. S2.1 Pro and S2 Pro are legacy models, and S1 is retired on 31 December 2026.",
             "latency": "Choose the latency mode: 'normal' for standard processing or 'balanced' for optimized speed.",
             "name": "Enter a unique name for this TTS voice to easily identify it in Home Assistant.",
             "search_again": "Check this and select Submit to search Fish Audio's voices again. The other settings on this form are not saved.",

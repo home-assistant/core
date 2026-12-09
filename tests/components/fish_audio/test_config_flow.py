@@ -1,5 +1,6 @@
 """Config flow tests for Fish Audio."""
 
+from types import MappingProxyType
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -20,7 +21,13 @@ from homeassistant.components.fish_audio.const import (
     CONF_VOICE_ID,
     DOMAIN,
 )
-from homeassistant.config_entries import SOURCE_USER, SubentryFlowResult
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    SOURCE_USER,
+    ConfigSubentry,
+    ConfigSubentryData,
+    SubentryFlowResult,
+)
 from homeassistant.const import CONF_API_KEY, CONF_LANGUAGE, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -453,9 +460,8 @@ async def test_subflow_model_options(
         "s2-pro",
         "s1",
     ]
-    assert "recommended" in labels["s3-pro"]
-    assert "legacy" in labels["s2.1-pro"]
-    assert "deprecated" in labels["s1"]
+    assert labels["s3-pro"] == "S3 Pro"
+    assert labels["s2.1-pro"] == "S2.1 Pro"
 
 
 async def _start_add_by_id(
@@ -535,8 +541,14 @@ async def test_subflow_add_by_voice_id(
             ServerError(500, "Server error"), {"base": "cannot_connect"}, id="server"
         ),
         pytest.param(
-            Exception("Unexpected"), {"base": "cannot_connect"}, id="unexpected"
+            FishAudioError("Network error"), {"base": "cannot_connect"}, id="network"
         ),
+        pytest.param(
+            AuthenticationError(401, "Invalid key"),
+            {"base": "invalid_auth"},
+            id="invalid-auth",
+        ),
+        pytest.param(Exception("Unexpected"), {"base": "unknown"}, id="unexpected"),
         pytest.param(
             lambda voice_id: mock_voice(voice_id, "svc"),
             {CONF_VOICE_ID: "not_tts_voice"},
@@ -759,3 +771,237 @@ async def test_subflow_reconfigure_entry_not_loaded(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "entry_not_loaded"
+
+
+async def _start_reconfigure(
+    hass: HomeAssistant, entry: MockConfigEntry, subentry_id: str
+) -> SubentryFlowResult:
+    """Set up the entry and open a voice's settings."""
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    return await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "tts"),
+        context={"source": "reconfigure", "subentry_id": subentry_id},
+    )
+
+
+def _entry_with_voice(
+    backend: str, unique_id: str, title: str = "Old Voice"
+) -> MockConfigEntry:
+    """Return an account entry with one voice."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: "test-api-key"},
+        unique_id="test_user",
+        version=1,
+        minor_version=2,
+        subentries_data=[
+            ConfigSubentryData(
+                data={
+                    CONF_VOICE_ID: "voice-123",
+                    CONF_BACKEND: backend,
+                    CONF_LATENCY: "balanced",
+                    CONF_SPEED: 1.0,
+                    CONF_NAME: "Old Voice",
+                },
+                subentry_type="tts",
+                title=title,
+                subentry_id="voice-subentry",
+                unique_id=unique_id,
+            )
+        ],
+    )
+
+
+async def test_subflow_reconfigure_keeps_retired_model(
+    hass: HomeAssistant, mock_fishaudio_client: AsyncMock
+) -> None:
+    """Test a voice saved with a model no longer offered can still be changed."""
+    entry = _entry_with_voice("speech-1.6", "voice-123-speech-1.6")
+    result = await _start_reconfigure(hass, entry, "voice-subentry")
+
+    schema = result["data_schema"].schema
+    backend_key = next(key for key in schema if key == CONF_BACKEND)
+    assert backend_key.default() == "speech-1.6"
+    assert {"value": "speech-1.6", "label": "speech-1.6"} in schema[backend_key].config[
+        "options"
+    ]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_VOICE_ID: "voice-123",
+            CONF_BACKEND: "speech-1.6",
+            CONF_LATENCY: "balanced",
+            CONF_SPEED: 1.2,
+            CONF_NAME: "Old Voice",
+        },
+    )
+    assert result["reason"] == "reconfigure_successful"
+    subentry = entry.subentries["voice-subentry"]
+    assert subentry.data[CONF_BACKEND] == "speech-1.6"
+    assert subentry.data[CONF_SPEED] == 1.2
+
+
+async def test_subflow_reconfigure_uses_current_title(
+    hass: HomeAssistant, mock_fishaudio_client: AsyncMock
+) -> None:
+    """Test a rename made outside the flow is not undone by reconfiguring."""
+    entry = _entry_with_voice("s3-pro", "voice-123-s3-pro", title="Renamed Voice")
+    result = await _start_reconfigure(hass, entry, "voice-subentry")
+
+    schema = result["data_schema"].schema
+    name_key = next(key for key in schema if key == CONF_NAME)
+    assert name_key.default() == "Renamed Voice"
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_VOICE_ID: "voice-123",
+            CONF_BACKEND: "s3-pro",
+            CONF_LATENCY: "normal",
+            CONF_SPEED: 1.0,
+            CONF_NAME: "Renamed Voice",
+        },
+    )
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.subentries["voice-subentry"].title == "Renamed Voice"
+
+
+async def test_subflow_reconfigure_keeps_unique_id(
+    hass: HomeAssistant, mock_fishaudio_client: AsyncMock
+) -> None:
+    """Test an unchanged voice and model keep the voice's existing unique ID.
+
+    A migrated voice can keep its old ID when the new one was already taken.
+    """
+    entry = _entry_with_voice("s3-pro-free", "voice-123-s2.1-pro-free")
+    entry.add_to_hass(hass)
+    hass.config_entries.async_add_subentry(
+        entry,
+        ConfigSubentry(
+            data=MappingProxyType(
+                {
+                    CONF_VOICE_ID: "voice-123",
+                    CONF_BACKEND: "s3-pro-free",
+                    CONF_LATENCY: "balanced",
+                }
+            ),
+            subentry_type="tts",
+            title="Other Voice",
+            unique_id="voice-123-s3-pro-free",
+        ),
+    )
+    result = await _start_reconfigure(hass, entry, "voice-subentry")
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_VOICE_ID: "voice-123",
+            CONF_BACKEND: "s3-pro-free",
+            CONF_LATENCY: "balanced",
+            CONF_SPEED: 1.5,
+            CONF_NAME: "Old Voice",
+        },
+    )
+    assert result["reason"] == "reconfigure_successful"
+    subentry = entry.subentries["voice-subentry"]
+    assert subentry.unique_id == "voice-123-s2.1-pro-free"
+    assert subentry.data[CONF_SPEED] == 1.5
+
+
+def _reauth_started(hass: HomeAssistant) -> bool:
+    """Return whether a reauthentication flow was started."""
+    return any(
+        flow["context"]["source"] == SOURCE_REAUTH
+        for flow in hass.config_entries.flow.async_progress()
+    )
+
+
+async def test_subflow_reconfigure_invalid_auth(
+    hass: HomeAssistant,
+    mock_fishaudio_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a rejected API key while opening a voice starts reauthentication."""
+    mock_fishaudio_client.voices.get.side_effect = AuthenticationError(401, "Invalid")
+    subentry = list(mock_config_entry.subentries.values())[0]
+    result = await _start_reconfigure(hass, mock_config_entry, subentry.subentry_id)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "invalid_auth"
+    assert _reauth_started(hass)
+
+
+async def test_subflow_add_by_voice_id_invalid_auth_starts_reauth(
+    hass: HomeAssistant,
+    mock_fishaudio_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a rejected API key while checking a voice ID starts reauthentication."""
+    result = await _start_add_by_id(hass, mock_config_entry)
+
+    mock_fishaudio_client.voices.get.side_effect = AuthenticationError(401, "Invalid")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={CONF_VOICE_ID: "voice-delta"}
+    )
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert _reauth_started(hass)
+
+    mock_fishaudio_client.voices.get.side_effect = mock_voice
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={CONF_VOICE_ID: "voice-delta"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_VOICE_ID: "voice-delta",
+            CONF_BACKEND: "s3-pro",
+            CONF_LATENCY: "balanced",
+            CONF_SPEED: 1.0,
+            CONF_NAME: "Delta",
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "reason", "reauth"),
+    [
+        (AuthenticationError(401, "Invalid"), "invalid_auth", True),
+        (FishAudioError("Network error"), "cannot_connect", False),
+        (Exception("Unexpected"), "unknown", False),
+    ],
+)
+async def test_subflow_search_errors(
+    hass: HomeAssistant,
+    mock_fishaudio_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    side_effect: Exception,
+    reason: str,
+    reauth: bool,
+) -> None:
+    """Test a failed voice search aborts, starting reauth for a rejected key."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "tts"),
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "init"}
+    )
+
+    mock_fishaudio_client.voices.list.side_effect = side_effect
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_TITLE: "",
+            CONF_LANGUAGE: "en",
+            CONF_SORT_BY: "task_count",
+            CONF_SELF_ONLY: False,
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    assert _reauth_started(hass) is reauth
