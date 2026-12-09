@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from contextlib import suppress
 from enum import StrEnum
+import os
 from typing import Any
 
 import probatio
@@ -12,7 +13,11 @@ from homeassistant.components.blueprint import (
     is_blueprint_instance_config,
 )
 from homeassistant.components.trace import TRACE_CONFIG_SCHEMA
-from homeassistant.config import config_per_platform, config_without_domain
+from homeassistant.config import (
+    config_per_platform,
+    config_without_domain,
+    find_annotation,
+)
 from homeassistant.const import (
     CONF_ALIAS,
     CONF_DEFAULT,
@@ -36,6 +41,7 @@ from homeassistant.helpers.selector import validate_selector
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.validation_errors import (
     ValidationErrorInfo,
+    ValidationErrorLocation,
     ValidationErrors,
     humanize_validation_errors,
     iter_validation_errors,
@@ -121,6 +127,32 @@ async def _async_validate_config_item(  # noqa: C901
     with suppress(ValueError):  # Invalid config
         raw_config = dict(config)
 
+    def _humanize(data: Any, err: probatio.Invalid | HomeAssistantError) -> str:
+        """Return the errors in err, with the values they are about in data."""
+
+        def _locate(path: tuple[Any, ...]) -> ValidationErrorLocation | None:
+            """Return the file and the line the item at path is written at."""
+            annotation = None
+            if (
+                uses_blueprint
+                and (instance_path := blueprint_inputs.async_instance_path(path))
+                is not None
+            ):
+                # The value of an input is written in the blueprint instance
+                annotation = find_annotation(
+                    blueprint_inputs.config_with_inputs, list(instance_path)
+                )
+            if annotation is None:
+                annotation = find_annotation(data, list(path))
+            if annotation is None:
+                return None
+            return ValidationErrorLocation(
+                os.path.relpath(annotation[0], hass.config.config_dir),
+                annotation[1],
+            )
+
+        return humanize_validation_errors(data, err, locate=_locate)
+
     def _log_invalid_script(
         err: probatio.Invalid | HomeAssistantError,
         script_name: str,
@@ -136,7 +168,7 @@ async def _async_validate_config_item(  # noqa: C901
                 "Blueprint '%s' generated invalid script with inputs %s: %s",
                 blueprint_inputs.blueprint.name,
                 blueprint_inputs.inputs,
-                humanize_validation_errors(data, err),
+                _humanize(data, err),
             )
             return
 
@@ -144,7 +176,7 @@ async def _async_validate_config_item(  # noqa: C901
             "%s %s and has been disabled: %s",
             script_name,
             problem,
-            humanize_validation_errors(data, err),
+            _humanize(data, err),
         )
         return
 
@@ -189,7 +221,7 @@ async def _async_validate_config_item(  # noqa: C901
             await _async_collect_errors(hass, config) or fail_fast_errors
         )
         _log_invalid_script(errors, script_name, problem, config)
-        error = humanize_validation_errors(config, errors)
+        error = _humanize(config, errors)
         if script_config is None:
             return _minimal_config(validation_status, error)
         _set_validation_status(script_config, validation_status, error)
