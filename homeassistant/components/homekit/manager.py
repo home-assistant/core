@@ -438,15 +438,10 @@ class AppleHomeManager:
         tasks.add(task)
         task.add_done_callback(tasks.discard)
 
-    async def async_take_entity_config(self, entry: HomeKitConfigEntry) -> bool:
-        """Keep the entity options an entry has, as YAML imports add them.
-
-        Returns whether it had any.
-        """
-        if CONF_ENTITY_CONFIG not in entry.data | entry.options:
-            return False
-        await self._async_take_entity_configs([entry], with_defaults=False)
-        return True
+    async def async_take_entity_config(self, entry: HomeKitConfigEntry) -> None:
+        """Keep the entity options an entry has, as YAML imports add them."""
+        if CONF_ENTITY_CONFIG in entry.data | entry.options:
+            await self._async_take_entity_configs([entry], with_defaults=False)
 
     async def _async_take_entity_configs(
         self, entries: list[HomeKitConfigEntry], *, with_defaults: bool
