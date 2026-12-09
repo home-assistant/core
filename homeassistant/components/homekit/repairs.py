@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Iterable
+import logging
 from typing import TYPE_CHECKING, Any
 
 import probatio
@@ -11,11 +12,21 @@ from homeassistant.const import CONF_ENTITY_ID
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir, selector
 
-from .const import DATA_MANAGER, DOMAIN, MANAGEMENT_MANUAL, STATUS_RUNNING, Unmatched
+from .const import (
+    DATA_MANAGER,
+    DOMAIN,
+    ERR_OPTION_CONFLICT,
+    ERR_PAUSED,
+    MANAGEMENT_MANUAL,
+    STATUS_RUNNING,
+    Unmatched,
+)
 from .models import EntryNotCreated, HomeKitConfigEntry, loaded_entry_data
 
 if TYPE_CHECKING:
     from .manager import AppleHomeManager
+
+_LOGGER = logging.getLogger(__name__)
 
 ISSUE_NO_LONGER_MATCHES = "no_longer_matches"
 ISSUE_NEW_BRIDGE = "new_bridge_to_pair"
@@ -32,6 +43,14 @@ def _entry_title(hass: HomeAssistant, entry_id: str) -> str:
 
 def _entity_name(hass: HomeAssistant, entity_id: str) -> str:
     return state.name if (state := hass.states.get(entity_id)) else entity_id
+
+
+def _entity_list(hass: HomeAssistant, entity_ids: Iterable[str]) -> str:
+    """Return entities as a list, which tells apart ones with the same name."""
+    return "\n".join(
+        f"- {_entity_name(hass, entity_id)} ({entity_id})"
+        for entity_id in sorted(entity_ids)
+    )
 
 
 @callback
@@ -53,10 +72,7 @@ def async_update_bridge_issues(hass: HomeAssistant, manager: AppleHomeManager) -
                 translation_key=ISSUE_NO_LONGER_MATCHES,
                 translation_placeholders={
                     "bridge": title,
-                    "entities": "\n".join(
-                        f"- {_entity_name(hass, entity_id)} ({entity_id})"
-                        for entity_id in sorted(entities)
-                    ),
+                    "entities": _entity_list(hass, entities),
                 },
             )
         else:
@@ -236,10 +252,7 @@ class NoLongerMatchesRepairFlow(RepairsFlow):
         )
         return {
             "bridge": _entry_title(self.hass, self._entry_id),
-            "entities": "\n".join(
-                f"- {_entity_name(self.hass, entity_id)}"
-                for entity_id in sorted(entity_ids)
-            ),
+            "entities": _entity_list(self.hass, entity_ids),
         }
 
     async def async_step_keep(
@@ -314,6 +327,7 @@ class NewAccessoryRepairFlow(RepairsFlow):
         self._entity_id = entity_id
         self._entry_id: str | None = None
         self._add_task: asyncio.Task[str | None] | None = None
+        self._not_added_reason = "not_found"
 
     @property
     def _name(self) -> str:
@@ -360,7 +374,11 @@ class NewAccessoryRepairFlow(RepairsFlow):
             return None
         try:
             entry = await manager.async_create_accessory_entry(self._entity_id)
-        except EntryNotCreated:
+        except EntryNotCreated as err:
+            _LOGGER.warning(
+                "Could not add %s to Apple Home: %s", self._entity_id, err.reason
+            )
+            self._not_added_reason = err.reason
             return None
         await manager.async_wait_running(entry.entry_id)
         return entry.entry_id
@@ -374,9 +392,13 @@ class NewAccessoryRepairFlow(RepairsFlow):
     async def async_step_cannot_add(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        """Tell that it could not be added."""
+        """Tell that it could not be added, and why if the user can change it."""
+        reason = self._not_added_reason
         return self.async_abort(
-            reason="cannot_add", description_placeholders={"name": self._name}
+            reason=reason
+            if reason in (ERR_PAUSED, ERR_OPTION_CONFLICT)
+            else "cannot_add",
+            description_placeholders={"name": self._name},
         )
 
     async def async_step_pair(

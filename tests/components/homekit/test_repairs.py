@@ -21,6 +21,7 @@ from homeassistant.components.homekit.const import (
     STATUS_STOPPED,
 )
 from homeassistant.components.homekit.manager import AppleHomeManager
+from homeassistant.components.homekit.models import EntryNotCreated
 from homeassistant.components.homekit.rules import Rules
 from homeassistant.const import CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
@@ -87,7 +88,7 @@ async def test_no_longer_matches_repair(
     client = await hass_client()
     data = await start_repair_fix_flow(client, DOMAIN, issue_id)
     assert data["type"] == "menu"
-    assert data["description_placeholders"]["entities"] == "- lamp"
+    assert data["description_placeholders"]["entities"] == "- lamp (light.lamp)"
 
     data = await process_repair_fix_flow(
         client, data["flow_id"], json={"next_step_id": choice}
@@ -282,6 +283,41 @@ async def test_new_accessory_repair_while_switched_off(
     assert issue_registry.async_get_issue(DOMAIN, issue_id)
 
 
+@pytest.mark.parametrize(
+    ("reason", "abort"),
+    [
+        pytest.param("option_conflict", "option_conflict", id="option_conflict"),
+        pytest.param("paused", "paused", id="switched_off_meanwhile"),
+        pytest.param("not_created", "cannot_add", id="other"),
+    ],
+)
+async def test_new_accessory_repair_tells_why_it_was_not_added(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    reason: str,
+    abort: str,
+) -> None:
+    """Test the repair says why the accessory was not added when the user can act."""
+    issue_id = await _setup_with_new_lock(hass, freezer)
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+
+    with patch.object(
+        AppleHomeManager,
+        "async_create_accessory_entry",
+        side_effect=EntryNotCreated(reason),
+    ):
+        data = await process_repair_fix_flow(
+            client, data["flow_id"], json={"next_step_id": "add"}
+        )
+
+    assert data["type"] == "abort"
+    assert data["reason"] == abort
+    assert f"Could not add lock.back_door to Apple Home: {reason}" in caplog.text
+
+
 async def test_new_accessory_repair_ignore(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
@@ -366,7 +402,7 @@ async def test_no_longer_matches_repair_acts_on_what_it_showed(
     issue_id = f"no_longer_matches_{bridge_id}"
     client = await hass_client()
     data = await start_repair_fix_flow(client, DOMAIN, issue_id)
-    assert data["description_placeholders"]["entities"] == "- lamp"
+    assert data["description_placeholders"]["entities"] == "- lamp (light.lamp)"
     entity_registry.async_update_entity("light.spot", area_id=garden.id)
     await async_reconcile(hass, freezer)
 
@@ -376,7 +412,7 @@ async def test_no_longer_matches_repair_acts_on_what_it_showed(
     await hass.async_block_till_done()
 
     assert data["type"] == "menu"
-    assert data["description_placeholders"]["entities"] == "- spot"
+    assert data["description_placeholders"]["entities"] == "- spot (light.spot)"
     assert bridged_entities(hass, bridge_id) == {"light.spot"}
     assert hass.data[DATA_MANAGER].no_longer_matching == {bridge_id: {"light.spot"}}
     assert issue_registry.async_get_issue(DOMAIN, issue_id)
