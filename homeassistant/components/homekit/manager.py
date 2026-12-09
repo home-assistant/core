@@ -1550,9 +1550,10 @@ class AppleHomeManager:
         # the lock, which a rename does not wait for
         async with self._lock:
             entry = self.hass.config_entries.async_get_entry(entry_id)
-            # Stopped meanwhile, so the move waits for its next start
+            # Stopped meanwhile, so its bridged copy waits for its next start
             if (
-                entry is not None
+                entry_id in self.data.pending_moves
+                and entry is not None
                 and entry_is_accessory(entry)
                 and not (
                     (entry_data := loaded_entry_data(self.hass, entry_id))
