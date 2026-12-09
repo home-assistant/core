@@ -210,7 +210,7 @@ def _add_device_entity(
 
 
 @pytest.mark.parametrize(
-    ("data", "minor_version", "detected"),
+    ("data", "version", "detected"),
     [
         pytest.param(
             {}, 1, {"linked_battery_sensor": "sensor.battery_2"}, id="links_the_last"
@@ -226,7 +226,7 @@ async def test_detected_sensors_follow_the_bridge(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     data: dict[str, bool],
-    minor_version: int,
+    version: int,
     detected: dict[str, str],
 ) -> None:
     """Test the page shows the battery a bridge links to a light with two.
@@ -251,7 +251,7 @@ async def test_detected_sensors_follow_the_bridge(
     MockConfigEntry(
         domain=DOMAIN,
         data={CONF_NAME: "Bridge", CONF_PORT: 21063, **data},
-        minor_version=minor_version,
+        version=version,
     ).add_to_hass(hass)
     await async_setup_homekit(hass)
 
