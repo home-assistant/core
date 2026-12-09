@@ -3,23 +3,25 @@
 from unittest.mock import Mock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from PyViCare.PyViCareUtils import PyViCareNotSupportedFeatureError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
+    DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_component, entity_registry as er
 
 from . import MODULE, setup_integration
 from .conftest import Fixture, MockPyViCare
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -37,10 +39,7 @@ async def test_all_entities(
         patch(
             "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
         ),
-        patch(
-            f"{MODULE}._setup_vicare_api",
-            return_value=MockPyViCare(fixtures).as_vicare_data(),
-        ),
+        patch(f"{MODULE}.PyViCare", return_value=MockPyViCare(fixtures)),
         patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
     ):
         await setup_integration(hass, mock_config_entry)
@@ -90,10 +89,7 @@ async def test_hvac_action_compressor_phase(
         patch(
             "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
         ),
-        patch(
-            f"{MODULE}._setup_vicare_api",
-            return_value=MockPyViCare(fixtures).as_vicare_data(),
-        ),
+        patch(f"{MODULE}.PyViCare", return_value=MockPyViCare(fixtures)),
         patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
         patch(
             "homeassistant.components.vicare.climate.get_compressors",
@@ -114,11 +110,13 @@ async def test_hvac_action_compressor_phase(
     climate_states = [
         state
         for state in hass.states.async_all("climate")
-        if state.attributes.get(ATTR_HVAC_ACTION) is not None
+        if state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) is not None
     ]
     assert climate_states, "no climate entity exposed hvac_action"
     for state in climate_states:
-        assert state.attributes[ATTR_HVAC_ACTION] == expected_action
+        assert (
+            state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == expected_action
+        )
 
 
 async def test_hvac_action_multi_compressor_cooling_takes_precedence(
@@ -146,10 +144,7 @@ async def test_hvac_action_multi_compressor_cooling_takes_precedence(
         patch(
             "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
         ),
-        patch(
-            f"{MODULE}._setup_vicare_api",
-            return_value=MockPyViCare(fixtures).as_vicare_data(),
-        ),
+        patch(f"{MODULE}.PyViCare", return_value=MockPyViCare(fixtures)),
         patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
         patch(
             "homeassistant.components.vicare.climate.get_compressors",
@@ -168,11 +163,14 @@ async def test_hvac_action_multi_compressor_cooling_takes_precedence(
     climate_states = [
         state
         for state in hass.states.async_all("climate")
-        if state.attributes.get(ATTR_HVAC_ACTION) is not None
+        if state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) is not None
     ]
     assert climate_states, "no climate entity exposed hvac_action"
     for state in climate_states:
-        assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.COOLING
+        assert (
+            state.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
+            == HVACAction.COOLING
+        )
 
 
 async def test_hvac_mode_cooling(
@@ -188,10 +186,7 @@ async def test_hvac_mode_cooling(
         patch(
             "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
         ),
-        patch(
-            f"{MODULE}._setup_vicare_api",
-            return_value=MockPyViCare(fixtures).as_vicare_data(),
-        ),
+        patch(f"{MODULE}.PyViCare", return_value=MockPyViCare(fixtures)),
         patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
     ):
         await setup_integration(hass, mock_config_entry)
@@ -202,4 +197,42 @@ async def test_hvac_mode_cooling(
     state = hass.states.get("climate.model0_heating")
     assert state is not None
     assert state.state == HVACMode.COOL
-    assert HVACMode.COOL in state.attributes[ATTR_HVAC_MODES]
+    assert (
+        HVACMode.COOL in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
+
+
+async def test_set_hvac_mode_off_uses_standby(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Off sets standby, not forcedReduced, which also maps to off."""
+    fixtures: list[Fixture] = [Fixture({"type:boiler"}, "vicare/Vitodens300W.json")]
+    mock_vicare = MockPyViCare(fixtures)
+
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=mock_vicare),
+        patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        await setup_integration(hass, mock_config_entry)
+    await entity_component.async_update_entity(hass, "climate.model0_heating")
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: "climate.model0_heating",
+            ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+        },
+        blocking=True,
+    )
+
+    mock_vicare.devices[0].service.setProperty.assert_called_once_with(
+        mock_vicare.devices[0].accessor,
+        "heating.circuits.0.operating.modes.active",
+        "setMode",
+        {"mode": "standby"},
+    )

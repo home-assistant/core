@@ -23,7 +23,13 @@ from homeassistant.helpers.trigger import (
 )
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .const import DOMAIN, ClimateEntityStateAttribute, HVACAction, HVACMode
+from .const import (
+    DOMAIN,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
+    HVACAction,
+    HVACMode,
+)
 
 CONF_HVAC_MODE = "hvac_mode"
 
@@ -32,7 +38,7 @@ HVAC_MODE_CHANGED_TRIGGER_SCHEMA = ENTITY_STATE_TRIGGER_SCHEMA_WITH_BEHAVIOR.ext
         probatio.Required(CONF_OPTIONS): {
             probatio.Required(CONF_HVAC_MODE): probatio.All(
                 probatio.EnsureList(),
-                probatio.Length(min=1),
+                probatio.NonEmpty(),
                 [probatio.Coerce(HVACMode)],
             ),
         },
@@ -73,8 +79,7 @@ class _ClimateTargetTemperatureTriggerMixin(EntityNumericalStateTriggerWithUnitB
     @override
     def _get_entity_unit(self, state: State) -> str | None:
         """Get the temperature unit of a climate entity from its state."""
-        # Climate entities convert temperatures to the system unit via show_temp
-        return self._hass.config.units.temperature_unit
+        return state.attributes.get(ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT)
 
 
 class ClimateTargetTemperatureChangedTrigger(

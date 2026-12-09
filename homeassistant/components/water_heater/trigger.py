@@ -20,7 +20,7 @@ from homeassistant.helpers.trigger import (
 )
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .const import DOMAIN, WaterHeaterStateAttribute
+from .const import DOMAIN, WaterHeaterCapabilityAttribute, WaterHeaterStateAttribute
 
 CONF_OPERATION_MODE = "operation_mode"
 
@@ -29,7 +29,7 @@ _OPERATION_MODE_CHANGED_TRIGGER_SCHEMA = (
         {
             probatio.Required(CONF_OPTIONS): {
                 probatio.Required(CONF_OPERATION_MODE): probatio.All(
-                    probatio.EnsureList(), probatio.Length(min=1), [str]
+                    probatio.EnsureList(), probatio.NonEmpty(), [str]
                 ),
             },
         }
@@ -72,8 +72,7 @@ class _WaterHeaterTargetTemperatureTriggerMixin(
     @override
     def _get_entity_unit(self, state: State) -> str | None:
         """Get the temperature unit of a water heater entity from its state."""
-        # Water heater entities convert temperatures to the system unit via show_temp
-        return self._hass.config.units.temperature_unit
+        return state.attributes.get(WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT)
 
 
 class WaterHeaterTargetTemperatureChangedTrigger(

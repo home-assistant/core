@@ -8,18 +8,21 @@ from unittest.mock import MagicMock, patch
 from freezegun.api import FrozenDateTimeFactory
 from nexblue_api import NexBlueError
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.nexblue.const import DOMAIN
+from homeassistant.components.nexblue.const import CHARGER_UPDATE_INTERVAL, DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import ATTR_ASSUMED_STATE, STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import CHARGER, CHARGER_STATUS
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 
 
 @pytest.fixture(autouse=True)
@@ -44,15 +47,18 @@ async def test_switch_entities_snapshot(
     )
 
 
+@pytest.mark.usefixtures("init_integration")
 async def test_charger_removed_from_list_becomes_unavailable(
     hass: HomeAssistant,
-    init_integration: MockConfigEntry,
     mock_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a charger missing from a refresh does not raise an exception."""
     mock_client.async_list_chargers.return_value = []
 
-    await init_integration.runtime_data.async_refresh()
+    freezer.tick(CHARGER_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get("switch.nb123456_charging").state == STATE_UNAVAILABLE
 
@@ -187,7 +193,10 @@ async def test_assumed_state_clears_after_confirmed_refresh(
         {"entity_id": entity_id},
         blocking=True,
     )
-    assert hass.states.get(entity_id).attributes[ATTR_ASSUMED_STATE] is True
+    assert (
+        hass.states.get(entity_id).attributes[EntityStateAttribute.ASSUMED_STATE]
+        is True
+    )
 
     freezer.tick(timedelta(seconds=3))
     async_fire_time_changed(hass)
@@ -195,7 +204,7 @@ async def test_assumed_state_clears_after_confirmed_refresh(
 
     state = hass.states.get(entity_id)
     assert state.state == "off"
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 async def test_assumed_state_clears_after_final_command_refresh(
@@ -221,7 +230,10 @@ async def test_assumed_state_clears_after_final_command_refresh(
     )
 
     assert hass.states.get(entity_id).state == "off"
-    assert hass.states.get(entity_id).attributes[ATTR_ASSUMED_STATE] is True
+    assert (
+        hass.states.get(entity_id).attributes[EntityStateAttribute.ASSUMED_STATE]
+        is True
+    )
     assert mock_client.async_list_chargers.await_count == 0
     assert mock_client.async_get_charger_status.await_count == 0
 
@@ -231,7 +243,10 @@ async def test_assumed_state_clears_after_final_command_refresh(
 
     assert mock_client.async_list_chargers.await_count == 1
     assert mock_client.async_get_charger_status.await_count == 1
-    assert hass.states.get(entity_id).attributes[ATTR_ASSUMED_STATE] is True
+    assert (
+        hass.states.get(entity_id).attributes[EntityStateAttribute.ASSUMED_STATE]
+        is True
+    )
 
     freezer.tick(timedelta(seconds=17))
     async_fire_time_changed(hass)
@@ -239,7 +254,9 @@ async def test_assumed_state_clears_after_final_command_refresh(
 
     assert mock_client.async_list_chargers.await_count == 2
     assert mock_client.async_get_charger_status.await_count == 2
-    assert not hass.states.get(entity_id).attributes.get(ATTR_ASSUMED_STATE)
+    assert not hass.states.get(entity_id).attributes.get(
+        EntityStateAttribute.ASSUMED_STATE
+    )
     assert hass.states.get(entity_id).state == "on"
 
 
@@ -373,10 +390,11 @@ async def test_pending_command_refreshes_cancelled_on_unload(
         (7, "on"),
     ],
 )
+@pytest.mark.usefixtures("init_integration")
 async def test_charging_session_states(
     hass: HomeAssistant,
-    init_integration: MockConfigEntry,
     mock_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
     charging_state: int,
     expected_state: str,
 ) -> None:
@@ -385,6 +403,8 @@ async def test_charging_session_states(
         CHARGER_STATUS, charging_state=charging_state
     )
 
-    await init_integration.runtime_data.async_refresh()
+    freezer.tick(CHARGER_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get("switch.nb123456_charging").state == expected_state

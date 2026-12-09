@@ -5,7 +5,7 @@ from typing import Any, override
 
 import probatio
 
-from homeassistant.components import conversation, stt, tts, websocket_api
+from homeassistant.components import conversation, stt, websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.collection import (
     CollectionError,
@@ -16,10 +16,16 @@ from homeassistant.helpers.collection import (
 )
 from homeassistant.helpers.singleton import singleton
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.typing import UNDEFINED, UndefinedType, VolDictType
+from homeassistant.helpers.typing import Undefined, VolDictType
 from homeassistant.util import language as language_util, ulid as ulid_util
 
-from . import error as _error, models as _models, run as _run, runtime as _runtime
+from . import (
+    error as _error,
+    models as _models,
+    response_audio as _response_audio,
+    run as _run,
+    runtime as _runtime,
+)
 from .const import DOMAIN
 
 PipelineError = _error.PipelineError
@@ -102,7 +108,6 @@ def _async_resolve_default_pipeline_settings(
     pipeline_language = "en"
     stt_engine = None
     stt_language = None
-    tts_engine = None
     tts_language = None
     tts_voice = None
     wake_word_entity = None
@@ -145,32 +150,12 @@ def _async_resolve_default_pipeline_settings(
             )
             stt_engine_id = None
 
-    if tts_engine_id is None:
-        tts_engine_id = tts.async_default_engine(hass)
-
-    if tts_engine_id is not None:
-        tts_engine = tts.get_engine_instance(hass, tts_engine_id)
-        if tts_engine is None:
-            tts_engine_id = None
-
-    if tts_engine:
-        tts_languages = language_util.matches(
-            pipeline_language,
-            tts_engine.supported_languages,
-            country=hass.config.country,
-        )
-        if tts_languages:
-            tts_language = tts_languages[0]
-            tts_voices = tts_engine.async_get_supported_voices(tts_language)
-            if tts_voices:
-                tts_voice = tts_voices[0].voice_id
-        else:
-            _LOGGER.debug(
-                "Text-to-speech engine '%s' does not support language '%s'",
-                tts_engine_id,
-                pipeline_language,
-            )
-            tts_engine_id = None
+    if tts_settings := _response_audio.async_resolve_tts_engine_language_voice(
+        hass, pipeline_language, tts_engine_id
+    ):
+        tts_engine_id, tts_language, tts_voice = tts_settings
+    else:
+        tts_engine_id = None
 
     return {
         "conversation_engine": conversation_engine_id,
@@ -241,6 +226,16 @@ def _async_get_pipeline_from_conversation_entity(
     )
     settings["id"] = entity_id
 
+    # An agent that hears and speaks handles both audio streams itself
+    if (
+        (agent_info := conversation.async_get_agent_info(hass, entity_id))
+        and agent_info.supports_audio_input
+        and agent_info.supports_audio_output
+    ):
+        settings["stt_engine"] = settings["stt_language"] = None
+        settings["tts_engine"] = settings["tts_language"] = None
+        settings["tts_voice"] = None
+
     return Pipeline.from_json(settings)
 
 
@@ -279,18 +274,18 @@ async def async_update_pipeline(
     hass: HomeAssistant,
     pipeline: Pipeline,
     *,
-    conversation_engine: str | UndefinedType = UNDEFINED,
-    conversation_language: str | UndefinedType = UNDEFINED,
-    language: str | UndefinedType = UNDEFINED,
-    name: str | UndefinedType = UNDEFINED,
-    stt_engine: str | UndefinedType | None = UNDEFINED,
-    stt_language: str | UndefinedType | None = UNDEFINED,
-    tts_engine: str | UndefinedType | None = UNDEFINED,
-    tts_language: str | UndefinedType | None = UNDEFINED,
-    tts_voice: str | UndefinedType | None = UNDEFINED,
-    wake_word_entity: str | UndefinedType | None = UNDEFINED,
-    wake_word_id: str | UndefinedType | None = UNDEFINED,
-    prefer_local_intents: bool | UndefinedType = UNDEFINED,
+    conversation_engine: str | Undefined = Undefined,
+    conversation_language: str | Undefined = Undefined,
+    language: str | Undefined = Undefined,
+    name: str | Undefined = Undefined,
+    stt_engine: str | Undefined | None = Undefined,
+    stt_language: str | Undefined | None = Undefined,
+    tts_engine: str | Undefined | None = Undefined,
+    tts_language: str | Undefined | None = Undefined,
+    tts_voice: str | Undefined | None = Undefined,
+    wake_word_entity: str | Undefined | None = Undefined,
+    wake_word_id: str | Undefined | None = Undefined,
+    prefer_local_intents: bool | Undefined = Undefined,
 ) -> None:
     """Update a pipeline."""
     pipeline_data = hass.data[KEY_ASSIST_PIPELINE]
@@ -316,7 +311,7 @@ async def async_update_pipeline(
                 ("wake_word_id", wake_word_id),
                 ("prefer_local_intents", prefer_local_intents),
             )
-            if val is not UNDEFINED
+            if val is not Undefined
         }
     )
 

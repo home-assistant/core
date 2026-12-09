@@ -27,6 +27,8 @@ class ConversationEntityFeature(IntFlag):
     """Supported features of the conversation entity."""
 
     CONTROL = 1
+    AUDIO_INPUT = 2
+    AUDIO_OUTPUT = 4
 
 
 METADATA_CUSTOM_SENTENCE = "hass_custom_sentence"
@@ -48,3 +50,19 @@ class ChatLogEventType(StrEnum):
     UPDATED = "updated"
     DELETED = "deleted"
     CONTENT_ADDED = "content_added"
+
+
+class ConversationService(StrEnum):
+    """Store keys for conversation services."""
+
+    PROCESS = "process"
+    RELOAD = "reload"
+
+
+class ConversationServiceArgument(StrEnum):
+    """Store keys for conversation service arguments."""
+
+    AGENT_ID = "agent_id"
+    CONVERSATION_ID = "conversation_id"
+    LANGUAGE = "language"
+    TEXT = "text"

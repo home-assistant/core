@@ -3,7 +3,7 @@
 import asyncio
 from http import HTTPStatus
 import logging
-from typing import Any, TypedDict, override
+from typing import TypedDict, override
 
 import aiohttp
 from aiohttp.web import Request, Response
@@ -13,6 +13,7 @@ from homeassistant.components import cloud, webhook
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_NAME, CONF_WEBHOOK_ID
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import CONF_CLOUDHOOK_URL, DOMAIN
@@ -20,6 +21,14 @@ from .const import CONF_CLOUDHOOK_URL, DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 type LoqedConfigEntry = ConfigEntry[LoqedDataCoordinator]
+
+
+def is_auth_error(err: TimeoutError | aiohttp.ClientError) -> bool:
+    """Return whether the client error is an authentication rejection."""
+    return isinstance(err, aiohttp.ClientResponseError) and err.status in (
+        HTTPStatus.UNAUTHORIZED,
+        HTTPStatus.FORBIDDEN,
+    )
 
 
 class BatteryMessage(TypedDict):
@@ -72,19 +81,6 @@ class StatusMessage(TypedDict):
     ble_strength: int
 
 
-def _lock_connected(message: dict[str, Any]) -> bool | None:
-    """Return the lock connection a signal or battery message reports, if any.
-
-    The bridge reports -1 for the Bluetooth strength and the battery level while the
-    lock is disconnected.
-    """
-    if "ble_strength" in message:
-        return message["ble_strength"] != -1
-    if "battery_percentage" in message:
-        return message["battery_percentage"] != -1
-    return None
-
-
 class LoqedDataCoordinator(DataUpdateCoordinator[StatusMessage]):
     """Data update coordinator for the loqed platform."""
 
@@ -102,16 +98,32 @@ class LoqedDataCoordinator(DataUpdateCoordinator[StatusMessage]):
         self._api = api
         self.lock = lock
         self.device_name = config_entry.data[CONF_NAME]
-        self._lock_offline = False
+        self._lock_online = lock.online
+        self._reconnect_refresh_pending = False
+        if not self._lock_online:
+            _LOGGER.info("LOQED lock %s is unavailable", self.device_name)
 
     @override
     async def _async_update_data(self) -> StatusMessage:
         """Fetch data from API endpoint."""
-        async with asyncio.timeout(10):
-            data = await self._api.async_get_lock_details()
-        # Webhooks also call the listeners, so the bolt state is applied here only.
-        await self.lock.updateState(data["bolt_state"])
-        self._lock_offline = not data["lock_online"]
+        try:
+            async with asyncio.timeout(10):
+                data = await self._api.async_get_lock_details()
+        except aiohttp.ClientResponseError as err:
+            if is_auth_error(err):
+                raise ConfigEntryAuthFailed(
+                    "The LOQED bridge rejected the credentials"
+                ) from err
+            raise
+        if "bolt_state" in data:
+            await self.lock.updateState(data["bolt_state"])
+        # Lock.online reads raw_data. Replace it, like Lock.update() does, so a
+        # lock_online flag set by an earlier webhook does not outlive this status.
+        self.lock.raw_data = dict(data)
+        # A successful read ends a pending reconnect refresh, unless the lock is
+        # still offline, in which case the next reconnect needs one.
+        self._reconnect_refresh_pending = not self.lock.online
+        self._async_log_lock_availability()
         return data
 
     async def _handle_webhook(
@@ -133,19 +145,26 @@ class LoqedDataCoordinator(DataUpdateCoordinator[StatusMessage]):
             _LOGGER.warning("Incorrect callback received:: %s", event_data)
             return None
 
-        # Lock events are not sent while the lock is disconnected from the bridge,
-        # so the status is read once when it reconnects.
-        if "event_type" in event_data:
-            self._lock_offline = False
-        elif (connected := _lock_connected(event_data)) is False:
-            self._lock_offline = True
-        elif connected and self._lock_offline:
-            # A successful read clears the flag; a failed one is retried on the next
-            # message.
+        self._async_log_lock_availability()
+        if not self.lock.online:
+            self._reconnect_refresh_pending = True
+        elif self._reconnect_refresh_pending:
+            # Cleared only by a successful status read, so a failed read is retried
+            # on the next message, even after an event_type webhook.
             await self.async_request_refresh()
-
         self.async_update_listeners()
         return None
+
+    @callback
+    def _async_log_lock_availability(self) -> None:
+        """Log once when the lock goes offline and once when it comes back."""
+        if self.lock.online == self._lock_online:
+            return
+        self._lock_online = self.lock.online
+        if self._lock_online:
+            _LOGGER.info("LOQED lock %s is back online", self.device_name)
+        else:
+            _LOGGER.info("LOQED lock %s is unavailable", self.device_name)
 
     async def ensure_webhooks(self) -> None:
         """Register webhook on LOQED bridge."""

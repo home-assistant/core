@@ -47,6 +47,7 @@ MEDIA_TYPE_TO_SQUEEZEBOX: dict[str | MediaType, str] = {
     "new music": "new music",
     "album artists": "album artists",
     "artist tracks": "titles",
+    "genre tracks": "titles",
     MediaType.ALBUM: "album",
     MediaType.ARTIST: "artist",
     MediaType.TRACK: "title",
@@ -63,6 +64,7 @@ SQUEEZEBOX_ID_BY_TYPE: dict[str | MediaType, str] = {
     MediaType.ARTIST: "artist_id",
     "artists": "artist_id",
     "artist tracks": "artist_id",
+    "genre tracks": "genre_id",
     MediaType.TRACK: "track_id",
     "tracks": "track_id",
     MediaType.PLAYLIST: "playlist_id",
@@ -90,6 +92,7 @@ CONTENT_TYPE_MEDIA_CLASS: dict[str | MediaType, dict[str, MediaClass | str]] = {
     "new music": {"item": MediaClass.DIRECTORY, "children": MediaClass.ALBUM},
     "album artists": {"item": MediaClass.DIRECTORY, "children": MediaClass.ARTIST},
     "artist tracks": {"item": MediaClass.DIRECTORY, "children": MediaClass.TRACK},
+    "genre tracks": {"item": MediaClass.DIRECTORY, "children": MediaClass.TRACK},
     MediaType.ALBUM: {"item": MediaClass.ALBUM, "children": MediaClass.TRACK},
     MediaType.ARTIST: {"item": MediaClass.ARTIST, "children": MediaClass.ALBUM},
     MediaType.TRACK: {"item": MediaClass.TRACK, "children": ""},
@@ -117,6 +120,7 @@ CONTENT_TYPE_TO_CHILD_TYPE: dict[
     "new music": MediaType.ALBUM,
     "album artists": MediaType.ARTIST,
     "artist tracks": MediaType.TRACK,
+    "genre tracks": MediaType.TRACK,
     MediaType.APPS: MediaType.APP,
     MediaType.APP: MediaType.TRACK,
     "favorite": None,
@@ -426,6 +430,8 @@ async def library_payload(
         "media_content_type": "library",
         "can_play": False,
         "can_expand": True,
+        # search only covers the music server, not the media sources listed here
+        "can_search": True,
         "children": [],
     }
 
@@ -441,6 +447,7 @@ async def library_payload(
             library_info["children"].append(
                 BrowseMedia(
                     title=item.title(),
+                    thumbnail="/api/brands/integration/squeezebox/logo.png",
                     media_class=media_class["children"],
                     media_content_id=item,
                     media_content_type=item,

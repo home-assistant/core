@@ -11,12 +11,13 @@ import time
 from typing import Any, Protocol, override
 import wave
 
-from homeassistant.components import stt
+from homeassistant.components import conversation, stt
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import chat_session
 from homeassistant.util import ulid as ulid_util
 from homeassistant.util.limited_size_dict import LimitedSizeDict
 
+from .agent_pipeline import _AgentPipelineProcessor
 from .const import (
     CONF_DEBUG_RECORDING_DIR,
     DATA_CONFIG,
@@ -86,7 +87,7 @@ class _PipelineProcessor(Protocol):
         """Invalidate active processing."""
 
     def cleanup(self) -> None:
-        """Clean up resources after a pipeline error."""
+        """Clean up resources when a run stops early."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -97,6 +98,7 @@ class _PipelineProcessorRequest:
     stt_metadata: stt.SpeechMetadata | None = None
     stt_stream: AsyncIterable[bytes] | None = None
     wake_word_phrase: str | None = None
+    wake_word_audio_ms: int | None = None
     intent_input: str | None = None
     tts_input: str | None = None
     conversation_extra_system_prompt: str | None = None
@@ -125,6 +127,7 @@ class PipelineRun:
     """Thread that records audio to debug_recording_dir."""
     debug_recording_queue: Queue[str | bytes | None] | None = None
     """Queue to communicate with the debug recording thread."""
+    wake_word_verification: str | None = field(init=False, default=None)
     _device_id: str | None = None
     _satellite_id: str | None = None
     _processor: _PipelineProcessor = field(init=False, repr=False)
@@ -222,7 +225,12 @@ class PipelineRun:
         try:
             self.capture_audio(None)
             await self._stop_debug_recording_thread()
-            self.process_event(PipelineEvent(PipelineEventType.RUN_END))
+            data = (
+                {"wake_word_verification": self.wake_word_verification}
+                if self.wake_word_verification is not None
+                else None
+            )
+            self.process_event(PipelineEvent(PipelineEventType.RUN_END, data))
         finally:
             self._unregister()
 
@@ -387,6 +395,11 @@ class PipelineInput:
     stt_metadata: stt.SpeechMetadata | None = None
     stt_stream: AsyncIterable[bytes] | None = None
     wake_word_phrase: str | None = None
+    wake_word_audio_ms: int | None = None
+    """Length of the audio of wake_word_phrase at the start of the stream.
+
+    It is removed before speech-to-text. Requires wake_word_phrase.
+    """
     intent_input: str | None = None
     tts_input: str | None = None
     conversation_extra_system_prompt: str | None = None
@@ -408,6 +421,7 @@ class PipelineInput:
             stt_metadata=self.stt_metadata,
             stt_stream=self.stt_stream,
             wake_word_phrase=self.wake_word_phrase,
+            wake_word_audio_ms=self.wake_word_audio_ms,
             intent_input=self.intent_input,
             tts_input=self.tts_input,
             conversation_extra_system_prompt=self.conversation_extra_system_prompt,
@@ -416,8 +430,41 @@ class PipelineInput:
         )
 
 
+@callback
+def _async_should_use_agent_pipeline(
+    hass: HomeAssistant,
+    pipeline: Pipeline,
+    start_stage: PipelineStage,
+    end_stage: PipelineStage,
+) -> bool:
+    """Return whether the run should use the agent pipeline."""
+    if (pipeline.stt_engine is not None) or (pipeline.tts_engine is not None):
+        return False
+    needs_agent_audio_input = (start_stage == PipelineStage.STT) and (
+        end_stage != PipelineStage.STT
+    )
+    needs_agent_audio_output = (
+        start_stage in (PipelineStage.STT, PipelineStage.INTENT)
+    ) and (end_stage == PipelineStage.TTS)
+    if not (needs_agent_audio_input or needs_agent_audio_output):
+        return False
+
+    agent_info = conversation.async_get_agent_info(
+        hass, pipeline.conversation_engine or conversation.HOME_ASSISTANT_AGENT
+    )
+    return (
+        (agent_info is not None)
+        and agent_info.supports_audio_input
+        and agent_info.supports_audio_output
+    )
+
+
 def _create_pipeline_processor(run: PipelineRun) -> _PipelineProcessor:
-    """Create the default pipeline processor."""
+    """Create the processor of the pipeline run."""
+    if _async_should_use_agent_pipeline(
+        run.hass, run.pipeline, run.start_stage, run.end_stage
+    ):
+        return _AgentPipelineProcessor(run)
     return _DefaultPipelineProcessor(run)
 
 

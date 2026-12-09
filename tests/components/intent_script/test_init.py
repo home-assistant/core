@@ -3,10 +3,12 @@
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import async_mock_service, get_fixture_path
 
 from homeassistant import config as hass_config
-from homeassistant.components.intent_script import DOMAIN
-from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_ACTION, SERVICE_RELOAD
+from homeassistant.components.intent_script.const import DOMAIN
+from homeassistant.components.intent_script.services import IntentScriptService
+from homeassistant.const import CONF_ACTION, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -16,8 +18,6 @@ from homeassistant.helpers import (
     script,
 )
 from homeassistant.setup import async_setup_component
-
-from tests.common import async_mock_service, get_fixture_path
 
 
 async def test_intent_script(hass: HomeAssistant) -> None:
@@ -252,7 +252,9 @@ async def test_intent_script_targets(
     )
     entity_registry.async_update_entity("light.kitchen", area_id=kitchen.id)
     hass.states.async_set(
-        "light.kitchen", "off", attributes={ATTR_FRIENDLY_NAME: "overhead light"}
+        "light.kitchen",
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "overhead light"},
     )
     entity_registry.async_get_or_create(
         "light",
@@ -263,7 +265,9 @@ async def test_intent_script_targets(
     )
     entity_registry.async_update_entity("light.bathroom", area_id=bathroom.id)
     hass.states.async_set(
-        "light.bathroom", "off", attributes={ATTR_FRIENDLY_NAME: "overhead light"}
+        "light.bathroom",
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "overhead light"},
     )
 
     response = await intent.async_handle(
@@ -398,7 +402,11 @@ async def test_intent_script_action_validation(
     )
 
     # Verify that the invalid intent logged an error
-    assert "Failed to validate actions for intent InvalidIntent" in caplog.text
+    assert (
+        "Failed to validate actions for intent InvalidIntent: "
+        f"Unknown entity registry entry {non_existent_registry_id} "
+        "at 'action[0].choose[0].conditions[0]'"
+    ) in caplog.text
 
     # The invalid intent should not be registered
     with pytest.raises(intent.UnknownIntent):
@@ -443,7 +451,7 @@ async def test_reload(hass: HomeAssistant) -> None:
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            IntentScriptService.RELOAD,
             {},
             blocking=True,
         )
@@ -459,7 +467,7 @@ async def test_reload(hass: HomeAssistant) -> None:
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            IntentScriptService.RELOAD,
             {},
             blocking=True,
         )
@@ -499,7 +507,9 @@ async def test_reload_unloads_scripts(hass: HomeAssistant) -> None:
             action_script, "async_unload", wraps=action_script.async_unload
         ) as unload_mock,
     ):
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call(
+            DOMAIN, IntentScriptService.RELOAD, blocking=True
+        )
         await hass.async_block_till_done()
 
     stop_mock.assert_called_once()

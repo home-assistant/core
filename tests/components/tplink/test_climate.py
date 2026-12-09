@@ -5,22 +5,18 @@ from datetime import timedelta
 from kasa import Device, Feature, Module
 from kasa.smart.modules.temperaturecontrol import ThermostatState
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -34,13 +30,17 @@ from . import (
 )
 from .const import DEVICE_ID
 
-from tests.common import MockConfigEntry, async_fire_time_changed
-
 ENTITY_ID = "climate.thermostat"
 
 
 @pytest.fixture
-async def mocked_hub(hass: HomeAssistant) -> Device:
+def thermostat_modules() -> list[str]:
+    """Return the modules of the mocked thermostat."""
+    return [Module.Thermostat]
+
+
+@pytest.fixture
+async def mocked_hub(hass: HomeAssistant, thermostat_modules: list[str]) -> Device:
     """Return mocked tplink hub."""
 
     features = [
@@ -61,7 +61,7 @@ async def mocked_hub(hass: HomeAssistant) -> Device:
     thermostat = _mocked_device(
         alias="thermostat",
         features=features,
-        modules=[Module.Thermostat],
+        modules=thermostat_modules,
         device_type=Device.Type.Thermostat,
     )
 
@@ -86,9 +86,11 @@ async def test_climate(
     assert entity.unique_id == f"{DEVICE_ID}_climate"
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_HVAC_ACTION] is HVACAction.HEATING
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 20.2
-    assert state.attributes[ATTR_TEMPERATURE] == 22.2
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] is HVACAction.HEATING
+    )
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20.2
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.2
 
 
 async def test_states(
@@ -129,6 +131,33 @@ async def test_device_does_not_link_via_self(
         assert device.via_device_id != device.id
 
 
+@pytest.mark.parametrize(
+    ("thermostat_modules", "expected_humidity"),
+    [
+        pytest.param([Module.Thermostat], None, id="without_humidity_sensor"),
+        pytest.param(
+            [Module.Thermostat, Module.HumiditySensor], 57, id="with_humidity_sensor"
+        ),
+    ],
+)
+async def test_current_humidity(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mocked_hub: Device,
+    expected_humidity: int | None,
+) -> None:
+    """Test current humidity is reported only for devices with a humidity sensor."""
+    await setup_platform_for_device(
+        hass, mock_config_entry, Platform.CLIMATE, mocked_hub
+    )
+
+    state = hass.states.get(ENTITY_ID)
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.CURRENT_HUMIDITY)
+        == expected_humidity
+    )
+
+
 async def test_set_temperature(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, mocked_hub: Device
 ) -> None:
@@ -144,8 +173,8 @@ async def test_set_temperature(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 10},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 10},
         blocking=True,
     )
 
@@ -166,8 +195,11 @@ async def test_set_hvac_mode(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.OFF},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+        },
         blocking=True,
     )
 
@@ -175,8 +207,11 @@ async def test_set_hvac_mode(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: [ENTITY_ID], ATTR_HVAC_MODE: HVACMode.HEAT},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: [ENTITY_ID],
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
         blocking=True,
     )
     therm_module.set_state.assert_called_with(True)
@@ -185,8 +220,11 @@ async def test_set_hvac_mode(
     with pytest.raises(ServiceValidationError, match=msg):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: [ENTITY_ID], ATTR_HVAC_MODE: HVACMode.DRY},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: [ENTITY_ID],
+                ClimateServiceArgument.HVAC_MODE: HVACMode.DRY,
+            },
             blocking=True,
         )
 
@@ -205,8 +243,8 @@ async def test_turn_on_and_off(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: [ENTITY_ID]},
+        ClimateService.TURN_OFF,
+        {TargetKey.ENTITY_ID: [ENTITY_ID]},
         blocking=True,
     )
 
@@ -214,8 +252,8 @@ async def test_turn_on_and_off(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [ENTITY_ID]},
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: [ENTITY_ID]},
         blocking=True,
     )
 
@@ -242,7 +280,7 @@ async def test_unknown_mode(
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
     await hass.async_block_till_done()
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.OFF
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.OFF
     assert "Unknown thermostat state, defaulting to OFF" in caplog.text
 
     # Second update, make sure the warning is not logged again
@@ -250,7 +288,7 @@ async def test_unknown_mode(
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
     await hass.async_block_till_done()
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.OFF
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.OFF
     assert "Unknown thermostat state, defaulting to OFF" not in caplog.text
 
 

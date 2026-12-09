@@ -270,7 +270,7 @@ def _entity_base_schema(platform: Platform) -> probatio.Schema:
             probatio.Optional(CONF_DEVICE): probatio.Schema(
                 {
                     probatio.Required(CONF_ID): probatio.All(
-                        cv.string, _device_id, probatio.Length(min=1)
+                        cv.string, _device_id, probatio.NonEmpty()
                     ),
                     probatio.Optional(CONF_NAME): cv.string,
                 }
@@ -282,7 +282,7 @@ def _entity_base_schema(platform: Platform) -> probatio.Schema:
                 platform
             ),
             probatio.Optional(CONF_UNIQUE_ID): probatio.All(
-                cv.string, probatio.Length(min=1)
+                cv.string, probatio.NonEmpty()
             ),
         }
     )
@@ -550,6 +550,9 @@ class CoverSchema(KNXPlatformSchema):
                 probatio.Optional(CoverConf.INVERT_UPDOWN, default=False): cv.boolean,
                 probatio.Optional(CoverConf.INVERT_POSITION, default=False): cv.boolean,
                 probatio.Optional(CoverConf.INVERT_ANGLE, default=False): cv.boolean,
+                probatio.Optional(
+                    CoverConf.OPEN_TILT_POSITION, default=100
+                ): probatio.All(probatio.Coerce(int), probatio.Range(min=0, max=100)),
                 probatio.Optional(CONF_DEVICE_CLASS): COVER_DEVICE_CLASSES_SCHEMA,
                 probatio.Optional(
                     CONF_SYNC_STATE, default=True
