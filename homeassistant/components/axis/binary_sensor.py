@@ -101,6 +101,24 @@ def object_analytics_name_fn(hub: AxisHub, event: Event) -> str:
 
 ENTITY_DESCRIPTIONS = (
     AxisBinarySensorDescription(
+        key="Air quality alarm",
+        translation_key="air_quality_alarm",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        event_topic=EventTopic.AIR_QUALITY_ALARM,
+    ),
+    AxisBinarySensorDescription(
+        key="Air quality sensor masking",
+        translation_key="masking",
+        device_class=BinarySensorDeviceClass.TAMPER,
+        event_topic=EventTopic.AIR_QUALITY_MASKING,
+    ),
+    AxisBinarySensorDescription(
+        key="Vaping",
+        translation_key="vaping",
+        device_class=BinarySensorDeviceClass.SMOKE,
+        event_topic=EventTopic.AIR_QUALITY_VAPING,
+    ),
+    AxisBinarySensorDescription(
         key="Input port state",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         event_topic=(EventTopic.PORT_INPUT, EventTopic.PORT_SUPERVISED_INPUT),
