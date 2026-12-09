@@ -23,7 +23,6 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from homeassistant.components.apple_tv.const import DOMAIN
 from homeassistant.components.media_player import (
     ATTR_GROUP_MEMBERS,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MP_DOMAIN,
     BrowseMedia,
     MediaClass,
@@ -34,12 +33,8 @@ from homeassistant.components.media_player import (
 from homeassistant.components.media_source import PlayMedia
 from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_ADDRESS,
     CONF_NAME,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_VOLUME_SET,
     STATE_OFF,
     STATE_PLAYING,
     STATE_UNKNOWN,
@@ -286,13 +281,19 @@ async def test_play_media_raises_ha_error_on_pyatv_failure(
 @pytest.mark.parametrize(
     ("service", "service_data", "interface", "method"),
     [
-        pytest.param(SERVICE_MEDIA_PAUSE, {}, "remote_control", "pause", id="pause"),
         pytest.param(
-            SERVICE_MEDIA_NEXT_TRACK, {}, "remote_control", "next", id="next_track"
+            MediaPlayerService.MEDIA_PAUSE, {}, "remote_control", "pause", id="pause"
         ),
         pytest.param(
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+            MediaPlayerService.MEDIA_NEXT_TRACK,
+            {},
+            "remote_control",
+            "next",
+            id="next_track",
+        ),
+        pytest.param(
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
             "audio",
             "set_volume",
             id="volume_set",
@@ -316,7 +317,7 @@ async def test_command_raises_ha_error_on_failure(
         await hass.services.async_call(
             MP_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+            {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
             blocking=True,
         )
 

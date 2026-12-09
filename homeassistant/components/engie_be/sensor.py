@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import product
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, NamedTuple, override
 
 from aioengiebelgium import EpexGranularity, EpexSlot, Peak, bare_ean
 
@@ -22,11 +22,11 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import ATTRIBUTION
+from .const import ATTRIBUTION, BRUSSELS_TIME_ZONE
 from .coordinator import (
-    BRUSSELS_TIME_ZONE,
     EngieBeEpexCoordinator,
     EngieBePeaksCoordinator,
+    EngieBePeaksData,
     EngieBePricesCoordinator,
     EngieBePricesData,
     epex_slot_covering,
@@ -53,6 +53,16 @@ _ENERGY_TYPE_KEYS = {"ELECTRICITY": "electricity", "GAS": "gas"}
 _FALLBACK_TYPE_KEY = "energy"
 
 
+class _PriceSensorKey(NamedTuple):
+    """Identify one price sensor within a household."""
+
+    ean: str
+    direction: str
+    slot_code: str
+    per_cubic_meter: bool
+    excl_vat: bool
+
+
 def _energy_type_key(ean: str, ean_energy_types: Mapping[str, str | None]) -> str:
     """Resolve the translation-key type dimension for an EAN."""
     energy_type = (ean_energy_types.get(bare_ean(ean)) or "").upper()
@@ -75,7 +85,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up the sensor platform."""
     runtime_data = entry.runtime_data
-    known_unique_ids: set[str] = set()
+    known_price_sensors: dict[str, set[_PriceSensorKey]] = {}
 
     @callback
     def _async_add_new_entities() -> None:
@@ -85,6 +95,7 @@ async def async_setup_entry(
             prices_data: EngieBePricesData | None = household.prices.data
             if prices_data is None:
                 continue
+            household_sensors = known_price_sensors[ban]
             duplicate_eans = _duplicate_type_eans(
                 prices_data.eans, household.prices.ean_energy_types
             )
@@ -100,30 +111,49 @@ async def async_setup_entry(
                 for per_cubic_meter, excl_vat in product(
                     per_cubic_meter_options, (False, True)
                 ):
-                    entity = EngieBePriceSensor(
-                        household.prices,
-                        business_agreement_number=ban,
-                        ean=ean,
-                        direction=direction,
-                        slot_code=slot_code,
-                        excl_vat=excl_vat,
-                        per_cubic_meter=per_cubic_meter,
-                        type_key=type_key,
-                        ean_suffix=ean_suffix,
+                    key = _PriceSensorKey(
+                        ean, direction, slot_code, per_cubic_meter, excl_vat
                     )
-                    if entity.unique_id not in known_unique_ids:
-                        new_entities.append(entity)
+                    if key in household_sensors:
+                        continue
+                    household_sensors.add(key)
+                    new_entities.append(
+                        EngieBePriceSensor(
+                            household.prices,
+                            ean=ean,
+                            direction=direction,
+                            slot_code=slot_code,
+                            excl_vat=excl_vat,
+                            per_cubic_meter=per_cubic_meter,
+                            type_key=type_key,
+                            ean_suffix=ean_suffix,
+                        )
+                    )
         if new_entities:
-            known_unique_ids.update(
-                unique_id for entity in new_entities if (unique_id := entity.unique_id)
-            )
             async_add_entities(new_entities)
 
-    for household in runtime_data.households.values():
-        entry.async_on_unload(
-            household.prices.async_add_listener(_async_add_new_entities)
+    @callback
+    def _async_add_household_sensors(bans: list[str]) -> None:
+        """Follow the prices of new households and add their sensors."""
+        for ban in bans:
+            known_price_sensors[ban] = set()
+            entry.async_on_unload(
+                runtime_data.households[ban].prices.async_add_listener(
+                    _async_add_new_entities
+                )
+            )
+        _async_add_new_entities()
+        async_add_entities(
+            EngieBePeaksSensor(
+                runtime_data.households[ban].peaks,
+                device_info=runtime_data.households[ban].prices.device_info,
+                description=description,
+            )
+            for ban in bans
+            for description in _CAPACITY_TARIFF_SENSORS
         )
-    _async_add_new_entities()
+
+    runtime_data.async_add_household_entities(_async_add_household_sensors)
 
     @callback
     def _async_add_epex_sensors(epex: EngieBeEpexCoordinator, bans: list[str]) -> None:
@@ -141,17 +171,6 @@ async def async_setup_entry(
 
     runtime_data.async_add_epex_entities(_async_add_epex_sensors)
 
-    async_add_entities(
-        EngieBePeaksSensor(
-            household.peaks,
-            ban=ban,
-            device_info=household.prices.device_info,
-            description=description,
-        )
-        for ban, household in runtime_data.households.items()
-        for description in _CAPACITY_TARIFF_SENSORS
-    )
-
 
 class EngieBePriceSensor(CoordinatorEntity[EngieBePricesCoordinator], SensorEntity):
     """Representation of an ENGIE Belgium energy price sensor."""
@@ -166,7 +185,6 @@ class EngieBePriceSensor(CoordinatorEntity[EngieBePricesCoordinator], SensorEnti
         self,
         coordinator: EngieBePricesCoordinator,
         *,
-        business_agreement_number: str,
         ean: str,
         direction: str,
         slot_code: str,
@@ -184,7 +202,7 @@ class EngieBePriceSensor(CoordinatorEntity[EngieBePricesCoordinator], SensorEnti
         self._excl_vat = excl_vat
         self._per_cubic_meter = per_cubic_meter
 
-        unique_id = f"{business_agreement_number}_{ean}_{direction}_{slot_code}"
+        unique_id = f"{coordinator.ban}_{ean}_{direction}_{slot_code}"
         if per_cubic_meter:
             unique_id = f"{unique_id}_per_m3"
             self._attr_native_unit_of_measurement = _UNIT_PER_CUBIC_METER
@@ -235,20 +253,12 @@ class EngieBePriceSensor(CoordinatorEntity[EngieBePricesCoordinator], SensorEnti
         return price
 
 
-_EPEX_PRECISION = 4
-
-
 @dataclass(frozen=True, kw_only=True)
 class EngieBeEpexSensorEntityDescription(SensorEntityDescription):
     """Describes an EPEX day-ahead price sensor entity."""
 
     granularity: EpexGranularity
-    value_fn: Callable[[EngieBeEpexPriceSensor], float | None]
-
-
-def _epex_slot_value(slot: EpexSlot | None) -> float | None:
-    """Return the EUR/kWh value of a slot."""
-    return None if slot is None else slot.value_eur_per_kwh
+    slot_fn: Callable[[EngieBeEpexPriceSensor], EpexSlot | None]
 
 
 _EPEX_SENSORS: tuple[EngieBeEpexSensorEntityDescription, ...] = (
@@ -257,50 +267,50 @@ _EPEX_SENSORS: tuple[EngieBeEpexSensorEntityDescription, ...] = (
         translation_key="epex_current_hour",
         granularity=EpexGranularity.HOURLY,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda entity: _epex_slot_value(entity.current_slot()),
+        slot_fn=lambda entity: entity.current_slot(),
     ),
     EngieBeEpexSensorEntityDescription(
         key="epex_next_hour",
         translation_key="epex_next_hour",
         granularity=EpexGranularity.HOURLY,
-        value_fn=lambda entity: _epex_slot_value(entity.next_slot()),
+        slot_fn=lambda entity: entity.next_slot(),
     ),
     EngieBeEpexSensorEntityDescription(
         key="epex_low_today_hour",
         translation_key="epex_low_today_hour",
         granularity=EpexGranularity.HOURLY,
-        value_fn=lambda entity: _epex_slot_value(entity.extreme_slot(min)),
+        slot_fn=lambda entity: entity.extreme_slot(min),
     ),
     EngieBeEpexSensorEntityDescription(
         key="epex_high_today_hour",
         translation_key="epex_high_today_hour",
         granularity=EpexGranularity.HOURLY,
-        value_fn=lambda entity: _epex_slot_value(entity.extreme_slot(max)),
+        slot_fn=lambda entity: entity.extreme_slot(max),
     ),
     EngieBeEpexSensorEntityDescription(
         key="epex_current_quarter_hour",
         translation_key="epex_current_quarter_hour",
         granularity=EpexGranularity.QUARTER_HOURLY,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda entity: _epex_slot_value(entity.current_slot()),
+        slot_fn=lambda entity: entity.current_slot(),
     ),
     EngieBeEpexSensorEntityDescription(
         key="epex_next_quarter_hour",
         translation_key="epex_next_quarter_hour",
         granularity=EpexGranularity.QUARTER_HOURLY,
-        value_fn=lambda entity: _epex_slot_value(entity.next_slot()),
+        slot_fn=lambda entity: entity.next_slot(),
     ),
     EngieBeEpexSensorEntityDescription(
         key="epex_low_today_quarter_hour",
         translation_key="epex_low_today_quarter_hour",
         granularity=EpexGranularity.QUARTER_HOURLY,
-        value_fn=lambda entity: _epex_slot_value(entity.extreme_slot(min)),
+        slot_fn=lambda entity: entity.extreme_slot(min),
     ),
     EngieBeEpexSensorEntityDescription(
         key="epex_high_today_quarter_hour",
         translation_key="epex_high_today_quarter_hour",
         granularity=EpexGranularity.QUARTER_HOURLY,
-        value_fn=lambda entity: _epex_slot_value(entity.extreme_slot(max)),
+        slot_fn=lambda entity: entity.extreme_slot(max),
     ),
 )
 
@@ -311,7 +321,7 @@ class EngieBeEpexPriceSensor(CoordinatorEntity[EngieBeEpexCoordinator], SensorEn
     _attr_attribution = ATTRIBUTION
     _attr_has_entity_name = True
     _attr_native_unit_of_measurement = _UNIT
-    _attr_suggested_display_precision = _EPEX_PRECISION
+    _attr_suggested_display_precision = 4
 
     entity_description: EngieBeEpexSensorEntityDescription
 
@@ -357,42 +367,20 @@ class EngieBeEpexPriceSensor(CoordinatorEntity[EngieBeEpexCoordinator], SensorEn
     @override
     def native_value(self) -> float | None:
         """Return the EPEX day-ahead price."""
-        return self.entity_description.value_fn(self)
+        slot = self.entity_description.slot_fn(self)
+        return None if slot is None else slot.value_eur_per_kwh
 
 
-def _monthly_peak(entity: EngieBePeaksSensor) -> Peak | None:
-    """Return the displayed monthly peak of the sensor's household."""
-    return entity.coordinator.data.peak
+def _monthly_peak_value[_T](
+    get_value: Callable[[Peak], _T],
+) -> Callable[[EngieBePeaksData], _T | None]:
+    """Return a value function that reads one field of the displayed monthly peak."""
+    return lambda data: None if data.peak is None else get_value(data.peak)
 
 
-def _peak_power_kw(entity: EngieBePeaksSensor) -> float | None:
-    """Return the monthly peak power in kW."""
-    peak = _monthly_peak(entity)
-    return None if peak is None else peak.peak_kw
-
-
-def _peak_energy_kwh(entity: EngieBePeaksSensor) -> float | None:
-    """Return the monthly peak energy in kWh."""
-    peak = _monthly_peak(entity)
-    return None if peak is None else peak.peak_kwh
-
-
-def _peak_start(entity: EngieBePeaksSensor) -> datetime | None:
-    """Return the start of the monthly peak window."""
-    peak = _monthly_peak(entity)
-    return None if peak is None else peak.start
-
-
-def _peak_end(entity: EngieBePeaksSensor) -> datetime | None:
-    """Return the end of the monthly peak window."""
-    peak = _monthly_peak(entity)
-    return None if peak is None else peak.end
-
-
-def _daily_peak_power_kw(entity: EngieBePeaksSensor) -> float | None:
+def _daily_peak_power_kw(data: EngieBePeaksData) -> float | None:
     """Return the power of the most recent daily peak in kW."""
-    daily_peaks = entity.coordinator.data.monthly.daily_peaks
-    if not daily_peaks:
+    if not (daily_peaks := data.monthly.daily_peaks):
         return None
     return max(daily_peaks, key=lambda peak: peak.start).peak_kw
 
@@ -401,7 +389,7 @@ def _daily_peak_power_kw(entity: EngieBePeaksSensor) -> float | None:
 class EngieBePeaksSensorEntityDescription(SensorEntityDescription):
     """Describes a capacity tariff peak sensor entity."""
 
-    value_fn: Callable[[EngieBePeaksSensor], float | datetime | None]
+    value_fn: Callable[[EngieBePeaksData], float | datetime | None]
 
 
 _CAPACITY_TARIFF_SENSORS: tuple[EngieBePeaksSensorEntityDescription, ...] = (
@@ -411,7 +399,7 @@ _CAPACITY_TARIFF_SENSORS: tuple[EngieBePeaksSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.POWER,
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
         suggested_display_precision=2,
-        value_fn=_peak_power_kw,
+        value_fn=_monthly_peak_value(lambda peak: peak.peak_kw),
     ),
     EngieBePeaksSensorEntityDescription(
         key="capacity_tariff_monthly_energy_peak",
@@ -419,21 +407,21 @@ _CAPACITY_TARIFF_SENSORS: tuple[EngieBePeaksSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         suggested_display_precision=2,
-        value_fn=_peak_energy_kwh,
+        value_fn=_monthly_peak_value(lambda peak: peak.peak_kwh),
     ),
     EngieBePeaksSensorEntityDescription(
         key="capacity_tariff_monthly_peak_start",
         translation_key="capacity_tariff_monthly_peak_start",
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=_peak_start,
+        value_fn=_monthly_peak_value(lambda peak: peak.start),
     ),
     EngieBePeaksSensorEntityDescription(
         key="capacity_tariff_monthly_peak_end",
         translation_key="capacity_tariff_monthly_peak_end",
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=_peak_end,
+        value_fn=_monthly_peak_value(lambda peak: peak.end),
     ),
     EngieBePeaksSensorEntityDescription(
         key="capacity_tariff_daily_power_peak",
@@ -458,7 +446,6 @@ class EngieBePeaksSensor(CoordinatorEntity[EngieBePeaksCoordinator], SensorEntit
         self,
         coordinator: EngieBePeaksCoordinator,
         *,
-        ban: str,
         device_info: DeviceInfo,
         description: EngieBePeaksSensorEntityDescription,
     ) -> None:
@@ -466,43 +453,10 @@ class EngieBePeaksSensor(CoordinatorEntity[EngieBePeaksCoordinator], SensorEntit
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_device_info = device_info
-        self._attr_unique_id = f"{ban}_{description.key}"
+        self._attr_unique_id = f"{coordinator.ban}_{description.key}"
 
     @property
     @override
     def native_value(self) -> float | datetime | None:
         """Return the sensor value derived from the peaks data."""
-        return self.entity_description.value_fn(self)
-
-    @property
-    @override
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Return peak provenance and daily peak details."""
-        data = self.coordinator.data
-        if self.entity_description.key == "capacity_tariff_monthly_power_peak":
-            attributes: dict[str, Any] = {
-                "peak_month": data.peak_month,
-                "peak_is_fallback": data.is_fallback,
-            }
-            previous = data.monthly.previous_peak_of_the_month
-            if previous is not None:
-                attributes["previous_peak"] = {
-                    "power_kw": previous.peak_kw,
-                    "energy_kwh": previous.peak_kwh,
-                    "start": previous.start.isoformat(),
-                    "end": previous.end.isoformat(),
-                }
-            return attributes
-        if self.entity_description.key == "capacity_tariff_daily_power_peak":
-            return {
-                "daily_peaks": [
-                    {
-                        "power_kw": peak.peak_kw,
-                        "energy_kwh": peak.peak_kwh,
-                        "start": peak.start.isoformat(),
-                        "end": peak.end.isoformat(),
-                    }
-                    for peak in data.monthly.daily_peaks
-                ]
-            }
-        return {}
+        return self.entity_description.value_fn(self.coordinator.data)

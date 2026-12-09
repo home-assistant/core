@@ -50,7 +50,7 @@ async def test_duplicate_error(
         assert result["reason"] == "already_configured"
 
 
-@pytest.mark.usefixtures("setup_simplisafe")
+@pytest.mark.usefixtures("patch_simplisafe_api")
 async def test_invalid_auth_code_length(hass: HomeAssistant) -> None:
     """Test that an invalid auth code length show the correct error."""
     result = await hass.config_entries.flow.async_init(
@@ -72,7 +72,7 @@ async def test_invalid_auth_code_length(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-@pytest.mark.usefixtures("setup_simplisafe")
+@pytest.mark.usefixtures("patch_simplisafe_api")
 async def test_invalid_credentials(hass: HomeAssistant) -> None:
     """Test that invalid credentials show the correct error."""
     with patch(
@@ -181,7 +181,7 @@ async def test_step_user(
     caplog: pytest.LogCaptureFixture,
     hass: HomeAssistant,
     log_statement,
-    setup_simplisafe,
+    patch_simplisafe_api,
 ) -> None:
     """Test successfully completion of the user step."""
     caplog.set_level = logging.DEBUG
@@ -211,7 +211,7 @@ async def test_step_user(
     assert config_entry.data == {CONF_USERNAME: "12345", CONF_TOKEN: "token123"}
 
 
-@pytest.mark.usefixtures("setup_simplisafe")
+@pytest.mark.usefixtures("patch_simplisafe_api")
 async def test_unknown_error(hass: HomeAssistant) -> None:
     """Test that an unknown error shows ohe correct error."""
     with patch(
