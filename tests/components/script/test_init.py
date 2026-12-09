@@ -811,6 +811,19 @@ blueprint_inputs:
       a_delay: -1
       an_action:
         dict: not allowed
+
+included_sequence:
+  alias: included_sequence
+  sequence: !include bad_action.yaml
+
+blueprint_item:
+  alias: blueprint_item
+  use_blueprint:
+    path: item_blueprint.yaml
+""",
+    "bad_action.yaml": """\
+# An action
+not_an_action: 1
 """,
     "blueprints/script/bad_blueprint.yaml": """\
 blueprint:
@@ -835,6 +848,18 @@ sequence:
   - delay: !input a_delay
   - action: !input an_action
   - delay: !input a_default
+""",
+    "blueprints/script/item_blueprint.yaml": """\
+blueprint:
+  name: Item blueprint
+  domain: script
+sequence:
+  - delay: 1
+  - choose:
+      - conditions: []
+        sequence:
+          - delay: 1
+          - not_an_action: 1
 """,
 }
 
