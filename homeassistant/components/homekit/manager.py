@@ -228,8 +228,8 @@ class AppleHomeManager:
         # Bridges the user adds, one at a time, so a failed one does not
         # undo the switch to managing them that another made
         self._user_bridge_lock = asyncio.Lock()
-        # Rule and management requests, so a bridge that is not added does
-        # not undo one made while it was being added
+        # Rule, management and sharing requests, so a bridge that is not added
+        # does not undo one made while it was being added
         self._user_changes = 0
         self._debouncer = Debouncer(
             hass,
@@ -1777,6 +1777,7 @@ class AppleHomeManager:
 
         Raises EntryNotCreated when there is no bridge to share it on.
         """
+        self._user_changes += 1
         # One at a time with pairing it on its own, which takes it off bridges
         async with self._accessory_locks.setdefault(entity_id, asyncio.Lock()):
             await self._async_share_entity(entity_id, share)
