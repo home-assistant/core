@@ -16,11 +16,8 @@ from homeassistant.components.assist_pipeline import (
     Pipeline,
     async_update_pipeline,
 )
-from homeassistant.components.assist_pipeline.pipeline import (
-    AssistDevice,
-    PipelineData,
-    PipelineStorageCollection,
-)
+from homeassistant.components.assist_pipeline.pipeline import PipelineStorageCollection
+from homeassistant.components.assist_pipeline.runtime import AssistDevice, PipelineData
 from homeassistant.components.assist_pipeline.select import (
     AssistPipelineSelect,
     VadSensitivitySelect,

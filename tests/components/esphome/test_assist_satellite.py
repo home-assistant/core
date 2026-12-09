@@ -43,7 +43,7 @@ from homeassistant.components.assist_pipeline import (
     PipelineStage,
     VadSensitivity,
 )
-from homeassistant.components.assist_pipeline.pipeline import KEY_ASSIST_PIPELINE  # pylint: disable=home-assistant-component-root-import
+from homeassistant.components.assist_pipeline.runtime import KEY_ASSIST_PIPELINE  # pylint: disable=home-assistant-component-root-import
 from homeassistant.components.assist_satellite import (
     AssistSatelliteConfiguration,
     AssistSatelliteEntityFeature,
