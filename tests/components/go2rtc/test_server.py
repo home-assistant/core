@@ -722,6 +722,42 @@ async def test_server_start_cancelled_stops_server(
     mock_remove_config_file.assert_called_once_with(config_file)
 
 
+@pytest.mark.usefixtures("mock_write_config_file")
+async def test_server_start_cancelled_kills_server(
+    mock_create_subprocess: MagicMock,
+    rest_client: AsyncMock,
+    server: Server,
+    mock_remove_config_file: Mock,
+    config_file: str,
+) -> None:
+    """Test a cancelled start kills the server without a grace period.
+
+    The final shutdown waits only briefly for the cancelled tasks, so a server
+    that ignores the termination must not hold up removing the config.
+    """
+    validating = asyncio.Event()
+    exited = asyncio.Event()
+
+    async def validate_server_version() -> None:
+        validating.set()
+        await asyncio.Event().wait()
+
+    rest_client.validate_server_version.side_effect = validate_server_version
+    process = mock_create_subprocess.return_value
+    process.wait.side_effect = exited.wait
+    process.kill.side_effect = exited.set
+
+    start = asyncio.create_task(server.start())
+    await validating.wait()
+    start.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        async with asyncio.timeout(1):
+            await start
+
+    process.kill.assert_called_once()
+    mock_remove_config_file.assert_called_once_with(config_file)
+
+
 @pytest.mark.usefixtures("mock_create_subprocess", "mock_write_config_file")
 async def test_server_start_cancelled_cleanup_error_keeps_cancellation(
     rest_client: AsyncMock,
@@ -781,6 +817,7 @@ async def test_server_start_version_error_stops_server(
         await server.start()
 
     mock_create_subprocess.return_value.terminate.assert_called_once()
+    mock_create_subprocess.return_value.kill.assert_not_called()
     mock_remove_config_file.assert_called_once_with(config_file)
 
 

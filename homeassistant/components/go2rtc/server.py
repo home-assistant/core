@@ -257,6 +257,10 @@ class Server:
             client = Go2RtcRestClient(self._session, HA_MANAGED_URL)
             await client.validate_server_version()
         except (Exception, asyncio.CancelledError) as err:
+            if isinstance(err, asyncio.CancelledError):
+                # A cancelled start may be the final shutdown, which doesn't
+                # wait long enough for a graceful stop
+                self._kill()
             # Don't leave the server running, or its config with the API
             # credentials on disk, also when cancelled. A further cancellation
             # of the start doesn't cancel the cleanup, as there may be no later
