@@ -23,6 +23,7 @@ from .const import (
     TYPE_THERMOSTAT,
 )
 from .models import entry_config, entry_is_accessory
+from .repairs import async_rename_new_bridge_issue
 from .rules import Preview, Rules, async_merge_exceptions
 from .util import with_yaml_identity
 
@@ -240,3 +241,5 @@ def _async_update_bridge(
     hass.config_entries.async_update_entry(
         entry, title=title, data=data, options=options
     )
+    if name is not None:
+        async_rename_new_bridge_issue(hass, entry)
