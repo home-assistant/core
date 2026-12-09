@@ -270,7 +270,7 @@ aioecosmart==0.1.0
 aioecowitt==2026.6.0
 
 # homeassistant.components.co2signal
-aioelectricitymaps==1.1.1
+aioelectricitymaps==1.2.1
 
 # homeassistant.components.emonitor
 aioemonitor==1.0.5
