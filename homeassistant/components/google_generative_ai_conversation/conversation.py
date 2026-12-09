@@ -46,7 +46,7 @@ from .entity import (
 # The Live API speaks 24 kHz 16-bit mono PCM
 LIVE_OUTPUT_FORMAT = tts.PcmFormat(sample_rate=24000, sample_width=2, channels=1)
 
-# The Live API refuses audio in chunks as short as the 10 ms of the pipeline
+# Google recommends chunks of 20 to 40 ms; the pipeline sends 10 ms
 MS_PER_AUDIO_CHUNK = 40
 
 # Seconds to wait for the user to start talking
@@ -186,6 +186,7 @@ class GoogleGenerativeAILiveConversationEntity(
         except conversation.ConverseError as err:
             return err.as_conversation_result()
 
+        content_count = len(chat_log.content)
         turn = _LiveTurn(self.hass, chat_log, self.entity_id, user_input)
         async with AsyncExitStack() as stack:
             try:
@@ -208,8 +209,9 @@ class GoogleGenerativeAILiveConversationEntity(
                 LOGGER.error("Error in the Live session: %r", err)
                 raise HomeAssistantError(ERROR_GETTING_RESPONSE) from err
 
-        if turn.no_speech:
-            # Without a transcript the pipeline reports that no text was recognized
+        if user_input.audio is not None and len(chat_log.content) == content_count:
+            # The model heard no command. Without a transcript the pipeline
+            # reports that no text was recognized
             return conversation.ConversationResult(
                 response=intent.IntentResponse(language=user_input.language),
                 conversation_id=chat_log.conversation_id,
@@ -304,7 +306,6 @@ class _LiveTurn:
         self._responding = False
         self._transcript = ""
         self._transcript_added = False
-        self.no_speech = False
 
     async def async_run(self, session: AsyncSession) -> None:
         """Send the input of the user and add the response to the chat log."""
@@ -333,7 +334,7 @@ class _LiveTurn:
                     )
                     if isinstance(content, conversation.ToolResultContent)
                 ]
-                if not self._chat_log.unresponded_tool_results:
+                if not tool_results:
                     break
                 await session.send_tool_response(
                     function_responses=[
@@ -436,7 +437,6 @@ class _LiveTurn:
         except TimeoutError:
             if not waiting_for_speech:
                 raise
-        self.no_speech = True
         self._async_end_input()
         return None
 

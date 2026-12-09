@@ -419,6 +419,71 @@ async def test_tool_call(
     assert mock_chat_log.content[1:] == snapshot
 
 
+@pytest.mark.usefixtures("mock_init_live_component", "mock_live_connect")
+async def test_no_response_after_tool_call(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_live_session: MockLiveSession,
+) -> None:
+    """Test the model staying silent after the tool results."""
+    mock_chat_log.mock_tool_results({"call-1": "Test response"})
+    mock_live_session.steps = [
+        [
+            _transcript("Turn on the kitchen light."),
+            LiveServerMessage(
+                tool_call=LiveServerToolCall(
+                    function_calls=[
+                        FunctionCall(id="call-1", name="HassTurnOn", args={})
+                    ]
+                )
+            ),
+            GENERATION_COMPLETE,
+            TURN_COMPLETE,
+        ],
+        [TURN_COMPLETE],
+    ]
+
+    result = await conversation.async_converse(
+        hass,
+        "",
+        CONVERSATION_ID,
+        Context(),
+        agent_id=AGENT_ID,
+        audio=MockAudioInput(asyncio.Event()).as_input(),
+        audio_output=Mock(),
+    )
+
+    assert result.response.response_type is intent.IntentResponseType.ERROR
+    mock_live_session.send_tool_response.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("mock_init_live_component", "mock_live_connect")
+async def test_no_command_in_follow_up(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_live_session: MockLiveSession,
+) -> None:
+    """Test a follow-up turn without a command does not repeat the last answer."""
+    mock_chat_log.async_add_user_content(UserContent(content="What time is it?"))
+    mock_chat_log.async_add_assistant_content_without_tools(
+        AssistantContent(agent_id=AGENT_ID, content="4:24 PM")
+    )
+    mock_live_session.steps = [[SPEECH_STARTED, SPEECH_ENDED, TURN_COMPLETE]]
+
+    result = await conversation.async_converse(
+        hass,
+        "",
+        CONVERSATION_ID,
+        Context(),
+        agent_id=AGENT_ID,
+        audio=MockAudioInput(asyncio.Event()).as_input(),
+        audio_output=Mock(),
+    )
+
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert not result.response.speech
+
+
 @pytest.mark.usefixtures("mock_init_live_component")
 async def test_late_transcript(
     hass: HomeAssistant,
