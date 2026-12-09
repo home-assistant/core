@@ -146,6 +146,33 @@ async def test_reauth_flow(
     assert mock_config_entry.data[CONF_API_KEY] == "new-api-key"
 
 
+async def test_reauth_after_rejected_key_at_setup(
+    hass: HomeAssistant,
+    mock_fishaudio_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test reauthentication loads an account whose key was rejected at setup."""
+    mock_config_entry.add_to_hass(hass)
+    mock_fishaudio_client.account.get_credits.side_effect = AuthenticationError(
+        401, "Invalid API key"
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    reauth_flows = list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+    assert len(reauth_flows) == 1
+
+    mock_fishaudio_client.account.get_credits.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        reauth_flows[0]["flow_id"], user_input={CONF_API_KEY: "new-api-key"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data[CONF_API_KEY] == "new-api-key"
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+
 @pytest.mark.parametrize(
     ("side_effect", "error_base"),
     [

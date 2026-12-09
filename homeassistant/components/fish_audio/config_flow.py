@@ -299,10 +299,14 @@ class FishAudioConfigFlow(ConfigFlow, domain=DOMAIN):
             if user_id is not None:
                 await self.async_set_unique_id(user_id)
                 self._abort_if_unique_id_mismatch()
-                # The update listener reloads the account.
-                return self.async_update_and_abort(
-                    self._get_reauth_entry(),
-                    data_updates={CONF_API_KEY: user_input[CONF_API_KEY]},
+                entry = self._get_reauth_entry()
+                data_updates = {CONF_API_KEY: user_input[CONF_API_KEY]}
+                # A loaded account reloads through its update listener. One
+                # whose key was rejected at setup has no listener yet.
+                if entry.state is ConfigEntryState.LOADED:
+                    return self.async_update_and_abort(entry, data_updates=data_updates)
+                return self.async_update_reload_and_abort(
+                    entry, data_updates=data_updates
                 )
 
         return self.async_show_form(
