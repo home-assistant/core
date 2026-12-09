@@ -10,7 +10,7 @@ from aiosolaredge.v2 import (
     SolarEdgeV2ConnectionError,
 )
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, mock_storage
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.recorder import Recorder
@@ -19,10 +19,52 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_TOKEN, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.config_entry_oauth2_flow import (
+    async_get_config_entry_implementation,
+)
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
-from .conftest import PASSWORD, SITE_ID, TOKEN, USERNAME
+from .conftest import CLIENT_ID, CLIENT_SECRET, PASSWORD, SITE_ID, TOKEN, USERNAME
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_setup_with_stored_credentials(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    solaredge_client: Mock,
+) -> None:
+    """Test stored credentials are available when the entry starts."""
+    credentials = {
+        "application_credentials": {
+            "version": 1,
+            "data": {
+                "items": [
+                    {
+                        "id": "solaredge.client_id",
+                        "domain": DOMAIN,
+                        "auth_domain": DOMAIN,
+                        "client_id": CLIENT_ID,
+                        "client_secret": CLIENT_SECRET,
+                    }
+                ]
+            },
+        }
+    }
+    mock_config_entry.add_to_hass(hass)
+    with (
+        mock_storage(credentials),
+        patch(
+            "homeassistant.components.solaredge.config_entry_oauth2_flow."
+            "async_get_config_entry_implementation",
+            new=async_get_config_entry_implementation,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    solaredge_client.site.assert_awaited_once()
 
 
 @patch(

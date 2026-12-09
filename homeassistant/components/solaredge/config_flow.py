@@ -9,6 +9,7 @@ from aiosolaredge.v2 import (
     AbstractAuth,
     AuthenticationError,
     PermissionDeniedError,
+    RateLimitError,
     SolarEdgeV2,
     SolarEdgeV2Error,
 )
@@ -228,6 +229,12 @@ class SolarEdgeConfigFlow(
             site = await client.site(site_id)
         except AuthenticationError, PermissionDeniedError:
             return self.async_abort(reason="oauth_unauthorized")
+        except RateLimitError as err:
+            return self.async_abort(
+                reason=(
+                    "monthly_credit_limit" if err.monthly_exhausted else "rate_limit"
+                )
+            )
         except (SolarEdgeV2Error, ValueError) as err:
             # A site ID that is not numeric is rejected before any request.
             not_found = isinstance(err, ValueError) or err.http_status == 404

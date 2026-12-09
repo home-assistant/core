@@ -653,10 +653,13 @@ def _meter_value(meters: dict[str, MeterTelemetry], name: str) -> float | None:
 
 
 def _delta(readings: list[Reading]) -> float | None:
-    """Return the change between the first and last counter sample."""
-    if len(readings) < 2 or readings[0].value is None or readings[-1].value is None:
+    """Return the change between non-null counter samples, unless they reset."""
+    values = [reading.value for reading in readings if reading.value is not None]
+    if len(values) < 2 or any(
+        after < before for before, after in zip(values, values[1:])
+    ):
         return None
-    return readings[-1].value - readings[0].value
+    return values[-1] - values[0]
 
 
 def _unique_devices(devices: list[Any]) -> list[Any]:

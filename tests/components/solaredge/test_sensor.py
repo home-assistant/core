@@ -3,6 +3,8 @@
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiosolaredge.v2 import (
+    BatteryEnergy,
+    BatteryTelemetry,
     Inventory,
     Overview,
     SolarEdgeV2ConnectionError,
@@ -24,7 +26,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
-from .conftest import DEVICES, SITE_ID, battery, counters, meter
+from .conftest import DEVICES, SITE_ID, battery, counters, meter, readings
 
 
 @pytest.mark.freeze_time("2025-06-15T12:00:00+00:00")
@@ -335,6 +337,47 @@ async def test_storage_data_service_multi_battery(
     assert hass.states.get("sensor.solaredge_storage_power").state == "450.0"
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "recorder_mock")
+async def test_storage_data_service_staggered_samples(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    solaredge_client: Mock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test independently sampled telemetry and counters retain their values."""
+    solaredge_client.storage_telemetry.return_value = {
+        "BAT001": BatteryTelemetry(
+            charge_power=readings(100.0, 250.0, None),
+            discharge_power=readings(0.0, None),
+            state_of_energy=readings(None, 75.0),
+            raw={},
+        )
+    }
+    solaredge_client.storage_lifetime_energy.return_value = {
+        "BAT001": BatteryEnergy(
+            charged=readings(None, 1000.0, 1500.0, None),
+            discharged=readings(500.0, None, 800.0, None),
+            raw={},
+        )
+    }
+
+    await setup_integration(hass, mock_config_entry)
+
+    for unique_id, expected in {
+        "storage_charge_energy": "500.0",
+        "storage_discharge_energy": "300.0",
+        "BAT001_battery_charge_energy": "500.0",
+        "BAT001_battery_discharge_energy": "300.0",
+        "BAT001_battery_state_of_charge": "75.0",
+        "BAT001_battery_power": "-250.0",
+    }.items():
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{SITE_ID}_{unique_id}"
+        )
+        assert entity_id is not None
+        assert hass.states.get(entity_id).state == expected
+
+
 @pytest.mark.usefixtures("recorder_mock", "solaredge_client")
 async def test_battery_device_via_device_id(
     hass: HomeAssistant,
@@ -444,8 +487,34 @@ async def test_storage_service_deferred_after_inventory_failure(
             {"BAT001": battery(charge=100.0, level=50.0)},
             {"BAT001": counters([1000.0], [500.0])},
         ),
+        (
+            {"BAT001": battery(charge=100.0, level=50.0)},
+            {
+                "BAT001": BatteryEnergy(
+                    charged=readings(None, 1000.0, None),
+                    discharged=readings(None, 500.0, None),
+                    raw={},
+                )
+            },
+        ),
+        (
+            {"BAT001": battery(charge=100.0, level=50.0)},
+            {
+                "BAT001": BatteryEnergy(
+                    charged=readings(1000.0, None, 100.0, 1500.0),
+                    discharged=readings(500.0, 800.0),
+                    raw={},
+                )
+            },
+        ),
     ],
-    ids=["no_batteries_reported", "battery_without_samples", "single_counter_sample"],
+    ids=[
+        "no_batteries_reported",
+        "battery_without_samples",
+        "single_counter_sample",
+        "single_non_null_counter_sample",
+        "counter_reset",
+    ],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_storage_data_service_without_daily_delta(

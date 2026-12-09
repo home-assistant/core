@@ -9,6 +9,7 @@ from aiosolaredge.v2 import (
     AUTHORIZE_URL as OAUTH2_AUTHORIZE,
     AuthenticationError,
     PermissionDeniedError,
+    RateLimitError,
     Site,
     SolarEdgeV2 as SolarEdgeV2Client,
     SolarEdgeV2ConnectionError,
@@ -355,6 +356,12 @@ async def test_oauth_uses_access_token_for_site_validation(
         pytest.param(PermissionDeniedError(), "oauth_unauthorized", id="forbidden"),
         pytest.param(
             SolarEdgeV2Error(http_status=404), "cannot_connect", id="site-not-found"
+        ),
+        pytest.param(RateLimitError(60.0, False), "rate_limit", id="rate-limit"),
+        pytest.param(
+            RateLimitError(None, True),
+            "monthly_credit_limit",
+            id="monthly-credit-limit",
         ),
         pytest.param(SolarEdgeV2ConnectionError(), "cannot_connect", id="api-error"),
         pytest.param(ValueError(), "cannot_connect", id="invalid-site-id"),

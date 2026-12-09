@@ -6,6 +6,8 @@
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "monthly_credit_limit": "[%key:component::solaredge::exceptions::monthly_credit_limit::message%]",
+      "rate_limit": "[%key:component::solaredge::exceptions::rate_limit::message%]",
       "site_not_active": "The selected SolarEdge site is not active.",
       "wrong_account": "The authenticated account does not provide access to this SolarEdge site."
     },
