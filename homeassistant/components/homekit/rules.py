@@ -33,7 +33,11 @@ from .const import (
     MAX_DEVICES,
     SHARED_DOMAINS,
 )
-from .util import get_media_player_features, state_needs_accessory_mode
+from .util import (
+    entity_needs_accessory_mode,
+    get_media_player_features,
+    state_needs_accessory_mode,
+)
 
 ATTR_DOMAINS = "domains"
 ATTR_WHERE = "where"
@@ -238,6 +242,10 @@ class LocationLookup:
     def entry(self, entity_id: str) -> er.RegistryEntry | None:
         """Return the registry entry of an entity."""
         return self._ent_reg.async_get(entity_id)
+
+    def registry_entries(self) -> Iterable[er.RegistryEntry]:
+        """Return every entity in the registry."""
+        return self._ent_reg.entities.values()
 
     def area_and_floor(
         self, entry: er.RegistryEntry | None
@@ -454,6 +462,23 @@ def async_rules_from_legacy_config(
             over_limit.add(entity_id)
             continue
         shared.append(entity_id)
+    # A TV, camera or lock not loaded yet joins at the next start, as before;
+    # the rules only keep one on a bridge as an exception
+    if not exclude_accessory_mode:
+        shared_set = set(shared)
+        for entry in lookup.registry_entries():
+            entity_id = entry.entity_id
+            if (
+                entity_id in shared_set
+                or hass.states.get(entity_id) is not None
+                or not entity_needs_accessory_mode(entry)
+                or not legacy_filter_shares(entity_filter, entity_id, entry)
+            ):
+                continue
+            if len(shared) >= MAX_DEVICES - 1:
+                over_limit.add(entity_id)
+                continue
+            shared.append(entity_id)
 
     rules = rules_from_filter(config.get(CONF_FILTER, {}))
     shared_set = set(shared)

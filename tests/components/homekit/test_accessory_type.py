@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Generator
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -15,6 +15,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.homekit import HomeKit
 from homeassistant.components.homekit.const import (
+    DATA_MANAGER,
     DEFAULT_PORT,
     DOMAIN,
     HOMEKIT_MODE_ACCESSORY,
@@ -80,6 +81,8 @@ async def _async_start_bridge(
 ) -> HomeKit:
     """Start a HomeKit instance exposing the demo climate entity."""
     hass.data.setdefault(PERSIST_LOCK_DATA, asyncio.Lock())
+    # The lock Apple Home loads and changes the stored accessory types under
+    hass.data.setdefault(DATA_MANAGER, Mock(aid_lock=lambda _: asyncio.Lock()))
     homekit = HomeKit(
         hass=hass,
         name="mock_name",

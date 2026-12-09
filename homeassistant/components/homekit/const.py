@@ -465,3 +465,7 @@ STATUS_READY = 0
 STATUS_RUNNING = 1
 STATUS_STOPPED = 2
 STATUS_WAIT = 3
+
+# Errors the Apple Home page gets
+ERR_PAUSED = "paused"
+ERR_OPTION_CONFLICT = "option_conflict"

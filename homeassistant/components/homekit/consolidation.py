@@ -64,13 +64,25 @@ def plan_consolidation(
         }
         return entity_count + len(moved - kept)
 
+    def room(keep: list[str]) -> int:
+        """Return the slots of the kept bridges, filled or free.
+
+        A bridge from before can hold more than its capacity, which leaves it
+        no free slot rather than fewer.
+        """
+        seen: set[str] = set()
+        slots = 0
+        for entry_id in keep:
+            own = {e for e in bridges[entry_id] if e not in seen}
+            seen |= own
+            slots += max(capacity(entry_id), len(own))
+        return slots
+
     keep = order[:1]
-    room = capacity(order[0]) if order else 0
     for entry_id in sorted(order[1:], key=load, reverse=True):
-        if room >= needed(keep):
+        if room(keep) >= needed(keep):
             break
         keep.append(entry_id)
-        room += capacity(entry_id)
     removed = [entry_id for entry_id in order if entry_id not in keep]
 
     # What two bridges share stays on a kept one, so it does not move
