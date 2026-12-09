@@ -1584,6 +1584,67 @@ async def test_add_delta_content_stream_closed_cancels_tool_calls(
     assert cancelled == ["call-1", "call-2"]
 
 
+async def test_add_delta_content_stream_raises(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+) -> None:
+    """Test an error of the delta stream reaches the caller."""
+    mock_tool = AsyncMock()
+    mock_tool.name = "test_tool"
+    mock_tool.description = "Test function"
+    mock_tool.parameters = probatio.Schema({})
+    cancelled: list[str] = []
+
+    async def tool_call(
+        hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext
+    ) -> llm.ToolResult:
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            cancelled.append(tool_input.id)
+            raise
+        return llm.ToolResult(data={})
+
+    mock_tool.async_call.side_effect = tool_call
+
+    async def stream() -> AsyncGenerator[AssistantContentDeltaDict]:
+        yield {"role": "assistant", "content": "Hello"}
+        yield {"role": "assistant"}
+        yield {
+            "tool_calls": [
+                llm.ToolInput(id="call-1", tool_name="test_tool", tool_args={})
+            ]
+        }
+        raise RuntimeError("Stream failed")
+
+    with (
+        patch(
+            "homeassistant.components.llm.async_get_tools",
+            new_callable=AsyncMock,
+            return_value=LLMTools(tools=[mock_tool]),
+        ),
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
+    ):
+        await chat_log.async_provide_llm_data(
+            mock_conversation_input.as_llm_context("test"),
+            user_llm_hass_api="assist",
+            user_llm_prompt=None,
+        )
+
+        content_stream = chat_log.async_add_delta_content_stream(
+            "mock-agent-id", stream()
+        )
+        content = await anext(content_stream)
+        assert content.content == "Hello"
+        with pytest.raises(RuntimeError, match="Stream failed"):
+            await anext(content_stream)
+
+        assert chat_log.content[2:] == [content]
+
+    assert cancelled == ["call-1"]
+
+
 async def test_chat_log_reuse(
     hass: HomeAssistant,
     mock_conversation_input: ConversationInput,
