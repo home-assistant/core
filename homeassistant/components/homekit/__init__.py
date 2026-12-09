@@ -941,8 +941,7 @@ class HomeKit:
         # Apple Home changes the stored types and IDs of a bridge that does
         # not run yet through its own copy, so it loads them either before or
         # after that
-        manager = self.hass.data.get(DATA_MANAGER)
-        async with manager.aid_lock(self._entry_id) if manager else asyncio.Lock():
+        async with self.hass.data[DATA_MANAGER].aid_lock(self._entry_id):
             # Avoid gather here since it will be I/O bound anyways
             await aid_storage.async_initialize()
             await iid_storage.async_initialize()
