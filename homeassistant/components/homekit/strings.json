@@ -70,6 +70,20 @@
         }
       },
       "title": "Entities on {bridge} no longer match what it shares"
+    },
+    "option_conflict": {
+      "fix_flow": {
+        "step": {
+          "init": {
+            "data": {
+              "entry_id": "Settings to use"
+            },
+            "description": "Before Apple Home, each bridge and accessory had its own settings for {name}, and these use different ones:\n\n{entries}\n\nEach keeps its own until you choose. Pick the one whose settings to use for all of them. In the Apple Home app, the others then change to match.",
+            "title": "Choose the settings of {name}"
+          }
+        }
+      },
+      "title": "{name} has different settings on different bridges"
     }
   },
   "options": {

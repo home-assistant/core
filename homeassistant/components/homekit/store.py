@@ -22,6 +22,7 @@ class StoredData(TypedDict):
     main_bridge: str | None
     bridges: dict[str, list[str]]
     entity_config: dict[str, dict[str, Any]]
+    entity_config_overrides: dict[str, dict[str, dict[str, Any]]]
     paused: bool
     imported_yaml: list[str]
 
@@ -43,6 +44,11 @@ class AppleHomeData:
     bridges: dict[str, list[str]] = field(default_factory=dict)
     # The HomeKit options of each entity, wherever it is shared
     entity_config: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Options of an entity a bridge or accessory had of its own before Apple
+    # Home, kept until the user picks one set in a repair
+    entity_config_overrides: dict[str, dict[str, dict[str, Any]]] = field(
+        default_factory=dict
+    )
     # Whether Apple Home is switched off, which stops every bridge and accessory
     paused: bool = False
     # The YAML bridges imported once, by name and port, also after their
@@ -61,6 +67,7 @@ class AppleHomeData:
                 for entry_id, entities in data["bridges"].items()
             },
             entity_config=data["entity_config"],
+            entity_config_overrides=data["entity_config_overrides"],
             paused=data["paused"],
             imported_yaml=set(data["imported_yaml"]),
         )
@@ -75,6 +82,7 @@ class AppleHomeData:
                 entry_id: list(entities) for entry_id, entities in self.bridges.items()
             },
             "entity_config": self.entity_config,
+            "entity_config_overrides": self.entity_config_overrides,
             "paused": self.paused,
             "imported_yaml": sorted(self.imported_yaml),
         }
