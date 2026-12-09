@@ -56,13 +56,10 @@ from .aidmanager import AccessoryAidStorage
 from .consolidation import Consolidation, plan_consolidation
 from .const import (
     BRIDGE_NAME,
-    CAMERA_MODE_SECURE_VIDEO,
     CONF_ADVERTISE_IP,
-    CONF_CAMERA_MODE,
     CONF_ENTITY_CONFIG,
     CONF_FILTER,
     CONF_HOMEKIT_MODE,
-    CONF_LINKED_MOTION_SENSOR,
     CONF_RULES,
     CONF_UNIQUE_LINKED_SENSORS,
     CONF_VIDEO_CODEC,
@@ -82,7 +79,6 @@ from .const import (
     SuggestionReason,
     Unmatched,
 )
-from .linked_sensors import async_detect_linked_sensors
 from .models import EntryNotCreated, HomeKitConfigEntry, loaded_entry_data
 from .repairs import (
     async_create_new_bridge_issue,
@@ -1153,14 +1149,14 @@ class AppleHomeManager:
                 for entry_id in bridged_on
                 if (entry := self.hass.config_entries.async_get_entry(entry_id))
             )
-        # One from a bridge keeps what it used there
+        # A new camera streams as it is; one from a bridge keeps what it used there
         camera_defaults = (
             not bridged_on
             and entity_id not in self.data.entity_config
             and split_entity_id(entity_id)[0] == CAMERA_DOMAIN
         )
         if camera_defaults:
-            self.data.entity_config[entity_id] = self._new_camera_config(entity_id)
+            self.data.entity_config[entity_id] = {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY}
         try:
             entry = await self._async_create_entry("accessory", flow_data)
         except EntryNotCreated:
@@ -1204,21 +1200,6 @@ class AppleHomeManager:
             self._async_unassign([entity_id], bridged_on)
             self._store.async_schedule_save()
         await self.async_reconcile(bridged_on)
-
-    def _new_camera_config(self, entity_id: str) -> dict[str, Any]:
-        """Return the options of a camera paired on its own for the first time.
-
-        It streams as it is, and records with HomeKit Secure Video when its
-        device has a motion sensor, which is kept so adding a second one to
-        the device later does not leave recording without one.
-        """
-        config: dict[str, Any] = {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY}
-        if motion := async_detect_linked_sensors(self.hass, entity_id).get(
-            CONF_LINKED_MOTION_SENSOR
-        ):
-            config[CONF_LINKED_MOTION_SENSOR] = motion
-            config[CONF_CAMERA_MODE] = CAMERA_MODE_SECURE_VIDEO
-        return config
 
     @callback
     def async_remove_bridge(self, entry: HomeKitConfigEntry) -> None:
