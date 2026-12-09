@@ -748,7 +748,7 @@ class ZWaveListSensor(ZwaveSensor):
     def should_rediscover_on_metadata_update(self) -> bool:
         """Check if metadata states have changed."""
         return list(self.info.primary_value.metadata.states.values()) != (
-            self._attr_options or []
+            self.options or []
         )
 
     @property
@@ -800,7 +800,7 @@ class NewZWaveListSensor(ZWaveBaseEntity, SensorEntity):
     def should_rediscover_on_metadata_update(self) -> bool:
         """Check if metadata states have changed."""
         return list(self.info.primary_value.metadata.states.values()) != (
-            self._attr_options or []
+            self.options or []
         )
 
     @property
