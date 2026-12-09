@@ -715,11 +715,9 @@ class AppleHomeManager:
         if CONF_RULES in entry.options:
             return
         try:
+            paired = await self._async_paired(entry)
             rules, shared = async_rules_from_legacy_config(
-                self.hass,
-                entry_config(entry),
-                await self._async_paired(entry),
-                self.capacity(entry.entry_id),
+                self.hass, entry_config(entry), paired, self.capacity(entry.entry_id)
             )
         except Exception:
             _LOGGER.exception(
@@ -733,7 +731,8 @@ class AppleHomeManager:
         data = self.data
         # Home Assistant took over before it converted, so Apple Home's rules
         # keep what it shares and picks, as taking over does for the others;
-        # what went to another bridge meanwhile stays there
+        # what it had paired stays, and what went to another bridge
+        # meanwhile stays there
         if data.management == MANAGEMENT_AUTO:
             elsewhere = {
                 entity_id
@@ -741,7 +740,12 @@ class AppleHomeManager:
                 if entry_id != entry.entry_id
                 for entity_id in entities
             }
-            shared = [entity_id for entity_id in shared if entity_id not in elsewhere]
+            paired_set = set(paired)
+            shared = [
+                entity_id
+                for entity_id in shared
+                if entity_id in paired_set or entity_id not in elsewhere
+            ]
             data.rules = data.rules.with_always(
                 async_merge_exceptions(
                     self.hass,
@@ -1927,11 +1931,13 @@ class AppleHomeManager:
                 or not async_state_is_bridgeable(state)
             ):
                 continue
-            if entry_is_hidden(lookup.entry(entity_id)):
-                continue
+            # A hidden one a bridge shares, as named, still works best on its own
             if entity_id in bridged:
                 reason = SuggestionReason.ON_BRIDGE
-            elif entity_id in self.data.dismissed_suggestions:
+            elif (
+                entry_is_hidden(lookup.entry(entity_id))
+                or entity_id in self.data.dismissed_suggestions
+            ):
                 continue
             else:
                 reason = SuggestionReason.NOT_SHARED
