@@ -187,6 +187,74 @@ async def test_flow_discovered_devices(hass: HomeAssistant) -> None:
         assert result["result"].unique_id == MAC
 
 
+def _discovered_services(devices: list[tuple[str, int]]) -> list[MagicMock]:
+    """Return discovered services without scopes, for an EPR and port each."""
+    services = []
+    for epr, port in devices:
+        service = MagicMock()
+        service.getXAddrs = MagicMock(
+            return_value=[f"http://{HOST}:{port}/onvif/device_service"]
+        )
+        service.getEPR = MagicMock(return_value=epr)
+        service.getScopes = MagicMock(return_value=[])
+        services.append(service)
+    return services
+
+
+async def test_flow_discovered_devices_sharing_host(hass: HomeAssistant) -> None:
+    """Test devices on one host are told apart by their port."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with (
+        patch(
+            "homeassistant.components.onvif.config_flow.get_device"
+        ) as mock_onvif_camera,
+        patch(
+            "homeassistant.components.onvif.config_flow.WSDiscovery"
+        ) as mock_discovery,
+        patch("homeassistant.components.onvif.ONVIFDevice") as mock_device,
+        patch("homeassistant.components.onvif.async_setup_entry", return_value=True),
+    ):
+        setup_mock_onvif_camera(mock_onvif_camera)
+        mock_discovery.return_value.searchServices = MagicMock(
+            return_value=_discovered_services(
+                [("urn:uuid:cam1", 8081), ("urn:uuid:cam2", 8083)]
+            )
+        )
+        setup_mock_device(mock_device)
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={"auto": True}
+        )
+        assert result["step_id"] == "device"
+        assert result["data_schema"].schema[config_flow.CONF_HOST].container == {
+            "Manually configure ONVIF device": "Manually configure ONVIF device",
+            "1.2.3.4:8081": "urn:uuid:cam1 (1.2.3.4:8081)",
+            "1.2.3.4:8083": "urn:uuid:cam2 (1.2.3.4:8083)",
+        }
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={config_flow.CONF_HOST: "1.2.3.4:8081"}
+        )
+        assert result["step_id"] == "configure"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={
+                config_flow.CONF_USERNAME: USERNAME,
+                config_flow.CONF_PASSWORD: PASSWORD,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == MAC
+    assert result["data"][config_flow.CONF_NAME] == "urn:uuid:cam1"
+    assert result["data"][config_flow.CONF_PORT] == 8081
+
+
 async def test_flow_discovered_devices_ignore_configured_manual_input(
     hass: HomeAssistant,
 ) -> None:
