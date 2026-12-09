@@ -109,8 +109,8 @@
       },
       "entry_type": "Live voice agent",
       "initiate_flow": {
-        "reconfigure": "Reconfigure Live voice agent",
-        "user": "Add Live voice agent"
+        "reconfigure": "Reconfigure live voice agent",
+        "user": "Add live voice agent"
       },
       "step": {
         "set_options": {
