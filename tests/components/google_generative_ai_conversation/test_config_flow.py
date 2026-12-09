@@ -29,6 +29,7 @@ from homeassistant.components.google_generative_ai_conversation.const import (
     CONF_VOICE,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONVERSATION_NAME,
+    DEFAULT_LIVE_NAME,
     DEFAULT_STT_NAME,
     DEFAULT_TTS_NAME,
     DOMAIN,
@@ -188,6 +189,12 @@ async def test_form(hass: HomeAssistant) -> None:
             "subentry_type": "stt",
             "data": RECOMMENDED_STT_OPTIONS,
             "title": DEFAULT_STT_NAME,
+            "unique_id": None,
+        },
+        {
+            "subentry_type": "live",
+            "data": RECOMMENDED_LIVE_OPTIONS,
+            "title": DEFAULT_LIVE_NAME,
             "unique_id": None,
         },
     ]
