@@ -264,7 +264,16 @@ class AppleHomeManager:
 
         @callback
         def _state_added(event: Event[EventStateChangedData]) -> None:
-            self._added_states.add(event.data["entity_id"])
+            entity_id = event.data["entity_id"]
+            self._added_states.add(entity_id)
+            # An accessory whose entity was gone while it started starts now,
+            # which also takes a moved entity off its bridges
+            if (
+                (entry := self.accessory_entries().get(entity_id))
+                and (entry_data := loaded_entry_data(hass, entry.entry_id))
+                and entry_data.homekit.start_stalled
+            ):
+                hass.config_entries.async_schedule_reload(entry.entry_id)
             _schedule(event)
 
         @callback
@@ -392,7 +401,7 @@ class AppleHomeManager:
     ) -> None:
         """Rename an entity in the aids of a bridge that is not running."""
         # One at a time, so renames do not save over each other
-        async with self._aid_locks.setdefault(entry_id, asyncio.Lock()):
+        async with self.aid_lock(entry_id):
             aid_storage = AccessoryAidStorage(self.hass, entry_id)
             try:
                 await aid_storage.async_initialize()
@@ -405,6 +414,10 @@ class AppleHomeManager:
                 return
             if aid_storage.async_rename_entity_id(old_entity_id, new_entity_id):
                 await aid_storage.async_save()
+
+    def aid_lock(self, entry_id: str) -> asyncio.Lock:
+        """Return the lock for the stored accessory types and IDs of an entry."""
+        return self._aid_locks.setdefault(entry_id, asyncio.Lock())
 
     @callback
     def _async_track(self, entry_id: str, target: Coroutine[Any, Any, None]) -> None:
@@ -702,6 +715,13 @@ class AppleHomeManager:
         # An accessory removed on the integrations page frees its entity
         if change in (ConfigEntryChange.ADDED, ConfigEntryChange.REMOVED):
             self.async_schedule_reconcile()
+        # One that ran before its entry counted as loaded missed its start
+        if (
+            entry.entry_id in self.data.pending_moves
+            and (entry_data := loaded_entry_data(self.hass, entry.entry_id))
+            and entry_data.homekit.status == STATUS_RUNNING
+        ):
+            self.hass.async_create_task(self._async_finish_move(entry.entry_id))
         self.async_notify()
 
     def _bridge_entries(self) -> list[HomeKitConfigEntry]:
@@ -879,8 +899,9 @@ class AppleHomeManager:
             for entry_id in unused:
                 self.data.bridges.pop(entry_id, None)
         for entry_id in unused:
-            # One paired while another was being removed stays
-            if not self._unpaired(entry_id):
+            # One paired while another was being removed stays, and so does
+            # one once the user manages the bridges
+            if self.data.management != MANAGEMENT_AUTO or not self._unpaired(entry_id):
                 self.data.bridges.setdefault(entry_id, [])
                 continue
             await self._async_remove_entry(entry_id)
@@ -1337,15 +1358,17 @@ class AppleHomeManager:
             raise
         self.data.dismissed_suggestions.discard(entity_id)
         self._store.async_schedule_save()
-        # The bridged copy and its options stay until the accessory runs
+        # The bridged copy and its options stay until the accessory runs, also
+        # when Home Assistant stops meanwhile
+        if bridged_on:
+            self.data.pending_moves.add(entry.entry_id)
+            self._store.async_schedule_save()
         if bridged_on and not await self.async_wait_running(entry.entry_id):
             _LOGGER.warning(
                 "%s did not start on its own yet, so it stays on its bridge until"
                 " it does",
                 entity_id,
             )
-            self.data.pending_moves.add(entry.entry_id)
-            self._store.async_schedule_save()
             return entry
         await self._async_finish_move(entry.entry_id)
         return entry
@@ -1550,7 +1573,8 @@ class AppleHomeManager:
     def _plan_consolidation(self, extra: int) -> Consolidation:
         """Plan how the bridges fill up once Home Assistant manages them.
 
-        Disabled bridges keep what they have, as they cannot take more.
+        Disabled bridges keep what they have, as they cannot take more, and so
+        do legacy ones not converted yet, as what they share is not known.
         """
         data = self.data
         main = data.main_bridge
@@ -1560,6 +1584,7 @@ class AppleHomeManager:
             if entry_id
             and (entry := self.hass.config_entries.async_get_entry(entry_id))
             and entry.disabled_by is None
+            and CONF_RULES in entry.options
         ]
         return plan_consolidation(
             data.bridges,
@@ -1613,10 +1638,17 @@ class AppleHomeManager:
             self._async_drop_bridge(entry_id)
         for entry_id, entities in plan.entities.items():
             data.bridges[entry_id] = entities
+        # A moved entity keeps the options its bridge had of its own
+        overrides = data.entity_config_overrides
+        for entity_id, (source, target) in plan.moves.items():
+            if (options := overrides.get(source, {}).pop(entity_id, None)) is not None:
+                overrides.setdefault(target, {})[entity_id] = options
         data.management = MANAGEMENT_AUTO
         data.rules = rules
         # Saved before the merged bridges and their pairings go
         await self._store.async_save()
+        # Before the bridges sync, so moved accessories start with them
+        await self.async_push_entity_config()
         devices: dict[str, list[str]] = {}
         for device_id, target_id in plan.device_moves.items():
             devices.setdefault(target_id, []).append(device_id)
@@ -1650,7 +1682,7 @@ class AppleHomeManager:
             if accessory_type is None:
                 continue
             # One at a time with renames, so neither saves over the other
-            async with self._aid_locks.setdefault(target_id, asyncio.Lock()):
+            async with self.aid_lock(target_id):
                 target = await self._async_aid_storage(target_id)
                 target.async_set_accessory_type(entity_id, accessory_type)
                 # Saved now, as renaming the bridge reloads it before a later save
@@ -1812,3 +1844,5 @@ class AppleHomeManager:
         if enabled:
             # Add the bridge that was held back while switched off
             self.async_schedule_reconcile()
+        # Also when no bridge reloaded, which would have told the page
+        self.async_notify()
