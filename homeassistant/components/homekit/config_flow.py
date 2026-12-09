@@ -45,30 +45,63 @@ from homeassistant.loader import async_get_integrations
 from .const import (
     CAMERA_MODE_STANDARD,
     CAMERA_MODES,
+    CONF_ANALYZEDURATION,
     CONF_CAMERA_MODE,
     CONF_ENTITY_CONFIG,
     CONF_EXCLUDE_ACCESSORY_MODE,
+    CONF_FFMPEG_ADVANCED,
     CONF_FILTER,
+    CONF_FPSPROBESIZE,
     CONF_HOMEKIT_MODE,
+    CONF_PROBESIZE,
+    CONF_SCAN_ALL_PMTS,
     CONF_SUPPORT_AUDIO,
     CONF_VIDEO_CODEC,
+    DEFAULT_ANALYZEDURATION,
     DEFAULT_CONFIG_FLOW_PORT,
+    DEFAULT_FPSPROBESIZE,
     DEFAULT_HOMEKIT_MODE,
+    DEFAULT_PROBESIZE,
+    DEFAULT_SCAN_ALL_PMTS,
     DOMAIN,
     HOMEKIT_MODE_ACCESSORY,
     HOMEKIT_MODE_BRIDGE,
     HOMEKIT_MODES,
+    SCAN_ALL_PMTS_OPTIONS,
     SHORT_BRIDGE_NAME,
     TYPE_HEATER_COOLER,
     TYPE_THERMOSTAT,
     VIDEO_CODEC_COPY,
 )
 from .models import HomeKitConfigEntry, HomeKitEntryData
-from .util import async_find_next_available_port, state_needs_accessory_mode
+from .util import (
+    async_find_next_available_port,
+    format_ffmpeg_analyzeduration,
+    format_ffmpeg_probesize,
+    parse_ffmpeg_analyzeduration,
+    parse_ffmpeg_probesize,
+    state_needs_accessory_mode,
+)
 
 CONF_CAMERA_AUDIO = "camera_audio"
 CONF_CAMERA_COPY = "camera_copy"
+CONF_FFMPEG_ADVANCED_SETUP = "ffmpeg_advanced_setup"
 CONF_INCLUDE_EXCLUDE_MODE = "include_exclude_mode"
+
+FFMPEG_ADVANCED_ENTITY_KEYS = (
+    CONF_FFMPEG_ADVANCED,
+    CONF_SCAN_ALL_PMTS,
+    CONF_FPSPROBESIZE,
+    CONF_ANALYZEDURATION,
+    CONF_PROBESIZE,
+)
+
+
+def _clear_ffmpeg_advanced(entity_config: dict[str, Any]) -> None:
+    """Remove advanced ffmpeg options from a camera entity config."""
+    for key in FFMPEG_ADVANCED_ENTITY_KEYS:
+        entity_config.pop(key, None)
+
 
 CLIMATE_TYPE_AUTOMATIC = "automatic"
 # Display names for the accessory classes a climate entity can use
@@ -405,6 +438,7 @@ class OptionsFlowHandler(OptionsFlow):
         self.hk_options: dict[str, Any] = {}
         self.included_cameras: list[str] = []
         self.included_climates: list[str] = []
+        self._camera_advanced_index = 0
         # Maps the displayed climate field label back to its entity id.
         self._climate_choices: dict[str, str] = {}
 
@@ -555,6 +589,8 @@ class OptionsFlowHandler(OptionsFlow):
 
         if user_input is not None:
             all_entity_config = hk_options[CONF_ENTITY_CONFIG]
+            advanced_setup = user_input.get(CONF_FFMPEG_ADVANCED_SETUP, False)
+            hk_options.pop(CONF_FFMPEG_ADVANCED_SETUP, None)
             for entity_id in self.included_cameras:
                 entity_config = all_entity_config.setdefault(entity_id, {})
 
@@ -574,9 +610,15 @@ class OptionsFlowHandler(OptionsFlow):
                 else:
                     entity_config.pop(CONF_CAMERA_MODE, None)
 
+                if not advanced_setup:
+                    _clear_ffmpeg_advanced(entity_config)
+
                 if not entity_config:
                     all_entity_config.pop(entity_id)
 
+            if advanced_setup:
+                self._camera_advanced_index = 0
+                return await self.async_step_camera_advanced()
             return await self.async_step_climate()
 
         cameras_with_audio = []
@@ -614,8 +656,112 @@ class OptionsFlowHandler(OptionsFlow):
                     )
                 )
             )
+        advanced_configured = any(
+            all_entity_config.get(entity_id, {}).get(CONF_FFMPEG_ADVANCED, False)
+            for entity_id in self.included_cameras
+        )
+        schema[
+            probatio.Optional(CONF_FFMPEG_ADVANCED_SETUP, default=advanced_configured)
+        ] = selector.BooleanSelector()
         data_schema = probatio.Schema(schema)
         return self.async_show_form(step_id="cameras", data_schema=data_schema)
+
+    async def async_step_camera_advanced(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure the advanced ffmpeg input values for one camera."""
+        if self._camera_advanced_index >= len(self.included_cameras):
+            return await self.async_step_climate()
+
+        entity_id = self.included_cameras[self._camera_advanced_index]
+        all_entity_config = self.hk_options.setdefault(CONF_ENTITY_CONFIG, {})
+        entity_config = all_entity_config.get(entity_id, {})
+
+        errors: dict[str, str] = {}
+        analyzeduration = DEFAULT_ANALYZEDURATION
+        probesize = DEFAULT_PROBESIZE
+        if user_input is not None:
+            try:
+                analyzeduration = parse_ffmpeg_analyzeduration(
+                    user_input.get(CONF_ANALYZEDURATION, DEFAULT_ANALYZEDURATION)
+                )
+            except ValueError:
+                errors[CONF_ANALYZEDURATION] = "invalid_analyzeduration"
+            try:
+                probesize = parse_ffmpeg_probesize(
+                    user_input.get(CONF_PROBESIZE, DEFAULT_PROBESIZE)
+                )
+            except ValueError:
+                errors[CONF_PROBESIZE] = "invalid_probesize"
+            if not errors:
+                entity_config[CONF_FFMPEG_ADVANCED] = True
+                entity_config[CONF_SCAN_ALL_PMTS] = user_input.get(
+                    CONF_SCAN_ALL_PMTS, DEFAULT_SCAN_ALL_PMTS
+                )
+                entity_config[CONF_FPSPROBESIZE] = int(
+                    user_input.get(CONF_FPSPROBESIZE, DEFAULT_FPSPROBESIZE)
+                )
+                entity_config[CONF_ANALYZEDURATION] = analyzeduration
+                entity_config[CONF_PROBESIZE] = probesize
+                all_entity_config[entity_id] = entity_config
+                self._camera_advanced_index += 1
+                return await self.async_step_camera_advanced()
+
+        submitted = user_input or {}
+        state = self.hass.states.get(entity_id)
+        name = (state.name if state else None) or entity_id
+        schema: dict[probatio.Marker, selector.Selector] = {
+            probatio.Optional(
+                CONF_SCAN_ALL_PMTS,
+                default=submitted.get(
+                    CONF_SCAN_ALL_PMTS,
+                    entity_config.get(CONF_SCAN_ALL_PMTS, DEFAULT_SCAN_ALL_PMTS),
+                ),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=SCAN_ALL_PMTS_OPTIONS,
+                    translation_key=CONF_SCAN_ALL_PMTS,
+                )
+            ),
+            probatio.Optional(
+                CONF_FPSPROBESIZE,
+                default=submitted.get(
+                    CONF_FPSPROBESIZE,
+                    entity_config.get(CONF_FPSPROBESIZE, DEFAULT_FPSPROBESIZE),
+                ),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=0,
+                    max=10000,
+                    step=1,
+                    mode=selector.NumberSelectorMode.BOX,
+                )
+            ),
+            probatio.Optional(
+                CONF_ANALYZEDURATION,
+                default=submitted.get(
+                    CONF_ANALYZEDURATION,
+                    format_ffmpeg_analyzeduration(
+                        entity_config.get(CONF_ANALYZEDURATION, DEFAULT_ANALYZEDURATION)
+                    ),
+                ),
+            ): selector.TextSelector(),
+            probatio.Optional(
+                CONF_PROBESIZE,
+                default=submitted.get(
+                    CONF_PROBESIZE,
+                    format_ffmpeg_probesize(
+                        entity_config.get(CONF_PROBESIZE, DEFAULT_PROBESIZE)
+                    ),
+                ),
+            ): selector.TextSelector(),
+        }
+        return self.async_show_form(
+            step_id="camera_advanced",
+            data_schema=probatio.Schema(schema),
+            description_placeholders={"name": name},
+            errors=errors,
+        )
 
     async def async_step_accessory(
         self, user_input: dict[str, Any] | None = None

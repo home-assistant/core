@@ -10,9 +10,20 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant import config_entries
 from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.const import (
+    CONF_ANALYZEDURATION,
+    CONF_FFMPEG_ADVANCED,
     CONF_FILTER,
+    CONF_FPSPROBESIZE,
+    CONF_PROBESIZE,
+    CONF_SCAN_ALL_PMTS,
     DOMAIN,
     SHORT_BRIDGE_NAME,
+)
+from homeassistant.components.homekit.util import (
+    format_ffmpeg_analyzeduration,
+    format_ffmpeg_probesize,
+    parse_ffmpeg_analyzeduration,
+    parse_ffmpeg_probesize,
 )
 from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_IMPORT, ConfigFlowResult
 from homeassistant.const import CONF_NAME, CONF_PORT, EntityCategory
@@ -929,6 +940,7 @@ async def test_options_flow_include_mode_with_cameras(hass: HomeAssistant) -> No
     assert result2["data_schema"]({}) == {
         "camera_copy": ["camera.native_h264"],
         "camera_audio": [],
+        "ffmpeg_advanced_setup": False,
     }
     schema = result2["data_schema"].schema
     assert _get_schema_default(schema, "camera_copy") == ["camera.native_h264"]
@@ -1001,6 +1013,214 @@ async def test_options_flow_with_camera_secure_video(hass: HomeAssistant) -> Non
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert config_entry.options["entity_config"] == {}
+
+
+async def test_options_flow_with_camera_advanced_ffmpeg(hass: HomeAssistant) -> None:
+    """Test per-camera advanced ffmpeg input options in accessory mode."""
+    config_entry = _mock_config_entry_with_options_populated()
+    config_entry.add_to_hass(hass)
+    hass.states.async_set("camera.front", "idle")
+
+    result = await _async_options_flow_to_cameras(hass, config_entry)
+    schema_keys = [str(key) for key in result["data_schema"].schema]
+    assert schema_keys.index("camera_mode") < schema_keys.index("ffmpeg_advanced_setup")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"camera_mode": "standard", "ffmpeg_advanced_setup": True},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "camera_advanced"
+    assert {str(key) for key in result["data_schema"].schema} == {
+        "scan_all_pmts",
+        "fpsprobesize",
+        "analyzeduration",
+        "probesize",
+    }
+    assert _get_schema_default(result["data_schema"].schema, "probesize") == "5M"
+    assert _get_schema_default(result["data_schema"].schema, "analyzeduration") == "0"
+    assert (
+        result["description_placeholders"]["name"]
+        == hass.states.get("camera.front").name
+    )
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "scan_all_pmts": "enabled",
+            "fpsprobesize": 100,
+            "analyzeduration": "5s",
+            "probesize": "128KiB",
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options["entity_config"] == {
+        "camera.front": {
+            CONF_FFMPEG_ADVANCED: True,
+            CONF_SCAN_ALL_PMTS: "enabled",
+            CONF_FPSPROBESIZE: 100,
+            CONF_ANALYZEDURATION: 5000000,
+            CONF_PROBESIZE: 131072,
+        }
+    }
+    assert "ffmpeg_advanced_setup" not in config_entry.options
+
+    # Re-open: the master toggle follows the stored per-camera configuration.
+    result = await _async_options_flow_to_cameras(hass, config_entry)
+    assert (
+        _get_schema_default(result["data_schema"].schema, "ffmpeg_advanced_setup")
+        is True
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"camera_mode": "standard", "ffmpeg_advanced_setup": False},
+    )
+    while result["type"] is FlowResultType.FORM:
+        assert result["step_id"] in ("climate", "bridged_device_triggers")
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input={}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options["entity_config"] == {}
+    assert "ffmpeg_advanced_setup" not in config_entry.options
+
+    # Re-open: no advanced configuration remains, so the toggle defaults off.
+    result = await _async_options_flow_to_cameras(hass, config_entry)
+    assert (
+        _get_schema_default(result["data_schema"].schema, "ffmpeg_advanced_setup")
+        is False
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"camera_mode": "standard"}
+    )
+    while result["type"] is FlowResultType.FORM:
+        assert result["step_id"] in ("climate", "bridged_device_triggers")
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input={}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_options_flow_advanced_setup_off_clears_config(
+    hass: HomeAssistant,
+) -> None:
+    """Test turning the setup toggle off clears existing advanced options."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
+        options={
+            "mode": "accessory",
+            "filter": {"include_entities": ["camera.front"]},
+            "entity_config": {
+                "camera.front": {
+                    CONF_FFMPEG_ADVANCED: True,
+                    CONF_SCAN_ALL_PMTS: "enabled",
+                    CONF_FPSPROBESIZE: 100,
+                    CONF_ANALYZEDURATION: 5000000,
+                    CONF_PROBESIZE: 131072,
+                }
+            },
+        },
+    )
+    config_entry.add_to_hass(hass)
+    hass.states.async_set("camera.front", "idle")
+
+    result = await _async_options_flow_to_cameras(hass, config_entry)
+    assert (
+        _get_schema_default(result["data_schema"].schema, "ffmpeg_advanced_setup")
+        is True
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"camera_mode": "standard", "ffmpeg_advanced_setup": False},
+    )
+    while result["type"] is FlowResultType.FORM:
+        assert result["step_id"] in ("climate", "bridged_device_triggers")
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input={}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options["entity_config"] == {}
+    assert "ffmpeg_advanced_setup" not in config_entry.options
+
+
+async def test_options_flow_camera_advanced_per_camera(
+    hass: HomeAssistant,
+) -> None:
+    """Test advanced ffmpeg options are stored per camera in bridge mode."""
+    config_entry = _mock_config_entry_with_options_populated()
+    config_entry.add_to_hass(hass)
+    hass.states.async_set("camera.native_h264", "off")
+    hass.states.async_set("camera.transcode_h264", "off")
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"domains": ["camera"], "include_exclude_mode": "include"},
+    )
+    assert result["step_id"] == "include"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "entities": ["camera.native_h264", "camera.transcode_h264"],
+        },
+    )
+    assert result["step_id"] == "cameras"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"camera_copy": [], "ffmpeg_advanced_setup": True},
+    )
+    assert result["step_id"] == "camera_advanced"
+    assert (
+        result["description_placeholders"]["name"]
+        == hass.states.get("camera.native_h264").name
+    )
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "scan_all_pmts": "disabled",
+            "fpsprobesize": 1,
+            "analyzeduration": "2ms",
+            "probesize": "32KiB",
+        },
+    )
+    assert result["step_id"] == "camera_advanced"
+    assert (
+        result["description_placeholders"]["name"]
+        == hass.states.get("camera.transcode_h264").name
+    )
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "scan_all_pmts": "enabled",
+            "fpsprobesize": 3,
+            "analyzeduration": "4ms",
+            "probesize": "64KiB",
+        },
+    )
+    assert result["step_id"] == "bridged_device_triggers"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options["entity_config"] == {
+        "camera.native_h264": {
+            CONF_FFMPEG_ADVANCED: True,
+            CONF_SCAN_ALL_PMTS: "disabled",
+            CONF_FPSPROBESIZE: 1,
+            CONF_ANALYZEDURATION: 2000,
+            CONF_PROBESIZE: 32768,
+        },
+        "camera.transcode_h264": {
+            CONF_FFMPEG_ADVANCED: True,
+            CONF_SCAN_ALL_PMTS: "enabled",
+            CONF_FPSPROBESIZE: 3,
+            CONF_ANALYZEDURATION: 4000,
+            CONF_PROBESIZE: 65536,
+        },
+    }
 
 
 async def test_options_flow_with_camera_audio(hass: HomeAssistant) -> None:
@@ -1123,6 +1343,7 @@ async def test_options_flow_with_camera_audio(hass: HomeAssistant) -> None:
     assert result2["data_schema"]({}) == {
         "camera_copy": [],
         "camera_audio": ["camera.audio"],
+        "ffmpeg_advanced_setup": False,
     }
     schema = result2["data_schema"].schema
     assert _get_schema_default(schema, "camera_audio") == ["camera.audio"]
@@ -1947,3 +2168,113 @@ async def test_options_flow_climate_step_with_whole_domain_included(
         "entity_config": {"climate.new": {"type": "heater_cooler"}},
     }
     await hass.config_entries.async_unload(config_entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("131072", 131072),
+        ("32B", 32),
+        ("128K", 128000),
+        ("5M", 5000000),
+        ("128KiB", 131072),
+        ("1MiB", 1048576),
+        ("1.5KiB", 1536),
+    ],
+)
+def test_parse_ffmpeg_probesize(value: str, expected: int) -> None:
+    """Test probe sizes with byte units are converted to bytes."""
+    assert parse_ffmpeg_probesize(value) == expected
+
+
+@pytest.mark.parametrize("value", ["31", "1", "101M", "abc", "12XiB", "-1"])
+def test_parse_ffmpeg_probesize_invalid(value: str) -> None:
+    """Test invalid probe sizes are rejected."""
+    with pytest.raises(ValueError):
+        parse_ffmpeg_probesize(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("0", 0),
+        ("1000000", 1000000),
+        ("1000ms", 1000000),
+        ("1s", 1000000),
+        ("2ms", 2000),
+        ("1.5s", 1500000),
+        ("500us", 500),
+    ],
+)
+def test_parse_ffmpeg_analyzeduration(value: str, expected: int) -> None:
+    """Test durations with time units are converted to microseconds."""
+    assert parse_ffmpeg_analyzeduration(value) == expected
+
+
+@pytest.mark.parametrize("value", ["61s", "abc", "1m", "-1"])
+def test_parse_ffmpeg_analyzeduration_invalid(value: str) -> None:
+    """Test invalid durations are rejected."""
+    with pytest.raises(ValueError):
+        parse_ffmpeg_analyzeduration(value)
+
+
+def test_format_ffmpeg_quantities() -> None:
+    """Test stored values are shown with the largest exact unit."""
+    assert format_ffmpeg_probesize(5000000) == "5M"
+    assert format_ffmpeg_probesize(131072) == "128KiB"
+    assert format_ffmpeg_probesize(1024) == "1KiB"
+    assert format_ffmpeg_probesize(32) == "32"
+    assert format_ffmpeg_analyzeduration(0) == "0"
+    assert format_ffmpeg_analyzeduration(5000000) == "5s"
+    assert format_ffmpeg_analyzeduration(2000) == "2ms"
+    assert format_ffmpeg_analyzeduration(1500) == "1500"
+
+
+async def test_options_flow_camera_advanced_unit_error(
+    hass: HomeAssistant,
+) -> None:
+    """Test invalid units keep the form open with an error."""
+    config_entry = _mock_config_entry_with_options_populated()
+    config_entry.add_to_hass(hass)
+    hass.states.async_set("camera.front", "idle")
+
+    result = await _async_options_flow_to_cameras(hass, config_entry)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"camera_mode": "standard", "ffmpeg_advanced_setup": True},
+    )
+    assert result["step_id"] == "camera_advanced"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "scan_all_pmts": "auto",
+            "fpsprobesize": 0,
+            "analyzeduration": "soon",
+            "probesize": "128KiB",
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "camera_advanced"
+    assert result["errors"] == {"analyzeduration": "invalid_analyzeduration"}
+    assert _get_schema_default(result["data_schema"].schema, "probesize") == "128KiB"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "scan_all_pmts": "auto",
+            "fpsprobesize": 0,
+            "analyzeduration": "1s",
+            "probesize": "1MiB",
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options["entity_config"] == {
+        "camera.front": {
+            CONF_FFMPEG_ADVANCED: True,
+            CONF_SCAN_ALL_PMTS: "auto",
+            CONF_FPSPROBESIZE: 0,
+            CONF_ANALYZEDURATION: 1000000,
+            CONF_PROBESIZE: 1048576,
+        }
+    }

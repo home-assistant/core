@@ -43,14 +43,19 @@ from homeassistant.components.homekit.const import (
     CAMERA_MODE_STANDARD,
     CHAR_MOTION_DETECTED,
     CHAR_PROGRAMMABLE_SWITCH_EVENT,
+    CONF_ANALYZEDURATION,
     CONF_AUDIO_CODEC,
     CONF_AUDIO_PACKET_SIZE,
     CONF_CAMERA_MODE,
+    CONF_FFMPEG_ADVANCED,
+    CONF_FPSPROBESIZE,
     CONF_LINKED_DOORBELL_SENSOR,
     CONF_LINKED_MOTION_SENSOR,
     CONF_MAX_FPS,
     CONF_MAX_HEIGHT,
     CONF_MAX_WIDTH,
+    CONF_PROBESIZE,
+    CONF_SCAN_ALL_PMTS,
     CONF_STREAM_SOURCE,
     CONF_SUPPORT_AUDIO,
     CONF_VIDEO_CODEC,
@@ -66,7 +71,9 @@ from homeassistant.components.homekit.type_cameras import (
     CONFIG_DEFAULTS,
     MOTION_EVENT_RESET_SECONDS,
     Camera,
+    ffmpeg_input_args,
     recording_ffmpeg_args,
+    with_input_flag,
 )
 from homeassistant.components.homekit.type_switches import Switch
 from homeassistant.const import (
@@ -1685,6 +1692,39 @@ RECORDING_CONTAINER = (
             + f" -map 0:a:0 {RECORDING_AUDIO} {RECORDING_CONTAINER}",
             id="source_filters_before_scaling",
         ),
+        pytest.param(
+            {
+                CONF_FFMPEG_ADVANCED: True,
+                CONF_SCAN_ALL_PMTS: "enabled",
+                CONF_FPSPROBESIZE: 100,
+                CONF_ANALYZEDURATION: 5000000,
+                CONF_PROBESIZE: 131072,
+                CONF_VIDEO_CODEC: VIDEO_CODEC_COPY,
+            },
+            "rtsp://cam",
+            True,
+            "-scan_all_pmts 1 -fpsprobesize 100 -analyzeduration 5000000 "
+            "-probesize 131072 -i rtsp://cam" + RECORDING_SILENT_INPUT,
+            f"-map 0:v:0 -c:v copy -map 1:a:0 {RECORDING_AUDIO} {RECORDING_CONTAINER}",
+            id="advanced_input_options_copy",
+        ),
+        pytest.param(
+            {
+                CONF_FFMPEG_ADVANCED: True,
+                CONF_SCAN_ALL_PMTS: "auto",
+                CONF_FPSPROBESIZE: 0,
+                CONF_ANALYZEDURATION: 0,
+                CONF_SUPPORT_AUDIO: True,
+            },
+            "-i rtsp://cam -vf hflip",
+            True,
+            "-fpsprobesize 0 -analyzeduration 0 -probesize 5000000 -i rtsp://cam",
+            RECORDING_TRANSCODE.replace(
+                RECORDING_SCALE, f"-vf 'hflip,{RECORDING_FILTER}'"
+            )
+            + f" -map 0:a:0 {RECORDING_AUDIO} {RECORDING_CONTAINER}",
+            id="advanced_input_options_with_source_filter",
+        ),
     ],
 )
 def test_recording_ffmpeg_args(
@@ -1698,6 +1738,54 @@ def test_recording_ffmpeg_args(
     assert recording_ffmpeg_args(
         {**CONFIG_DEFAULTS, **config}, RECORDING_SELECTION, source, audio_active
     ) == (expected_input, expected_output)
+
+
+def test_ffmpeg_input_args_disabled() -> None:
+    """Test advanced input options are empty unless enabled."""
+    assert ffmpeg_input_args({**CONFIG_DEFAULTS}) == ""
+
+
+def test_ffmpeg_input_args_scan_disabled() -> None:
+    """Test the advanced input options are built in the right order."""
+    assert (
+        ffmpeg_input_args(
+            {
+                **CONFIG_DEFAULTS,
+                CONF_FFMPEG_ADVANCED: True,
+                CONF_SCAN_ALL_PMTS: "disabled",
+                CONF_FPSPROBESIZE: 5,
+                CONF_ANALYZEDURATION: 10,
+                CONF_PROBESIZE: 131072,
+            }
+        )
+        == "-scan_all_pmts 0 -fpsprobesize 5 -analyzeduration 10 -probesize 131072"
+    )
+
+
+def test_ffmpeg_input_args_probesize_default() -> None:
+    """Test the probe size defaults to the ffmpeg value."""
+    assert (
+        ffmpeg_input_args(
+            {
+                **CONFIG_DEFAULTS,
+                CONF_FFMPEG_ADVANCED: True,
+            }
+        )
+        == "-fpsprobesize 0 -analyzeduration 0 -probesize 5000000"
+    )
+
+
+def test_with_input_flag_advanced_args_before_i() -> None:
+    """Test advanced input args are inserted before -i."""
+    assert (
+        with_input_flag("rtsp://cam", "-fpsprobesize 0")
+        == "-fpsprobesize 0 -i rtsp://cam"
+    )
+    assert (
+        with_input_flag("-rtsp_transport tcp -i rtsp://cam", "-analyzeduration 0")
+        == "-rtsp_transport tcp -analyzeduration 0 -i rtsp://cam"
+    )
+    assert with_input_flag("-i rtsp://cam") == "-i rtsp://cam"
 
 
 MOTION_SENSOR = "binary_sensor.motion"

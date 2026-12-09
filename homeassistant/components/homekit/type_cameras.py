@@ -54,14 +54,19 @@ from .accessories import TYPES, HomeDriver
 from .const import (
     CAMERA_MODE_SECURE_VIDEO,
     CHAR_MOTION_DETECTED,
+    CONF_ANALYZEDURATION,
     CONF_AUDIO_CODEC,
     CONF_AUDIO_MAP,
     CONF_AUDIO_PACKET_SIZE,
     CONF_CAMERA_MODE,
+    CONF_FFMPEG_ADVANCED,
+    CONF_FPSPROBESIZE,
     CONF_LINKED_MOTION_SENSOR,
     CONF_MAX_FPS,
     CONF_MAX_HEIGHT,
     CONF_MAX_WIDTH,
+    CONF_PROBESIZE,
+    CONF_SCAN_ALL_PMTS,
     CONF_STREAM_ADDRESS,
     CONF_STREAM_COUNT,
     CONF_STREAM_SOURCE,
@@ -70,19 +75,26 @@ from .const import (
     CONF_VIDEO_MAP,
     CONF_VIDEO_PACKET_SIZE,
     CONF_VIDEO_PROFILE_NAMES,
+    DEFAULT_ANALYZEDURATION,
     DEFAULT_AUDIO_CODEC,
     DEFAULT_AUDIO_MAP,
     DEFAULT_AUDIO_PACKET_SIZE,
     DEFAULT_CAMERA_MODE,
+    DEFAULT_FFMPEG_ADVANCED,
+    DEFAULT_FPSPROBESIZE,
     DEFAULT_MAX_FPS,
     DEFAULT_MAX_HEIGHT,
     DEFAULT_MAX_WIDTH,
+    DEFAULT_PROBESIZE,
+    DEFAULT_SCAN_ALL_PMTS,
     DEFAULT_STREAM_COUNT,
     DEFAULT_SUPPORT_AUDIO,
     DEFAULT_VIDEO_CODEC,
     DEFAULT_VIDEO_MAP,
     DEFAULT_VIDEO_PACKET_SIZE,
     DEFAULT_VIDEO_PROFILE_NAMES,
+    SCAN_ALL_PMTS_DISABLED,
+    SCAN_ALL_PMTS_ENABLED,
     SERV_MOTION_SENSOR,
     VIDEO_CODEC_COPY,
     VIDEO_CODEC_LIBX264,
@@ -163,11 +175,36 @@ RECORDING_FIRST_VIDEO_PACKET = 2
 RECORDING_STDERR_DRAIN_SECONDS = 1
 
 
-def with_input_flag(input_source: str) -> str:
+def ffmpeg_input_args(config: dict[str, Any]) -> str:
+    """Return optional ffmpeg input arguments for a camera."""
+    if not config.get(CONF_FFMPEG_ADVANCED, DEFAULT_FFMPEG_ADVANCED):
+        return ""
+    args: list[str] = []
+    scan_all_pmts = config.get(CONF_SCAN_ALL_PMTS, DEFAULT_SCAN_ALL_PMTS)
+    if scan_all_pmts == SCAN_ALL_PMTS_ENABLED:
+        args.extend(["-scan_all_pmts", "1"])
+    elif scan_all_pmts == SCAN_ALL_PMTS_DISABLED:
+        args.extend(["-scan_all_pmts", "0"])
+    args.extend(
+        [
+            "-fpsprobesize",
+            str(int(config.get(CONF_FPSPROBESIZE, DEFAULT_FPSPROBESIZE))),
+            "-analyzeduration",
+            str(int(config.get(CONF_ANALYZEDURATION, DEFAULT_ANALYZEDURATION))),
+            "-probesize",
+            str(int(config.get(CONF_PROBESIZE, DEFAULT_PROBESIZE))),
+        ]
+    )
+    return " ".join(args)
+
+
+def with_input_flag(input_source: str, input_args: str = "") -> str:
     """Return the ffmpeg input arguments for a stream source."""
-    if "-i " not in input_source:
-        return "-i " + input_source
-    return input_source
+    prefix = f"{input_args.strip()} " if input_args.strip() else ""
+    if "-i " in input_source:
+        source_prefix, _, source = input_source.partition("-i ")
+        return f"{source_prefix}{prefix}-i {source}"
+    return f"{prefix}-i {input_source}"
 
 
 def recording_ffmpeg_args(
@@ -180,7 +217,7 @@ def recording_ffmpeg_args(
     video = selected.video
     attributes = video.attributes[0]
     video_codec = config[CONF_VIDEO_CODEC]
-    input_args = shlex.split(with_input_flag(input_source))
+    input_args = shlex.split(with_input_flag(input_source, ffmpeg_input_args(config)))
     if video_codec == VIDEO_CODEC_COPY:
         # Fragments follow the camera GOP, the camera sets the keyframe interval.
         video_args = f"-map {config[CONF_VIDEO_MAP]} -c:v copy"
@@ -291,6 +328,11 @@ CONFIG_DEFAULTS = {
     CONF_VIDEO_PACKET_SIZE: DEFAULT_VIDEO_PACKET_SIZE,
     CONF_STREAM_COUNT: DEFAULT_STREAM_COUNT,
     CONF_CAMERA_MODE: DEFAULT_CAMERA_MODE,
+    CONF_FFMPEG_ADVANCED: DEFAULT_FFMPEG_ADVANCED,
+    CONF_SCAN_ALL_PMTS: DEFAULT_SCAN_ALL_PMTS,
+    CONF_FPSPROBESIZE: DEFAULT_FPSPROBESIZE,
+    CONF_ANALYZEDURATION: DEFAULT_ANALYZEDURATION,
+    CONF_PROBESIZE: DEFAULT_PROBESIZE,
 }
 
 
@@ -546,7 +588,7 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
         if not (input_source := await self._async_get_stream_source()):
             _LOGGER.error("Camera has no stream source")
             return False
-        input_source = with_input_flag(input_source)
+        input_source = with_input_flag(input_source, ffmpeg_input_args(self.config))
         video_profile = ""
         if self.config[CONF_VIDEO_CODEC] != VIDEO_CODEC_COPY:
             video_profile = (
