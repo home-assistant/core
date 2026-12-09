@@ -77,9 +77,12 @@ def wsdiscovery() -> list[Service]:
 
 def _device_address(device: dict[str, Any]) -> str:
     """Return the address of a discovered device, with a non-default port."""
+    host = device[CONF_HOST]
+    if ":" in host:
+        host = f"[{host}]"
     if device[CONF_PORT] == DEFAULT_PORT:
-        return device[CONF_HOST]
-    return f"{device[CONF_HOST]}:{device[CONF_PORT]}"
+        return host
+    return f"{host}:{device[CONF_PORT]}"
 
 
 async def async_discovery(hass: HomeAssistant) -> list[dict[str, Any]]:
