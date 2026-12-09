@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable, Callable, Generator
 from contextvars import ContextVar
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import replace
 import io
 from pathlib import Path
 from typing import Any
@@ -41,6 +41,7 @@ from homeassistant.components.assist_pipeline.conversation_helpers import (
     async_get_pipeline_conversation_data,
 )
 from homeassistant.components.assist_pipeline.default_pipeline import (
+    STREAM_RESPONSE_CHARS,
     _async_local_fallback_intent_filter,
     _DefaultPipelineProcessor,
 )
@@ -62,7 +63,6 @@ from homeassistant.components.assist_pipeline.pipeline import (
     async_get_pipelines,
     async_update_pipeline,
 )
-from homeassistant.components.assist_pipeline.run import _PipelineProcessorRequest
 from homeassistant.components.llm import LLMTools
 from homeassistant.components.tts import TextToSpeechCommonOption
 from homeassistant.const import MATCH_ALL, EntityStateAttribute
@@ -877,14 +877,8 @@ async def test_pipeline_run_delegates_to_processor(
 
     await pipeline_input.execute(validate=True)
 
-    validate_request = processor.async_validate.await_args.args[0]
-    execute_request = processor.async_execute.await_args.args[0]
-    assert isinstance(validate_request, _PipelineProcessorRequest)
-    assert validate_request == execute_request
-    assert validate_request.session is pipeline_input.session
-    assert validate_request.intent_input == pipeline_input.intent_input
-    with pytest.raises(FrozenInstanceError):
-        validate_request.intent_input = "changed"
+    assert processor.async_validate.await_args.args[0] is pipeline_input
+    assert processor.async_execute.await_args.args[0] is pipeline_input
     assert [event.type for event in events] == [
         PipelineEventType.RUN_START,
         PipelineEventType.RUN_END,
@@ -2790,6 +2784,119 @@ async def test_stt_vad_events_for_provider_endpointing(
     assert [
         event.data for event in events if event.type == PipelineEventType.STT_VAD_END
     ] == expected_vad_end_data
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_failed_intent_ends_tts_streaming(
+    hass: HomeAssistant,
+    init_components,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+    cancel: bool,
+) -> None:
+    """Test a run that stops after text-to-speech started streaming ends its text."""
+    events: list[assist_pipeline.PipelineEvent] = []
+
+    pipeline = async_get_pipeline(hass)
+    await async_update_pipeline(hass, pipeline, conversation_engine="test-agent")
+    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+        intent_input="Set a timer",
+        session=mock_chat_session,
+        run=assist_pipeline.pipeline.PipelineRun(
+            hass,
+            context=Context(),
+            pipeline=async_get_pipeline(hass),
+            start_stage=assist_pipeline.PipelineStage.INTENT,
+            end_stage=assist_pipeline.PipelineStage.TTS,
+            event_callback=events.append,
+        ),
+    )
+
+    tts_text_ended = asyncio.Event()
+
+    async def async_stream_tts_audio(
+        request: tts.TTSAudioRequest,
+    ) -> tts.TTSAudioResponse:
+        """Mock stream TTS audio."""
+
+        async def gen_data():
+            async for msg in request.message_gen:
+                yield msg.encode()
+            tts_text_ended.set()
+
+        return tts.TTSAudioResponse(extension="mp3", data_gen=gen_data())
+
+    mock_tts_entity.async_stream_tts_audio = async_stream_tts_audio
+    mock_tts_entity.async_supports_streaming_input = Mock(return_value=True)
+
+    with patch(
+        "homeassistant.components.assist_pipeline.default_pipeline.conversation.async_get_agent_info",
+        return_value=conversation.AgentInfo(
+            id="test-agent", name="Test Agent", supports_streaming=True
+        ),
+    ):
+        await pipeline_input.validate()
+
+    streamed = asyncio.Event()
+
+    async def mock_converse(
+        hass: HomeAssistant,
+        text: str,
+        conversation_id: str | None,
+        context: Context,
+        agent_id: str,
+        **kwargs: Any,
+    ) -> conversation.ConversationResult:
+        """Stream enough text to start text-to-speech, then stop."""
+
+        async def stream_llm_response():
+            yield {"role": "assistant"}
+            yield {"content": "x" * (STREAM_RESPONSE_CHARS + 1)}
+
+        with (
+            chat_session.async_get_chat_session(
+                hass, conversation_id, context=None
+            ) as session,
+            conversation.async_get_chat_log(
+                hass,
+                session,
+                conversation.ConversationInput(
+                    text=text,
+                    context=context,
+                    conversation_id=conversation_id,
+                    device_id=None,
+                    satellite_id=None,
+                    language="en",
+                    agent_id=agent_id,
+                ),
+            ) as chat_log,
+        ):
+            async for _content in chat_log.async_add_delta_content_stream(
+                agent_id, stream_llm_response()
+            ):
+                pass
+            streamed.set()
+            if cancel:
+                await asyncio.Event().wait()
+            raise RuntimeError("The agent failed")
+
+    with patch(
+        "homeassistant.components.assist_pipeline.default_pipeline.conversation.async_converse",
+        mock_converse,
+    ):
+        run_task = hass.async_create_task(pipeline_input.execute())
+        async with asyncio.timeout(1):
+            await streamed.wait()
+            if cancel:
+                run_task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await run_task
+            else:
+                await run_task
+            await tts_text_ended.wait()
+
+    assert any(event.data == {"tts_start_streaming": True} for event in events)
+    assert events[-1].type is assist_pipeline.PipelineEventType.RUN_END
 
 
 async def test_invalid_pipeline_does_not_create_tts_stream(
