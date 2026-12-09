@@ -495,6 +495,57 @@ async def test_uac_flow(
 
 
 @pytest.mark.parametrize(
+    "home_data",
+    [
+        pytest.param(["home"], id="non_dict_data"),
+        pytest.param({"name": TEST_HOME_NAME}, id="missing_id"),
+        pytest.param({"id": ""}, id="empty_id"),
+        pytest.param({"id": 123}, id="non_string_id"),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_uac_flow_malformed_home_response(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    home_data: dict[str, str | int] | list[str],
+) -> None:
+    """Test that the UAC flow rejects malformed home data and can recover."""
+    aioclient_mock.post(
+        OAUTH2_TOKEN, json={"access_token": "uac-token", "expires_in": 3600}
+    )
+    aioclient_mock.post(
+        Endpoints.US.value.url, json={"code": "000000", "data": home_data}
+    )
+
+    flow_id = await _async_start_uac_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_UAID: TEST_UAID, CONF_SECRET_KEY: TEST_SECRET_KEY}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "uac"
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        OAUTH2_TOKEN, json={"access_token": "uac-token", "expires_in": 3600}
+    )
+    aioclient_mock.post(
+        Endpoints.US.value.url,
+        json={"code": "000000", "data": {"id": TEST_HOME_ID, "name": TEST_HOME_NAME}},
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_UAID: TEST_UAID, CONF_SECRET_KEY: TEST_SECRET_KEY}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == TEST_HOME_ID
+
+
+@pytest.mark.parametrize(
     ("home_lookup_error", "error"),
     [
         pytest.param(
