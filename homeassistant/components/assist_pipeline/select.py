@@ -48,25 +48,6 @@ def get_chosen_pipeline(
     return _pipeline_id_by_name(hass, state.state)
 
 
-@callback
-def get_vad_sensitivity(
-    hass: HomeAssistant, domain: str, unique_id_prefix: str
-) -> VadSensitivity:
-    """Get the chosen vad sensitivity for a domain."""
-    ent_reg = er.async_get(hass)
-    sensitivity_entity_id = ent_reg.async_get_entity_id(
-        Platform.SELECT, domain, f"{unique_id_prefix}-vad_sensitivity"
-    )
-    if sensitivity_entity_id is None:
-        return VadSensitivity.DEFAULT
-
-    state = hass.states.get(sensitivity_entity_id)
-    if state is None:
-        return VadSensitivity.DEFAULT
-
-    return VadSensitivity(state.state)
-
-
 class AssistPipelineSelect(SelectEntity, restore_state.RestoreEntity):
     """Entity to represent a pipeline selector."""
 
