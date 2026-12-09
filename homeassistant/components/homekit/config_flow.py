@@ -33,6 +33,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback, split_entity_id
 from homeassistant.helpers import (
     config_validation as cv,
+    device_registry as dr,
     entity_registry as er,
     selector,
 )
@@ -513,7 +514,16 @@ class OptionsFlowHandler(OptionsFlow):
             return self.async_create_entry(title="", data=self.hk_options)
 
         all_supported_devices = await async_get_trigger_devices(self.hass)
-        # Strip out devices that no longer exist to prevent error in the UI
+        # One chosen before stays, also while its triggers are not there, so
+        # its button comes back with them; one that is gone is left out
+        dev_reg = dr.async_get(self.hass)
+        for device_id in self.hk_options.get(CONF_DEVICES, []):
+            if device_id not in all_supported_devices and (
+                device := dev_reg.async_get(device_id)
+            ):
+                all_supported_devices[device_id] = (
+                    device.name_by_user or device.name or device_id
+                )
         devices = [
             device_id
             for device_id in self.hk_options.get(CONF_DEVICES, [])

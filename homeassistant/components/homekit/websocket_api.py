@@ -55,6 +55,7 @@ from .entity_options import (
     entity_option_fields,
     from_form,
     to_form,
+    uses_feature_list,
 )
 from .linked_sensors import async_detect_linked_sensors
 from .manager import AppleHomeManager, accessory_entity_id
@@ -311,11 +312,17 @@ def _entity_info(
                 }
     for entity_id, entry in manager.accessory_entries().items():
         if wanted is None or entity_id in wanted:
-            # Bridges from before Apple Home can share it as well
+            # Bridges from before Apple Home can share it as well, and more
+            # than one entry of its own can pair it
             bridged_on = info.get(entity_id, {}).get("entry_ids", [])
+            paired_again = [
+                other.entry_id
+                for other in manager.accessory_entries_of(entity_id)
+                if other is not entry
+            ]
             info[entity_id] = {
                 "entry_id": entry.entry_id,
-                "entry_ids": [entry.entry_id, *bridged_on],
+                "entry_ids": [entry.entry_id, *paired_again, *bridged_on],
                 "kind": "accessory",
                 "show_as": entity_config.get(entity_id, {}).get(CONF_TYPE),
             }
@@ -522,7 +529,10 @@ async def ws_management_set(
 async def ws_bridge_create(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Add a bridge, which means the user manages the bridges from now on."""
+    """Add a bridge, which means the user manages the bridges from now on.
+
+    Unless it is the only one: then Home Assistant keeps managing them.
+    """
     manager = hass.data[DATA_MANAGER]
     # Checked first, as adding a bridge switches to managing them yourself
     if manager.paused:
@@ -842,7 +852,10 @@ async def ws_entity_config_update(
                     "The media player is not loaded, so its controls are not known",
                 )
                 return
-        elif unsupported := set(features) - set(get_media_player_features(state)):
+        # A TV from YAML can list controls it does not use, which the form hides
+        elif uses_feature_list(state) and (
+            unsupported := set(features) - set(get_media_player_features(state))
+        ):
             connection.send_error(
                 msg["id"],
                 websocket_api.ERR_INVALID_FORMAT,

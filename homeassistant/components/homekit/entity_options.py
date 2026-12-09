@@ -35,7 +35,6 @@ from homeassistant.helpers import selector
 from .accessories import get_accessory_type
 from .const import (
     CAMERA_MODES,
-    CLIMATE_TYPES,
     CONF_AUDIO_CODEC,
     CONF_AUDIO_MAP,
     CONF_AUDIO_PACKET_SIZE,
@@ -68,16 +67,17 @@ from .const import (
     CONF_VIDEO_MAP,
     CONF_VIDEO_PACKET_SIZE,
     CONF_VIDEO_PROFILE_NAMES,
-    FAN_TYPES,
     MAX_STREAM_COUNT,
-    MEDIA_PLAYER_TYPES,
-    SWITCH_TYPES,
     THRESHOLD_CO,
     THRESHOLD_CO2,
     TYPE_TELEVISION,
     VALID_AUDIO_CODECS,
+    VALID_CLIMATE_TYPES,
+    VALID_FAN_TYPES,
+    VALID_MEDIA_PLAYER_TYPES,
+    VALID_SWITCH_TYPES,
+    VALID_VALVE_TYPES,
     VALID_VIDEO_CODECS,
-    VALVE_TYPES,
     VIDEO_CODEC_COPY,
 )
 from .util import get_media_player_features, validate_entity_config
@@ -168,6 +168,18 @@ def _text(
     return _field(name, selector.TextSelector(config), group)
 
 
+def uses_feature_list(state: State) -> bool:
+    """Return if the accessory of a media player has the controls it lists.
+
+    TVs, projectors and receivers are accessories with controls of their own.
+    """
+    return state.attributes.get(EntityStateAttribute.DEVICE_CLASS) not in (
+        MediaPlayerDeviceClass.TV,
+        MediaPlayerDeviceClass.PROJECTOR,
+        MediaPlayerDeviceClass.RECEIVER,
+    )
+
+
 def entity_option_fields(state: State, on_bridge: bool) -> list[dict[str, Any]]:
     """Return the fields of the options form for an entity.
 
@@ -197,9 +209,9 @@ def entity_option_fields(state: State, on_bridge: bool) -> list[dict[str, Any]]:
             MediaPlayerDeviceClass.TV,
             MediaPlayerDeviceClass.PROJECTOR,
         ):
-            fields.append(_select(CONF_TYPE, MEDIA_PLAYER_TYPES))
+            fields.append(_select(CONF_TYPE, VALID_MEDIA_PLAYER_TYPES))
         # The accessory refuses features the media player does not support
-        elif device_class != MediaPlayerDeviceClass.RECEIVER and (
+        elif uses_feature_list(state) and (
             features := get_media_player_features(state)
         ):
             fields.append(_select(CONF_FEATURE_LIST, features, multiple=True))
@@ -238,7 +250,10 @@ def entity_option_fields(state: State, on_bridge: bool) -> list[dict[str, Any]]:
         fields.extend(
             [
                 _select(
-                    CONF_TYPE, SWITCH_TYPES if domain == SWITCH_DOMAIN else VALVE_TYPES
+                    CONF_TYPE,
+                    VALID_SWITCH_TYPES
+                    if domain == SWITCH_DOMAIN
+                    else VALID_VALVE_TYPES,
                 ),
                 _entity(
                     CONF_LINKED_VALVE_DURATION, [INPUT_NUMBER_DOMAIN, NUMBER_DOMAIN]
@@ -249,7 +264,7 @@ def entity_option_fields(state: State, on_bridge: bool) -> list[dict[str, Any]]:
     elif domain == FAN_DOMAIN:
         fields.extend(
             [
-                _select(CONF_TYPE, FAN_TYPES),
+                _select(CONF_TYPE, VALID_FAN_TYPES),
                 _entity(
                     CONF_LINKED_HUMIDITY_SENSOR,
                     [SENSOR_DOMAIN],
@@ -276,7 +291,7 @@ def entity_option_fields(state: State, on_bridge: bool) -> list[dict[str, Any]]:
     elif domain == COVER_DOMAIN:
         fields.append(_entity(CONF_LINKED_OBSTRUCTION_SENSOR, [BINARY_SENSOR_DOMAIN]))
     elif domain == CLIMATE_DOMAIN:
-        fields.append(_select(CONF_TYPE, CLIMATE_TYPES))
+        fields.append(_select(CONF_TYPE, VALID_CLIMATE_TYPES))
     elif domain == SENSOR_DOMAIN:
         # Some are recognized by their entity ID
         a_type = get_accessory_type(state, {})
