@@ -36,24 +36,7 @@
     ]),
     'entity_config': dict({
       'camera.porch': dict({
-        'audio_codec': 'libopus',
-        'audio_map': '0:a:0',
-        'audio_packet_size': 188,
-        'camera_mode': 'standard',
-        'low_battery_threshold': 20,
-        'max_fps': 30,
-        'max_height': 1080,
-        'max_width': 1920,
-        'stream_count': 3,
-        'support_audio': True,
         'video_codec': 'copy',
-        'video_map': '0:v:0',
-        'video_packet_size': 1316,
-        'video_profile_names': list([
-          'baseline',
-          'main',
-          'high',
-        ]),
       }),
       'light.kitchen': dict({
         'name': 'Kitchen lamp',
@@ -92,6 +75,26 @@
         }),
       }),
       'Porch camera:21072': dict({
+        'camera.porch': dict({
+          'audio_codec': 'libopus',
+          'audio_map': '0:a:0',
+          'audio_packet_size': 188,
+          'camera_mode': 'standard',
+          'low_battery_threshold': 20,
+          'max_fps': 30,
+          'max_height': 1080,
+          'max_width': 1920,
+          'stream_count': 3,
+          'support_audio': True,
+          'video_codec': 'copy',
+          'video_map': '0:v:0',
+          'video_packet_size': 1316,
+          'video_profile_names': list([
+            'baseline',
+            'main',
+            'high',
+          ]),
+        }),
         'switch.not_there_yet': dict({
         }),
       }),
@@ -104,8 +107,7 @@
         }),
       }),
       'porch:21065': dict({
-        'camera.porch': dict({
-          'video_codec': 'copy',
+        'switch.not_there_yet': dict({
         }),
       }),
     }),

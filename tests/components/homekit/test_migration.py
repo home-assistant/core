@@ -20,6 +20,7 @@ from pyhap.accessory_driver import AccessoryDriver
 from pyhap.const import STANDALONE_AID
 from pyhap.encoder import AccessoryEncoder
 from pyhap.state import State
+from pyhap.util import uuid_to_hap_type
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
@@ -70,11 +71,12 @@ from homeassistant.const import (
     CONF_IP_ADDRESS,
     CONF_NAME,
     CONF_PORT,
+    EVENT_HOMEASSISTANT_STARTED,
     EntityCategory,
     EntityStateAttribute,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -976,6 +978,15 @@ async def _async_restart(
     }
     entries = hass.config_entries.async_entries(DOMAIN)
     assert stored.keys() == {entry.entry_id for entry in entries}
+    # What the restart below does not take from disk must be saved as it is
+    for entry in entries:
+        saved = stored[entry.entry_id]
+        assert (
+            saved["version"],
+            saved["minor_version"],
+            saved["unique_id"],
+            saved["disabled_by"],
+        ) == (entry.version, entry.minor_version, entry.unique_id, entry.disabled_by)
     for entry in entries:
         hass.config_entries.async_update_entry(
             entry,
@@ -1397,13 +1408,30 @@ async def test_restart_after_the_migration_changes_nothing(
     storage = migrated["storage"]
     assert storage[f"{DOMAIN}.{first}.aids"]["allocations"]["switch.fountain"] == 3003
     assert storage[f"{DOMAIN}.{first}.iids"]["allocations"]["3003"] == iids
+    # The valve runs with them, its services and characteristics alike
+    assert _running_iids(entries[0], 3003) == iids
 
     await _async_restart(hass, hass_storage, freezer, yaml)
     await _async_flush(hass, freezer)
+    assert _running_iids(entries[0], 3003) == iids
 
     assert _saved() == migrated
     for key in (STORAGE_KEY, *(f"{DOMAIN}.{e.entry_id}.iids" for e in entries)):
         assert key in migrated["storage"]
+
+
+def _running_iids(entry: MockConfigEntry, aid: int) -> dict[str, int]:
+    """Return the instance IDs a running accessory has, keyed as they are stored."""
+    acc = entry.runtime_data.homekit.bridge.accessories[aid]
+    iids: dict[str, int] = {}
+    for service in acc.services:
+        service_key = f"{uuid_to_hap_type(service.type_id)}_{service.unique_id or ''}"
+        if (iid := acc.iid_manager.get_iid(service)) != 1:
+            iids[f"{service_key}__"] = iid
+        for char in service.characteristics:
+            char_key = f"{uuid_to_hap_type(char.type_id)}_{char.unique_id or ''}"
+            iids[f"{service_key}_{char_key}"] = acc.iid_manager.get_iid(char)
+    return iids
 
 
 def _write_paired_state(hass: HomeAssistant, entry_id: str) -> State:
@@ -2192,3 +2220,58 @@ async def test_migrated_setup(
     assert {
         entry.title: entry.options.get(CONF_RULES) for entry in entries
     } == snapshot(name="rules")
+
+
+async def test_two_accessories_of_an_entity_keep_their_own_names(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test two entries pairing the same TV each keep the name they had.
+
+    Only one had a name of its own, so the repair asks which to keep.
+    """
+    _set_home(hass, entity_registry)
+    named = _dev_accessory(
+        "media_player.tv", 21080, {"media_player.tv": {CONF_NAME: "Television"}}
+    )
+    plain = _dev_accessory("media_player.tv", 21081)
+    for entry in (named, plain):
+        entry.add_to_hass(hass)
+
+    await async_setup_homekit(hass)
+    await async_reconcile(hass, freezer)
+
+    assert _accessory_of(named, "media_player.tv") == (
+        "TelevisionMediaPlayer",
+        "Television",
+    )
+    assert _accessory_of(plain, "media_player.tv") == ("TelevisionMediaPlayer", "tv")
+    assert _homekit_issues(issue_registry) == ["option_conflict_media_player.tv"]
+
+
+async def test_camera_loading_before_the_start_joins_its_bridge(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a camera without a registry entry that loads while starting joins its bridge.
+
+    The bridge is converted once Home Assistant started, so the camera counts
+    as one it had, not as a new one to suggest.
+    """
+    hass.states.async_set("light.kitchen", "on")
+    bridge = _dev_bridge("Bridge", 21063, {CONF_INCLUDE_DOMAINS: ["light", "camera"]})
+    bridge.add_to_hass(hass)
+    hass.set_state(CoreState.not_running)
+    await async_setup_homekit(hass)
+
+    hass.states.async_set("camera.garden", "idle")
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    await async_reconcile(hass, freezer)
+
+    assert bridged_entities(hass, bridge.entry_id) == {"light.kitchen", "camera.garden"}
+    assert _homekit_issues(issue_registry) == []
