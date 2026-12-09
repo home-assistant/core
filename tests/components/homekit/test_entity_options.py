@@ -28,7 +28,10 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.entityfilter import CONF_INCLUDE_DOMAINS
+from homeassistant.helpers.entityfilter import (
+    CONF_INCLUDE_DOMAINS,
+    CONF_INCLUDE_ENTITIES,
+)
 
 from .util import (
     AppleHomeClient,
@@ -91,7 +94,7 @@ async def test_media_player_needs_a_control(
         await ws_client.error(
             type="homekit/entity_config/update",
             entity_id=SPEAKER,
-            config={"feature_list": []},
+            changes={"feature_list": []},
         )
         == "invalid_format"
     )
@@ -145,7 +148,7 @@ async def test_picked_type_is_kept(
     await ws_client.command(
         type="homekit/entity_config/update",
         entity_id=entity_id,
-        config={"type": picked},
+        changes={"type": picked},
     )
     result = await ws_client.command(
         type="homekit/entity_config/get", entity_id=entity_id
@@ -172,14 +175,14 @@ async def test_video_profile_names_need_all_three(
         await ws_client.error(
             type="homekit/entity_config/update",
             entity_id=CAMERA,
-            config={"video_profile_names": ["baseline", "main"]},
+            changes={"video_profile_names": ["baseline", "main"]},
         )
         == "invalid_format"
     )
     await ws_client.command(
         type="homekit/entity_config/update",
         entity_id=CAMERA,
-        config={"video_profile_names": ["66", "77", "100"]},
+        changes={"video_profile_names": ["66", "77", "100"]},
     )
     result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
 
@@ -290,7 +293,7 @@ async def test_editing_keeps_options_of_a_bridge_not_loaded(
     await ws_client.command(
         type="homekit/entity_config/update",
         entity_id="light.kitchen",
-        config={CONF_NAME: "Kitchen light"},
+        changes={CONF_NAME: "Kitchen light"},
     )
 
     assert hass.data[DATA_MANAGER].data.entity_config == {
@@ -359,6 +362,10 @@ async def test_defaults_are_what_the_accessory_uses(
         pytest.param({"video_profile_names": 1}, id="profiles_not_a_list"),
         pytest.param({"max_width": 160}, id="narrower_than_any_resolution"),
         pytest.param({"max_height": 120}, id="lower_than_any_resolution"),
+        pytest.param({"max_fps": 0}, id="no_frame_rate"),
+        pytest.param({"video_packet_size": 0}, id="empty_video_packets"),
+        pytest.param({"audio_packet_size": 0}, id="empty_audio_packets"),
+        pytest.param({"low_battery_threshold": 101}, id="above_a_full_battery"),
     ],
 )
 async def test_invalid_options_are_refused(
@@ -370,7 +377,7 @@ async def test_invalid_options_are_refused(
 
     assert (
         await ws_client.error(
-            type="homekit/entity_config/update", entity_id=CAMERA, config=config
+            type="homekit/entity_config/update", entity_id=CAMERA, changes=config
         )
         == "invalid_format"
     )
@@ -415,7 +422,7 @@ async def test_camera_choices_are_kept(
     await async_set_up_apple_home(hass, "empty")
 
     await ws_client.command(
-        type="homekit/entity_config/update", entity_id=CAMERA, config=config
+        type="homekit/entity_config/update", entity_id=CAMERA, changes=config
     )
     result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
 
@@ -457,3 +464,85 @@ async def test_unshared_camera_detects_as_its_own_accessory(
 
     assert result["entry_id"] is None
     assert result["detected"] == {}
+
+
+async def test_changes_keep_other_changes(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a change keeps one saved before it, and None removes an option."""
+    hass.states.async_set(CAMERA, "idle")
+    await async_set_up_apple_home(hass, "empty")
+
+    for changes in ({CONF_NAME: "Porch"}, {"support_audio": True}):
+        await ws_client.command(
+            type="homekit/entity_config/update", entity_id=CAMERA, changes=changes
+        )
+    result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
+    assert result["values"] == {CONF_NAME: "Porch", "support_audio": True}
+
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id=CAMERA,
+        changes={CONF_NAME: None},
+    )
+    result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
+    assert result["values"] == {"support_audio": True}
+
+
+async def test_yaml_media_player_without_controls_can_be_edited(
+    hass: HomeAssistant, hass_storage: dict[str, Any], ws_client: AppleHomeClient
+) -> None:
+    """Test the empty control list YAML stores is unset, and does not block a change."""
+    hass.states.async_set("media_player.tv", "on", {ATTR_DEVICE_CLASS: "tv"})
+    await async_set_up_apple_home(hass, "empty")
+    await hass.data[DATA_MANAGER].async_set_entity_config(
+        "media_player.tv", {CONF_NAME: "TV", "feature_list": {}}
+    )
+
+    result = await ws_client.command(
+        type="homekit/entity_config/get", entity_id="media_player.tv"
+    )
+    assert result["values"] == {CONF_NAME: "TV"}
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id="media_player.tv",
+        changes={CONF_NAME: "Telly"},
+    )
+
+    assert hass.data[DATA_MANAGER].data.entity_config["media_player.tv"] == {
+        CONF_NAME: "Telly"
+    }
+
+
+async def test_bridged_camera_cannot_record(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a camera on a bridge has no Secure Video, one on its own has."""
+    hass.states.async_set(CAMERA, "idle")
+    # A bridge from before Apple Home can share a camera
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        options={CONF_FILTER: {CONF_INCLUDE_ENTITIES: [CAMERA]}},
+    ).add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
+    assert "camera_mode" not in {field["name"] for field in result["fields"]}
+    assert (
+        await ws_client.error(
+            type="homekit/entity_config/update",
+            entity_id=CAMERA,
+            changes={"camera_mode": "secure_video"},
+        )
+        == "not_supported"
+    )
+
+    await ws_client.command(type="homekit/accessory/create", entity_id=CAMERA)
+    result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
+    assert "camera_mode" in {field["name"] for field in result["fields"]}
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id=CAMERA,
+        changes={"camera_mode": "secure_video"},
+    )
