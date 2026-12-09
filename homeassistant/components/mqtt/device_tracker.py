@@ -263,7 +263,9 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
     def _prepare_subscribe_topics(self) -> None:
         """(Re)Subscribe to topics."""
         self.add_subscription(
-            CONF_STATE_TOPIC, self._tracker_message_received, {"_attr_location_name"}
+            CONF_STATE_TOPIC,
+            self._tracker_message_received,
+            {"_attr_location_name", "_attr_in_zones"},
         )
 
     @override

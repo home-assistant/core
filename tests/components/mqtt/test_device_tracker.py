@@ -437,6 +437,36 @@ async def test_state_topic_home_keeps_location_from_json_attributes(
     assert state.attributes["in_zones"] == ["zone.school"]
 
 
+async def test_state_topic_home_restores_in_zones_after_reset_location(
+    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+) -> None:
+    """Test the home zone is published again when the location was reset."""
+    await mqtt_mock_entry()
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/device_tracker/bla/config",
+        '{ "name": "test", "state_topic": "test-topic", '
+        '"json_attributes_topic": "attributes-topic" }',
+    )
+    await hass.async_block_till_done()
+
+    async_fire_mqtt_message(hass, "test-topic", "home")
+    state = hass.states.get("device_tracker.test")
+    assert state.attributes["in_zones"] == ["zone.home"]
+
+    # Invalid coordinates reset the location
+    async_fire_mqtt_message(
+        hass, "attributes-topic", '{"latitude": null, "longitude": null}'
+    )
+    state = hass.states.get("device_tracker.test")
+    assert state.state == STATE_HOME
+    assert state.attributes["in_zones"] == []
+
+    async_fire_mqtt_message(hass, "test-topic", "home")
+    state = hass.states.get("device_tracker.test")
+    assert state.attributes["in_zones"] == ["zone.home"]
+
+
 @pytest.mark.parametrize(
     ("discovery_payload", "warning_expected"),
     [
