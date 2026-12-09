@@ -14,7 +14,11 @@ from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity, EntityDescription
 
-from .const import DOMAIN, LOGGER, TUYA_HA_SIGNAL_UPDATE_ENTITY
+from .const import DOMAIN, LOGGER, TUYA_HA_SIGNAL_UPDATE_ENTITY, DeviceCategory
+
+# Battery powered devices that sleep between uses: the cloud reports them
+# offline most of the time, but their last known state stays meaningful.
+SLEEPING_DEVICE_CATEGORIES = frozenset({DeviceCategory.JTMSPRO})
 
 TUYA_ERROR_CODE_GENERIC = "-9999999"
 TUYA_ERROR_RATE_LIMITED = "API_QPS_LIMIT_OR_DEGRADE"
@@ -87,8 +91,11 @@ class TuyaEntity(Entity):
     @property
     @override
     def available(self) -> bool:
-        """Return if the device is available."""
-        return self.device.online
+        """Return if the device is available.
+
+        Sleeping devices keep their last known state while reported offline.
+        """
+        return self.device.online or self.device.category in SLEEPING_DEVICE_CATEGORIES
 
     @override
     async def async_added_to_hass(self) -> None:

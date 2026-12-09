@@ -37209,7 +37209,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unavailable',
+    'state': '99.0',
   })
 # ---
 # name: test_platform_setup_and_discovery[sensor.salon_battery-entry]
@@ -39686,7 +39686,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unavailable',
+    'state': 'high',
   })
 # ---
 # name: test_platform_setup_and_discovery[sensor.single_phase_power_clamp_w_2_cts_channel_1_current-entry]
