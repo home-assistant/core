@@ -514,7 +514,6 @@ jobs:
         with:
           skip-existing: true
 
-  # A separate job, so a failure here can't block the Home Assistant release.
   build_pylint:
     name: Build pylint-homeassistant package
     environment: ${{ needs.init.outputs.channel }}
