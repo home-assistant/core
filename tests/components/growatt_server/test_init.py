@@ -651,6 +651,7 @@ async def test_v1_api_max_device_type_mapped_to_max(
 async def test_v1_api_max_rate_limited_keeps_last_values(
     hass: HomeAssistant,
     mock_growatt_v1_api,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a rate-limited MAX response keeps the last values."""
     config = {
@@ -676,7 +677,9 @@ async def test_v1_api_max_rate_limited_keeps_last_values(
     await setup_integration(hass, mock_config_entry)
 
     coordinator = mock_config_entry.runtime_data.devices["MOD123456"]
-    await coordinator.async_refresh()
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert coordinator.last_update_success
     assert coordinator.data == {"eacToday": 1.0, "eacTotal": 686.5}
