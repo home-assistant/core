@@ -710,6 +710,13 @@ class AppleHomeManager:
         # An accessory removed on the integrations page frees its entity
         if change in (ConfigEntryChange.ADDED, ConfigEntryChange.REMOVED):
             self.async_schedule_reconcile()
+        # One that ran before its entry counted as loaded missed its start
+        if (
+            entry.entry_id in self.data.pending_moves
+            and (entry_data := loaded_entry_data(self.hass, entry.entry_id))
+            and entry_data.homekit.status == STATUS_RUNNING
+        ):
+            self.hass.async_create_task(self._async_finish_move(entry.entry_id))
         self.async_notify()
 
     def _bridge_entries(self) -> list[HomeKitConfigEntry]:
