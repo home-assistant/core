@@ -783,17 +783,23 @@ class _DefaultPipelineProcessor:
 
                 else:
                     # Fall back to pipeline conversation agent
-                    conversation_result = await conversation.async_converse(
-                        hass=self.host.hass,
-                        text=user_input.text,
-                        conversation_id=user_input.conversation_id,
-                        device_id=user_input.device_id,
-                        satellite_id=user_input.satellite_id,
-                        context=user_input.context,
-                        language=user_input.language,
-                        agent_id=user_input.agent_id,
-                        extra_system_prompt=user_input.extra_system_prompt,
-                    )
+                    try:
+                        conversation_result = await conversation.async_converse(
+                            hass=self.host.hass,
+                            text=user_input.text,
+                            conversation_id=user_input.conversation_id,
+                            device_id=user_input.device_id,
+                            satellite_id=user_input.satellite_id,
+                            context=user_input.context,
+                            language=user_input.language,
+                            agent_id=user_input.agent_id,
+                            extra_system_prompt=user_input.extra_system_prompt,
+                        )
+                    finally:
+                        # Text-to-speech waits for the end of a streamed response,
+                        # also when the agent fails or the run is cancelled
+                        if tts_input_stream and self._streamed_response_text:
+                            tts_input_stream.put_nowait(None)
                     speech = conversation_result.response.speech.get("plain", {}).get(
                         "speech", ""
                     )
@@ -805,8 +811,6 @@ class _DefaultPipelineProcessor:
                                 content=speech,
                             )
                         )
-                    if tts_input_stream and self._streamed_response_text:
-                        tts_input_stream.put_nowait(None)
 
                 if agent_id == conversation.HOME_ASSISTANT_AGENT:
                     # Check if all targeted entities were in the same area as
