@@ -740,12 +740,10 @@ async def test_v1_api_max_api_error(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     coordinator = mock_config_entry.runtime_data.devices["MOD123456"]
 
-    mock_growatt_v1_api.process_response.side_effect = (
-        growattServer.GrowattV1ApiError(
-            message="MAX request failed",
-            error_code=error_code,
-            error_msg="dummy error",
-        )
+    mock_growatt_v1_api.process_response.side_effect = growattServer.GrowattV1ApiError(
+        message="MAX request failed",
+        error_code=error_code,
+        error_msg="dummy error",
     )
     freezer.tick(timedelta(minutes=5))
     async_fire_time_changed(hass)
@@ -797,6 +795,7 @@ async def test_v1_api_max_rate_limited_first_response_retries_setup(
         url="https://openapi.growatt.com/v1/device/max/max_last_data",
         data={"max_sn": "MOD123456"},
     )
+
 
 async def test_migrate_version_bump(
     hass: HomeAssistant,
