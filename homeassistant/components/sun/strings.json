@@ -120,6 +120,14 @@
       "next_setting": { "name": "Next setting" },
       "solar_azimuth": { "name": "Solar azimuth" },
       "solar_elevation": { "name": "Solar elevation" }
+    },
+    "sun": {
+      "sun": {
+        "state": {
+          "above_horizon": "[%key:component::sun::entity_component::_::state::above_horizon%]",
+          "below_horizon": "[%key:component::sun::entity_component::_::state::below_horizon%]"
+        }
+      }
     }
   },
   "entity_component": {

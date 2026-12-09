@@ -24,6 +24,7 @@ from homeassistant.helpers.sun import (
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    DOMAIN,
     ELEVATION_ASTRONOMICAL,
     ELEVATION_CIVIL,
     ELEVATION_HORIZON,
@@ -96,6 +97,7 @@ class Sun(Entity):
     )
 
     _attr_name = "Sun"
+    _attr_translation_key = DOMAIN
     entity_id = ENTITY_ID
 
     observer: Observer
@@ -110,9 +112,10 @@ class Sun(Entity):
     rising: bool
     _next_change: datetime
 
-    def __init__(self, hass: HomeAssistant) -> None:
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         """Initialize the sun."""
         self.hass = hass
+        self._attr_unique_id = entry_id
         self.phase: str | None = None
 
         self._config_listener: CALLBACK_TYPE | None = None

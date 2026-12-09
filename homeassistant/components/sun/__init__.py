@@ -59,7 +59,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SunConfigEntry) -> None:
     ):
         ent_reg.async_remove(entity_id)
 
-    sun = Sun(hass)
+    sun = Sun(hass, entry.entry_id)
     component = EntityComponent[Sun](_LOGGER, DOMAIN, hass)
     await component.async_add_entities([sun])
     entry.runtime_data = sun
@@ -71,3 +71,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: SunConfigEntry) -> None
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
     await entry.runtime_data.async_remove()
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: SunConfigEntry) -> None:
+    """Remove the sun entity, which the registry does not link to the entry."""
+    ent_reg = er.async_get(hass)
+    if entity_id := ent_reg.async_get_entity_id(DOMAIN, DOMAIN, entry.entry_id):
+        ent_reg.async_remove(entity_id)

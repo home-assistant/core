@@ -282,3 +282,26 @@ async def test_cleanup_deprecated_solar_rising(
     assert not entity_registry.async_get_entity_id(
         Platform.SENSOR, sun.DOMAIN, f"{config_entry.entry_id}-solar_rising"
     )
+
+
+async def test_sun_entity_registry(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the sun entity is registered with a unique_id and translation_key."""
+    config_entry = MockConfigEntry(domain=sun.DOMAIN)
+    config_entry.add_to_hass(hass)
+    now = datetime(2016, 6, 1, 8, 0, 0, tzinfo=dt_util.UTC)
+    with freeze_time(now):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    entry = entity_registry.async_get(entity.ENTITY_ID)
+    assert entry is not None
+    assert entry.unique_id == config_entry.entry_id
+    assert entry.translation_key == sun.DOMAIN
+
+    assert await hass.config_entries.async_remove(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(entity.ENTITY_ID) is None
