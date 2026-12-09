@@ -459,7 +459,11 @@ def async_rules_from_legacy_config(
     entity_filter = FILTER_SCHEMA(config.get(CONF_FILTER, {}))
     exclude_accessory_mode = config.get(CONF_EXCLUDE_ACCESSORY_MODE, False)
     lookup = LocationLookup(hass)
-    shared = [entity_id for entity_id in paired if hass.states.get(entity_id) is None]
+    unloaded = [entity_id for entity_id in paired if hass.states.get(entity_id) is None]
+    shared = [entity_id for entity_id in unloaded if lookup.entry(entity_id)]
+    # Known only by an accessory ID it once had, it may be gone, so the ones
+    # that are there go first
+    unknown = [entity_id for entity_id in unloaded if not lookup.entry(entity_id)]
     over_limit: set[str] = set()
     paired_set = set(paired)
     states = sorted(
@@ -478,6 +482,7 @@ def async_rules_from_legacy_config(
             over_limit.add(entity_id)
             continue
         shared.append(entity_id)
+    shared.extend(unknown[: max(0, MAX_DEVICES - 1 - len(shared))])
     # A TV, camera or lock not loaded yet joins at the next start, as before;
     # the rules only keep one on a bridge as an exception
     if not exclude_accessory_mode:
