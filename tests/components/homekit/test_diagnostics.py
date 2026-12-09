@@ -55,6 +55,7 @@ async def test_config_entry_not_running(
             "version": 1,
         },
         "entity_config": {},
+        "entity_config_overrides": {},
         "status": 0,
     }
 
@@ -211,6 +212,7 @@ async def test_config_entry_running(
         "config_version": 2,
         "pairing_id": ANY,
         "entity_config": {},
+        "entity_config_overrides": {},
         "status": 1,
     }
 
@@ -379,6 +381,7 @@ async def test_config_entry_accessory(
             }
         },
         "entity_config": {},
+        "entity_config_overrides": {},
         "status": 1,
     }
     with (
@@ -725,6 +728,7 @@ async def test_config_entry_with_trigger_accessory(
         "config_version": 2,
         "pairing_id": ANY,
         "entity_config": {},
+        "entity_config_overrides": {},
         "status": 1,
     }
 

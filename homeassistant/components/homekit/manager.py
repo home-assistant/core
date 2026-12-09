@@ -20,6 +20,7 @@ from homeassistant.core import (
     HomeAssistant,
     State,
     callback,
+    valid_entity_id,
 )
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
@@ -59,7 +60,11 @@ from .const import (
     Unmatched,
 )
 from .models import EntryNotCreated, HomeKitConfigEntry, loaded_entry_data
-from .repairs import async_delete_bridge_issues, async_update_bridge_issues
+from .repairs import (
+    async_delete_bridge_issues,
+    async_update_bridge_issues,
+    async_update_option_conflict_issues,
+)
 from .rules import (
     LocationLookup,
     Preview,
@@ -111,6 +116,19 @@ def accessory_entity_id(entry: HomeKitConfigEntry) -> str | None:
     return entity_ids[0] if entity_ids else None
 
 
+def _renamed_in_options(
+    entity_config: dict[str, dict[str, Any]], old_entity_id: str, new_entity_id: str
+) -> dict[str, dict[str, Any]]:
+    """Return entity options with an entity renamed, also where it is linked."""
+    return {
+        new_entity_id if entity_id == old_entity_id else entity_id: {
+            key: new_entity_id if value == old_entity_id else value
+            for key, value in entity_options.items()
+        }
+        for entity_id, entity_options in entity_config.items()
+    }
+
+
 class AppleHomeManager:
     """Decide which bridge shares which entity, and keep the bridges in sync."""
 
@@ -128,6 +146,8 @@ class AppleHomeManager:
         self._rules_cache: dict[str, tuple[Mapping[str, Any], Rules]] = {}
         # Paired entities the rules of their bridge no longer share
         self.no_longer_matching: dict[str, set[str]] = {}
+        # Entities whose bridges and accessory use different options, with them
+        self.option_conflicts: dict[str, list[str]] = {}
         # Entities the rules share, but that do not fit on a bridge
         self.waiting: dict[str | None, set[str]] = {}
         # Entities whose state appeared since the last reconcile
@@ -171,16 +191,18 @@ class AppleHomeManager:
         hass = self.hass
         data = self.data
         bridges = sorted(self._bridge_entries(), key=lambda entry: entry.created_at)
-        # Existing setups keep their bridges as they are
-        if not self._store.loaded_from_disk and any(
+        self._async_take_bridges(bridges)
+        # Existing setups keep their bridges as they are, also ones that come
+        # back next to Apple Home, like from a backup
+        if data.management == MANAGEMENT_AUTO and any(
             CONF_RULES not in entry.options for entry in bridges
         ):
-            data.management = MANAGEMENT_MANUAL
-        self._async_take_bridges(bridges)
-        # Entity options used to be kept per entry; where entries disagree,
-        # the oldest bridge wins, and an accessory for its own entity
-        for entry in (*reversed(bridges), *self.accessory_entries().values()):
-            await self.async_take_entity_config(entry)
+            self._async_manage_manually()
+        await self._async_take_entity_configs(
+            [*self.accessory_entries().values(), *bridges],
+            # Before Apple Home, an entry without options used the defaults
+            with_defaults=not self._store.loaded_from_disk,
+        )
 
         @callback
         def _schedule(_event: Event[Any]) -> None:
@@ -286,15 +308,19 @@ class AppleHomeManager:
                 },
             )
         # Its own options, and where other entities link to it as a sensor
-        entity_config = {
-            new_entity_id if entity_id == old_entity_id else entity_id: {
-                key: new_entity_id if value == old_entity_id else value
-                for key, value in entity_options.items()
-            }
-            for entity_id, entity_options in self.data.entity_config.items()
+        entity_config = _renamed_in_options(
+            data.entity_config, old_entity_id, new_entity_id
+        )
+        overrides = {
+            entry_id: _renamed_in_options(options, old_entity_id, new_entity_id)
+            for entry_id, options in data.entity_config_overrides.items()
         }
-        if entity_config != self.data.entity_config:
-            self.data.entity_config = entity_config
+        if (entity_config, overrides) != (
+            data.entity_config,
+            data.entity_config_overrides,
+        ):
+            data.entity_config = entity_config
+            data.entity_config_overrides = overrides
             self.hass.async_create_task(self.async_push_entity_config())
         self._store.async_schedule_save()
 
@@ -335,11 +361,53 @@ class AppleHomeManager:
         """
         if CONF_ENTITY_CONFIG not in entry.data | entry.options:
             return False
-        config = entry_config(entry)[CONF_ENTITY_CONFIG]
-        if replace:
-            self.data.entity_config = dict(config)
-        else:
-            self.data.entity_config.update(config)
+        if not replace:
+            await self._async_take_entity_configs([entry], with_defaults=False)
+            return True
+        self.data.entity_config = dict(entry_config(entry)[CONF_ENTITY_CONFIG])
+        self.data.entity_config_overrides.pop(entry.entry_id, None)
+        await self._async_drop_entity_config(entry)
+        return True
+
+    async def _async_take_entity_configs(
+        self, entries: list[HomeKitConfigEntry], *, with_defaults: bool
+    ) -> None:
+        """Keep the entity options entries had of their own before Apple Home.
+
+        The first entry's options of an entity are shared, and an entry with
+        other ones keeps them, so nothing changes in the Apple Home app until
+        the user picks one set in a repair. With defaults, an entry without
+        options counts as one using the defaults.
+        """
+        configs = {
+            entry.entry_id: entry_config(entry).get(CONF_ENTITY_CONFIG, {})
+            for entry in entries
+            if with_defaults or CONF_ENTITY_CONFIG in entry.data | entry.options
+        }
+        shared = self.data.entity_config
+        overrides = self.data.entity_config_overrides
+        for entity_id in {
+            entity_id for config in configs.values() for entity_id in config
+        }:
+            options = shared.setdefault(
+                entity_id,
+                next(
+                    config[entity_id]
+                    for config in configs.values()
+                    if entity_id in config
+                ),
+            )
+            for entry_id, config in configs.items():
+                if config.get(entity_id, {}) != options:
+                    overrides.setdefault(entry_id, {})[entity_id] = config.get(
+                        entity_id, {}
+                    )
+        for entry in entries:
+            if CONF_ENTITY_CONFIG in entry.data | entry.options:
+                await self._async_drop_entity_config(entry)
+
+    async def _async_drop_entity_config(self, entry: HomeKitConfigEntry) -> None:
+        """Remove the entity options from an entry, once the store has them."""
         # Saved before they leave the entry, so they are never only in memory
         await self._store.async_save()
         self.hass.config_entries.async_update_entry(
@@ -347,14 +415,92 @@ class AppleHomeManager:
             data={k: v for k, v in entry.data.items() if k != CONF_ENTITY_CONFIG},
             options={k: v for k, v in entry.options.items() if k != CONF_ENTITY_CONFIG},
         )
-        return True
+
+    def entity_config_for(self, entry_id: str) -> dict[str, dict[str, Any]]:
+        """Return the entity options a bridge or accessory uses."""
+        return deepcopy(
+            {
+                **self.data.entity_config,
+                **self.data.entity_config_overrides.get(entry_id, {}),
+            }
+        )
+
+    def _shared_by(self, entity_id: str) -> list[str]:
+        """Return the bridges and accessory sharing an entity."""
+        sharing = self.bridges_sharing(entity_id)
+        if entry := self.accessory_entries().get(entity_id):
+            sharing.append(entry.entry_id)
+        return sharing
+
+    @callback
+    def _async_settle_option_conflicts(self) -> None:
+        """Drop the options entries kept of their own that no longer differ.
+
+        What is left are entities whose bridges and accessory use different
+        options, which a repair asks about.
+        """
+        data = self.data
+        overrides = data.entity_config_overrides
+        conflicts: dict[str, list[str]] = {}
+        changed = False
+        for entity_id in {e for own in overrides.values() for e in own}:
+            sharing = self._shared_by(entity_id)
+            used = [
+                overrides.get(entry_id, {}).get(
+                    entity_id, data.entity_config.get(entity_id, {})
+                )
+                for entry_id in sharing
+            ]
+            if any(options != used[0] for options in used[1:]):
+                conflicts[entity_id] = sharing
+                # Ones not sharing it any more do not take part
+                for entry_id, own in overrides.items():
+                    if entry_id not in sharing and entity_id in own:
+                        del own[entity_id]
+                        changed = True
+                continue
+            # The ones sharing it agree, so theirs are the options
+            if used and used[0]:
+                data.entity_config[entity_id] = used[0]
+            elif used:
+                data.entity_config.pop(entity_id, None)
+            for own in overrides.values():
+                own.pop(entity_id, None)
+            changed = True
+        data.entity_config_overrides = {
+            entry_id: options for entry_id, options in overrides.items() if options
+        }
+        self.option_conflicts = conflicts
+        if changed:
+            self._store.async_schedule_save()
+            self.hass.async_create_task(self.async_push_entity_config())
+
+    async def async_resolve_option_conflict(
+        self, entity_id: str, entry_id: str
+    ) -> None:
+        """Use the options a bridge or accessory has of an entity everywhere."""
+        data = self.data
+        options = data.entity_config_overrides.get(entry_id, {}).get(
+            entity_id, data.entity_config.get(entity_id, {})
+        )
+        if options:
+            data.entity_config[entity_id] = options
+        else:
+            data.entity_config.pop(entity_id, None)
+        for overrides in data.entity_config_overrides.values():
+            overrides.pop(entity_id, None)
+        self._async_settle_option_conflicts()
+        self._store.async_schedule_save()
+        await self.async_push_entity_config()
+        self._async_update_issues()
+        self.async_notify()
 
     async def async_push_entity_config(self) -> None:
         """Bring the entity options of the running bridges and accessories in line."""
         await asyncio.gather(
             *(
                 entry_data.homekit.async_update_entity_config(
-                    deepcopy(self.data.entity_config)
+                    self.entity_config_for(entry.entry_id)
                 )
                 for entry in self.hass.config_entries.async_entries(DOMAIN)
                 if (entry_data := loaded_entry_data(self.hass, entry.entry_id))
@@ -415,6 +561,9 @@ class AppleHomeManager:
                 if entity.disabled_by is None
             ),
             *self.hass.states.async_entity_ids(),
+            # One without a unique ID that has not loaded yet is known by its
+            # aid, which is kept by entity ID
+            *(key for key in aid_storage.allocations if valid_entity_id(key)),
         }
         return sorted(
             entity_id
@@ -766,7 +915,11 @@ class AppleHomeManager:
     @callback
     def _async_update_issues(self) -> None:
         """Raise and clear the repairs about what the bridges share."""
+        # Which entities a legacy bridge shares is known once it is converted
+        if self._converted.is_set():
+            self._async_settle_option_conflicts()
         async_update_bridge_issues(self.hass, self)
+        async_update_option_conflict_issues(self.hass, self)
 
     async def async_wait_running(self, entry_id: str) -> bool:
         """Wait until a bridge or accessory runs, returning whether it does."""

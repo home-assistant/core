@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 ISSUE_NO_LONGER_MATCHES = "no_longer_matches"
 ISSUE_BRIDGE_FULL = "bridge_full"
+ISSUE_OPTION_CONFLICT = "option_conflict"
 
 
 def _entry_title(hass: HomeAssistant, entry_id: str) -> str:
@@ -78,3 +79,36 @@ def async_delete_bridge_issues(hass: HomeAssistant, entry_id: str) -> None:
     """Drop every repair about a bridge."""
     for issue in (ISSUE_NO_LONGER_MATCHES, ISSUE_BRIDGE_FULL):
         ir.async_delete_issue(hass, DOMAIN, f"{issue}_{entry_id}")
+
+
+@callback
+def async_update_option_conflict_issues(
+    hass: HomeAssistant, manager: AppleHomeManager
+) -> None:
+    """Ask about entities whose bridges and accessory use different options."""
+    conflicts = manager.option_conflicts
+    prefix = f"{ISSUE_OPTION_CONFLICT}_"
+    for domain, issue_id in list(ir.async_get(hass).issues):
+        if (
+            domain == DOMAIN
+            and issue_id.startswith(prefix)
+            and issue_id.removeprefix(prefix) not in conflicts
+        ):
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+    for entity_id, entry_ids in conflicts.items():
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"{prefix}{entity_id}",
+            data={"entity_id": entity_id},
+            is_fixable=True,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_OPTION_CONFLICT,
+            translation_placeholders={
+                "name": _entity_name(hass, entity_id),
+                "entries": "\n".join(
+                    f"- {_entry_title(hass, entry_id)}" for entry_id in entry_ids
+                ),
+            },
+        )
