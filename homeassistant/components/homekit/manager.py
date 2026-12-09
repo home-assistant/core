@@ -12,7 +12,6 @@ from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     ConfigEntry,
     ConfigEntryChange,
-    ConfigEntryDisabler,
     UnknownEntry,
 )
 from homeassistant.const import (
@@ -164,8 +163,6 @@ class AppleHomeManager:
         self._pending: dict[str, set[asyncio.Task[None]]] = {}
         # Renames in the stored accessory IDs of bridges that do not run
         self._aid_locks: dict[str, asyncio.Lock] = {}
-        # Set while Apple Home is being paused
-        self._pausing = False
         # Legacy bridges that failed to convert, which do not start
         self._not_converted: set[str] = set()
         # Entities removed from the registry since the last reconcile
@@ -512,10 +509,7 @@ class AppleHomeManager:
     @property
     def paused(self) -> bool:
         """Return whether Apple Home is switched off, so nothing may announce itself."""
-        if self._pausing:
-            return True
-        entries = self.hass.config_entries.async_entries(DOMAIN, include_ignore=False)
-        return bool(entries) and all(entry.disabled_by is not None for entry in entries)
+        return self.data.paused
 
     def accessory_entries(self) -> dict[str, HomeKitConfigEntry]:
         """Return the entries that pair one entity, keyed by that entity."""
@@ -1386,47 +1380,17 @@ class AppleHomeManager:
     async def async_set_enabled(self, enabled: bool) -> None:
         """Pause or resume Apple Home.
 
-        Resuming leaves the bridges and accessories switched off on their own
-        switched off, unless pausing switched off none.
+        The bridges and accessories stay set up and paired, and only do not
+        run while paused, so the integration still loads after a restart.
+        Ones the user switched off themselves stay off.
         """
-        data = self.data
-        entries = self.hass.config_entries.async_entries(DOMAIN, include_ignore=False)
-        if enabled:
-            targets = [
-                entry
-                for entry in entries
-                if entry.disabled_by is not None
-                and (not data.paused_entries or entry.entry_id in data.paused_entries)
-            ]
-            data.paused_entries = set()
-        else:
-            targets = [entry for entry in entries if entry.disabled_by is None]
-            data.paused_entries |= {entry.entry_id for entry in targets}
-        self._store.async_schedule_save()
-        disabled_by = None if enabled else ConfigEntryDisabler.USER
-        # Paused already while the entries switch off one by one, so no bridge
-        # is added meanwhile
-        self._pausing = not enabled
-        try:
-            for entry in targets:
-                # It may have been removed meanwhile
-                with suppress(UnknownEntry):
-                    await self.hass.config_entries.async_set_disabled_by(
-                        entry.entry_id, disabled_by
-                    )
-            # One added while pausing switches off too
-            for entry in self.hass.config_entries.async_entries(
-                DOMAIN, include_ignore=False
-            ):
-                if not enabled and entry.disabled_by is None:
-                    data.paused_entries.add(entry.entry_id)
-                    self._store.async_schedule_save()
-                    with suppress(UnknownEntry):
-                        await self.hass.config_entries.async_set_disabled_by(
-                            entry.entry_id, disabled_by
-                        )
-        finally:
-            self._pausing = False
+        if self.data.paused is not enabled:
+            return
+        self.data.paused = not enabled
+        await self._store.async_save()
+        for entry in self.hass.config_entries.async_loaded_entries(DOMAIN):
+            # Setting up again starts it, or leaves it stopped while paused
+            await self.hass.config_entries.async_reload(entry.entry_id)
         if enabled:
             # Add the bridge that was held back while switched off
             self.async_schedule_reconcile()
