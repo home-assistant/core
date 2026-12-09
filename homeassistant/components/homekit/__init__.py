@@ -303,7 +303,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
     ) or await network.async_get_announce_addresses(hass)
 
     homekit_mode: str = options.get(CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE)
-    entity_config = deepcopy(manager.data.entity_config)
+    entity_config = manager.entity_config_for(entry.entry_id)
     devices: list[str] = options.get(CONF_DEVICES, [])
     entity_ids: Callable[[], list[str]]
     if entry_is_accessory(entry):
