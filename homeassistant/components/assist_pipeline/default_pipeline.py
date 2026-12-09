@@ -129,7 +129,8 @@ class _DefaultPipelineProcessor:
             self.tts_stream.delete()
             self.tts_stream = None
 
-    async def prepare_wake_word_detection(self) -> None:
+    @callback
+    def prepare_wake_word_detection(self) -> None:
         """Prepare wake-word-detection."""
         entity_id = (
             self.host.pipeline.wake_word_entity
@@ -303,7 +304,8 @@ class _DefaultPipelineProcessor:
                         code="wake-word-timeout", message="Wake word was not detected"
                     )
 
-    async def prepare_speech_to_text(self, metadata: stt.SpeechMetadata) -> None:
+    @callback
+    def prepare_speech_to_text(self, metadata: stt.SpeechMetadata) -> None:
         """Prepare speech-to-text."""
         # pipeline.stt_engine can't be None or this function is not called
         stt_provider = stt.async_get_speech_to_text_engine(
@@ -532,7 +534,8 @@ class _DefaultPipelineProcessor:
             PipelineEvent(PipelineEventType.STT_VAD_END, {"timestamp": timestamp_ms})
         )
 
-    async def prepare_recognize_intent(self, session: chat_session.ChatSession) -> None:
+    @callback
+    def prepare_recognize_intent(self, session: chat_session.ChatSession) -> None:
         """Prepare recognizing an intent."""
         self._conversation_data = async_get_pipeline_conversation_data(
             self.host.hass, session
@@ -920,7 +923,8 @@ class _DefaultPipelineProcessor:
 
         return True
 
-    async def prepare_text_to_speech(self) -> None:
+    @callback
+    def prepare_text_to_speech(self) -> None:
         """Prepare text-to-speech."""
         # pipeline.tts_engine can't be None or this function is not called
         self.tts_stream = async_create_tts_stream(
@@ -1084,14 +1088,12 @@ class _DefaultPipelineProcessor:
         start_stage_index = PIPELINE_STAGE_ORDER.index(self.host.start_stage)
         end_stage_index = PIPELINE_STAGE_ORDER.index(self.host.end_stage)
 
-        prepare_tasks = []
-
         if (
             start_stage_index
             <= PIPELINE_STAGE_ORDER.index(PipelineStage.WAKE_WORD)
             <= end_stage_index
         ):
-            prepare_tasks.append(self.prepare_wake_word_detection())
+            self.prepare_wake_word_detection()
 
         if (
             start_stage_index
@@ -1099,26 +1101,23 @@ class _DefaultPipelineProcessor:
             <= end_stage_index
         ):
             assert request.stt_metadata is not None
-            prepare_tasks.append(self.prepare_speech_to_text(request.stt_metadata))
+            self.prepare_speech_to_text(request.stt_metadata)
 
         if (
             start_stage_index
             <= PIPELINE_STAGE_ORDER.index(PipelineStage.INTENT)
             <= end_stage_index
         ):
-            prepare_tasks.append(self.prepare_recognize_intent(request.session))
+            self.prepare_recognize_intent(request.session)
 
-        if prepare_tasks:
-            await asyncio.gather(*prepare_tasks)
-
-        # Do TTS prepare separately so we don't create a ResultStream if the
-        # pipeline is invalid.
+        # Prepare text-to-speech last, so an invalid pipeline does not
+        # create a ResultStream.
         if (
             start_stage_index
             <= PIPELINE_STAGE_ORDER.index(PipelineStage.TTS)
             <= end_stage_index
         ):
-            await self.prepare_text_to_speech()
+            self.prepare_text_to_speech()
 
         if self._intent_agent_only:
             # The run takes the follow-up once it is valid
