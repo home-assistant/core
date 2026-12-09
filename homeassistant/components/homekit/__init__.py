@@ -26,6 +26,7 @@ from homeassistant.components.device_automation.trigger import (  # pylint: disa
     async_validate_trigger_config,
 )
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_DEVICES,
     CONF_IP_ADDRESS,
@@ -353,7 +354,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
         # Resuming sets it up again, which starts it
         if hass.data[DATA_MANAGER].paused:
             return
-        await homekit.async_start()
+        # It may have been unloaded, or reloaded, while it waited
+        if getattr(entry, "runtime_data", None) is entry_data and entry.state in (
+            ConfigEntryState.SETUP_IN_PROGRESS,
+            ConfigEntryState.LOADED,
+        ):
+            await homekit.async_start()
 
     entry.async_on_unload(async_at_started(hass, _async_start_homekit))
 
