@@ -19,12 +19,14 @@ from homeassistant.components.github.const import (
     DOMAIN,
     SUBENTRY_TYPE_REPOSITORY,
 )
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.config_entry_oauth2_flow import (
     DEVICE_FLOW_DEFAULT_EXPIRES_IN,
 )
+
+from . import setup_integration
 
 DEVICE_CODE_URL = "https://github.com/login/device/code"
 TOKEN_URL = "https://github.com/login/oauth/access_token"
@@ -185,6 +187,33 @@ async def test_reauth(
     assert result["reason"] == "reauth_successful"
     assert mock_config_entry.data["auth_implementation"] == DOMAIN
     assert mock_config_entry.data["token"]["access_token"] == NEW_ACCESS_TOKEN
+
+
+@pytest.mark.usefixtures("current_request_with_host", "poll_sleep")
+async def test_reauth_loaded_entry(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    github_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test reauthentication reloads a loaded entry through its update listener."""
+    await setup_integration(hass, mock_config_entry)
+    runtime_data = mock_config_entry.runtime_data
+    _mock_endpoints(
+        aioclient_mock, [{**TOKEN_RESPONSE, "access_token": NEW_ACCESS_TOKEN}]
+    )
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data["token"]["access_token"] == NEW_ACCESS_TOKEN
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.runtime_data is not runtime_data
 
 
 async def test_already_configured(

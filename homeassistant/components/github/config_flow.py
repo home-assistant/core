@@ -150,9 +150,11 @@ class GitHubConfigFlow(
     async def async_oauth_create_entry(self, data: dict) -> ConfigFlowResult:
         """Create the entry, or update it during reauthentication."""
         if self.source == SOURCE_REAUTH:
-            return self.async_update_reload_and_abort(
-                self._get_reauth_entry(), data_updates=data
-            )
+            entry = self._get_reauth_entry()
+            # A loaded entry has an update listener that reloads it
+            if entry.update_listeners:
+                return self.async_update_and_abort(entry, data_updates=data)
+            return self.async_update_reload_and_abort(entry, data_updates=data)
 
         return self.async_create_entry(title="", data=data)
 
