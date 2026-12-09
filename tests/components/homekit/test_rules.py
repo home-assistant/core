@@ -539,3 +539,18 @@ async def test_rules_from_legacy_config_skips_disabled_cameras(
     _, shared = async_rules_from_legacy_config(hass, {})
 
     assert shared == ["camera.porch"]
+
+
+@pytest.mark.usefixtures("legacy_states")
+async def test_rules_from_legacy_config_lets_gone_entities_wait(
+    hass: HomeAssistant,
+) -> None:
+    """Test an entity known only by an old accessory ID does not take a live one's place."""
+    config = {"filter": {"include_domains": ["light", "switch"]}}
+
+    with patch("homeassistant.components.homekit.rules.MAX_DEVICES", 3):
+        _, shared = async_rules_from_legacy_config(
+            hass, config, ["light.gone", "light.kitchen", "switch.fountain"]
+        )
+
+    assert sorted(shared) == ["light.kitchen", "switch.fountain"]
