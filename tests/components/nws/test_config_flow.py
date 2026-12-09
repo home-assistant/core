@@ -1,6 +1,7 @@
 """Test the National Weather Service (NWS) config flow."""
 
-from unittest.mock import AsyncMock, MagicMock
+from http import HTTPStatus
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import aiohttp
 import pytest
@@ -75,13 +76,33 @@ async def test_form_location(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
+@pytest.mark.parametrize(
+    ("exception", "error_msg"),
+    [
+        pytest.param(aiohttp.ClientError, "cannot_connect", id="connection error"),
+        pytest.param(
+            aiohttp.ClientResponseError(
+                request_info=Mock(), history=Mock(), status=HTTPStatus.NOT_FOUND
+            ),
+            "invalid_point",
+            id="invalid location",
+        ),
+        pytest.param(
+            aiohttp.ConnectionTimeoutError, "timeout_connect", id="timeout error"
+        ),
+        pytest.param(ValueError, "unknown", id="unknown error"),
+    ],
+)
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_form_location_cannot_connect(
-    hass: HomeAssistant, mock_simple_nws_config: MagicMock
+async def test_form_location_errors(
+    hass: HomeAssistant,
+    mock_simple_nws_config: MagicMock,
+    exception: Exception | type[Exception],
+    error_msg: str,
 ) -> None:
-    """Test we handle cannot connect error in location path."""
+    """Test we handle errors in location path."""
     mock_instance = mock_simple_nws_config.return_value
-    mock_instance.set_station.side_effect = aiohttp.ClientError
+    mock_instance.set_station.side_effect = exception
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -94,36 +115,7 @@ async def test_form_location_cannot_connect(
     )
 
     assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": "cannot_connect"}
-
-    mock_instance.set_station.side_effect = None
-    result3 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_API_KEY: "test", CONF_LOCATION: {CONF_LATITUDE: 35, CONF_LONGITUDE: -90}},
-    )
-    assert result3["type"] is FlowResultType.CREATE_ENTRY
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_form_location_unknown_error(
-    hass: HomeAssistant, mock_simple_nws_config: MagicMock
-) -> None:
-    """Test we handle unknown error in location path."""
-    mock_instance = mock_simple_nws_config.return_value
-    mock_instance.set_station.side_effect = ValueError
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    await _select_menu_option(hass, result["flow_id"], "location")
-
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_API_KEY: "test", CONF_LOCATION: {CONF_LATITUDE: 35, CONF_LONGITUDE: -90}},
-    )
-
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": "unknown"}
+    assert result2["errors"] == {"base": error_msg}
 
     mock_instance.set_station.side_effect = None
     result3 = await hass.config_entries.flow.async_configure(
