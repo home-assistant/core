@@ -25,6 +25,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import (
     DOMAIN,
     DOOR_LOCK_CURRENT_MODE_SCHEMA,
+    EVENT_METADATA_UPDATED,
     SIREN_TONE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
 )
@@ -127,6 +128,21 @@ class ZWaveDoorLockSelectEntity(ZwaveSelectEntity):
         # We know we can assert because this value is part of the discovery schema
         assert target_value is not None
         self._target_value = target_value
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Call when entity is added."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.info.node.on(EVENT_METADATA_UPDATED, self._target_metadata_updated)
+        )
+
+    @callback
+    def _target_metadata_updated(self, event_data: dict) -> None:
+        """Write state when the target mode metadata changes the options."""
+        if event_data["value"].value_id != self._target_value.value_id:
+            return
+        self.async_write_ha_state()
 
     @property
     @override

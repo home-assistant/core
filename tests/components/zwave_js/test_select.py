@@ -801,6 +801,14 @@ async def test_door_lock_mode_select_target_metadata_updated(
     )
     await hass.async_block_till_done()
 
+    state = hass.states.get(SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY)
+    assert state
+    assert state.attributes[ATTR_OPTIONS] == [
+        "Unsecured",
+        "UnsecuredWithTimeout",
+        "Secured",
+    ]
+
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             SELECT_DOMAIN,
@@ -814,6 +822,49 @@ async def test_door_lock_mode_select_target_metadata_updated(
 
     assert exc_info.value.translation_key == "not_valid_option"
     client.async_send_command.assert_not_called()
+
+
+async def test_door_lock_mode_select_current_metadata_updated(
+    hass: HomeAssistant,
+    lock_schlage_be469: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test current mode metadata updates don't change the lock mode options."""
+    node = lock_schlage_be469
+    node.receive_event(
+        Event(
+            "metadata updated",
+            {
+                "source": "node",
+                "event": "metadata updated",
+                "nodeId": node.node_id,
+                "args": {
+                    "commandClassName": "Door Lock",
+                    "commandClass": CommandClass.DOOR_LOCK,
+                    "endpoint": 0,
+                    "property": CURRENT_MODE_PROPERTY,
+                    "propertyName": CURRENT_MODE_PROPERTY,
+                    "metadata": {
+                        "type": "number",
+                        "readable": True,
+                        "writeable": False,
+                        "label": "Current lock mode",
+                        "min": 0,
+                        "max": 255,
+                        "states": {
+                            "0": "Unsecured",
+                            "255": "Secured",
+                        },
+                    },
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY)
+    assert state
+    assert state.attributes[ATTR_OPTIONS] == ALL_DOOR_LOCK_MODE_OPTIONS
 
 
 async def test_door_lock_mode_select_previous_from_not_settable_mode(
