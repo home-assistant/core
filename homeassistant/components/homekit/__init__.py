@@ -957,7 +957,7 @@ class HomeKit:
 
         if not await self._async_create_accessories():
             return
-        # Stopped while starting, like when its entry is removed
+        # Stopped while starting, like when its entry is removed or reloaded
         if self.status != STATUS_WAIT:
             self._async_stop_accessories()
             return
