@@ -309,9 +309,22 @@ async def test_list_entities_with_filter(
     expected_entity_ids: list[str],
 ) -> None:
     """Test list entries limited by entity, device, config entry or entity filter."""
+
+    class Unserializable:
+        """Good luck serializing me."""
+
     mock_registry(
         hass,
         {
+            # Matches the light filters, but is never sent
+            "light.unserializable": RegistryEntryWithDefaults(
+                config_entry_id="light_entry",
+                device_id="kitchen_device",
+                entity_id="light.unserializable",
+                name=Unserializable(),
+                platform="test_platform",
+                unique_id="6789",
+            ),
             "light.kitchen": RegistryEntryWithDefaults(
                 config_entry_id="light_entry",
                 device_id="kitchen_device",
