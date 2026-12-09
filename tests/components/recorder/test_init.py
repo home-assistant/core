@@ -845,6 +845,17 @@ async def test_saving_state_exclude_domains(
     assert _state_with_context(hass, "test2.recorder").as_dict() == states[0].as_dict()
 
 
+async def test_saving_state_unrecorded_domain(
+    hass: HomeAssistant, setup_recorder: None
+) -> None:
+    """Test the states of forecast providers are not recorded."""
+    states = await _add_entities(hass, ["forecast.provider", "test.recorder"])
+    assert len(states) == 1
+    assert _state_with_context(hass, "test.recorder").as_dict() == states[0].as_dict()
+    assert not recorder.is_entity_recorded(hass, "forecast.provider")
+    assert recorder.is_entity_recorded(hass, "test.recorder")
+
+
 async def test_saving_state_exclude_domains_globs(
     hass: HomeAssistant,
     async_setup_recorder_instance: RecorderInstanceGenerator,

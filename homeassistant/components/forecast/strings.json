@@ -1,0 +1,36 @@
+{
+  "entity_component": {
+    "_": {
+      "name": "Forecast"
+    }
+  },
+  "exceptions": {
+    "forecast_unavailable": {
+      "message": "The forecast for {entity_id} is not available now"
+    },
+    "no_forecast": {
+      "message": "There is no forecast for {entity_id}"
+    }
+  },
+  "services": {
+    "get_forecast": {
+      "description": "Retrieves the forecast of a sensor.",
+      "fields": {
+        "end_time": {
+          "description": "End of the returned period. Defaults to the end of the forecast.",
+          "name": "End time"
+        },
+        "entity_id": {
+          "description": "The sensor to get the forecast of.",
+          "name": "Sensor"
+        },
+        "start_time": {
+          "description": "Start of the returned period. Defaults to now.",
+          "name": "Start time"
+        }
+      },
+      "name": "Get forecast"
+    }
+  },
+  "title": "Forecast"
+}

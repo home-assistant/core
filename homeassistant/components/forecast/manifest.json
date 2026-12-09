@@ -1,0 +1,9 @@
+{
+  "domain": "forecast",
+  "name": "Forecast",
+  "codeowners": ["@home-assistant/core"],
+  "dependencies": ["sensor"],
+  "documentation": "https://www.home-assistant.io/integrations/forecast",
+  "integration_type": "entity",
+  "quality_scale": "internal"
+}
