@@ -56,13 +56,14 @@ from .entity_options import (
     to_form,
 )
 from .linked_sensors import async_detect_linked_sensors
-from .manager import (
-    AppleHomeManager,
-    accessory_entity_id,
+from .manager import AppleHomeManager, accessory_entity_id
+from .models import (
+    EntryNotCreated,
+    HomeKitConfigEntry,
     entry_config,
     entry_is_accessory,
+    loaded_entry_data,
 )
-from .models import EntryNotCreated, HomeKitConfigEntry, loaded_entry_data
 from .rules import LocationLookup, Rules, async_state_is_bridgeable, entry_is_hidden
 from .util import (
     async_get_trigger_devices,
