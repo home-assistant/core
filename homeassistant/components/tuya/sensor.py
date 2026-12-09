@@ -921,6 +921,17 @@ SENSORS: dict[DeviceCategory, tuple[TuyaSensorEntityDescription, ...]] = {
             entity_category=EntityCategory.DIAGNOSTIC,
         ),
     ),
+    DeviceCategory.JTMSPRO: (
+        TuyaSensorEntityDescription(
+            key=DPCode.RESIDUAL_ELECTRICITY,
+            translation_key="battery",
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            device_class=SensorDeviceClass.BATTERY,
+            state_class=SensorStateClass.MEASUREMENT,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        *BATTERY_SENSORS,
+    ),
     DeviceCategory.JWBJ: (
         TuyaSensorEntityDescription(
             key=DPCode.CH4_SENSOR_VALUE,
