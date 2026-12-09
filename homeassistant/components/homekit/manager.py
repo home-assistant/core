@@ -1507,11 +1507,22 @@ class AppleHomeManager:
         # As it is now, after waiting for the accessory to start and for
         # the lock, which a rename does not wait for
         async with self._lock:
+            entry = self.hass.config_entries.async_get_entry(entry_id)
+            # Stopped meanwhile, so the move waits for its next start
+            if (
+                entry is not None
+                and entry_is_accessory(entry)
+                and not (
+                    (entry_data := loaded_entry_data(self.hass, entry_id))
+                    and entry_data.homekit.status == STATUS_RUNNING
+                )
+            ):
+                return
             self.data.pending_moves.discard(entry_id)
             self._store.async_schedule_save()
             # Also one switched to a bridge since, which moves nothing
             if (
-                (entry := self.hass.config_entries.async_get_entry(entry_id)) is None
+                entry is None
                 or not entry_is_accessory(entry)
                 or (entity_id := accessory_entity_id(entry)) is None
             ):
@@ -1768,7 +1779,7 @@ class AppleHomeManager:
                     self._store.async_schedule_save()
             # Setups from before Apple Home can pair it more than once
             for accessory in accessories:
-                await self.hass.config_entries.async_remove(accessory.entry_id)
+                await self.async_remove_entry(accessory.entry_id)
             if not bridged_on:
                 return
             # A legacy setup can also share it on a bridge, which stops below
