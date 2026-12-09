@@ -295,8 +295,11 @@ def _device_info(wemo: WeMoDevice) -> DeviceInfo:
 @callback
 def _async_register_dli_power_switch(
     hass: HomeAssistant, config_entry: ConfigEntry, wemo: WeMoDevice
-) -> str:
-    """Register the DLI power switch of an emulated socket and return its id."""
+) -> tuple[dr.DeviceEntry, bool]:
+    """Register the DLI power switch of an emulated socket.
+
+    Return the power switch device and whether it held the socket.
+    """
     device_registry = dr.async_get(hass)
     # The sockets of a power switch share the serial number but its last digit
     power_switch = device_registry.async_get_or_create_from_info(
@@ -320,7 +323,8 @@ def _async_register_dli_power_switch(
         device_registry.async_update_device(
             power_switch.id, new_connections=connections, new_identifiers=identifiers
         )
-    return power_switch.id
+        return power_switch, True
+    return power_switch, False
 
 
 async def async_register_device(
@@ -331,14 +335,32 @@ async def async_register_device(
     await device.async_refresh()
     if not device.last_update_success and device.last_exception:
         raise device.last_exception
+    device_registry = dr.async_get(hass)
+    moved_from: dr.DeviceEntry | None = None
     if _is_dli_socket(wemo):
-        device.device_info.via_device_id = _async_register_dli_power_switch(
+        power_switch, held_socket = _async_register_dli_power_switch(
             hass, config_entry, wemo
         )
-    device_registry = dr.async_get(hass)
+        device.device_info.via_device_id = power_switch.id
+        if held_socket and not device_registry.async_get_device_by_identifier(
+            (DOMAIN, wemo.serial_number), config_entry.entry_id
+        ):
+            moved_from = power_switch
     entry = device_registry.async_get_or_create_from_info(
         config_entry_id=config_entry.entry_id, device_info=device.device_info
     )
+    if moved_from is not None:
+        # Keep what the user set on the device the socket was registered on
+        device_registry.async_update_device(
+            entry.id,
+            area_id=moved_from.area_id,
+            labels=moved_from.labels,
+            disabled_by=(
+                dr.DeviceEntryDisabler.USER
+                if moved_from.disabled_by is dr.DeviceEntryDisabler.USER
+                else None
+            ),
+        )
     device.async_setup(device_id=entry.id)
     _async_coordinators(hass)[entry.id] = device
 

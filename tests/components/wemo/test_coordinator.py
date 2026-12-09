@@ -7,18 +7,28 @@ from datetime import timedelta
 from unittest.mock import _Call, call, create_autospec, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_get_device_automations,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 import pywemo
 from pywemo.exceptions import ActionException, PyWeMoException
 from pywemo.subscribe import EVENT_TYPE_LONG_PRESS
 
+from homeassistant.components.device_automation import DeviceAutomationType
 from homeassistant.components.wemo import CONF_DISCOVERY, CONF_STATIC
 from homeassistant.components.wemo.const import DOMAIN, WEMO_SUBSCRIPTION_EVENT
 from homeassistant.components.wemo.coordinator import Options, async_get_coordinator
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+    label_registry as lr,
+)
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
@@ -330,6 +340,120 @@ async def test_dli_sockets_moved_off_power_switch(
     assert power_switch.identifiers == {(DOMAIN, DLI_SERIAL_PREFIX)}
     _assert_dli_socket_devices(
         hass, device_registry, entity_registry, pywemo_dli_sockets, power_switch
+    )
+
+
+async def test_dli_sockets_moved_off_power_switch_keep_settings(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    label_registry: lr.LabelRegistry,
+    pywemo_dli_sockets: list[pywemo.WeMoDevice],
+) -> None:
+    """New socket devices get the area and labels of the shared device."""
+    office = area_registry.async_create("Office")
+    garage = area_registry.async_create("Garage")
+    label = label_registry.async_create("Rack")
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    old_device = device_registry.async_get_or_create_from_info(
+        config_entry_id=entry.entry_id,
+        device_info=DeviceInfo(
+            connections={
+                (dr.CONNECTION_UPNP, socket.udn) for socket in pywemo_dli_sockets
+            },
+            identifiers={(DOMAIN, DLI_SERIAL_PREFIX)},
+        ),
+    )
+    device_registry.async_update_device(
+        old_device.id, area_id=office.id, labels={label.label_id}
+    )
+    existing_socket = pywemo_dli_sockets[1]
+    existing_device = device_registry.async_get_or_create_from_info(
+        config_entry_id=entry.entry_id,
+        device_info=DeviceInfo(identifiers={(DOMAIN, existing_socket.serial_number)}),
+    )
+    device_registry.async_update_device(existing_device.id, area_id=garage.id)
+
+    await _async_setup_dli_sockets(hass, pywemo_dli_sockets)
+
+    for socket in (
+        socket for socket in pywemo_dli_sockets if socket is not existing_socket
+    ):
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, socket.serial_number), entry.entry_id
+        )
+        assert device.area_id == office.id
+        assert device.labels == {label.label_id}
+    existing_device = device_registry.async_get(existing_device.id)
+    assert existing_device.area_id == garage.id
+    assert existing_device.labels == set()
+
+
+async def test_dli_sockets_moved_off_disabled_power_switch(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    pywemo_dli_sockets: list[pywemo.WeMoDevice],
+) -> None:
+    """New socket devices stay disabled when the shared device was disabled."""
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    old_device = device_registry.async_get_or_create_from_info(
+        config_entry_id=entry.entry_id,
+        device_info=DeviceInfo(
+            connections={
+                (dr.CONNECTION_UPNP, socket.udn) for socket in pywemo_dli_sockets
+            },
+            identifiers={(DOMAIN, DLI_SERIAL_PREFIX)},
+        ),
+    )
+    for socket in pywemo_dli_sockets:
+        entity_registry.async_get_or_create(
+            Platform.SWITCH,
+            DOMAIN,
+            socket.serial_number,
+            config_entry=entry,
+            device_id=old_device.id,
+            original_name=socket.name,
+        )
+    device_registry.async_update_device(
+        old_device.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    await _async_setup_dli_sockets(hass, pywemo_dli_sockets)
+
+    for socket in pywemo_dli_sockets:
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, socket.serial_number), entry.entry_id
+        )
+        assert device.disabled_by is dr.DeviceEntryDisabler.USER
+        entity_id = entity_registry.async_get_entity_id(
+            Platform.SWITCH, DOMAIN, socket.serial_number
+        )
+        entity_entry = entity_registry.async_get(entity_id)
+        assert entity_entry.device_id == device.id
+        assert entity_entry.disabled_by is er.RegistryEntryDisabler.DEVICE
+
+
+async def test_dli_power_switch_device_triggers(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    pywemo_dli_sockets: list[pywemo.WeMoDevice],
+) -> None:
+    """The power switch device has no triggers."""
+    await _async_setup_dli_sockets(hass, pywemo_dli_sockets)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    power_switch = device_registry.async_get_device_by_identifier(
+        (DOMAIN, DLI_SERIAL_PREFIX), entry.entry_id
+    )
+
+    assert (
+        await async_get_device_automations(
+            hass, DeviceAutomationType.TRIGGER, power_switch.id
+        )
+        == []
     )
 
 

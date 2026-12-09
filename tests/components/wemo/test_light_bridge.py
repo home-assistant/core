@@ -3,9 +3,11 @@
 from unittest.mock import create_autospec
 
 import pytest
+from pytest_homeassistant.common import async_get_device_automations
 from pytest_homeassistant.typing import WebSocketGenerator
 import pywemo
 
+from homeassistant.components.device_automation import DeviceAutomationType
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
     HomeAssistantService,
@@ -148,13 +150,13 @@ async def test_light_update_entity(
     assert hass.states.get(wemo_entity.entity_id).state == STATE_OFF
 
 
-async def test_remove_bridge_light_device(
+async def test_bridge_light_device(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     device_registry: dr.DeviceRegistry,
     pywemo_device: pywemo.WeMoDevice,
 ) -> None:
-    """A light the bridge still reports can't be removed."""
+    """A light the bridge reports can't be removed and has no WeMo triggers."""
     light = create_autospec(pywemo.ouimeaux_device.bridge.Light, instance=True)
     light.uniqueID = "light_unique_id"
     light.name = "Light"
@@ -172,3 +174,7 @@ async def test_remove_bridge_light_device(
     client = await hass_ws_client(hass)
 
     assert not (await client.remove_device(light_device.id))["success"]
+    triggers = await async_get_device_automations(
+        hass, DeviceAutomationType.TRIGGER, light_device.id
+    )
+    assert [trigger for trigger in triggers if trigger["domain"] == WEMO_DOMAIN] == []
