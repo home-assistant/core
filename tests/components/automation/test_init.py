@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Coroutine
 import copy
 from datetime import timedelta
+from enum import StrEnum
 import logging
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -18,6 +19,7 @@ from pytest_homeassistant.common import (
     async_capture_events,
     async_fire_time_changed,
     async_mock_service,
+    import_and_test_deprecated_constant_enum,
     mock_integration,
     mock_platform,
     mock_restore_cache,
@@ -33,6 +35,7 @@ from homeassistant.components.automation import (
     EVENT_AUTOMATION_RELOADED,
     EVENT_AUTOMATION_TRIGGERED,
     AutomationEntity,
+    AutomationEntityStateAttribute,
 )
 from homeassistant.components.automation.const import (
     AutomationService,
@@ -6043,3 +6046,28 @@ async def test_not_triggered_trace_isolated_from_chained_run(
     child_trace = await _get_only_trace("child")
     assert child_trace["not_triggered"] is True
     assert set(child_trace["trace"]) == {"trigger/0"}
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(
+            AutomationEntityStateAttribute.LAST_TRIGGERED,
+            "ATTR_",
+            id="ATTR_LAST_TRIGGERED",
+        ),
+        pytest.param(AutomationService.RELOAD, "SERVICE_", id="SERVICE_RELOAD"),
+        pytest.param(AutomationService.TOGGLE, "SERVICE_", id="SERVICE_TOGGLE"),
+        pytest.param(AutomationService.TURN_OFF, "SERVICE_", id="SERVICE_TURN_OFF"),
+        pytest.param(AutomationService.TURN_ON, "SERVICE_", id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, automation, replacement, constant_prefix, "2028.2.0"
+    )
