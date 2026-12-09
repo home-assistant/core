@@ -20,7 +20,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .conftest import FakeDevice, make_home_trait
+from .conftest import FakeDevice, make_home_trait, set_trait_attributes
 from .mock_data import (
     HOME_DATA,
     MAP_DATA,
@@ -472,3 +472,140 @@ async def test_q7_map_initial_fetch_exception(
     assert mock_roborock_entry.state is ConfigEntryState.LOADED
     assert hass.states.get("image.roborock_q7_map") is not None
     assert "Failed to refresh Q7 map: boom" in caplog.text
+
+
+@patch("homeassistant.components.roborock.coordinator.MAP_SLEEP", 0)
+async def test_recover_missing_map_when_map_present_is_zero(
+    hass: HomeAssistant,
+    mock_roborock_entry: MockConfigEntry,
+    hass_client: ClientSessionGenerator,
+    fake_vacuum: FakeDevice,
+) -> None:
+    """Test reloading selected map automatically when map_present is 0."""
+    assert fake_vacuum.v1_properties
+    status_trait = fake_vacuum.v1_properties.status
+    maps_trait = fake_vacuum.v1_properties.maps
+    home_trait = fake_vacuum.v1_properties.home
+
+    map_present_value = 0
+
+    async def refresh_status() -> None:
+        set_trait_attributes(status_trait, STATUS)
+        status_trait.map_present = map_present_value
+
+    async def set_current_map(map_flag: int) -> None:
+        nonlocal map_present_value
+        map_present_value = 1
+        status_trait.map_present = 1
+        home_trait.home_map_content = {
+            **home_trait.home_map_content,
+            map_flag: MapContent(
+                image_content=b"\x89PNG-RECOVERED",
+                map_data=copy.deepcopy(MAP_DATA),
+            ),
+        }
+
+    status_trait.refresh.side_effect = refresh_status
+    maps_trait.current_map = 0
+    maps_trait.set_current_map.side_effect = set_current_map
+    home_trait.home_map_content = {
+        0: MapContent(
+            image_content=b"\x89PNG-NO-MAP",
+            map_data=copy.deepcopy(MAP_DATA),
+        ),
+        1: MapContent(
+            image_content=b"\x89PNG-001",
+            map_data=copy.deepcopy(MAP_DATA),
+        ),
+    }
+
+    await hass.config_entries.async_setup(mock_roborock_entry.entry_id)
+    await hass.async_block_till_done()
+
+    maps_trait.set_current_map.assert_awaited_once_with(0)
+    client = await hass_client()
+    resp = await client.get("/api/image_proxy/image.roborock_s7_maxv_upstairs")
+    assert resp.status == HTTPStatus.OK
+    assert await resp.read() == b"\x89PNG-RECOVERED"
+
+
+@patch("homeassistant.components.roborock.coordinator.MAP_SLEEP", 0)
+async def test_recover_missing_map_not_repeated_when_still_zero(
+    hass: HomeAssistant,
+    mock_roborock_entry: MockConfigEntry,
+    fake_vacuum: FakeDevice,
+) -> None:
+    """Test missing map recovery is not spammed if map_present remains 0."""
+    assert fake_vacuum.v1_properties
+    status_trait = fake_vacuum.v1_properties.status
+    maps_trait = fake_vacuum.v1_properties.maps
+
+    async def refresh_status() -> None:
+        set_trait_attributes(status_trait, STATUS)
+        status_trait.map_present = 0
+
+    status_trait.refresh.side_effect = refresh_status
+    maps_trait.current_map = 0
+
+    await hass.config_entries.async_setup(mock_roborock_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert maps_trait.set_current_map.await_count == 1
+
+    now = dt_util.utcnow() + V1_LOCAL_NOT_CLEANING_INTERVAL
+    with patch(
+        "homeassistant.components.roborock.coordinator.dt_util.utcnow",
+        return_value=now,
+    ):
+        async_fire_time_changed(hass, now)
+        await hass.async_block_till_done()
+
+    assert maps_trait.set_current_map.await_count == 1
+
+
+@patch("homeassistant.components.roborock.coordinator.MAP_SLEEP", 0)
+async def test_recover_missing_map_skipped_while_cleaning(
+    hass: HomeAssistant,
+    mock_roborock_entry: MockConfigEntry,
+    fake_vacuum: FakeDevice,
+) -> None:
+    """Test missing map recovery is skipped while cleaning and runs once idle."""
+    assert fake_vacuum.v1_properties
+    status_trait = fake_vacuum.v1_properties.status
+    maps_trait = fake_vacuum.v1_properties.maps
+
+    in_cleaning_value = 1
+    state_value = RoborockStateCode.cleaning
+    map_present_value = 0
+
+    async def refresh_status() -> None:
+        set_trait_attributes(status_trait, STATUS)
+        status_trait.in_cleaning = in_cleaning_value
+        status_trait.state = state_value
+        status_trait.map_present = map_present_value
+
+    async def set_current_map(map_flag: int) -> None:
+        nonlocal map_present_value
+        map_present_value = 1
+        status_trait.map_present = 1
+
+    status_trait.refresh.side_effect = refresh_status
+    maps_trait.current_map = 0
+    maps_trait.set_current_map.side_effect = set_current_map
+
+    await hass.config_entries.async_setup(mock_roborock_entry.entry_id)
+    await hass.async_block_till_done()
+
+    maps_trait.set_current_map.assert_not_awaited()
+
+    in_cleaning_value = 0
+    state_value = RoborockStateCode.charging
+    now = dt_util.utcnow() + V1_LOCAL_NOT_CLEANING_INTERVAL
+    with patch(
+        "homeassistant.components.roborock.coordinator.dt_util.utcnow",
+        return_value=now,
+    ):
+        async_fire_time_changed(hass, now)
+        await hass.async_block_till_done()
+
+    maps_trait.set_current_map.assert_awaited_once_with(0)
