@@ -9,7 +9,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DATA_COMPONENT, DOMAIN
+from .const import DATA_COMPONENT, DOMAIN, ForecastService, ForecastServiceArgument
 from .entity import ForecastProviderEntity
 from .helpers import async_get_forecast, async_has_forecast
 from .models import (
@@ -19,6 +19,7 @@ from .models import (
     ForecastUnavailableError,
     NoForecastError,
 )
+from .services import async_setup_services
 
 __all__ = [
     "DATA_COMPONENT",
@@ -27,6 +28,8 @@ __all__ = [
     "ForecastPoint",
     "ForecastProviderEntity",
     "ForecastSeries",
+    "ForecastService",
+    "ForecastServiceArgument",
     "ForecastUnavailableError",
     "NoForecastError",
     "async_get_forecast",
@@ -44,6 +47,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         _LOGGER, DOMAIN, hass
     )
     await component.async_setup(config)
+    async_setup_services(hass)
     return True
 
 

@@ -1,0 +1,13 @@
+get_forecast:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: sensor
+    start_time:
+      selector:
+        datetime:
+    end_time:
+      selector:
+        datetime:

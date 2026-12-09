@@ -3,5 +3,10 @@
     "_": {
       "default": "mdi:chart-timeline-variant"
     }
+  },
+  "services": {
+    "get_forecast": {
+      "service": "mdi:chart-timeline-variant"
+    }
   }
 }
