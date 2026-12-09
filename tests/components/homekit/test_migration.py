@@ -581,6 +581,8 @@ async def test_new_entities_follow_the_dev_filter(
 
     expected = _dev_shares(hass, entity_filter, exclude_accessory_mode)
     assert bridged_entities(hass, bridge.entry_id) == expected - accessory_mode
+    # Those are suggested to pair on their own instead, whatever the filter
+    assert set(hass.data[DATA_MANAGER].data.new_accessories) == accessory_mode
 
 
 async def test_never_share_pattern_wins_for_new_entities(
@@ -1040,6 +1042,37 @@ async def test_yaml_changed_with_the_upgrade_is_ignored(
         old[CONF_ENTITY_CONFIG]
     )
     assert _homekit_issues(issue_registry) == [f"deprecated_yaml_{DOMAIN}"]
+
+
+async def test_yaml_renamed_with_the_upgrade_is_not_imported_twice(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a YAML bridge with a new name and port is reported, not added again.
+
+    Starts of dev wrote the YAML into the entry without its place, so the
+    entry can be this bridge renamed, or one removed from YAML.
+    """
+    _set_home(hass, entity_registry)
+    old = {
+        CONF_NAME: "Living room",
+        CONF_PORT: 21070,
+        CONF_FILTER: {CONF_INCLUDE_DOMAINS: ["light"]},
+    }
+    [entry] = _dev_yaml_entries([old])
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry, data={k: v for k, v in entry.data.items() if k != CONF_ENTRY_INDEX}
+    )
+
+    await _async_setup_yaml(
+        hass, {DOMAIN: [{**old, CONF_NAME: "Lounge", CONF_PORT: 21071}]}, freezer
+    )
+
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    assert _homekit_issues(issue_registry) == ["deprecated_yaml_import_issue_ambiguous"]
 
 
 async def test_yaml_bridge_without_entry_is_imported_once(
@@ -1787,10 +1820,13 @@ async def test_entity_options_stay_in_the_entry_when_saving_fails(
     )
     entry.add_to_hass(hass)
 
-    with patch.object(AppleHomeStore, "async_save", side_effect=OSError("Disk full")):
+    with patch.object(
+        AppleHomeStore, "async_save", side_effect=OSError("Disk full")
+    ) as save:
         await async_setup_component(hass, DOMAIN, {})
         await hass.async_block_till_done()
 
+    save.assert_called()
     assert entry.options[CONF_ENTITY_CONFIG] == ENTITY_CONFIG
 
 
@@ -1824,17 +1860,6 @@ def _store_aids(
             [("unavailable", SPEAKER)],
             "test.media_player.speaker_uid",
             id="unavailable",
-        ),
-        pytest.param(
-            [],
-            [],
-            "media_player.speaker",
-            id="not_loaded_without_unique_id",
-            # Kept, entities deleted while Home Assistant was off would stay
-            marks=pytest.mark.xfail(
-                reason="Neither in the registry nor loaded once started counts as removed",
-                strict=True,
-            ),
         ),
     ],
 )
@@ -2275,3 +2300,42 @@ async def test_camera_loading_before_the_start_joins_its_bridge(
 
     assert bridged_entities(hass, bridge.entry_id) == {"light.kitchen", "camera.garden"}
     assert _homekit_issues(issue_registry) == []
+
+
+async def test_entity_without_unique_id_missing_at_the_upgrade_is_removed(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an entity neither in the registry nor loaded once started leaves the bridges.
+
+    Nothing tells it apart from one deleted while Home Assistant was off.
+    When it comes back, it joins one bridge, like a new one.
+    """
+    hass.states.async_set("light.kitchen", "on")
+    first = _dev_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["media_player"]})
+    second = _dev_bridge(
+        "Second", 21064, {CONF_INCLUDE_DOMAINS: ["light", "media_player"]}
+    )
+    for index, entry in enumerate((first, second)):
+        entry.add_to_hass(hass)
+        _store_aids(hass_storage, entry, {"media_player.speaker": 100 + index})
+    await async_setup_homekit(hass)
+    await async_reconcile(hass, freezer)
+    bridges = hass.data[DATA_MANAGER].data.bridges
+    assert "media_player.speaker" not in bridges[first.entry_id]
+    assert "media_player.speaker" not in bridges[second.entry_id]
+
+    hass.states.async_set("media_player.speaker", "playing", SPEAKER)
+    await async_reconcile(hass, freezer)
+
+    assert (
+        len(
+            [
+                entry
+                for entry in (first, second)
+                if "media_player.speaker" in bridges[entry.entry_id]
+            ]
+        )
+        == 1
+    )
