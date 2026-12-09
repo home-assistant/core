@@ -71,6 +71,12 @@ class GeonetnzVolcanoFlowHandler(ConfigFlow, domain=DOMAIN):
             f"{user_input[CONF_LOCATION][CONF_LONGITUDE]}"
         )
 
+        self._async_abort_entries_match(
+            {
+                CONF_LATITUDE: user_input[CONF_LOCATION][CONF_LATITUDE],
+                CONF_LONGITUDE: user_input[CONF_LOCATION][CONF_LONGITUDE],
+            }
+        )
         await self.async_set_unique_id(identifier)
         self._abort_if_unique_id_configured()
 

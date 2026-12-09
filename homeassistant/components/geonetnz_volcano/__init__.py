@@ -82,16 +82,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 CONF_LOCATION: {
                     CONF_LATITUDE: conf.get(CONF_LATITUDE, hass.config.latitude),
                     CONF_LONGITUDE: conf.get(CONF_LONGITUDE, hass.config.longitude),
-                    CONF_RADIUS: (
-                        DistanceConverter.convert(
-                            conf[CONF_RADIUS],
-                            UnitOfLength.MILES
-                            if hass.config.units is US_CUSTOMARY_SYSTEM
-                            else UnitOfLength.KILOMETERS,
-                            UnitOfLength.METERS,
-                        )
-                        if conf[CONF_RADIUS] != 50
-                        else DEFAULT_RADIUS
+                    CONF_RADIUS: DistanceConverter.convert(
+                        conf[CONF_RADIUS],
+                        UnitOfLength.MILES
+                        if hass.config.units is US_CUSTOMARY_SYSTEM
+                        else UnitOfLength.KILOMETERS,
+                        UnitOfLength.METERS,
                     ),
                 }
             },
