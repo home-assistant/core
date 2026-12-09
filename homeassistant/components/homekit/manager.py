@@ -264,7 +264,16 @@ class AppleHomeManager:
 
         @callback
         def _state_added(event: Event[EventStateChangedData]) -> None:
-            self._added_states.add(event.data["entity_id"])
+            entity_id = event.data["entity_id"]
+            self._added_states.add(entity_id)
+            # An accessory whose entity was gone while it started starts now,
+            # which also takes a moved entity off its bridges
+            if (
+                (entry := self.accessory_entries().get(entity_id))
+                and (entry_data := loaded_entry_data(hass, entry.entry_id))
+                and entry_data.homekit.start_stalled
+            ):
+                hass.config_entries.async_schedule_reload(entry.entry_id)
             _schedule(event)
 
         @callback
@@ -1337,15 +1346,17 @@ class AppleHomeManager:
             raise
         self.data.dismissed_suggestions.discard(entity_id)
         self._store.async_schedule_save()
-        # The bridged copy and its options stay until the accessory runs
+        # The bridged copy and its options stay until the accessory runs, also
+        # when Home Assistant stops meanwhile
+        if bridged_on:
+            self.data.pending_moves.add(entry.entry_id)
+            self._store.async_schedule_save()
         if bridged_on and not await self.async_wait_running(entry.entry_id):
             _LOGGER.warning(
                 "%s did not start on its own yet, so it stays on its bridge until"
                 " it does",
                 entity_id,
             )
-            self.data.pending_moves.add(entry.entry_id)
-            self._store.async_schedule_save()
             return entry
         await self._async_finish_move(entry.entry_id)
         return entry

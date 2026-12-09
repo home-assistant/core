@@ -917,6 +917,15 @@ class HomeKit:
         elif self.status == STATUS_WAIT:
             self._changed_while_starting |= changed
 
+    @property
+    def start_stalled(self) -> bool:
+        """Return if it stopped starting, as an entity it needs has no state."""
+        return (
+            self.status == STATUS_WAIT
+            and self._starting is not None
+            and self._starting.is_set()
+        )
+
     async def async_start(self, *args: Any) -> None:
         """Load storage and start."""
         if self.status != STATUS_READY:
