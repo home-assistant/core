@@ -28,7 +28,6 @@ from homeassistant.components.climate import (
     ClimateEntityFeature,
     HVACMode,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -47,7 +46,7 @@ from .const import (
     MIN_TEMP,
     StatusKey,
 )
-from .coordinator import HisenseDataUpdateCoordinator
+from .coordinator import HisenseConnectLifeConfigEntry, HisenseDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,7 +71,7 @@ HA_FAN_CONST_TO_STR = {v: k for k, v in HA_FAN_STR_TO_CONST.items()}
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: HisenseConnectLifeConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Hisense AC climate platform."""
@@ -526,7 +525,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         """Set new target temperature."""
         hvac_mode: HVACMode | None = kwargs.get(ATTR_HVAC_MODE)
         if hvac_mode is not None:
-            await self.async_set_hvac_mode(hvac_mode)
+            await self.async_handle_set_hvac_mode_service(hvac_mode)
 
         mode = hvac_mode if hvac_mode is not None else self.hvac_mode
         if mode in (HVACMode.FAN_ONLY, HVACMode.DRY, HVACMode.AUTO):

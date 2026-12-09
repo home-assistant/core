@@ -14,8 +14,10 @@ from homeassistant.components.hisense_connectlife.coordinator import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import UpdateFailed
+
+from .const import DEVICE_ID, PUID
 
 
 async def test_update_failed(
@@ -80,3 +82,44 @@ async def test_handle_ws_message(
 
     mock_api_client.apply_websocket_message.assert_called_once()
     coordinator.async_set_updated_data.assert_called_once_with(mock_api_client.devices)
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (ConnectLifeCloudAuthError("denied"), ConfigEntryAuthFailed),
+        (ConnectLifeCloudConnectionError("offline"), HomeAssistantError),
+    ],
+)
+async def test_control_device_errors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_client: MagicMock,
+    error: Exception,
+    expected: type[Exception],
+) -> None:
+    """Test control failures map to Home Assistant errors."""
+    mock_config_entry.add_to_hass(hass)
+    mock_api_client.async_control_device.side_effect = error
+    coordinator = HisenseDataUpdateCoordinator(hass, mock_config_entry, mock_api_client)
+
+    with pytest.raises(expected):
+        await coordinator.async_control_device(PUID, {"t_power": "1"})
+
+
+async def test_get_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_client: MagicMock,
+    mock_device: MagicMock,
+) -> None:
+    """Test device lookup by id, puid, and a miss."""
+    mock_config_entry.add_to_hass(hass)
+    coordinator = HisenseDataUpdateCoordinator(hass, mock_config_entry, mock_api_client)
+
+    assert coordinator.get_device(DEVICE_ID) is None
+
+    coordinator.data = {DEVICE_ID: mock_device}
+    assert coordinator.get_device(DEVICE_ID) is mock_device
+    assert coordinator.get_device(PUID) is mock_device
+    assert coordinator.get_device("missing") is None

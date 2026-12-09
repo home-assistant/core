@@ -120,9 +120,13 @@ def mock_api_client(mock_device: MagicMock) -> Generator[MagicMock]:
         autospec=True,
     ) as mock_cls:
         client = mock_cls.return_value
-        client.async_get_devices = AsyncMock(
-            return_value={mock_device.device_id: mock_device}
-        )
+
+        async def _get_devices() -> dict[str, MagicMock]:
+            await mock_cls.call_args.kwargs["token"]()
+            return client.async_get_devices.return_value
+
+        client.async_get_devices = AsyncMock(side_effect=_get_devices)
+        client.async_get_devices.return_value = {mock_device.device_id: mock_device}
         client.async_setup_websocket = AsyncMock()
         client.async_cleanup = AsyncMock()
         client.async_control_device = AsyncMock(return_value={"success": True})
