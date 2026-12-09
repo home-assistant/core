@@ -27,6 +27,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     BACKEND_MODELS,
@@ -49,6 +50,19 @@ _LOGGER = logging.getLogger(__name__)
 # Fish Audio limits concurrent requests per account (5 on the entry tier),
 # shared with its other API calls; an open WebSocket holds a slot.
 MAX_CONCURRENT_REQUESTS = 3
+# Per config entry, kept across reloads: entities from before a reload can
+# still be streaming.
+_REQUEST_LIMITS: HassKey[dict[str, asyncio.Semaphore]] = HassKey(
+    f"{DOMAIN}_request_limits"
+)
+
+# Once speech has started, give up on a message that stops arriving (for
+# example when the conversation fails mid-answer), releasing the request slot.
+MESSAGE_IDLE_TIMEOUT = 60
+
+# Not a user-facing option: part of default_options only, so that changing the
+# voice's model invalidates cached audio.
+_CONFIGURED_BACKEND = "configured_backend"
 
 # Fish Audio advises sending complete words, 5 to 10 at a time.
 WORDS_PER_CHUNK = 5
@@ -59,6 +73,12 @@ MAX_BUFFER_CHARS = 100
 _BOUNDARY = re.compile(r"\s+|(?<=[。！？])")
 # A word ending a sentence, allowing closing quotes or brackets.
 _SENTENCE_END = re.compile(r"[.!?。！？][\"'”’)\]]*$")
+# Initials and dotted abbreviations such as "J." or "U.S.".
+_INITIALS = re.compile(r"(?:\w\.)+")
+# Common abbreviations whose period does not end a sentence.
+_ABBREVIATIONS = frozenset(
+    {"mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "jr.", "sr.", "vs.", "no.", "approx."}
+)
 
 
 _UPGRADE_ERRORS = {
@@ -88,6 +108,28 @@ async def _close_stream(stream: AsyncGenerator[bytes]) -> None:
             raise rest from None
 
 
+def _ends_sentence(word: str) -> bool:
+    """Return whether a complete word ends a sentence."""
+    if _SENTENCE_END.search(word) is None:
+        return False
+    core = word.lstrip("\"'“‘([").rstrip("\"'”’)]").lower()
+    return not (
+        core.endswith(".")
+        and (core in _ABBREVIATIONS or _INITIALS.fullmatch(core) is not None)
+    )
+
+
+def _ends_sentence_now(tail: str) -> bool:
+    """Return whether text with no space after it yet already ends a sentence.
+
+    Stricter than _ends_sentence: "3." may continue as "3.5".
+    """
+    core = tail.rsplit(maxsplit=1)[-1].rstrip("\"'”’)]")
+    if len(core) > 1 and core[-1] == "." and core[-2].isdigit():
+        return False
+    return _ends_sentence(core)
+
+
 def _next_chunk(buffer: str) -> tuple[str, str, bool] | None:
     """Split the next chunk off the buffer, or return None to wait for more.
 
@@ -102,11 +144,13 @@ def _next_chunk(buffer: str) -> tuple[str, str, bool] | None:
         if not segment.strip():
             continue
         words += 1
-        ends_sentence = (
-            "\n" in match.group() or _SENTENCE_END.search(segment) is not None
-        )
+        ends_sentence = "\n" in match.group() or _ends_sentence(segment)
         if ends_sentence or words >= WORDS_PER_CHUNK:
             return buffer[: match.end()], buffer[match.end() :], ends_sentence
+    # Don't hold back a finished sentence while the source pauses, for example
+    # while a conversation agent calls a tool.
+    if buffer[start:].strip() and _ends_sentence_now(buffer[start:]):
+        return buffer, "", True
     if len(buffer) >= MAX_BUFFER_CHARS:
         return buffer, "", False
     return None
@@ -135,12 +179,32 @@ async def _end_on_error(
 
     The SDK reads the message in its own task: an error there would never
     reach us, and the SDK would not send "stop", leaving the WebSocket open.
+    After the first text, a message that stops arriving for
+    MESSAGE_IDLE_TIMEOUT seconds ends with a TimeoutError.
     """
+    iterator = aiter(message_gen)
+    started = False
     try:
-        async for text in message_gen:
+        while True:
+            try:
+                if started:
+                    async with asyncio.timeout(MESSAGE_IDLE_TIMEOUT):
+                        text = await anext(iterator)
+                else:
+                    text = await anext(iterator)
+            except StopAsyncIteration:
+                return
+            started = True
             yield text
     except Exception as err:  # noqa: BLE001
         errors.append(err)
+
+
+async def _prepend[T](first: T, rest: AsyncIterator[T]) -> AsyncGenerator[T]:
+    """Yield first, then the rest."""
+    yield first
+    async for item in rest:
+        yield item
 
 
 class FishAudioTextToSpeechOption(StrEnum):
@@ -159,7 +223,9 @@ async def async_setup_entry(
 ) -> None:
     """Set up Fish Audio TTS platform."""
     _LOGGER.debug("Setting up Fish Audio TTS platform")
-    semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
+    semaphore = hass.data.setdefault(_REQUEST_LIMITS, {}).setdefault(
+        entry.entry_id, asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
+    )
 
     _LOGGER.debug("Entry: %s", entry)
     # Iterate over values
@@ -196,11 +262,18 @@ class FishAudioTTSEntity(TextToSpeechEntity):
         self.client = entry.runtime_data
         self.sub_entry = sub_entry
         self._attr_unique_id = sub_entry.subentry_id
-        # Configured speed must be a default option so it is part of the TTS cache key.
+        # The configured settings are default options so they are part of the
+        # TTS cache key, and changing them invalidates cached audio. The model
+        # goes in a private option: a per-call model option is validated.
         self._attr_default_options = {
+            FishAudioTextToSpeechOption.VOICE_ID: sub_entry.data.get(CONF_VOICE_ID),
+            FishAudioTextToSpeechOption.LATENCY: sub_entry.data.get(
+                CONF_LATENCY, "balanced"
+            ),
             FishAudioTextToSpeechOption.SPEED: sub_entry.data.get(
                 CONF_SPEED, DEFAULT_SPEED
-            )
+            ),
+            _CONFIGURED_BACKEND: sub_entry.data.get(CONF_BACKEND),
         }
         title = sub_entry.title
         backend = sub_entry.data[CONF_BACKEND]
@@ -249,8 +322,8 @@ class FishAudioTTSEntity(TextToSpeechEntity):
             raise ServiceValidationError("Voice ID not configured")
         if backend is None:
             raise ServiceValidationError("Backend model not configured")
-        # Fish Audio would silently use s2.1-pro for a mistyped model. Stored
-        # values are not checked, so existing voices keep working.
+        # Fish Audio would silently use another model for a mistyped one.
+        # Stored values are not checked, so existing voices keep working.
         if (
             FishAudioTextToSpeechOption.BACKEND in options
             and backend not in BACKEND_MODELS
@@ -343,10 +416,18 @@ class FishAudioTTSEntity(TextToSpeechEntity):
         speed: float,
     ) -> AsyncGenerator[bytes]:
         """Stream the message over the WebSocket."""
+        message_errors: list[Exception] = []
+        text = _buffered_text(_end_on_error(message_gen, message_errors))
+        # Wait for the first words before taking a request slot, so a slow or
+        # failed conversation doesn't hold one.
+        first = await anext(text, None)
+        if first is None:
+            if message_errors:
+                raise self._message_error(message_errors[0])
+            return
         async with self._semaphore:
-            message_errors: list[Exception] = []
             stream = self.client.tts.stream_websocket(
-                _buffered_text(_end_on_error(message_gen, message_errors)),
+                _prepend(first, text),
                 reference_id=voice_id,
                 latency=latency,
                 speed=speed,
@@ -362,4 +443,13 @@ class FishAudioTTSEntity(TextToSpeechEntity):
             except Exception as err:
                 raise self._stream_error(err) from err
             if message_errors:
-                raise message_errors[0]
+                raise self._message_error(message_errors[0])
+
+    @staticmethod
+    def _message_error(err: Exception) -> Exception:
+        """Return the error to raise for a failed message stream."""
+        if isinstance(err, TimeoutError):
+            return HomeAssistantError(
+                f"No more text received for {MESSAGE_IDLE_TIMEOUT} seconds"
+            )
+        return err

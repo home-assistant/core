@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from fishaudio import AsyncFishAudio, AuthenticationError, FlushEvent, RateLimitError
+from fishaudio import AuthenticationError, FlushEvent, RateLimitError
 from fishaudio.exceptions import ServerError, WebSocketError
 from httpx_ws import WebSocketUpgradeError
 import pytest
@@ -136,7 +136,7 @@ async def test_tts_stream_success(
         item
         async for item in mock_fishaudio_client.tts.stream_websocket.call_args.args[0]
     ]
-    assert sent == ["Hello, World!"]
+    assert sent == ["Hello, World!", FlushEvent()]
     mock_fishaudio_client.tts.convert.assert_not_called()
 
 
@@ -303,8 +303,13 @@ async def test_tts_speed_from_subentry(
     entity = hass.data[tts.DOMAIN].get_entity("tts.test_voice_test_voice")
     assert entity is not None
 
-    # The configured speed is exposed as a default option so it is part of the cache key.
-    assert entity.default_options == {CONF_SPEED: 1.25}
+    # The configured settings are default options so they are part of the cache key.
+    assert entity.default_options == {
+        CONF_VOICE_ID: "voice-123",
+        CONF_LATENCY: "balanced",
+        CONF_SPEED: 1.25,
+        "configured_backend": "s1",
+    }
 
     await entity.async_get_tts_audio(
         message="Hello world",
@@ -679,57 +684,34 @@ def test_backend_models_match_fish_api() -> None:
 
 
 @pytest.mark.parametrize("model", FISH_API_MODELS)
-async def test_model_header_rest(
-    hass: HomeAssistant,
+async def test_model_passed_to_sdk_rest(
     tts_entity: tts.TextToSpeechEntity,
+    mock_fishaudio_client: AsyncMock,
     model: str,
 ) -> None:
-    """Test the exact model string reaches the SDK's REST request header."""
-    # The real SDK client: the integration's AsyncFishAudio is mocked here.
-    tts_entity.client = AsyncFishAudio(api_key="test-api-key")
+    """Test the exact model string is passed to the SDK's REST call."""
+    await tts_entity.async_get_tts_audio(
+        message="Hello", language="en", options={"backend": model}
+    )
 
-    with (
-        patch(
-            "fishaudio.core.client_wrapper.AsyncClientWrapper.request",
-            side_effect=RuntimeError("request recorded"),
-        ) as mock_request,
-        pytest.raises(UnexpectedError),
-    ):
-        await tts_entity.async_get_tts_audio(
-            message="Hello", language="en", options={"backend": model}
-        )
-
-    assert mock_request.call_args.args[1] == "/v1/tts"
-    assert mock_request.call_args.kwargs["headers"]["model"] == model
+    assert mock_fishaudio_client.tts.convert.call_args.kwargs["model"] == model
 
 
 @pytest.mark.parametrize("model", FISH_API_MODELS)
-async def test_model_header_stream(
-    hass: HomeAssistant,
+async def test_model_passed_to_sdk_stream(
     tts_entity: tts.TextToSpeechEntity,
+    mock_fishaudio_client: AsyncMock,
     model: str,
 ) -> None:
-    """Test the exact model string reaches the WebSocket handshake header."""
-    # The real SDK client: the integration's AsyncFishAudio is mocked here.
-    tts_entity.client = AsyncFishAudio(api_key="test-api-key")
-
-    async def message() -> AsyncGenerator[str]:
-        yield "Hello"
-
-    with patch(
-        "fishaudio.resources.tts.aconnect_ws",
-        side_effect=RuntimeError("handshake recorded"),
-    ) as mock_connect:
-        response = await tts_entity.async_stream_tts_audio(
-            TTSAudioRequest(
-                language="en", options={"backend": model}, message_gen=message()
-            )
+    """Test the exact model string is passed to the SDK's WebSocket call."""
+    response = await tts_entity.async_stream_tts_audio(
+        TTSAudioRequest(
+            language="en", options={"backend": model}, message_gen=_message("Hello")
         )
-        with pytest.raises(UnexpectedError):
-            [chunk async for chunk in response.data_gen]
+    )
+    await _collect(response.data_gen)
 
-    assert mock_connect.call_args.args[0] == "/v1/tts/live"
-    assert mock_connect.call_args.kwargs["headers"]["model"] == model
+    assert mock_fishaudio_client.tts.stream_websocket.call_args.kwargs["model"] == model
 
 
 @pytest.mark.parametrize("backend", ["s2.1pro", "S2.1-Pro", "drama3", "speech-1.6"])
@@ -859,6 +841,25 @@ def _capture_stream(sent: list[str | FlushEvent]) -> Callable[..., Any]:
             id="leading-whitespace",
         ),
         pytest.param([], [], id="empty"),
+        pytest.param(
+            ["Dr. Smith will see you. ", "Bye"],
+            ["Dr. Smith will see you. ", FLUSH, "Bye"],
+            id="abbreviation",
+        ),
+        pytest.param(
+            ["J. R. R. Tolkien wrote it. "],
+            ["J. R. R. Tolkien wrote ", "it. ", FLUSH],
+            id="initials",
+        ),
+        pytest.param(
+            ["First sentence.", " Second"],
+            ["First sentence.", FLUSH, " Second"],
+            id="sentence-without-trailing-space",
+        ),
+        pytest.param(["Ready?"], ["Ready?", FLUSH], id="question-at-end"),
+        pytest.param(
+            ["See Dr.", " Smith"], ["See Dr. Smith"], id="abbreviation-at-end"
+        ),
     ],
 )
 async def test_tts_stream_text_buffering(
@@ -1085,3 +1086,74 @@ async def test_tts_rest_api_error(
 
     with pytest.raises(HomeAssistantError, match="TTS request failed"):
         await tts_entity.async_get_tts_audio(message="Hello", language="en", options={})
+
+
+async def test_tts_stream_waits_for_text_before_connecting(
+    tts_entity: tts.TextToSpeechEntity,
+    mock_fishaudio_client: AsyncMock,
+) -> None:
+    """Test no request slot or WebSocket is taken before the first text arrives."""
+    text_ready = asyncio.Event()
+
+    async def late_message() -> AsyncGenerator[str]:
+        await text_ready.wait()
+        yield "Hello there."
+
+    response = await tts_entity.async_stream_tts_audio(
+        TTSAudioRequest(language="en", options={}, message_gen=late_message())
+    )
+    consume = asyncio.create_task(_collect(response.data_gen))
+    await asyncio.sleep(0)
+    mock_fishaudio_client.tts.stream_websocket.assert_not_called()
+
+    text_ready.set()
+    assert await consume == [b"first audio chunk", b"second audio chunk"]
+    mock_fishaudio_client.tts.stream_websocket.assert_called_once()
+
+
+async def test_tts_stream_message_stops_arriving(
+    tts_entity: tts.TextToSpeechEntity,
+    mock_fishaudio_client: AsyncMock,
+) -> None:
+    """Test a message that stops arriving ends the stream, releasing its slot."""
+    sent: list[str | FlushEvent] = []
+    mock_fishaudio_client.tts.stream_websocket.side_effect = _capture_stream(sent)
+
+    async def stalled_message() -> AsyncGenerator[str]:
+        yield "Hello there. "
+        await asyncio.Event().wait()
+        yield "Never sent."
+
+    response = await tts_entity.async_stream_tts_audio(
+        TTSAudioRequest(language="en", options={}, message_gen=stalled_message())
+    )
+    with (
+        patch("homeassistant.components.fish_audio.tts.MESSAGE_IDLE_TIMEOUT", 0.01),
+        pytest.raises(HomeAssistantError, match="No more text received"),
+    ):
+        await _collect(response.data_gen)
+
+    assert sent == ["Hello there. ", FlushEvent()]
+
+
+async def test_tts_request_limit_kept_across_reload(
+    hass: HomeAssistant,
+    mock_fishaudio_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test reloading the entry keeps the account's request limit."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    entity = hass.data[tts.DOMAIN].get_entity("tts.test_voice_test_voice")
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    reloaded = hass.data[tts.DOMAIN].get_entity("tts.test_voice_test_voice")
+
+    assert reloaded is not entity
+    assert reloaded._semaphore is entity._semaphore
+
+
+async def _collect(data_gen: AsyncGenerator[bytes]) -> list[bytes]:
+    """Collect an audio stream."""
+    return [chunk async for chunk in data_gen]
