@@ -6,6 +6,18 @@
     'config_subentry_id': None,
     'configuration_url': 'http://192.168.1.12:80',
     'connections': set({
+      tuple(
+        'mac',
+        '7c:4d:8f:00:00:01',
+      ),
+      tuple(
+        'mac',
+        '7c:4d:8f:00:00:02',
+      ),
+      tuple(
+        'mac',
+        '7e:4d:8f:00:00:02',
+      ),
     }),
     'disabled_by': None,
     'entry_type': None,
