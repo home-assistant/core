@@ -97,6 +97,7 @@ from .rules import (
     Preview,
     Rules,
     async_match_state,
+    async_merge_exceptions,
     async_preview_rules,
     async_rules_from_legacy_config,
     legacy_filter_shares,
@@ -667,7 +668,20 @@ class AppleHomeManager:
             self._not_converted.add(entry.entry_id)
             async_create_not_converted_issue(self.hass, entry)
             return
-        self.data.bridges[entry.entry_id] = shared
+        data = self.data
+        data.bridges[entry.entry_id] = shared
+        # Home Assistant took over before it converted, so Apple Home's rules
+        # keep what it shares, as taking over does for the others
+        if data.management == MANAGEMENT_AUTO:
+            data.rules = data.rules.with_always(
+                async_merge_exceptions(
+                    self.hass,
+                    data.rules,
+                    [],
+                    {entry.entry_id: shared},
+                    self.accessory_entries(),
+                )
+            )
         # Saved before the rules, which mark it converted
         await self._store.async_save()
         self._async_write_bridge_rules(entry.entry_id, rules)
