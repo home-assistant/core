@@ -2436,6 +2436,128 @@ async def test_setup_raise_not_ready_from_exception(
     )
 
 
+@pytest.mark.parametrize(
+    ("exc", "expected_state"),
+    [
+        pytest.param(
+            ConfigEntryNotReady(),
+            config_entries.ConfigEntryState.SETUP_RETRY,
+            id="not_ready",
+        ),
+        pytest.param(
+            ConfigEntryAuthFailed(),
+            config_entries.ConfigEntryState.SETUP_ERROR,
+            id="auth_failed",
+        ),
+        pytest.param(
+            ConfigEntryError(),
+            config_entries.ConfigEntryState.SETUP_ERROR,
+            id="entry_error",
+        ),
+        pytest.param(
+            ValueError(),
+            config_entries.ConfigEntryState.SETUP_ERROR,
+            id="unexpected_exception",
+        ),
+    ],
+)
+async def test_on_unload_called_on_setup_failure(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    exc: Exception,
+    expected_state: config_entries.ConfigEntryState,
+) -> None:
+    """Test on_unload callbacks run, and are awaited, when setup fails."""
+    calls: list[str] = []
+
+    async def async_cleanup() -> None:
+        await asyncio.sleep(0)
+        calls.append("async")
+
+    @callback
+    def sync_cleanup() -> None:
+        calls.append("sync")
+
+    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        entry.async_on_unload(async_cleanup)
+        entry.async_on_unload(sync_cleanup)
+        raise exc
+
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    mock_integration(hass, MockModule("test", async_setup_entry=async_setup_entry))
+    mock_platform(hass, "test.config_flow", None)
+
+    with patch("homeassistant.config_entries.async_call_later"):
+        await manager.async_setup(entry.entry_id)
+
+    # No async_block_till_done: the async callback must be done when setup returns
+    assert calls == ["sync", "async"]
+    assert entry.state is expected_state
+
+
+async def test_on_unload_called_once_per_setup_retry(
+    hass: HomeAssistant, manager: config_entries.ConfigEntries
+) -> None:
+    """Test on_unload callbacks are cleared between setup retries."""
+    calls: list[int] = []
+    attempt = 0
+
+    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        nonlocal attempt
+        attempt += 1
+        entry.async_on_unload(lambda attempt=attempt: calls.append(attempt))
+        if attempt < 3:
+            raise ConfigEntryNotReady
+
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    mock_integration(hass, MockModule("test", async_setup_entry=async_setup_entry))
+    mock_platform(hass, "test.config_flow", None)
+
+    with patch("homeassistant.config_entries.async_call_later") as mock_call:
+        await manager.async_setup(entry.entry_id)
+        assert calls == [1]
+
+        hass.async_run_hass_job(mock_call.call_args.args[2], None)
+        await hass.async_block_till_done()
+        assert calls == [1, 2]
+
+        hass.async_run_hass_job(mock_call.call_args.args[2], None)
+        await hass.async_block_till_done()
+
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+    assert calls == [1, 2]
+
+
+async def test_on_unload_called_on_setup_cancelled(
+    hass: HomeAssistant, manager: config_entries.ConfigEntries
+) -> None:
+    """Test on_unload callbacks run when setup is cancelled."""
+    calls: list[str] = []
+    started = asyncio.Event()
+
+    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        entry.async_on_unload(lambda: calls.append("cleanup"))
+        started.set()
+        await asyncio.Event().wait()
+
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    mock_integration(hass, MockModule("test", async_setup_entry=async_setup_entry))
+    mock_platform(hass, "test.config_flow", None)
+
+    task = hass.async_create_task(manager.async_setup(entry.entry_id))
+    await started.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert calls == ["cleanup"]
+    assert entry.state is config_entries.ConfigEntryState.SETUP_ERROR
+
+
 async def test_setup_retrying_during_unload(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
