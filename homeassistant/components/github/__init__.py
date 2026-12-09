@@ -1,5 +1,6 @@
 """The GitHub integration."""
 
+import time
 from types import MappingProxyType
 
 from aiogithubapi import GitHubAPI
@@ -11,6 +12,11 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import (
     SERVER_SOFTWARE,
     async_get_clientsession,
+)
+from homeassistant.helpers.config_entry_oauth2_flow import (
+    DEVICE_FLOW_DEFAULT_EXPIRES_IN,
+    OAuth2Session,
+    async_get_config_entry_implementation,
 )
 
 from .const import CONF_REPOSITORIES, CONF_REPOSITORY, DOMAIN, SUBENTRY_TYPE_REPOSITORY
@@ -26,8 +32,12 @@ PLATFORMS: list[Platform] = [Platform.SENSOR]
 
 async def async_setup_entry(hass: HomeAssistant, entry: GithubConfigEntry) -> None:
     """Set up GitHub from a config entry."""
+    session = OAuth2Session(
+        hass, entry, await async_get_config_entry_implementation(hass, entry)
+    )
+    await session.async_ensure_token_valid()
     client = GitHubAPI(
-        token=entry.data[CONF_ACCESS_TOKEN],
+        token=session.token["access_token"],
         session=async_get_clientsession(hass),
         client_name=SERVER_SOFTWARE,
     )
@@ -81,7 +91,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: GithubConfigEntry) -> N
 
 async def async_migrate_entry(hass: HomeAssistant, entry: GithubConfigEntry) -> None:
     """Migrate old entry."""
-    if entry.minor_version == 1:
+    if entry.version == 1 and entry.minor_version == 1:
         dev_reg = dr.async_get(hass)
         # In minor version 2 we migrated repositories from entry options to
         # subentries, so we need to convert the list from
@@ -103,3 +113,20 @@ async def async_migrate_entry(hass: HomeAssistant, entry: GithubConfigEntry) -> 
                     new_config_subentry_id=subentry.subentry_id,
                 )
         hass.config_entries.async_update_entry(entry, minor_version=2)
+
+    if entry.version == 1:
+        # Version 2 stores an OAuth2 token, tokens of this OAuth app don't expire
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                "auth_implementation": DOMAIN,
+                "token": {
+                    "access_token": entry.data[CONF_ACCESS_TOKEN],
+                    "token_type": "bearer",
+                    "expires_in": DEVICE_FLOW_DEFAULT_EXPIRES_IN,
+                    "expires_at": time.time() + DEVICE_FLOW_DEFAULT_EXPIRES_IN,
+                },
+            },
+            version=2,
+            minor_version=1,
+        )
