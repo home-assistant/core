@@ -650,7 +650,8 @@ class AssistSatelliteEntity(entity.Entity):
             return None
 
         if (pipeline_entity_state := self.hass.states.get(pipeline_entity_id)) is None:
-            raise RuntimeError("Pipeline entity not found")
+            # A disabled select entity has no state
+            return None
 
         if pipeline_entity_state.state != OPTION_PREFERRED:
             # Resolve pipeline by name
@@ -665,12 +666,10 @@ class AssistSatelliteEntity(entity.Entity):
         """Resolve VAD sensitivity from select entity to enum."""
         vad_sensitivity = vad.VadSensitivity.DEFAULT
 
-        if vad_sensitivity_entity_id := self.vad_sensitivity_entity_id:
-            if (
-                vad_sensitivity_state := self.hass.states.get(vad_sensitivity_entity_id)
-            ) is None:
-                raise RuntimeError("VAD sensitivity entity not found")
-
+        # A disabled select entity has no state
+        if (vad_sensitivity_entity_id := self.vad_sensitivity_entity_id) and (
+            vad_sensitivity_state := self.hass.states.get(vad_sensitivity_entity_id)
+        ):
             vad_sensitivity = vad.VadSensitivity(vad_sensitivity_state.state)
 
         return vad.VadSensitivity.to_seconds(vad_sensitivity)

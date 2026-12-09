@@ -656,30 +656,23 @@ async def test_audio_settings_from_satellite(
     )
 
 
-async def test_pipeline_entity_not_found(
+async def test_select_entities_without_state(
     hass: HomeAssistant, init_components: ConfigEntry, entity: MockAssistSatellite
 ) -> None:
-    """Test setting pipeline entity id to non-existent entity errors."""
-    audio_stream = object()
-
-    # Set to an entity that doesn't exist
+    """Test a run uses the defaults when the select entities have no state."""
+    # A disabled entity has no state
     entity._attr_pipeline_entity_id = "select.pipeline"
-
-    with pytest.raises(RuntimeError):
-        await entity.async_accept_pipeline_from_satellite(audio_stream)
-
-
-async def test_vad_sensitivity_entity_not_found(
-    hass: HomeAssistant, init_components: ConfigEntry, entity: MockAssistSatellite
-) -> None:
-    """Test setting vad sensitivity entity id to non-existent entity errors."""
-    audio_stream = object()
-
-    # Set to an entity that doesn't exist
     entity._attr_vad_sensitivity_entity_id = "select.vad_sensitivity"
 
-    with pytest.raises(RuntimeError):
-        await entity.async_accept_pipeline_from_satellite(audio_stream)
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
+    ) as mock_start_pipeline:
+        await entity.async_accept_pipeline_from_satellite(object())
+
+    assert mock_start_pipeline.call_args.kwargs["pipeline_id"] is None
+    assert mock_start_pipeline.call_args.kwargs[
+        "audio_settings"
+    ].silence_seconds == vad.VadSensitivity.to_seconds(vad.VadSensitivity.DEFAULT)
 
 
 @pytest.mark.parametrize(
