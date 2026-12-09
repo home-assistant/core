@@ -39,10 +39,10 @@ from homeassistant.components.template import DOMAIN, image as template_image
 from homeassistant.components.template.const import TemplateService
 from homeassistant.components.template.image import DEFAULT_NAME, ImageExtraStoredData
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
     EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import CoreState, HomeAssistant, State
@@ -180,7 +180,9 @@ async def _assert_state(
             f"/api/image_proxy/{entity_id}?token={attributes['access_token']}"
         )
 
-    assert attributes.get(ATTR_ENTITY_PICTURE) == expected_entity_picture
+    assert (
+        attributes.get(EntityStateAttribute.ENTITY_PICTURE) == expected_entity_picture
+    )
 
     client = await hass_client()
 

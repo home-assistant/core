@@ -22,7 +22,7 @@ from homeassistant.components.valve import (
     ValveService,
     ValveState,
 )
-from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_FRIENDLY_NAME
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er, intent
 from homeassistant.setup import async_setup_component
@@ -152,10 +152,14 @@ async def test_http_handle_intent_match_failure(
     assert await async_setup_component(hass, DOMAIN, {})
 
     hass.states.async_set(
-        "cover.garage_door_1", "closed", {ATTR_FRIENDLY_NAME: "Garage Door"}
+        "cover.garage_door_1",
+        "closed",
+        {EntityStateAttribute.FRIENDLY_NAME: "Garage Door"},
     )
     hass.states.async_set(
-        "cover.garage_door_2", "closed", {ATTR_FRIENDLY_NAME: "Garage Door"}
+        "cover.garage_door_2",
+        "closed",
+        {EntityStateAttribute.FRIENDLY_NAME: "Garage Door"},
     )
     async_mock_service(hass, "cover", CoverService.OPEN)
 
@@ -182,7 +186,9 @@ async def test_http_assistant(
     assert await async_setup_component(hass, DOMAIN, {})
 
     hass.states.async_set(
-        "cover.garage_door_1", "closed", {ATTR_FRIENDLY_NAME: "Garage Door 1"}
+        "cover.garage_door_1",
+        "closed",
+        {EntityStateAttribute.FRIENDLY_NAME: "Garage Door 1"},
     )
     async_mock_service(hass, "cover", CoverService.OPEN)
 
@@ -551,27 +557,34 @@ async def test_get_state_intent(
     entity_registry.async_update_entity(moisture_sensor.entity_id, area_id=office.id)
 
     hass.states.async_set(
-        bedroom_light.entity_id, "off", attributes={ATTR_FRIENDLY_NAME: "bedroom light"}
+        bedroom_light.entity_id,
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "bedroom light"},
     )
     hass.states.async_set(
-        kitchen_light.entity_id, "on", attributes={ATTR_FRIENDLY_NAME: "kitchen light"}
+        kitchen_light.entity_id,
+        "on",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "kitchen light"},
     )
     hass.states.async_set(
         kitchen_sensor.entity_id,
         "50.0",
-        attributes={ATTR_FRIENDLY_NAME: "kitchen sensor"},
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "kitchen sensor"},
     )
     hass.states.async_set(
         problem_sensor.entity_id,
         "on",
-        attributes={ATTR_FRIENDLY_NAME: "problem sensor", ATTR_DEVICE_CLASS: "problem"},
+        attributes={
+            EntityStateAttribute.FRIENDLY_NAME: "problem sensor",
+            EntityStateAttribute.DEVICE_CLASS: "problem",
+        },
     )
     hass.states.async_set(
         moisture_sensor.entity_id,
         "on",
         attributes={
-            ATTR_FRIENDLY_NAME: "moisture sensor",
-            ATTR_DEVICE_CLASS: "moisture",
+            EntityStateAttribute.FRIENDLY_NAME: "moisture sensor",
+            EntityStateAttribute.DEVICE_CLASS: "moisture",
         },
     )
 

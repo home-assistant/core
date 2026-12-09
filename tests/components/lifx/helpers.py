@@ -23,6 +23,7 @@ from lifx import (
     LightLastHevCycleResult,
     LightState,
     LightWaveform,
+    MatrixEffect,
     MatrixLight,
     MatrixLightState,
     MirrorLight,
@@ -31,6 +32,7 @@ from lifx import (
     MultiZoneLightState,
     ThreadInfo,
     ThreadRoutingRole,
+    TileEffectSkyType,
     TileInfo,
     WifiInfo,
     mac_candidates_for_serial,
@@ -162,6 +164,14 @@ def record_paint(
 ) -> None:
     """Leave the record the library keeps after painting a theme or Mood."""
     device._paint_record = PaintRecord(kind=kind, slug=slug)
+
+
+def run_sky_effect(device: MatrixLight, sky_type: TileEffectSkyType) -> None:
+    """Leave the Sky effect the library reads back from a device running it."""
+    device.state.effect = FirmwareEffect.SKY
+    device._tile_effect = MatrixEffect(
+        effect_type=FirmwareEffect.SKY, speed=0, sky_type=sky_type, from_device=True
+    )
 
 
 def clear_paint_record(device: MultiZoneLight | MatrixLight) -> None:

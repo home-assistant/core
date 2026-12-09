@@ -536,6 +536,7 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/elvia/ @ludeeus
 /tests/components/elvia/ @ludeeus
 /homeassistant/components/emby/ @mezz64
+/tests/components/emby/ @mezz64
 /homeassistant/components/emoncms/ @borpin @alexandrecuer
 /tests/components/emoncms/ @borpin @alexandrecuer
 /homeassistant/components/emoncms_history/ @alexandrecuer
@@ -1866,6 +1867,8 @@ AGENTS.md @home-assistant/core
 /tests/components/smtp/ @tr4nt0r
 /homeassistant/components/snapcast/ @luar123
 /tests/components/snapcast/ @luar123
+/homeassistant/components/snmp/ @IsaccoBenedetti
+/tests/components/snmp/ @IsaccoBenedetti
 /homeassistant/components/snoo/ @Lash-L
 /tests/components/snoo/ @Lash-L
 /homeassistant/components/snooz/ @AustinBrunkhorst

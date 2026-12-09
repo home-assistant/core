@@ -16,7 +16,12 @@ from homeassistant.components import (
     vacuum,
     valve,
 )
-from homeassistant.components.climate import ClimateService, intent as climate_intent
+from homeassistant.components.climate import (
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    intent as climate_intent,
+)
 from homeassistant.components.conversation import DOMAIN
 from homeassistant.components.cover import (
     CoverService,
@@ -34,12 +39,12 @@ from homeassistant.components.media_player import (
 from homeassistant.components.vacuum import VacuumService, intent as vaccum_intent
 from homeassistant.components.valve import ValveService, ValveServiceArgument
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_CLOSED,
     STATE_OFF,
     STATE_ON,
     STATE_PAUSED,
     STATE_PLAYING,
+    EntityStateAttribute,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import (
@@ -237,7 +242,7 @@ async def test_vacuum_intents(
         entity_id,
         STATE_CLOSED,
         {
-            ATTR_SUPPORTED_FEATURES: vacuum.VacuumEntityFeature.START
+            EntityStateAttribute.SUPPORTED_FEATURES: vacuum.VacuumEntityFeature.START
             | vacuum.VacuumEntityFeature.RETURN_HOME
         },
     )
@@ -281,7 +286,7 @@ async def test_media_player_intents(
 
     entity_id = f"{media_player.DOMAIN}.tv"
     attributes = {
-        ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.PAUSE
+        EntityStateAttribute.SUPPORTED_FEATURES: MediaPlayerEntityFeature.PAUSE
         | MediaPlayerEntityFeature.NEXT_TRACK
         | MediaPlayerEntityFeature.VOLUME_SET
     }
@@ -479,7 +484,7 @@ async def test_climate_turn_on_off(
     """Test turning a climate device on and off."""
     entity_id = f"{climate.DOMAIN}.thermostat"
     attributes = {
-        ATTR_SUPPORTED_FEATURES: climate.ClimateEntityFeature.TURN_ON
+        EntityStateAttribute.SUPPORTED_FEATURES: climate.ClimateEntityFeature.TURN_ON
         | climate.ClimateEntityFeature.TURN_OFF
     }
 
@@ -525,9 +530,9 @@ async def test_climate_set_fan_mode(hass: HomeAssistant) -> None:
         entity_id,
         climate.HVACMode.COOL,
         attributes={
-            ATTR_SUPPORTED_FEATURES: climate.ClimateEntityFeature.FAN_MODE,
-            climate.ATTR_FAN_MODE: "low",
-            climate.ATTR_FAN_MODES: ["auto", "low", "high"],
+            EntityStateAttribute.SUPPORTED_FEATURES: climate.ClimateEntityFeature.FAN_MODE,
+            ClimateEntityStateAttribute.FAN_MODE: "low",
+            ClimateEntityCapabilityAttribute.FAN_MODES: ["auto", "low", "high"],
         },
     )
     async_expose_entity(hass, conversation.DOMAIN, entity_id, True)
