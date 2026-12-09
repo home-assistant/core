@@ -223,8 +223,16 @@ class NewBridgeRepairFlow(RepairsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
         """Show how to pair the new bridge."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(data={})
+            # Finishing deletes the repair, and nothing raises it again
+            if (
+                (entry_data := loaded_entry_data(self.hass, self._entry_id))
+                and (driver := entry_data.homekit.driver)
+                and driver.state.paired
+            ):
+                return self.async_create_entry(data={})
+            errors["base"] = "not_paired"
         bridge = _entry_title(self.hass, self._entry_id)
         # The repair stays, so it can be opened again once the bridge runs
         if (pairing := _pairing_placeholders(self.hass, self._entry_id)) is None:
@@ -234,6 +242,7 @@ class NewBridgeRepairFlow(RepairsFlow):
         return self.async_show_form(
             step_id="confirm",
             description_placeholders={"bridge": bridge, **pairing},
+            errors=errors,
         )
 
 

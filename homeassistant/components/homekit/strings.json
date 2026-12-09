@@ -75,6 +75,9 @@
         "abort": {
           "not_running": "The bridge “{bridge}” has not started, so it has no pairing code yet. Check the logs, then try again once it runs."
         },
+        "error": {
+          "not_paired": "The bridge “{bridge}” is not paired yet. Add it in the Apple Home app first, then select **Submit** again."
+        },
         "step": {
           "confirm": {
             "description": "The previous bridge was full, so Home Assistant added the bridge “{bridge}” for new entities. Apple requires you to pair it: in the Apple Home app, add an accessory and scan the QR code or enter this code:\n\n### {code}\n\n{qr_code}",
