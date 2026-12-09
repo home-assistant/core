@@ -1655,7 +1655,7 @@ class GetEntityDetailsTool(Tool):
             entity["area"] = area.name if area else None
             entity["disabled_by"] = registry_entry.disabled_by
             entity["hidden_by"] = registry_entry.hidden_by
-            entity["platform"] = registry_entry.platform
+            entity["integration"] = registry_entry.platform
             domain = registry_entry.platform
             entity_config_entry_id = registry_entry.config_entry_id
             if registry_entry.device_id is not None:
@@ -1672,7 +1672,7 @@ class GetEntityDetailsTool(Tool):
                 "settings and no device."
             )
             if source := entity_sources(hass).get(entity_id):
-                entity["platform"] = domain = source["domain"]
+                entity["integration"] = domain = source["domain"]
                 entity_config_entry_id = source.get("config_entry")
         if state is not None and state.attributes.get(ATTR_RESTORED):
             entity["restored"] = True

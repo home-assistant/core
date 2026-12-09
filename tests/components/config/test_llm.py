@@ -5080,7 +5080,7 @@ async def test_get_entity_details(
             "area": "Kitchen",
             "disabled_by": None,
             "hidden_by": None,
-            "platform": "test",
+            "integration": "test",
         },
         "device": {
             "device_id": device.id,
@@ -5139,7 +5139,7 @@ async def test_get_entity_details_setup_retry(
         "area": None,
         "disabled_by": None,
         "hidden_by": None,
-        "platform": "test",
+        "integration": "test",
     }
     assert result["integrations"] == [
         {
@@ -5220,7 +5220,7 @@ async def test_get_entity_details_entity_status(
         "name": "Coffee plug Coffee",
         "area_id": None,
         "area": None,
-        "platform": "test",
+        "integration": "test",
         **expected_entity,
     }
     assert result.get("notes") == expected_notes
@@ -5339,7 +5339,7 @@ async def test_get_entity_details_entry_differs_from_device(
     [
         pytest.param(
             {"light.porch": {"domain": "test", "config_entry": ENTRY_ID}},
-            {"platform": "test"},
+            {"integration": "test"},
             [
                 {
                     "entry_id": SHORT_ENTRY_ID,
@@ -5354,7 +5354,7 @@ async def test_get_entity_details_entry_differs_from_device(
         ),
         pytest.param(
             {"light.porch": {"domain": "template"}},
-            {"platform": "template"},
+            {"integration": "template"},
             [{"domain": "template", "provides": ["entity"]}],
             [
                 "The entity has no config entry: it is set up in YAML or by an "
