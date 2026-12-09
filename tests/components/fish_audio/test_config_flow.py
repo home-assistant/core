@@ -2,10 +2,11 @@
 
 from types import MappingProxyType
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fishaudio import AuthenticationError, FishAudioError
 from fishaudio.exceptions import APIError, NotFoundError, ServerError
+from fishaudio.resources import AsyncAccountClient, AsyncVoicesClient
 from fishaudio.types.account import Credits
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -24,6 +25,7 @@ from homeassistant.components.fish_audio.const import (
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
     SOURCE_USER,
+    ConfigEntryState,
     ConfigSubentry,
     ConfigSubentryData,
     SubentryFlowResult,
@@ -32,7 +34,7 @@ from homeassistant.const import CONF_API_KEY, CONF_LANGUAGE, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from .const import mock_voice
+from .const import MOCK_CREDITS, mock_voice
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -1020,11 +1022,33 @@ async def test_subflow_uses_client_after_reauth(
         result["flow_id"], user_input={CONF_VOICE_ID: "voice-delta"}
     )
     assert result["errors"] == {"base": "invalid_auth"}
+    await hass.async_block_till_done()
+    reauth_flows = list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+    assert len(reauth_flows) == 1
 
-    # Reauthentication reloads the account with a client for the new key.
+    # The new key gets a new client when the account reloads.
     new_client = MagicMock()
-    new_client.voices.get = AsyncMock(side_effect=mock_voice)
-    mock_config_entry.runtime_data = new_client
+    new_client.account = AsyncMock(spec=AsyncAccountClient)
+    new_client.account.get_credits.return_value = MOCK_CREDITS
+    new_client.voices = AsyncMock(spec=AsyncVoicesClient)
+    new_client.voices.get.side_effect = mock_voice
+    with (
+        patch(
+            "homeassistant.components.fish_audio.AsyncFishAudio",
+            return_value=new_client,
+        ),
+        patch(
+            "homeassistant.components.fish_audio.config_flow.AsyncFishAudio",
+            return_value=new_client,
+        ),
+    ):
+        reauth = await hass.config_entries.flow.async_configure(
+            reauth_flows[0]["flow_id"], user_input={CONF_API_KEY: "new-api-key"}
+        )
+        await hass.async_block_till_done()
+    assert reauth["reason"] == "reauth_successful"
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.runtime_data is new_client
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], user_input={CONF_VOICE_ID: "voice-delta"}
@@ -1032,14 +1056,34 @@ async def test_subflow_uses_client_after_reauth(
     assert result["step_id"] == "model"
     new_client.voices.get.assert_awaited_once_with("voice-delta")
 
+
+@pytest.mark.parametrize("step", ["voice_id", "init"])
+async def test_subflow_parent_unloaded_while_open(
+    hass: HomeAssistant,
+    mock_fishaudio_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    step: str,
+) -> None:
+    """Test a voice step aborts if the account is unloaded while it is open."""
+    result = await _start_add_by_id(hass, mock_config_entry)
+    if step == "init":
+        result = await hass.config_entries.subentries.async_init(
+            (mock_config_entry.entry_id, "tts"),
+            context={"source": SOURCE_USER},
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"next_step_id": "init"}
+        )
+    assert result["step_id"] == step
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    user_input = {CONF_VOICE_ID: "voice-delta"} if step == "voice_id" else {}
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
-        user_input={
-            CONF_VOICE_ID: "voice-delta",
-            CONF_BACKEND: "s3-pro",
-            CONF_LATENCY: "balanced",
-            CONF_SPEED: 1.0,
-            CONF_NAME: "Delta",
-        },
+        result["flow_id"], user_input=user_input
     )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_not_loaded"
+    mock_fishaudio_client.voices.get.assert_not_called()
+    mock_fishaudio_client.voices.list.assert_not_called()

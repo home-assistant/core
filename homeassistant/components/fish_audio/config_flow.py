@@ -299,7 +299,8 @@ class FishAudioConfigFlow(ConfigFlow, domain=DOMAIN):
             if user_id is not None:
                 await self.async_set_unique_id(user_id)
                 self._abort_if_unique_id_mismatch()
-                return self.async_update_reload_and_abort(
+                # The update listener reloads the account.
+                return self.async_update_and_abort(
                     self._get_reauth_entry(),
                     data_updates={CONF_API_KEY: user_input[CONF_API_KEY]},
                 )
@@ -347,7 +348,11 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
         self.models: list[SelectOptionDict] = []
 
     def _parent_loaded(self) -> bool:
-        """Use the account's client, if the account is loaded."""
+        """Return whether the account is loaded, so its client can be used.
+
+        Checked again before each lookup: the account can be disabled or
+        unloaded while a form is open.
+        """
         return self._get_entry().state is ConfigEntryState.LOADED
 
     @property
@@ -445,6 +450,8 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            if not self._parent_loaded():
+                return self.async_abort(reason="entry_not_loaded")
             voice, errors = await self._async_check_voice(
                 user_input[CONF_VOICE_ID].strip()
             )
@@ -507,6 +514,8 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
         reconfigure = self.source != SOURCE_USER
 
         if not self.models:
+            if not self._parent_loaded():
+                return self.async_abort(reason="entry_not_loaded")
             try:
                 self.models = await self._async_get_models(
                     self_only=self.config_data.get(CONF_SELF_ONLY, False),
