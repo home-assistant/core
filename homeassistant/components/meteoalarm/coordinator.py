@@ -98,8 +98,11 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Fetch the most severe alert, or an empty dict when there is none."""
         try:
             alert = await self.api.async_get_alert()
-            if self.api.geocodes_outdated:
-                await self._async_refresh_outdated_geocodes()
+            if CONF_LATITUDE in self.config_entry.data and (
+                await self._async_refresh_geocodes()
+            ):
+                # The areas containing the point changed: match the feed again
+                alert = await self.api.async_get_alert()
             if self.api.partial and self.api.province_matched:
                 # The name is a whole area name or a code: fetch again without
                 # the areas whose names contain it
@@ -119,14 +122,15 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._async_raise_partial_province_issue()
         return alert
 
-    async def async_update_geocodes(self, outdated: bool = False) -> None:
+    async def async_update_geocodes(self, outdated: bool = False) -> bool:
         """Update the EMMA_ID areas containing the entry's point, and store them.
 
         Most feeds give areas only as EMMA_ID codes, without an outline, so a
         location matches those through the codes of the areas containing it.
         The library downloads MeteoAlarm's outlines only for a new point or a
         new version, and looks for one at most once a month, or once a day
-        when outdated. Raises ServerError or UnexpectedError.
+        when outdated. Returns whether the areas changed. Raises ServerError
+        or UnexpectedError.
         """
         entry = self.config_entry
         stored = entry.data.get(CONF_GEOCODES)
@@ -142,16 +146,20 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass.config_entries.async_update_entry(
                 entry, data={**entry.data, CONF_GEOCODES: geocodes}
             )
+        return (geocodes or {}).get("codes") != (stored or {}).get("codes")
 
-    async def _async_refresh_outdated_geocodes(self) -> None:
-        """Look for newer areas after the feed had an EMMA_ID code not in them.
+    async def _async_refresh_geocodes(self) -> bool:
+        """Keep the areas up to date, sooner when the feed had a code not in them.
 
-        On an error the stored areas are kept, and the next update tries again.
+        The library returns the stored areas at once while they're fresh. On
+        an error they're kept, and the next update tries again. Returns
+        whether the areas changed.
         """
         try:
-            await self.async_update_geocodes(outdated=True)
+            return await self.async_update_geocodes(outdated=self.api.geocodes_outdated)
         except (ServerError, UnexpectedError) as err:
             _LOGGER.debug("Could not update the MeteoAlarm areas: %s", err)
+            return False
 
     def _confirm_province(self) -> None:
         """Remember the region name matches as a whole, and drop any repair issue."""
