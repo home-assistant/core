@@ -14,6 +14,15 @@
       "rate_limit_exceeded": "[%key:component::fuelprices_dk::config::abort::rate_limit_exceeded%]"
     },
     "step": {
+      "api_key": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]"
+        },
+        "data_description": {
+          "api_key": "Your personal API key"
+        },
+        "description": "Enter your Fuelprices.dk API key\nIf you do not have an API key, you can get one for free at {website_url}"
+      },
       "company_selection": {
         "data": {
           "company": "Select company"
@@ -43,31 +52,31 @@
       },
       "user": {
         "data": {
-          "api_key": "[%key:common::config_flow::data::api_key%]"
+          "station_category": "Price type"
         },
         "data_description": {
-          "api_key": "Your personal API key"
+          "station_category": "Choose fuel for petrol or diesel stations, or charging for electric vehicle stations."
         },
-        "description": "Enter your Fuelprices.dk API key\nIf you do not have an API key, you can get one for free at {website_url}"
+        "description": "Select the type of prices to track."
       }
     }
   },
   "config_subentries": {
-    "station": {
+    "charging_station": {
       "abort": {
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
         "invalid_api_key": "[%key:component::fuelprices_dk::config::abort::invalid_api_key%]",
         "rate_limit_exceeded": "[%key:component::fuelprices_dk::config::abort::rate_limit_exceeded%]",
         "station_already_configured": "[%key:component::fuelprices_dk::config::abort::station_already_configured%]"
       },
-      "entry_type": "Station",
+      "entry_type": "Charging station",
       "error": {
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
         "invalid_api_key": "[%key:component::fuelprices_dk::config::abort::invalid_api_key%]",
         "rate_limit_exceeded": "[%key:component::fuelprices_dk::config::abort::rate_limit_exceeded%]"
       },
       "initiate_flow": {
-        "user": "Add station"
+        "user": "Add charging station"
       },
       "step": {
         "company_selection": {
@@ -89,7 +98,47 @@
           "description": "[%key:component::fuelprices_dk::config::step::station_selection::description%]"
         },
         "user": {
-          "description": "Try again to load the list of fuel companies."
+          "description": "[%key:component::fuelprices_dk::config_subentries::station::step::user::description%]"
+        }
+      }
+    },
+    "station": {
+      "abort": {
+        "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+        "invalid_api_key": "[%key:component::fuelprices_dk::config::abort::invalid_api_key%]",
+        "rate_limit_exceeded": "[%key:component::fuelprices_dk::config::abort::rate_limit_exceeded%]",
+        "station_already_configured": "[%key:component::fuelprices_dk::config::abort::station_already_configured%]"
+      },
+      "entry_type": "Fuel station",
+      "error": {
+        "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+        "invalid_api_key": "[%key:component::fuelprices_dk::config::abort::invalid_api_key%]",
+        "rate_limit_exceeded": "[%key:component::fuelprices_dk::config::abort::rate_limit_exceeded%]"
+      },
+      "initiate_flow": {
+        "user": "Add fuel station"
+      },
+      "step": {
+        "company_selection": {
+          "data": {
+            "company": "[%key:component::fuelprices_dk::config::step::company_selection::data::company%]"
+          },
+          "data_description": {
+            "company": "[%key:component::fuelprices_dk::config::step::company_selection::data_description::company%]"
+          },
+          "description": "[%key:component::fuelprices_dk::config::step::company_selection::description%]"
+        },
+        "station_selection": {
+          "data": {
+            "station": "[%key:component::fuelprices_dk::config::step::station_selection::data::station%]"
+          },
+          "data_description": {
+            "station": "[%key:component::fuelprices_dk::config::step::station_selection::data_description::station%]"
+          },
+          "description": "[%key:component::fuelprices_dk::config::step::station_selection::description%]"
+        },
+        "user": {
+          "description": "Try again to load the list of companies."
         }
       }
     }
@@ -106,6 +155,14 @@
     },
     "server_error": {
       "message": "Fuelprices.dk returned a server error."
+    }
+  },
+  "selector": {
+    "station_category": {
+      "options": {
+        "charging": "Charging prices",
+        "fuel": "Fuel prices"
+      }
     }
   }
 }
