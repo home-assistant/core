@@ -632,6 +632,7 @@ class ChatLog:
         current_native: Any = None
         try:
             async for delta in stream:
+                self._async_end_audio_input()
                 rejected = False
                 # ToolResultContentDeltaDict will always have a role
                 if "role" not in delta:
@@ -698,7 +699,6 @@ class ChatLog:
         try:
             while (delta := await deltas.get()) is not None:
                 LOGGER.debug("Received delta: %s", delta)
-                self._async_end_audio_input()
 
                 # Indicates update to current message
                 if "role" not in delta:

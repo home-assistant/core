@@ -1977,6 +1977,56 @@ async def test_chat_log_response_ends_audio_input(
     spoken_input.audio.async_end_input.assert_called_once_with()
 
 
+async def test_chat_log_tool_call_delta_ends_audio_input(
+    hass: HomeAssistant, mock_conversation_input: ConversationInput
+) -> None:
+    """Test the spoken input ends before a streamed tool call starts."""
+    spoken_input = _spoken_input(mock_conversation_input)
+    assert spoken_input.audio is not None
+    mock_tool = AsyncMock()
+    mock_tool.name = "test_tool"
+    mock_tool.description = "Test function"
+    mock_tool.parameters = probatio.Schema({})
+    input_ended_at_call: list[bool] = []
+
+    async def tool_call(
+        hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext
+    ) -> llm.ToolResult:
+        input_ended_at_call.append(spoken_input.audio.async_end_input.called)
+        return llm.ToolResult(data={})
+
+    mock_tool.async_call.side_effect = tool_call
+
+    async def stream() -> AsyncGenerator[AssistantContentDeltaDict]:
+        yield {"role": "assistant"}
+        yield {
+            "tool_calls": [
+                llm.ToolInput(id="call-1", tool_name="test_tool", tool_args={})
+            ]
+        }
+
+    with (
+        patch(
+            "homeassistant.components.llm.async_get_tools",
+            new_callable=AsyncMock,
+            return_value=LLMTools(tools=[mock_tool]),
+        ),
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, spoken_input) as chat_log,
+    ):
+        await chat_log.async_provide_llm_data(
+            spoken_input.as_llm_context("test"),
+            user_llm_hass_api="assist",
+            user_llm_prompt=None,
+        )
+        async for _content in chat_log.async_add_delta_content_stream(
+            "mock-agent-id", stream()
+        ):
+            pass
+
+    assert input_ended_at_call == [True]
+
+
 async def test_chat_log_transcript_in_delta_stream(
     hass: HomeAssistant, mock_conversation_input: ConversationInput
 ) -> None:
