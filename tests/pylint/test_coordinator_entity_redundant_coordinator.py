@@ -148,6 +148,39 @@ class MyEntity(LeftEntity, RightEntity):
         ),
         pytest.param(
             """
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+class MyEntity(CoordinatorEntity[MyCoordinator]):
+    def __init__(
+        self, primary: MyCoordinator, secondary: MyCoordinator, use_primary: bool
+    ) -> None:
+        if use_primary:
+            super().__init__(primary)
+        else:
+            super().__init__(secondary)
+        self._primary = primary
+""",
+            _MODULE,
+            id="multiple_parent_init_calls",
+        ),
+        pytest.param(
+            """
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+class MyBaseEntity(CoordinatorEntity[MyCoordinator]):
+    def __init__(self, primary: MyCoordinator, secondary: MyCoordinator) -> None:
+        super().__init__(secondary)
+
+class MyEntity(MyBaseEntity):
+    def __init__(self, primary: MyCoordinator, secondary: MyCoordinator) -> None:
+        super(MyBaseEntity, self).__init__(primary, secondary)
+        self._secondary = secondary
+""",
+            _MODULE,
+            id="super_with_arguments",
+        ),
+        pytest.param(
+            """
 class MyEntity:
     def __init__(self, coordinator: MyCoordinator) -> None:
         self._coordinator = coordinator

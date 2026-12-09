@@ -12,8 +12,9 @@ annotation (``self._coordinator: MyCoordinator = coordinator``), is flagged.
 Assigning something derived from it (``coordinator.data``), a second
 coordinator that is not passed to ``CoordinatorEntity``, or a parameter that
 is assigned again in ``__init__`` is not flagged. ``super()`` is followed along
-the MRO of the checked entity, and an entity whose MRO can't be worked out is
-skipped.
+the MRO of the checked entity. Entities whose MRO can't be worked out, and
+``__init__`` methods with more than one parent ``__init__`` call or with
+``super(...)`` arguments, are skipped.
 
 ``W7470`` (``home-assistant-coordinator-entity-redundant-coordinator``)
 """
@@ -62,40 +63,56 @@ def _parent_init_call(
     *init* is defined on *klass* and *mro* is the MRO of the entity being
     checked, which ``super()`` follows. The last item is the number of
     arguments the call leaves out at the start, ``self`` for
-    ``super().__init__(...)``.
+    ``super().__init__(...)``. Only an ``__init__`` with a single parent call
+    is followed, as separate calls may pass different coordinators.
     """
-    for call in init.nodes_of_class(nodes.Call, skip_klass=nodes.FunctionDef):
-        match call.func:
-            case nodes.Attribute(
-                attrname="__init__", expr=nodes.Call(func=nodes.Name(name="super"))
-            ):
-                position = next(
-                    (
-                        index
-                        for index, item in enumerate(mro)
-                        if item.qname() == klass.qname()
-                    ),
-                    None,
-                )
-                if position is None:
-                    return None
-                if (target := _find_init(mro[position + 1 :])) is not None:
-                    return call, *target, 1
+    calls = [
+        call
+        for call in init.nodes_of_class(nodes.Call, skip_klass=nodes.FunctionDef)
+        if isinstance(call.func, nodes.Attribute)
+        and call.func.attrname == "__init__"
+        and (
+            isinstance(call.func.expr, nodes.Name)
+            or (
+                isinstance(call.func.expr, nodes.Call)
+                and isinstance(call.func.expr.func, nodes.Name)
+                and call.func.expr.func.name == "super"
+            )
+        )
+    ]
+    if len(calls) != 1:
+        return None
+    call = calls[0]
+    match call.func:
+        case nodes.Attribute(
+            expr=nodes.Call(func=nodes.Name(name="super"), args=[], keywords=[])
+        ):
+            position = next(
+                (
+                    index
+                    for index, item in enumerate(mro)
+                    if item.qname() == klass.qname()
+                ),
+                None,
+            )
+            if position is None:
                 return None
-            case nodes.Attribute(attrname="__init__", expr=nodes.Name() as base):
-                # CoordinatorEntity.__init__(self, coordinator)
-                try:
-                    inferred = next(base.infer())
-                except astroid.exceptions.InferenceError, StopIteration:
-                    continue
-                if not isinstance(inferred, nodes.ClassDef):
-                    continue
-                try:
-                    base_mro = c3_mro(inferred)
-                except UnresolvedMroError:
-                    return None
-                if (target := _find_init(base_mro)) is not None:
-                    return call, *target, 0
+            if (target := _find_init(mro[position + 1 :])) is not None:
+                return call, *target, 1
+        case nodes.Attribute(expr=nodes.Name() as base):
+            # CoordinatorEntity.__init__(self, coordinator)
+            try:
+                inferred = next(base.infer())
+            except astroid.exceptions.InferenceError, StopIteration:
+                return None
+            if not isinstance(inferred, nodes.ClassDef):
+                return None
+            try:
+                base_mro = c3_mro(inferred)
+            except UnresolvedMroError:
+                return None
+            if (target := _find_init(base_mro)) is not None:
+                return call, *target, 0
     return None
 
 
