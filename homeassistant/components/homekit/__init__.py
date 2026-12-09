@@ -920,6 +920,9 @@ class HomeKit:
             # Reloading only recreates accessories, so try the ones it could not add
             if not changed.isdisjoint(self.not_added):
                 await self.async_sync_bridged_entities()
+        elif self.start_stalled:
+            # Options that made its entity unsupported can be fixed now
+            self.hass.config_entries.async_schedule_reload(self._entry_id)
         elif self.status == STATUS_WAIT:
             self._changed_while_starting |= changed
 
