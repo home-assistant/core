@@ -4,10 +4,12 @@ import asyncio
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
+import probatio
+
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.const import CONF_ENTITY_ID
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import issue_registry as ir, selector
 
 from .const import DATA_MANAGER, DOMAIN, MANAGEMENT_MANUAL, STATUS_RUNNING, Unmatched
 from .models import EntryNotCreated, HomeKitConfigEntry, loaded_entry_data
@@ -19,6 +21,7 @@ ISSUE_NO_LONGER_MATCHES = "no_longer_matches"
 ISSUE_NEW_BRIDGE = "new_bridge_to_pair"
 ISSUE_BRIDGE_FULL = "bridge_full"
 ISSUE_NEW_ACCESSORY = "new_accessory"
+ISSUE_OPTION_CONFLICT = "option_conflict"
 
 
 def _entry_title(hass: HomeAssistant, entry_id: str) -> str:
@@ -133,6 +136,39 @@ def async_delete_bridge_issues(hass: HomeAssistant, entry_id: str) -> None:
     """Drop every repair about a bridge."""
     for issue in (ISSUE_NO_LONGER_MATCHES, ISSUE_NEW_BRIDGE, ISSUE_BRIDGE_FULL):
         ir.async_delete_issue(hass, DOMAIN, f"{issue}_{entry_id}")
+
+
+@callback
+def async_update_option_conflict_issues(
+    hass: HomeAssistant, manager: AppleHomeManager
+) -> None:
+    """Ask about entities whose bridges and accessory use different options."""
+    conflicts = manager.option_conflicts
+    prefix = f"{ISSUE_OPTION_CONFLICT}_"
+    for domain, issue_id in list(ir.async_get(hass).issues):
+        if (
+            domain == DOMAIN
+            and issue_id.startswith(prefix)
+            and issue_id.removeprefix(prefix) not in conflicts
+        ):
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+    for entity_id, entry_ids in conflicts.items():
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"{prefix}{entity_id}",
+            data={"entity_id": entity_id},
+            is_fixable=True,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_OPTION_CONFLICT,
+            translation_placeholders={
+                "name": _entity_name(hass, entity_id),
+                "entries": "\n".join(
+                    f"- {_entry_title(hass, entry_id)}" for entry_id in entry_ids
+                ),
+            },
+        )
 
 
 def _pairing_placeholders(hass: HomeAssistant, entry_id: str) -> dict[str, str] | None:
@@ -345,6 +381,62 @@ class NewAccessoryRepairFlow(RepairsFlow):
         return self.async_create_entry(data={})
 
 
+class OptionConflictRepairFlow(RepairsFlow):
+    """Pick the options an entity uses everywhere, of the ones its entries had."""
+
+    def __init__(self, entity_id: str) -> None:
+        """Initialize the flow."""
+        self._entity_id = entity_id
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Start the flow."""
+        return await self.async_step_choose()
+
+    async def async_step_choose(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Show each entry's options and let the user choose."""
+        manager = self.hass.data[DATA_MANAGER]
+        name = _entity_name(self.hass, self._entity_id)
+        if (entry_ids := manager.option_conflicts.get(self._entity_id)) is None:
+            return self.async_abort(
+                reason="resolved", description_placeholders={"name": name}
+            )
+        if user_input is not None:
+            await manager.async_resolve_option_conflict(
+                self._entity_id, user_input["entry_id"]
+            )
+            return self.async_create_entry(data={})
+        entries = []
+        for entry_id in entry_ids:
+            options = manager.entity_config_for(entry_id).get(self._entity_id, {})
+            settings = ", ".join(
+                f"{key}: {value}" for key, value in sorted(options.items())
+            )
+            entries.append(f"- {_entry_title(self.hass, entry_id)}: {settings or '-'}")
+        return self.async_show_form(
+            step_id="choose",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required("entry_id"): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[
+                                selector.SelectOptionDict(
+                                    value=entry_id,
+                                    label=_entry_title(self.hass, entry_id),
+                                )
+                                for entry_id in entry_ids
+                            ]
+                        )
+                    )
+                }
+            ),
+            description_placeholders={"name": name, "entries": "\n".join(entries)},
+        )
+
+
 async def async_create_fix_flow(
     hass: HomeAssistant, issue_id: str, data: dict[str, Any] | None
 ) -> RepairsFlow:
@@ -357,4 +449,6 @@ async def async_create_fix_flow(
         return NewBridgeRepairFlow(data["entry_id"])
     if issue_id.startswith(ISSUE_NEW_ACCESSORY):
         return NewAccessoryRepairFlow(data[CONF_ENTITY_ID])
+    if issue_id.startswith(ISSUE_OPTION_CONFLICT):
+        return OptionConflictRepairFlow(data[CONF_ENTITY_ID])
     raise ValueError(f"Unknown issue {issue_id}")

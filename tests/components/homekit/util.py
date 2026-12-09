@@ -195,6 +195,7 @@ def stored_apple_home(
             "main_bridge": main_bridge,
             "bridges": bridges,
             "entity_config": {},
+            "entity_config_overrides": {},
             "paused": False,
             "dismissed_suggestions": [],
             "known_suggestions": None,

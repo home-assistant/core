@@ -6,21 +6,30 @@ from uuid import uuid4
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.repairs import (
     process_repair_fix_flow,
     start_repair_fix_flow,
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant.components.homekit.const import DATA_MANAGER, DOMAIN, STATUS_STOPPED
+from homeassistant.components.homekit.const import (
+    CONF_ENTITY_CONFIG,
+    CONF_FILTER,
+    DATA_MANAGER,
+    DOMAIN,
+    STATUS_STOPPED,
+)
 from homeassistant.components.homekit.manager import AppleHomeManager
 from homeassistant.components.homekit.rules import Rules
+from homeassistant.const import CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.entityfilter import CONF_INCLUDE_ENTITIES
 from homeassistant.setup import async_setup_component
 
 from .util import (
@@ -445,3 +454,51 @@ async def test_new_accessory_repair_ignore_after_a_rename(
     )
 
     assert hass.data[DATA_MANAGER].data.dismissed_suggestions == set()
+
+
+async def test_option_conflict_repair(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test choosing which bridge's options an entity uses everywhere."""
+    hass.states.async_set("light.kitchen", "on")
+    first, second = (
+        MockConfigEntry(
+            domain=DOMAIN,
+            title=name,
+            data={CONF_NAME: name, CONF_PORT: port},
+            options={
+                CONF_FILTER: {CONF_INCLUDE_ENTITIES: ["light.kitchen"]},
+                CONF_ENTITY_CONFIG: entity_config,
+            },
+        )
+        for name, port, entity_config in (
+            ("First", 21063, {"light.kitchen": {CONF_NAME: "Lamp"}}),
+            ("Second", 21064, {"light.kitchen": {CONF_NAME: "Kitchen"}}),
+        )
+    )
+    first.add_to_hass(hass)
+    second.add_to_hass(hass)
+    assert await async_setup_component(hass, "repairs", {})
+    await async_setup_homekit(hass)
+    issue_id = "option_conflict_light.kitchen"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    assert data["step_id"] == "choose"
+    assert data["description_placeholders"]["entries"] == (
+        "- First: name: Lamp\n- Second: name: Kitchen"
+    )
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], json={"entry_id": second.entry_id}
+    )
+
+    assert data["type"] == "create_entry"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    manager = hass.data[DATA_MANAGER]
+    for entry in (first, second):
+        assert manager.entity_config_for(entry.entry_id)["light.kitchen"] == {
+            CONF_NAME: "Kitchen"
+        }
