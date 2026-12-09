@@ -14,10 +14,10 @@ def platforms_fixture() -> list[Platform]:
 
 
 @pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
-@pytest.mark.usefixtures("setup_guardian")
+@pytest.mark.usefixtures("config_entry", "setup_guardian")
 async def test_uptime_sensor(hass: HomeAssistant) -> None:
     """Test that the Guardian uptime sensor reports an absolute UTC timestamp."""
-    state = hass.states.get("sensor.guardian_valve_controller_uptime")
+    state = hass.states.get("sensor.guardian_valve_controller_3456_uptime")
     assert state is not None
     # system_diagnostics_data.json has "uptime": 41 (minutes).
     assert state.state == "2026-01-01T11:19:00+00:00"

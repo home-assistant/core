@@ -76,7 +76,8 @@ class WemoSwitch(WemoBinaryStateEntity, SwitchEntity):
             attr[ATTR_CURRENT_STATE_DETAIL] = self.detail_state
 
         if isinstance(self.wemo, Insight):
-            attr[ATTR_ON_LATEST_TIME] = dt_util.utcnow() - timedelta(
+            observation_time = self.coordinator.last_update_time or dt_util.utcnow()
+            attr[ATTR_ON_LATEST_TIME] = observation_time - timedelta(
                 seconds=self.wemo.on_for
             )
             attr[ATTR_ON_TODAY_TIME] = self.as_uptime(self.wemo.today_on_time)
