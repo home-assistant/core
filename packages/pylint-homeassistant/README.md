@@ -189,6 +189,7 @@ Every check has a code following the
 | `W7467` | [`home-assistant-device-automation-static-schema-first`](#w7467-home-assistant-device-automation-static-schema-first) | Dynamic device automation validator should start with the static schema |
 | `W7468` | [`home-assistant-device-automation-validated-twice`](#w7468-home-assistant-device-automation-validated-twice) | Dynamic device automation validator should not validate the result of the static schema again |
 | `W7469` | [`home-assistant-device-automation-revalidated-config`](#w7469-home-assistant-device-automation-revalidated-config) | Device automation platform should not apply the static schema to an already validated config |
+| `W7470` | [`home-assistant-broad-exception-caught`](#w7470-home-assistant-broad-exception-caught) | Catch specific exceptions, only config flows and background tasks may catch every exception |
 
 ## `home_assistant_logger` checker
 
@@ -575,6 +576,54 @@ except MyDeviceError as err:
 Put the details in the exception or log them at debug level. Exceptions that
 an integration defines itself, such as a config flow's `CannotConnect`, are
 not checked.
+
+
+## `home_assistant_broad_exception` checker
+
+Checks for integrations that catch every exception.
+
+### `W7470`: `home-assistant-broad-exception-caught`
+
+An integration should catch the specific exceptions its library raises.
+Catching `Exception`, `BaseException` or using a bare `except:` hides bugs in
+the integration and the library, and reports them as if the device could not
+be reached:
+
+```python
+# Bad
+except Exception as err:
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="control_failed"
+    ) from err
+
+
+# Good
+except MyDeviceError as err:
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="control_failed"
+    ) from err
+```
+
+Catching every exception is allowed in:
+
+- Data entry flows (config, options, subentry and repair flows), and
+  everything in `config_flow.py`, to show the `unknown` error.
+- Background tasks, where an uncaught exception ends the task. A function is
+  a task when a module of the integration passes it, or the coroutine it
+  returns, to `async_create_task`, `async_create_background_task`,
+  `create_task` or `ensure_future`, or passes it as the `target` of
+  `threading.Thread`. Functions are matched by name. A `try` in a
+  `while True:` loop is a listen or reconnect loop, and is allowed too.
+- A handler that re-raises the same exception with a bare `raise`.
+
+Only integrations of type `device`, `hub` and `service` are checked, and not
+the ones with the `internal` quality scale. Other integrations are part of the
+framework and protect Home Assistant from user and platform code.
+
+Ruff's `BLE001` already reports a broad `except` that swallows the exception,
+but not one that raises another exception from it or logs it with
+`exc_info`. This checker is separate from `BLE001`: a `# noqa: BLE001` does
+not disable it.
 
 
 ## `home_assistant_async_load_fixtures` checker
