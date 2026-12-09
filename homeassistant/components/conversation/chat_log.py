@@ -648,20 +648,21 @@ class ChatLog:
                 else:
                     current_native = None
                     rejected = delta["role"] != "tool_result"
-                if not rejected:
-                    for tool_call in tool_calls or ():
-                        if tool_call.external:
-                            continue
-                        if self.llm_api is None:
-                            raise ValueError("No LLM API configured")
-
-                        tool_call_tasks[tool_call.id] = self.hass.async_create_task(
-                            self.llm_api.async_call_tool(tool_call),
-                            name=f"llm_tool_{tool_call.id}",
-                        )
-                deltas.put_nowait(delta)
                 if rejected:
+                    deltas.put_nowait(delta)
                     return
+
+                for tool_call in tool_calls or ():
+                    if tool_call.external:
+                        continue
+                    if self.llm_api is None:
+                        raise ValueError("No LLM API configured")
+
+                    tool_call_tasks[tool_call.id] = self.hass.async_create_task(
+                        self.llm_api.async_call_tool(tool_call),
+                        name=f"llm_tool_{tool_call.id}",
+                    )
+                deltas.put_nowait(delta)
         finally:
             deltas.put_nowait(None)
 
