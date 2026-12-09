@@ -1426,22 +1426,27 @@ async def test_pairings_survive_the_migration_and_a_restart(
         paired[entry.entry_id] = _pairing(_write_paired_state(hass, entry.entry_id))
     yaml = {DOMAIN: YAML_TV_SPEAKER_CAMERA}
 
-    # Saving the state for real, as the restart reads it back
+    async def _assert_paired() -> None:
+        """Check each one runs with its pairing, and saves it as it is."""
+        for entry in entries:
+            assert entry.state is ConfigEntryState.LOADED
+            driver = entry.runtime_data.homekit.driver
+            assert _pairing(driver.state) == paired[entry.entry_id]
+            # A start with a state file does not save it, so save it now
+            await hass.async_add_executor_job(driver.persist)
+            assert _stored_pairing(hass, entry.entry_id) == paired[entry.entry_id]
+
     with (
         patch("pyhap.accessory_driver.AccessoryEncoder", AccessoryEncoder),
         patch.object(AccessoryDriver, "persist", REAL_PERSIST),
     ):
         await _async_setup_yaml(hass, yaml, freezer)
         await _async_flush(hass, freezer)
+        await _assert_paired()
+
         await _async_restart(hass, freezer, yaml)
         await _async_flush(hass, freezer)
-
-    for entry in entries:
-        assert entry.state is ConfigEntryState.LOADED
-        assert (
-            _pairing(entry.runtime_data.homekit.driver.state) == paired[entry.entry_id]
-        )
-        assert _stored_pairing(hass, entry.entry_id) == paired[entry.entry_id]
+        await _assert_paired()
 
 
 def _accessories(entry: MockConfigEntry) -> dict[int, tuple[str, str, Any]]:
@@ -1810,6 +1815,53 @@ async def test_entity_new_since_the_upgrade_is_shared(
     await async_reconcile(hass, freezer)
 
     assert bridged_entities(hass, bridge.entry_id) == {"light.kitchen", "light.porch"}
+
+
+@pytest.mark.parametrize(
+    "entity_filter",
+    [
+        pytest.param({CONF_INCLUDE_ENTITIES: ["camera.garden"]}, id="named"),
+        pytest.param({CONF_INCLUDE_DOMAINS: ["camera"]}, id="by_domain"),
+        pytest.param({CONF_INCLUDE_ENTITY_GLOBS: ["camera.*"]}, id="by_pattern"),
+    ],
+)
+async def test_camera_not_loaded_at_the_upgrade_joins_its_bridge(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+    entity_filter: dict[str, list[str]],
+) -> None:
+    """Test a camera the bridge never had, not loaded at the upgrade, joins it later.
+
+    Dev took it at its next start; the rules alone take no camera.
+    """
+    entity_registry.async_get_or_create(
+        "camera", "test", "garden", suggested_object_id="garden"
+    )
+    hass.states.async_set("light.kitchen", "on")
+    bridge = _dev_bridge(
+        "Bridge",
+        21063,
+        {
+            **entity_filter,
+            CONF_INCLUDE_ENTITIES: [
+                "light.kitchen",
+                *entity_filter.get(CONF_INCLUDE_ENTITIES, []),
+            ],
+        },
+    )
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    await async_reconcile(hass, freezer)
+
+    hass.states.async_set("camera.garden", "idle")
+    await async_reconcile(hass, freezer)
+    await hass.config_entries.async_reload(bridge.entry_id)
+    await hass.async_block_till_done()
+
+    assert bridged_entities(hass, bridge.entry_id) == {"light.kitchen", "camera.garden"}
+    assert _homekit_issues(issue_registry) == []
 
 
 @pytest.mark.parametrize(

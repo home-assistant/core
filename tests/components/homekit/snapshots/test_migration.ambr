@@ -77,12 +77,30 @@
       }),
     }),
     'entity_config_overrides': dict({
+      'Home Assistant Bridge:21063': dict({
+        'switch.not_there_yet': dict({
+        }),
+      }),
       'Living room:21070': dict({
         'media_player.tv': dict({
         }),
       }),
       'Main': dict({
         'media_player.speaker': dict({
+        }),
+        'switch.not_there_yet': dict({
+        }),
+      }),
+      'Porch camera:21072': dict({
+        'switch.not_there_yet': dict({
+        }),
+      }),
+      'Sensors': dict({
+        'switch.not_there_yet': dict({
+        }),
+      }),
+      'Television:21071': dict({
+        'switch.not_there_yet': dict({
         }),
       }),
       'porch:21065': dict({
