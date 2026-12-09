@@ -23,6 +23,9 @@
     },
     "device_not_found": {
       "message": "No device found for device ID: {device_id}"
+    },
+    "main_bridge_not_converted": {
+      "message": "The main bridge {bridge} has not moved to Apple Home yet, so Home Assistant cannot manage the bridges. Check the repair about it first."
     }
   },
   "issues": {
