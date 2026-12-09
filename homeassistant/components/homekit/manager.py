@@ -101,7 +101,11 @@ from .rules import (
     legacy_filter_shares,
 )
 from .store import AppleHomeData, AppleHomeStore
-from .util import state_needs_accessory_mode, with_yaml_identity
+from .util import (
+    entity_needs_accessory_mode,
+    state_needs_accessory_mode,
+    with_yaml_identity,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1040,8 +1044,13 @@ class AppleHomeManager:
         # Shared ones are seen too, so stopping sharing them raises nothing
         seen = suggested_ids | self._shared_needing_accessory_mode()
         if data.known_suggestions is None:
-            # The ones there when Apple Home was set up are not new
-            data.known_suggestions = seen
+            # The ones there when Apple Home was set up are not new, also
+            # ones whose integration has not loaded yet, like a TV that is off
+            data.known_suggestions = seen | {
+                entity.entity_id
+                for entity in er.async_get(self.hass).entities.values()
+                if entity_needs_accessory_mode(entity)
+            }
             self._store.async_schedule_save()
             return [], []
         pending = list(
