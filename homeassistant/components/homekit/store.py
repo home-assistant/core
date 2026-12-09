@@ -26,6 +26,7 @@ class StoredData(TypedDict):
     dismissed_suggestions: list[str]
     known_suggestions: list[str] | None
     new_accessories: list[str]
+    pending_moves: list[str]
     imported_yaml: list[str]
 
 
@@ -53,6 +54,8 @@ class AppleHomeData:
     known_suggestions: set[str] | None = None
     # New ones that wait for the user in a repair
     new_accessories: list[str] = field(default_factory=list)
+    # Accessories whose entity leaves its bridges once they run
+    pending_moves: set[str] = field(default_factory=set)
     # The YAML bridges imported once, by name and port, also after their
     # entry is deleted
     imported_yaml: set[str] = field(default_factory=set)
@@ -75,6 +78,7 @@ class AppleHomeData:
             if (known := data["known_suggestions"]) is not None
             else None,
             new_accessories=list(data["new_accessories"]),
+            pending_moves=set(data["pending_moves"]),
             imported_yaml=set(data["imported_yaml"]),
         )
 
@@ -94,6 +98,7 @@ class AppleHomeData:
             if self.known_suggestions is not None
             else None,
             "new_accessories": list(self.new_accessories),
+            "pending_moves": sorted(self.pending_moves),
             "imported_yaml": sorted(self.imported_yaml),
         }
 

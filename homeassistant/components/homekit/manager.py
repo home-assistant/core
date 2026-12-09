@@ -182,7 +182,6 @@ class AppleHomeManager:
         # One standalone accessory per entity, also for requests at once
         self._accessory_locks: dict[str, asyncio.Lock] = {}
         # Accessories that did not start in time to take over from their bridges
-        self._pending_moves: set[str] = set()
         self._debouncer = Debouncer(
             hass,
             _LOGGER,
@@ -519,7 +518,7 @@ class AppleHomeManager:
             if homekit.status == STATUS_RUNNING and entry_id in self.data.bridges:
                 # Catch up with what Apple Home decided while the bridge started
                 self.hass.async_create_task(self.async_reconcile([entry_id]))
-            if homekit.status == STATUS_RUNNING and entry_id in self._pending_moves:
+            if homekit.status == STATUS_RUNNING and entry_id in self.data.pending_moves:
                 # Started late, so its entity leaves its bridges now
                 self.hass.async_create_task(self._async_finish_move(entry_id))
             if (driver := homekit.driver) and driver.state.paired:
@@ -1173,20 +1172,23 @@ class AppleHomeManager:
                 " it does",
                 entity_id,
             )
-            self._pending_moves.add(entry.entry_id)
+            self.data.pending_moves.add(entry.entry_id)
+            self._store.async_schedule_save()
             return entry
         await self._async_finish_move(entry.entry_id)
         return entry
 
     async def _async_finish_move(self, entry_id: str) -> None:
         """Take an entity paired on its own off its bridges, once that runs."""
-        self._pending_moves.discard(entry_id)
-        if (entry := self.hass.config_entries.async_get_entry(entry_id)) is None or (
-            entity_id := accessory_entity_id(entry)
-        ) is None:
-            return
-        # As it is now, after waiting for the accessory to start
+        # As it is now, after waiting for the accessory to start and for
+        # the lock, which a rename does not wait for
         async with self._lock:
+            self.data.pending_moves.discard(entry_id)
+            self._store.async_schedule_save()
+            if (
+                entry := self.hass.config_entries.async_get_entry(entry_id)
+            ) is None or (entity_id := accessory_entity_id(entry)) is None:
+                return
             bridged_on = self.bridges_sharing(entity_id)
             targets: list[str | None] = (
                 [None]
@@ -1512,24 +1514,29 @@ class AppleHomeManager:
 
         Raises EntryNotCreated when there is no bridge to share it on.
         """
+        # One at a time with pairing it on its own, which takes it off bridges
+        async with self._accessory_locks.setdefault(entity_id, asyncio.Lock()):
+            await self._async_share_entity(entity_id, share)
+
+    async def _async_share_entity(self, entity_id: str, share: bool) -> None:
         state = self.hass.states.get(entity_id)
         bridged_on = self.bridges_sharing(entity_id)
-        accessories = self.accessory_entries()
+        accessory = self.accessory_entries().get(entity_id)
         if (
             state is not None and state_needs_accessory_mode(state) and not bridged_on
-        ) or (entity_id in accessories):
-            # One at a time with pairing it on its own
-            async with self._accessory_locks.setdefault(entity_id, asyncio.Lock()):
-                if share:
-                    await self._async_create_accessory_entry(entity_id)
-                    return
-                if entry := self.accessory_entries().get(entity_id):
-                    await self.hass.config_entries.async_remove(entry.entry_id)
+        ) or accessory:
+            if share:
+                await self._async_create_accessory_entry(entity_id)
+                return
             if not bridged_on:
-                # Or a bridge whose rules pick it shares it again
+                # Before it stops, so a bridge whose rules pick it does not
+                # take it meanwhile
                 async with self._lock:
                     self._async_keep_off_bridges([entity_id])
                     self._store.async_schedule_save()
+            if accessory:
+                await self.hass.config_entries.async_remove(accessory.entry_id)
+            if not bridged_on:
                 return
             # A legacy setup can also share it on a bridge, which stops below
 
