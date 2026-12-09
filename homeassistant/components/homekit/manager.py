@@ -1861,11 +1861,13 @@ class AppleHomeManager:
                 or not async_state_is_bridgeable(state)
             ):
                 continue
-            if entry_is_hidden(lookup.entry(entity_id)):
-                continue
+            # A hidden one a bridge shares, as named, still works best on its own
             if entity_id in bridged:
                 reason = SuggestionReason.ON_BRIDGE
-            elif entity_id in self.data.dismissed_suggestions:
+            elif (
+                entry_is_hidden(lookup.entry(entity_id))
+                or entity_id in self.data.dismissed_suggestions
+            ):
                 continue
             else:
                 reason = SuggestionReason.NOT_SHARED
