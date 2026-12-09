@@ -170,15 +170,17 @@ async def test_video_profile_names_need_all_three(
         "text": {"multiline": False, "multiple": True}
     }
 
-    # Streaming picks a name by profile number, so two would fail
-    assert (
-        await ws_client.error(
-            type="homekit/entity_config/update",
-            entity_id=CAMERA,
-            changes={"video_profile_names": ["baseline", "main"]},
+    # Streaming picks a name by profile number, so two would fail, and so
+    # would a blank one
+    for names in (["baseline", "main"], ["baseline", " ", "high"]):
+        assert (
+            await ws_client.error(
+                type="homekit/entity_config/update",
+                entity_id=CAMERA,
+                changes={"video_profile_names": names},
+            )
+            == "invalid_format"
         )
-        == "invalid_format"
-    )
     await ws_client.command(
         type="homekit/entity_config/update",
         entity_id=CAMERA,
@@ -647,3 +649,36 @@ async def test_controls_the_player_lacks_are_refused(
         type="homekit/entity_config/get", entity_id=SPEAKER
     )
     assert result["values"] == {"feature_list": ["on_off"]}
+
+
+async def test_new_camera_shows_the_codec_it_starts_with(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test an unshared camera shows it copies its stream, as sharing it does."""
+    hass.states.async_set(CAMERA, "idle")
+    await async_set_up_apple_home(hass, "empty")
+
+    result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
+    assert result["defaults"]["video_codec"] == "copy"
+
+    await ws_client.command(type="homekit/accessory/create", entity_id=CAMERA)
+
+    result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
+    assert result["values"]["video_codec"] == "copy"
+
+
+async def test_controls_of_a_player_not_loaded_are_refused(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test controls are not saved unchecked while the player has no state."""
+    await async_set_up_apple_home(hass, "empty")
+
+    assert (
+        await ws_client.error(
+            type="homekit/entity_config/update",
+            entity_id=SPEAKER,
+            changes={"feature_list": ["play_pause"]},
+        )
+        == "not_found"
+    )
+    assert SPEAKER not in hass.data[DATA_MANAGER].data.entity_config
