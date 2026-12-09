@@ -524,3 +524,18 @@ async def test_rules_from_legacy_config_lets_gone_entities_wait(
         )
 
     assert sorted(shared) == ["light.kitchen", "switch.fountain"]
+
+
+@pytest.mark.usefixtures("legacy_states")
+async def test_rules_from_legacy_config_gone_entities_go_before_new_ones(
+    hass: HomeAssistant,
+) -> None:
+    """Test an entity known only by an old accessory ID still goes before a new one."""
+    config = {"filter": {"include_domains": ["light", "lock"]}}
+
+    with patch("homeassistant.components.homekit.rules.MAX_DEVICES", 3):
+        _, shared = async_rules_from_legacy_config(
+            hass, config, ["light.kitchen", "lock.front_door"]
+        )
+
+    assert shared == ["light.kitchen", "lock.front_door"]
