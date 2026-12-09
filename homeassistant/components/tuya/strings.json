@@ -279,6 +279,39 @@
       "doorbell_picture": {
         "name": "Doorbell picture"
       },
+      "duress_alarm": {
+        "name": "Duress alarm",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "triggered": "Triggered"
+            }
+          }
+        }
+      },
+      "lock_alarm": {
+        "name": "Lock alarm",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "defense": "Tamper",
+              "key_in": "Mechanical key inserted",
+              "low_battery": "Low battery",
+              "power_off": "Power off",
+              "pry": "Pry attempt",
+              "shock": "Shock detected",
+              "tongue_bad": "Bolt stuck",
+              "tongue_not_out": "Bolt not extended",
+              "too_hot": "Overheated",
+              "unclosed_time": "Door left open",
+              "wrong_card": "Wrong card",
+              "wrong_face": "Wrong face",
+              "wrong_finger": "Wrong fingerprint",
+              "wrong_password": "Wrong password"
+            }
+          }
+        }
+      },
       "numbered_button": {
         "name": "Button {button_number}",
         "state_attributes": {
@@ -287,6 +320,106 @@
               "click": "Clicked",
               "double_click": "Double-clicked",
               "press": "Long-pressed"
+            }
+          }
+        }
+      },
+      "opened_from_inside": {
+        "name": "Opened from inside",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "triggered": "Triggered"
+            }
+          }
+        }
+      },
+      "unlock_app": {
+        "name": "App unlock",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "triggered": "Triggered"
+            }
+          }
+        }
+      },
+      "unlock_ble": {
+        "name": "Bluetooth unlock",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "triggered": "Triggered"
+            }
+          }
+        }
+      },
+      "unlock_card": {
+        "name": "Card unlock",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "triggered": "Triggered"
+            }
+          }
+        }
+      },
+      "unlock_face": {
+        "name": "Face unlock",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "triggered": "Triggered"
+            }
+          }
+        }
+      },
+      "unlock_fingerprint": {
+        "name": "Fingerprint unlock",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "triggered": "Triggered"
+            }
+          }
+        }
+      },
+      "unlock_key": {
+        "name": "Key unlock",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "triggered": "Triggered"
+            }
+          }
+        }
+      },
+      "unlock_password": {
+        "name": "Password unlock",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "triggered": "Triggered"
+            }
+          }
+        }
+      },
+      "unlock_phone_remote": {
+        "name": "Remote unlock (phone)",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "triggered": "Triggered"
+            }
+          }
+        }
+      },
+      "unlock_voice_remote": {
+        "name": "Remote unlock (voice)",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "triggered": "Triggered"
             }
           }
         }
