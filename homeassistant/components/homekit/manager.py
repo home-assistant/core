@@ -1370,7 +1370,8 @@ class AppleHomeManager:
     def _plan_consolidation(self, extra: int) -> Consolidation:
         """Plan how the bridges fill up once Home Assistant manages them.
 
-        Disabled bridges keep what they have, as they cannot take more.
+        Disabled bridges keep what they have, as they cannot take more, and so
+        do legacy ones not converted yet, as what they share is not known.
         """
         data = self.data
         main = data.main_bridge
@@ -1380,6 +1381,7 @@ class AppleHomeManager:
             if entry_id
             and (entry := self.hass.config_entries.async_get_entry(entry_id))
             and entry.disabled_by is None
+            and CONF_RULES in entry.options
         ]
         return plan_consolidation(
             data.bridges,
@@ -1433,10 +1435,17 @@ class AppleHomeManager:
             self._async_drop_bridge(entry_id)
         for entry_id, entities in plan.entities.items():
             data.bridges[entry_id] = entities
+        # A moved entity keeps the options its bridge had of its own
+        overrides = data.entity_config_overrides
+        for entity_id, (source, target) in plan.moves.items():
+            if (options := overrides.get(source, {}).pop(entity_id, None)) is not None:
+                overrides.setdefault(target, {})[entity_id] = options
         data.management = MANAGEMENT_AUTO
         data.rules = rules
         # Saved before the merged bridges and their pairings go
         await self._store.async_save()
+        # Before the bridges sync, so moved accessories start with them
+        await self.async_push_entity_config()
         devices: dict[str, list[str]] = {}
         for device_id, target_id in plan.device_moves.items():
             devices.setdefault(target_id, []).append(device_id)
