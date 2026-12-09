@@ -27,7 +27,13 @@ from homeassistant.components.update import (
     UpdateService,
     UpdateServiceArgument,
 )
-from homeassistant.const import STATE_OFF, STATE_ON, CommonServiceArgument, TargetKey
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    CommonServiceArgument,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
@@ -584,6 +590,7 @@ async def test_update_state_save_and_restore(
             "release_notes_url": "http://home-assistant.io/non-existing-product",
             "update_source": "local",
         },
+        "release_url": "http://home-assistant.io/non-existing-product",
         "release_url_version": 2,
     }
 
@@ -710,6 +717,23 @@ async def test_release_url_kept_after_install(
         state.attributes.get("release_url") == TEST_SOFTWARE_VERSION.release_notes_url
     )
 
+    # Another controller updates the device before the next update check
+    set_node_attribute_typed(
+        matter_node, 0, clusters.BasicInformation.Attributes.SoftwareVersion, 3
+    )
+    set_node_attribute_typed(
+        matter_node,
+        0,
+        clusters.BasicInformation.Attributes.SoftwareVersionString,
+        "v3.0",
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes.get("installed_version") == "v3.0"
+    assert state.attributes.get("release_url") is None
+
 
 async def test_release_url_restored(
     hass: HomeAssistant,
@@ -756,16 +780,13 @@ async def test_release_url_restored_after_install(
         hass,
         (
             (
-                State(
-                    "update.mock_dimmable_light_firmware",
-                    STATE_OFF,
-                    {
-                        "installed_version": "v1.0",
-                        "latest_version": "v1.0",
-                        "release_url": TEST_SOFTWARE_VERSION.release_notes_url,
-                    },
-                ),
-                {"software_update": None, "release_url_version": 1},
+                # The device was unavailable when Home Assistant stopped
+                State("update.mock_dimmable_light_firmware", STATE_UNAVAILABLE),
+                {
+                    "software_update": None,
+                    "release_url": TEST_SOFTWARE_VERSION.release_notes_url,
+                    "release_url_version": 1,
+                },
             ),
         ),
     )
@@ -775,7 +796,6 @@ async def test_release_url_restored_after_install(
 
     state = hass.states.get("update.mock_dimmable_light_firmware")
     assert state
-    assert state.state == STATE_OFF
     assert (
         state.attributes.get("release_url") == TEST_SOFTWARE_VERSION.release_notes_url
     )
@@ -858,7 +878,11 @@ async def test_release_url_restored_cleared_after_offline_update(
                         "release_url": TEST_SOFTWARE_VERSION.release_notes_url,
                     },
                 ),
-                {"software_update": None, "release_url_version": 0},
+                {
+                    "software_update": None,
+                    "release_url": TEST_SOFTWARE_VERSION.release_notes_url,
+                    "release_url_version": 0,
+                },
             ),
         ),
     )
