@@ -46,7 +46,7 @@ from tests.components.tts.common import MockResultStream
 @pytest.fixture
 def mock_chat_session_conversation_id() -> Generator[Mock]:
     """Mock the ulid library."""
-    with patch("homeassistant.helpers.chat_session.ulid_now") as mock_ulid_now:
+    with patch("homeassistant.helpers.chat_session.secure_ulid_now") as mock_ulid_now:
         mock_ulid_now.return_value = "mock-conversation-id"
         yield mock_ulid_now
 
@@ -136,6 +136,40 @@ async def test_entity_state(
 
     entity.tts_response_finished()
     state = hass.states.get(ENTITY_ID)
+    assert state.state == AssistSatelliteState.IDLE
+
+
+async def test_streamed_response_finished_before_tts(
+    hass: HomeAssistant, init_components: ConfigEntry, entity: MockAssistSatellite
+) -> None:
+    """Test a streamed response responds when it starts, and not again at TTS."""
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
+    ) as mock_start_pipeline:
+        await entity.async_accept_pipeline_from_satellite(object())
+
+    event_callback = mock_start_pipeline.call_args[1]["event_callback"]
+    event_callback(PipelineEvent(PipelineEventType.INTENT_START, {}))
+    event_callback(
+        PipelineEvent(PipelineEventType.INTENT_PROGRESS, {"tts_start_streaming": True})
+    )
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == AssistSatelliteState.RESPONDING
+
+    # Like an agent that is still busy after its spoken response has played
+    entity.tts_response_finished()
+    for event_type in (
+        PipelineEventType.INTENT_END,
+        PipelineEventType.TTS_START,
+        PipelineEventType.TTS_END,
+        PipelineEventType.RUN_END,
+    ):
+        event_callback(PipelineEvent(event_type, {}))
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
     assert state.state == AssistSatelliteState.IDLE
 
 
@@ -592,6 +626,34 @@ async def test_vad_sensitivity_entity(
         async with asyncio.timeout(1):
             await entity.async_accept_pipeline_from_satellite(audio_stream)
             await done.wait()
+
+
+async def test_audio_settings_from_satellite(
+    hass: HomeAssistant, init_components: ConfigEntry, entity: MockAssistSatellite
+) -> None:
+    """Test audio settings from the satellite are passed to the pipeline."""
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
+    ) as mock_start_pipeline:
+        await entity.async_accept_pipeline_from_satellite(
+            object(),
+            audio_settings=AudioSettings(
+                noise_suppression_level=2,
+                auto_gain_dbfs=15,
+                volume_multiplier=1.5,
+                is_vad_enabled=False,
+                silence_seconds=10.0,
+            ),
+        )
+
+    # silence_seconds comes from the satellite's VAD sensitivity instead
+    assert mock_start_pipeline.call_args.kwargs["audio_settings"] == AudioSettings(
+        noise_suppression_level=2,
+        auto_gain_dbfs=15,
+        volume_multiplier=1.5,
+        is_vad_enabled=False,
+        silence_seconds=vad.VadSensitivity.to_seconds(vad.VadSensitivity.DEFAULT),
+    )
 
 
 async def test_pipeline_entity_not_found(

@@ -88,9 +88,13 @@ def async_get_chat_log(
             raise RuntimeError(
                 "Cannot attach chat log delta listener unless initial caller"
             )
-        if user_input is not None and (
-            (content := chat_log.content[-1]).role != "user"
-            or content.content != user_input.text
+        if (
+            user_input is not None
+            and user_input.audio is None
+            and (
+                (content := chat_log.content[-1]).role != "user"
+                or content.content != user_input.text
+            )
         ):
             chat_log.async_add_user_content(UserContent(content=user_input.text))
 
@@ -113,16 +117,26 @@ def async_get_chat_log(
         chat_log = ChatLog(hass, session.conversation_id)
         is_new_log = True
         all_chat_logs[session.conversation_id] = chat_log
+
+    chat_log.turn_start = len(chat_log.content)
+    if user_input is not None and user_input.audio is not None:
+        # The agent adds the transcript, which may come after its response
+        chat_log.transcript_index = chat_log.turn_start
+        chat_log.end_audio_input = user_input.audio.async_end_input
+    elif user_input is not None:
+        user_content = UserContent(content=user_input.text)
+        if is_new_log:
+            chat_log.content.append(user_content)
+        else:
+            chat_log.async_add_user_content(user_content)
+
+    if is_new_log:
         _async_notify_subscribers(
             hass,
             session.conversation_id,
             ChatLogEventType.CREATED,
             {"chat_log": chat_log.as_dict()},
         )
-
-    chat_log.turn_start = len(chat_log.content)
-    if user_input is not None:
-        chat_log.async_add_user_content(UserContent(content=user_input.text))
 
     if chat_log_delta_listener:
         chat_log.delta_listener = chat_log_delta_listener
@@ -137,6 +151,8 @@ def async_get_chat_log(
         chat_log.async_add_error(agent_id, err)
         raise
     finally:
+        chat_log.transcript_index = None
+        chat_log._async_end_audio_input()  # noqa: SLF001
         chat_log.turn_active = False
         current_chat_log.reset(token)
         chat_log.delta_listener = None
@@ -181,7 +197,7 @@ def async_get_chat_log(
 class ConverseError(HomeAssistantError):
     """Error during initialization of conversation.
 
-    Will not be stored in the history.
+    The chat log stores the underlying error.
     """
 
     def __init__(
@@ -380,6 +396,12 @@ class ChatLog:
     created: datetime = field(init=False, default_factory=utcnow)
     turn_active: bool = field(default=False, init=False, repr=False)
     turn_start: int = field(default=0, init=False, repr=False)
+    transcript_index: int | None = field(default=None, init=False, repr=False)
+    """Where the transcript of the spoken audio of this turn goes."""
+    end_audio_input: Callable[[], None] | None = field(
+        default=None, init=False, repr=False
+    )
+    """Ends the spoken input of this turn once the agent responds."""
 
     def as_dict(self) -> dict[str, Any]:
         """Return a dictionary representation of the chat log."""
@@ -417,19 +439,37 @@ class ChatLog:
 
     @callback
     def async_add_user_content(self, content: UserContent) -> None:
-        """Add user content to the log."""
+        """Add user content to the log.
+
+        The transcript of spoken audio goes to the start of its turn, also when
+        the agent only has it after it started to answer.
+        """
         LOGGER.debug("Adding user content: %s", content)
-        self.content.append(content)
+        index = self.transcript_index
+        self.transcript_index = None
+        if (index is None) or (index == len(self.content)):
+            self.content.append(content)
+            event_type = ChatLogEventType.CONTENT_ADDED
+            event_data: dict[str, Any] = {"content": content.as_dict()}
+        else:
+            self.content.insert(index, content)
+            if index <= self.llm_input_provided_index:
+                self.llm_input_provided_index += 1
+            # Subscribers only append added content
+            event_type = ChatLogEventType.UPDATED
+            event_data = {"chat_log": self.as_dict()}
+        if self.delta_listener:
+            self.delta_listener(self, content.as_dict())
         _async_notify_subscribers(
-            self.hass,
-            self.conversation_id,
-            ChatLogEventType.CONTENT_ADDED,
-            {"content": content.as_dict()},
+            self.hass, self.conversation_id, event_type, event_data
         )
 
     @callback
     def async_add_error(self, agent_id: str, error: BaseException) -> None:
         """Add the error that ended a turn as assistant content."""
+        # The chat log adds the cause before it raises ConverseError.
+        if isinstance(error, ConverseError):
+            return
         error_text = str(error) or type(error).__name__
         # LLM providers refuse a tool call without a result.
         answered: set[str] = set()
@@ -465,6 +505,13 @@ class ChatLog:
         )
 
     @callback
+    def _async_end_audio_input(self) -> None:
+        """End the spoken input of the turn, as the agent heard the user."""
+        if (end_audio_input := self.end_audio_input) is not None:
+            self.end_audio_input = None
+            end_audio_input()
+
+    @callback
     def async_add_assistant_content_without_tools(
         self, content: AssistantContent | ToolResultContent
     ) -> None:
@@ -480,6 +527,7 @@ class ChatLog:
             and any(not tool_call.external for tool_call in content.tool_calls)
         ):
             raise ValueError("Non-external tool calls not allowed")
+        self._async_end_audio_input()
         self.content.append(content)
         _async_notify_subscribers(
             self.hass,
@@ -503,6 +551,7 @@ class ChatLog:
         the tool results as they come in.
         """
         LOGGER.debug("Adding assistant content: %s", content)
+        self._async_end_audio_input()
         self.content.append(content)
         _async_notify_subscribers(
             self.hass,
@@ -593,6 +642,7 @@ class ChatLog:
 
         async for delta in stream:
             LOGGER.debug("Received delta: %s", delta)
+            self._async_end_audio_input()
 
             # Indicates update to current message
             if "role" not in delta:
@@ -740,6 +790,7 @@ class ChatLog:
                 intent.IntentResponseErrorCode.UNKNOWN,
                 "Sorry, I had a problem with my template",
             )
+            self.async_add_error(llm_context.agent_id or DOMAIN, err)
             raise ConverseError(
                 "Error rendering prompt",
                 conversation_id=self.conversation_id,
@@ -830,6 +881,7 @@ class ChatLog:
                     intent.IntentResponseErrorCode.UNKNOWN,
                     "Error preparing LLM API",
                 )
+                self.async_add_error(llm_context.agent_id or DOMAIN, err)
                 raise ConverseError(
                     f"Error getting LLM API {user_llm_hass_api}",
                     conversation_id=self.conversation_id,

@@ -18,11 +18,11 @@ from homeassistant.components.bitcoin.coordinator import SCAN_INTERVAL
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import SOURCE_IGNORE
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_CURRENCY,
     CONF_DISPLAY_OPTIONS,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    UnitOfInformation,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import (
@@ -86,7 +86,7 @@ async def test_falls_back_to_usd_when_currency_not_quoted(
     await setup_integration(hass, entry)
 
     state = hass.states.get(ENTITY_EXCHANGE_RATE)
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "USD"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "USD"
 
 
 @pytest.mark.usefixtures("mock_exchangerates")
@@ -146,7 +146,7 @@ async def test_exchange_rate_falls_back_when_currency_disappears(
     entry = MockConfigEntry(domain=DOMAIN, title="Bitcoin", data={CONF_CURRENCY: "EUR"})
     await setup_integration(hass, entry)
     state = hass.states.get(ENTITY_EXCHANGE_RATE)
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "EUR"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "EUR"
 
     mock_exchangerates.return_value = {
         "USD": Currency(79618.09, 79622.5, 79613.7, "$", 79600.7)
@@ -157,7 +157,7 @@ async def test_exchange_rate_falls_back_when_currency_disappears(
 
     state = hass.states.get(ENTITY_EXCHANGE_RATE)
     assert state.state == "79600.7"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "USD"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "USD"
     assert "Unexpected error" not in caplog.text
 
 
@@ -313,7 +313,9 @@ async def test_registered_sensors_keep_their_entity_ids(
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.exchange_rate_1_btc")
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Bitcoin Exchange rate"
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Bitcoin Exchange rate"
+    )
     assert hass.states.get(ENTITY_EXCHANGE_RATE) is None
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
@@ -332,3 +334,34 @@ async def test_device(
         (DOMAIN, mock_config_entry.entry_id), mock_config_entry.entry_id
     )
     assert device == snapshot
+
+
+@pytest.mark.usefixtures("mock_statistics", "mock_exchangerates")
+async def test_registered_blocks_size_keeps_bytes(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a blocks size sensor set up before it had a unit keeps showing bytes.
+
+    The suggested unit is only stored the first time a sensor is registered,
+    so setups that already exist keep the scale they had.
+    """
+    mock_config_entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        f"{mock_config_entry.entry_id}_blocks_size",
+        suggested_object_id="block_size",
+        config_entry=mock_config_entry,
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.block_size")
+    assert state.state == "220382927"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfInformation.BYTES
+    )

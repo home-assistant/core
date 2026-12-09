@@ -1,12 +1,15 @@
 """Test ESPHome voice assistant server."""
 
 import asyncio
+from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import replace
+from functools import partial
 from http import HTTPStatus
 import io
 import socket
 import struct
-from unittest.mock import ANY, AsyncMock, Mock, patch
+from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
 import wave
 
 from aioesphomeapi import (
@@ -19,7 +22,7 @@ from aioesphomeapi import (
     VoiceAssistantCommandFlag,
     VoiceAssistantEventType,
     VoiceAssistantFeature,
-    VoiceAssistantTimerEventType,
+    VoiceAssistantWakeWordAudio,
 )
 import pytest
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -28,9 +31,17 @@ from homeassistant.components import (
     assist_pipeline,
     assist_satellite,
     conversation,
-    tts,
+    stt,
+    voice_support,
 )
-from homeassistant.components.assist_pipeline import PipelineEvent, PipelineEventType
+from homeassistant.components.assist_pipeline import (
+    AudioSettings,
+    PipelineEvent,
+    PipelineEventType,
+    PipelineNotFound,
+    PipelineStage,
+    VadSensitivity,
+)
 from homeassistant.components.assist_pipeline.pipeline import KEY_ASSIST_PIPELINE  # pylint: disable=home-assistant-component-root-import
 from homeassistant.components.assist_satellite import (
     AssistSatelliteConfiguration,
@@ -40,17 +51,20 @@ from homeassistant.components.assist_satellite import (
 
 # pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.assist_satellite.entity import AssistSatelliteState
-from homeassistant.components.esphome.assist_satellite import VoiceAssistantUDPServer
-from homeassistant.components.esphome.const import NO_WAKE_WORD
-from homeassistant.components.select import (
-    DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
+from homeassistant.components.esphome.assist_satellite import (
+    EsphomeAssistSatellite,
+    VoiceAssistantUDPServer,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
+from homeassistant.components.esphome.const import NO_WAKE_WORD
+from homeassistant.components.select import DOMAIN as SELECT_DOMAIN, SelectService
+from homeassistant.components.tts import TextToSpeechCommonOption
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, intent as intent_helper
 from homeassistant.helpers.network import get_url
 from homeassistant.setup import async_setup_component
+from homeassistant.util.async_ import create_eager_task
 
 from .common import get_satellite_entity
 from .conftest import MockESPHomeDeviceType
@@ -199,6 +213,25 @@ async def test_pipeline_api_audio(
 
         assert mock_client.send_voice_assistant_event.call_args_list[-1].args == (
             VoiceAssistantEventType.VOICE_ASSISTANT_WAKE_WORD_END,
+            {},
+        )
+
+        # Wake word rejected by verification
+        event_callback(
+            PipelineEvent(
+                type=PipelineEventType.WAKE_WORD_REJECTED,
+                data={
+                    "wake_word_output": {
+                        "wake_word_phrase": "test-wake-word",
+                        "wake_word_audio_ms": 1500,
+                        "reason": "test-reason",
+                    }
+                },
+            )
+        )
+
+        assert mock_client.send_voice_assistant_event.call_args_list[-1].args == (
+            VoiceAssistantEventType.VOICE_ASSISTANT_WAKE_WORD_REJECTED,
             {},
         )
 
@@ -406,11 +439,13 @@ async def test_pipeline_api_audio(
 
 
 @pytest.mark.usefixtures("socket_enabled")
+@pytest.mark.parametrize("abort_reply", [None, "current", "replacement"])
 async def test_pipeline_udp_audio(
     hass: HomeAssistant,
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
     mock_wav: bytes,
+    abort_reply: str | None,
 ) -> None:
     """Test a complete pipeline run with legacy UDP audio.
 
@@ -432,6 +467,12 @@ async def test_pipeline_udp_audio(
     assert satellite is not None
 
     mic_audio_event = asyncio.Event()
+    wav_ready = asyncio.Event()
+    run_ended = asyncio.Event()
+
+    async def stream_wav_result(_stream: MockResultStream) -> AsyncIterable[bytes]:
+        await wav_ready.wait()
+        yield mock_wav
 
     async def async_pipeline_from_audio_stream(*args, device_id, **kwargs):
         stt_stream = kwargs["stt_stream"]
@@ -516,6 +557,7 @@ async def test_pipeline_udp_audio(
         )
 
         event_callback(PipelineEvent(type=PipelineEventType.RUN_END))
+        asyncio.get_running_loop().call_soon(run_ended.set)
 
     pipeline_finished = asyncio.Event()
     original_handle_pipeline_finished = satellite.handle_pipeline_finished
@@ -531,6 +573,8 @@ async def test_pipeline_udp_audio(
         original_tts_response_finished()
         tts_finished.set()
 
+    received = asyncio.Event()
+
     class TestProtocol(asyncio.DatagramProtocol):
         def __init__(self) -> None:
             self.transport = None
@@ -541,12 +585,14 @@ async def test_pipeline_udp_audio(
 
         def datagram_received(self, data: bytes, addr):
             self.data_received.append(data)
+            received.set()
 
     with (
         patch(
             "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
             new=async_pipeline_from_audio_stream,
         ),
+        patch.object(MockResultStream, "async_stream_result", stream_wav_result),
         patch.object(satellite, "handle_pipeline_finished", handle_pipeline_finished),
         patch.object(satellite, "tts_response_finished", tts_response_finished),
     ):
@@ -574,19 +620,138 @@ async def test_pipeline_udp_audio(
             await mic_audio_event.wait()
 
             await satellite.handle_pipeline_stop(abort=False)
-            await pipeline_finished.wait()
-
-            await tts_finished.wait()
-            transport.close()
+            await run_ended.wait()
+            try:
+                if abort_reply == "replacement":
+                    assert (previous := satellite._run_pipeline_task) is not None
+                    replacement = create_eager_task(
+                        satellite.handle_pipeline_start(
+                            "", 0, VoiceAssistantAudioSettings(), None
+                        )
+                    )
+                    await satellite.handle_pipeline_stop(abort=True)
+                    with pytest.raises(asyncio.CancelledError):
+                        await replacement
+                    await asyncio.wait((previous,))
+                elif abort_reply:
+                    assert satellite.state == AssistSatelliteState.RESPONDING
+                    await satellite.handle_pipeline_stop(abort=True)
+                else:
+                    wav_ready.set()
+                    await received.wait()
+                if abort_reply != "replacement":
+                    await pipeline_finished.wait()
+                assert satellite.state == AssistSatelliteState.IDLE
+                assert tts_finished.is_set()
+                assert not satellite._entry_data.assist_pipeline_state
+            finally:
+                transport.close()
 
     # Verify TTS audio (from UDP)
-    assert protocol.data_received == [b"test-wav"]
+    assert protocol.data_received == ([] if abort_reply else [b"test-wav"])
 
     # Check that UDP server was stopped
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setblocking(False)
     sock.bind(("", port))  # will fail if UDP server is still running
     sock.close()
+
+
+@pytest.mark.usefixtures("socket_enabled")
+@pytest.mark.parametrize("abort", [False, True], ids=["replacement", "device-abort"])
+async def test_cancel_udp_start(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    abort: bool,
+) -> None:
+    """A cancelled UDP start closes its socket and leaves the next request usable."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.SPEAKER
+        },
+    )
+    await hass.async_block_till_done()
+    satellite = get_satellite_entity(hass, device.device_info.mac_address)
+    assert satellite is not None
+
+    loop = asyncio.get_running_loop()
+    create_endpoint = loop.create_datagram_endpoint
+    first_socket: asyncio.Future[asyncio.DatagramTransport] = loop.create_future()
+    resume_setup = asyncio.Event()
+
+    async def pause_after_bind(
+        *args: Any, **kwargs: Any
+    ) -> tuple[asyncio.DatagramTransport, asyncio.DatagramProtocol]:
+        transport, protocol = await create_endpoint(*args, **kwargs)
+        first_socket.set_result(transport)
+        await resume_setup.wait()
+        return transport, protocol
+
+    release_previous = asyncio.Event()
+    previous_finished = asyncio.Event()
+
+    async def previous_run(**kwargs: Any) -> None:
+        try:
+            await asyncio.Future[None]()
+        finally:
+            await release_previous.wait()
+            previous_finished.set()
+
+    with patch.object(
+        satellite, "async_accept_pipeline_from_satellite", new=previous_run
+    ):
+        await satellite.handle_pipeline_start(
+            "", 0, VoiceAssistantAudioSettings(), None
+        )
+
+    finish = asyncio.Event()
+
+    async def wait_for_finish(**kwargs: Any) -> None:
+        await finish.wait()
+
+    with patch.object(
+        satellite, "async_accept_pipeline_from_satellite", side_effect=wait_for_finish
+    ) as pipeline:
+        async with asyncio.timeout(1):
+            with patch.object(loop, "create_datagram_endpoint", new=pause_after_bind):
+                first = create_eager_task(
+                    satellite.handle_pipeline_start(
+                        "", 0, VoiceAssistantAudioSettings(), None
+                    )
+                )
+                first_transport = await first_socket
+
+            if abort:
+                await satellite.handle_pipeline_stop(abort=True)
+            else:
+                port = await satellite.handle_pipeline_start(
+                    "", 0, VoiceAssistantAudioSettings(), None
+                )
+            try:
+                release_previous.set()
+                resume_setup.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await first
+                await previous_finished.wait()
+
+                assert first_transport.is_closing()
+                if abort:
+                    pipeline.assert_not_awaited()
+                    assert satellite._udp_server is None
+                    port = await satellite.handle_pipeline_start(
+                        "", 0, VoiceAssistantAudioSettings(), None
+                    )
+                assert (receiver := satellite._udp_server) is not None
+                assert (transport := receiver.transport) is not None
+                assert not transport.is_closing()
+                assert transport.get_extra_info("sockname")[1] == port
+                pipeline.assert_awaited_once()
+            finally:
+                finish.set()
+                await hass.async_block_till_done()
 
 
 async def test_udp_errors() -> None:
@@ -762,118 +927,6 @@ async def test_pipeline_media_player(
             assert satellite.state == AssistSatelliteState.IDLE
 
 
-async def test_timer_events(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    mock_client: APIClient,
-    mock_esphome_device: MockESPHomeDeviceType,
-) -> None:
-    """Test that injecting timer events results in the correct api client calls."""
-
-    mock_device = await mock_esphome_device(
-        mock_client=mock_client,
-        device_info={
-            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
-            | VoiceAssistantFeature.TIMERS
-        },
-    )
-    await hass.async_block_till_done()
-    dev = device_registry.async_get_device_by_connection(
-        (dr.CONNECTION_NETWORK_MAC, mock_device.entry.unique_id),
-        mock_device.entry.entry_id,
-    )
-
-    total_seconds = (1 * 60 * 60) + (2 * 60) + 3
-    await intent_helper.async_handle(
-        hass,
-        "test",
-        intent_helper.INTENT_START_TIMER,
-        {
-            "name": {"value": "test timer"},
-            "hours": {"value": 1},
-            "minutes": {"value": 2},
-            "seconds": {"value": 3},
-        },
-        device_id=dev.id,
-    )
-
-    mock_client.send_voice_assistant_timer_event.assert_called_with(
-        VoiceAssistantTimerEventType.VOICE_ASSISTANT_TIMER_STARTED,
-        ANY,
-        "test timer",
-        total_seconds,
-        total_seconds,
-        True,
-    )
-
-    # Increase timer beyond original time and check total_seconds has increased
-    mock_client.send_voice_assistant_timer_event.reset_mock()
-
-    total_seconds += 5 * 60
-    await intent_helper.async_handle(
-        hass,
-        "test",
-        intent_helper.INTENT_INCREASE_TIMER,
-        {
-            "name": {"value": "test timer"},
-            "minutes": {"value": 5},
-        },
-        device_id=dev.id,
-    )
-
-    mock_client.send_voice_assistant_timer_event.assert_called_with(
-        VoiceAssistantTimerEventType.VOICE_ASSISTANT_TIMER_UPDATED,
-        ANY,
-        "test timer",
-        total_seconds,
-        ANY,
-        True,
-    )
-
-
-async def test_unknown_timer_event(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    mock_client: APIClient,
-    mock_esphome_device: MockESPHomeDeviceType,
-) -> None:
-    """Test that unknown (new) timer event types do not result in api calls."""
-
-    mock_device = await mock_esphome_device(
-        mock_client=mock_client,
-        device_info={
-            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
-            | VoiceAssistantFeature.TIMERS
-        },
-    )
-    await hass.async_block_till_done()
-    assert mock_device.entry.unique_id is not None
-    dev = device_registry.async_get_device_by_connection(
-        (dr.CONNECTION_NETWORK_MAC, mock_device.entry.unique_id),
-        mock_device.entry.entry_id,
-    )
-    assert dev is not None
-
-    with patch(
-        "homeassistant.components.esphome.assist_satellite._TIMER_EVENT_TYPES.from_hass",
-        side_effect=KeyError,
-    ):
-        await intent_helper.async_handle(
-            hass,
-            "test",
-            intent_helper.INTENT_START_TIMER,
-            {
-                "name": {"value": "test timer"},
-                "hours": {"value": 1},
-                "minutes": {"value": 2},
-                "seconds": {"value": 3},
-            },
-            device_id=dev.id,
-        )
-
-        mock_client.send_voice_assistant_timer_event.assert_not_called()
-
-
 async def test_streaming_tts_errors(
     hass: HomeAssistant,
     mock_client: APIClient,
@@ -1012,19 +1065,52 @@ async def test_tts_format_from_media_player(
 
         # Should be ANNOUNCEMENT format from media player
         assert kwargs.get("tts_audio_output") == {
-            tts.ATTR_PREFERRED_FORMAT: "mp3",
-            tts.ATTR_PREFERRED_SAMPLE_RATE: 22050,
-            tts.ATTR_PREFERRED_SAMPLE_CHANNELS: 1,
-            tts.ATTR_PREFERRED_SAMPLE_BYTES: 2,
+            TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3",
+            TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE: 22050,
+            TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS: 1,
+            TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES: 2,
         }
 
 
-async def test_tts_minimal_format_from_media_player(
+@pytest.mark.parametrize(
+    ("sample_rate", "num_channels", "sample_bytes", "tts_audio_output"),
+    [
+        pytest.param(
+            0, 0, 0, {TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3"}, id="codec_only"
+        ),
+        pytest.param(
+            48000,
+            0,
+            0,
+            {
+                TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3",
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE: 48000,
+            },
+            id="rate_only",
+        ),
+        pytest.param(
+            0,
+            1,
+            2,
+            {
+                TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3",
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS: 1,
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES: 2,
+            },
+            id="channels_and_width_only",
+        ),
+    ],
+)
+async def test_tts_partial_format_from_media_player(
     hass: HomeAssistant,
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
+    sample_rate: int,
+    num_channels: int,
+    sample_bytes: int,
+    tts_audio_output: dict[str, str | int],
 ) -> None:
-    """Test text-to-speech format when media player only specifies the codec."""
+    """Test text-to-speech format when media player leaves some values unset."""
     mock_device = await mock_esphome_device(
         mock_client=mock_client,
         entity_info=[
@@ -1042,12 +1128,13 @@ async def test_tts_minimal_format_from_media_player(
                         sample_bytes=2,
                     ),
                     # This is the format that should be used for tts
+                    # 0 means the value of the source audio
                     MediaPlayerSupportedFormat(
                         format="mp3",
-                        sample_rate=0,  # source rate
-                        num_channels=0,  # source channels
+                        sample_rate=sample_rate,
+                        num_channels=num_channels,
                         purpose=MediaPlayerFormatPurpose.ANNOUNCEMENT,
-                        sample_bytes=0,  # source width
+                        sample_bytes=sample_bytes,
                     ),
                 ],
             )
@@ -1077,9 +1164,48 @@ async def test_tts_minimal_format_from_media_player(
         kwargs = mock_pipeline_from_audio_stream.call_args_list[0].kwargs
 
         # Should be ANNOUNCEMENT format from media player
-        assert kwargs.get("tts_audio_output") == {
-            tts.ATTR_PREFERRED_FORMAT: "mp3",
-        }
+        assert kwargs.get("tts_audio_output") == tts_audio_output
+
+
+async def test_pipeline_audio_settings(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Test audio settings from the device are passed to the pipeline."""
+    mock_device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+        },
+    )
+    await hass.async_block_till_done()
+
+    satellite = get_satellite_entity(hass, mock_device.device_info.mac_address)
+    assert satellite is not None
+
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+    ) as mock_pipeline_from_audio_stream:
+        await satellite.handle_pipeline_start(
+            conversation_id="",
+            flags=0,
+            audio_settings=VoiceAssistantAudioSettings(
+                noise_suppression_level=3, auto_gain=20, volume_multiplier=2.0
+            ),
+            wake_word_phrase=None,
+        )
+        await hass.async_block_till_done()
+
+    mock_pipeline_from_audio_stream.assert_called_once()
+    assert mock_pipeline_from_audio_stream.call_args.kwargs[
+        "audio_settings"
+    ] == AudioSettings(
+        noise_suppression_level=3,
+        auto_gain_dbfs=20,
+        volume_multiplier=2.0,
+        silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT),
+    )
 
 
 async def test_announce_message(
@@ -1907,8 +2033,11 @@ async def test_wake_word_select(
     # Changing the select should set the active wake word
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: "select.test_wake_word", "option": "Okay Nabu"},
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: "select.test_wake_word",
+            "option": "Okay Nabu",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -1932,8 +2061,11 @@ async def test_wake_word_select(
     # Changing the secondary select should add an active wake word
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: "select.test_wake_word_2", "option": "Hey Jarvis"},
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: "select.test_wake_word_2",
+            "option": "Hey Jarvis",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -1955,8 +2087,11 @@ async def test_wake_word_select(
     # Remove the secondary wake word
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: "select.test_wake_word_2", "option": NO_WAKE_WORD},
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: "select.test_wake_word_2",
+            "option": NO_WAKE_WORD,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -1970,8 +2105,11 @@ async def test_wake_word_select(
     # Remove the primary wake word
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: "select.test_wake_word", "option": NO_WAKE_WORD},
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: "select.test_wake_word",
+            "option": NO_WAKE_WORD,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -2046,34 +2184,48 @@ async def test_secondary_pipeline(
     # Set primary/secondary wake words and assistants
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: "select.test_wake_word", "option": "Okay Nabu"},
-        blocking=True,
-    )
-    await hass.services.async_call(
-        SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: "select.test_assistant", "option": "Primary Pipeline"},
-        blocking=True,
-    )
-    await hass.services.async_call(
-        SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: "select.test_wake_word_2", "option": "Hey Jarvis"},
-        blocking=True,
-    )
-    await hass.services.async_call(
-        SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         {
-            ATTR_ENTITY_ID: "select.test_assistant_2",
+            TargetKey.ENTITY_ID: "select.test_wake_word",
+            "option": "Okay Nabu",
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: "select.test_assistant",
+            "option": "Primary Pipeline",
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: "select.test_wake_word_2",
+            "option": "Hey Jarvis",
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: "select.test_assistant_2",
             "option": "Secondary Pipeline",
         },
         blocking=True,
     )
     await hass.async_block_till_done()
 
-    async def get_pipeline(wake_word_phrase):
+    pipeline_kwargs: dict[str, Any] = {}
+
+    async def get_pipeline(
+        wake_word_phrase: str | None,
+        wake_word_audio: VoiceAssistantWakeWordAudio | None = None,
+    ) -> str:
         with patch(
             "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
         ) as mock_pipeline_from_audio_stream:
@@ -2082,11 +2234,23 @@ async def test_secondary_pipeline(
                 flags=0,
                 audio_settings=VoiceAssistantAudioSettings(),
                 wake_word_phrase=wake_word_phrase,
+                wake_word_audio=wake_word_audio,
             )
 
             mock_pipeline_from_audio_stream.assert_called_once()
-            kwargs = mock_pipeline_from_audio_stream.call_args_list[0].kwargs
-            return pipeline_id_to_name[kwargs["pipeline_id"]]
+            pipeline_kwargs.update(
+                mock_pipeline_from_audio_stream.call_args_list[0].kwargs
+            )
+            return pipeline_id_to_name[pipeline_kwargs["pipeline_id"]]
+
+    def wake_word_audio(wake_word_id: str) -> VoiceAssistantWakeWordAudio:
+        return VoiceAssistantWakeWordAudio(
+            wake_word_id=wake_word_id,
+            audio_bytes=48000,
+            audio_bytes2=48000,
+            probability=0.75,
+            probability_cutoff=0.375,
+        )
 
     # Primary pipeline is the default
     for wake_word_phrase in (None, "Okay Nabu"):
@@ -2097,6 +2261,16 @@ async def test_secondary_pipeline(
 
     # Primary pipeline should be restored after
     assert (await get_pipeline(None)) == "Primary Pipeline"
+
+    # A device that sends only the model ID gets the pipeline of its phrase
+    assert (
+        await get_pipeline(None, wake_word_audio("hey_jarvis"))
+    ) == "Secondary Pipeline"
+    assert pipeline_kwargs["wake_word_phrase"] == "Hey Jarvis"
+
+    # An unknown model ID is passed on as the phrase
+    assert (await get_pipeline(None, wake_word_audio("unknown"))) == "Primary Pipeline"
+    assert pipeline_kwargs["wake_word_phrase"] == "unknown"
 
 
 @pytest.mark.timeout(5)
@@ -2164,27 +2338,36 @@ async def test_pipeline_start_missing_wake_word_entity_state(
     # Set primary/secondary wake words and assistants
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: "select.test_wake_word", "option": "Okay Nabu"},
-        blocking=True,
-    )
-    await hass.services.async_call(
-        SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: "select.test_assistant", "option": "Primary Pipeline"},
-        blocking=True,
-    )
-    await hass.services.async_call(
-        SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: "select.test_wake_word_2", "option": "Hey Jarvis"},
-        blocking=True,
-    )
-    await hass.services.async_call(
-        SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         {
-            ATTR_ENTITY_ID: "select.test_assistant_2",
+            TargetKey.ENTITY_ID: "select.test_wake_word",
+            "option": "Okay Nabu",
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: "select.test_assistant",
+            "option": "Primary Pipeline",
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: "select.test_wake_word_2",
+            "option": "Hey Jarvis",
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: "select.test_assistant_2",
             "option": "Secondary Pipeline",
         },
         blocking=True,
@@ -2304,7 +2487,7 @@ async def test_multichannel_audio(
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
 ) -> None:
-    """Test that stt-start event can switch audio channels."""
+    """Test that stt-start event can switch audio channels after a wake word stage."""
     mock_device = await mock_esphome_device(
         mock_client=mock_client,
         device_info={
@@ -2358,6 +2541,100 @@ async def test_multichannel_audio(
         async with asyncio.timeout(1):
             await satellite.handle_pipeline_start(
                 conversation_id="",
+                flags=VoiceAssistantCommandFlag.USE_WAKE_WORD,
+                audio_settings=VoiceAssistantAudioSettings(),
+                wake_word_phrase=None,
+            )
+            await satellite.handle_audio(b"channel 0", b"channel 1")
+            await satellite.handle_pipeline_stop(abort=False)
+            await pipeline_finished.wait()
+
+
+@pytest.mark.parametrize(
+    ("prefers_unprocessed_audio", "expected_chunks"),
+    [
+        pytest.param(False, [b"channel 0"], id="channel_0"),
+        pytest.param(True, [b"channel 1"], id="channel_1"),
+    ],
+)
+async def test_multichannel_audio_picked_at_start(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    prefers_unprocessed_audio: bool,
+    expected_chunks: list[bytes],
+) -> None:
+    """Test a run starting at stt keeps the channel its request prefers."""
+    mock_device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+            | VoiceAssistantFeature.MULTI_CHANNEL_AUDIO
+        },
+    )
+    await hass.async_block_till_done()
+
+    satellite = get_satellite_entity(hass, mock_device.device_info.mac_address)
+    assert satellite is not None
+
+    chunks: list[bytes] = []
+    pipeline_finished = asyncio.Event()
+
+    async def async_pipeline_from_audio_stream(*args, **kwargs):
+        # Asking for the other channel here must not switch it mid-run
+        kwargs["event_callback"](
+            PipelineEvent(
+                type=PipelineEventType.STT_START,
+                data={
+                    "engine": "stt.test",
+                    "metadata": {},
+                    "audio_processing": {
+                        "prefers_auto_gain_enabled": prefers_unprocessed_audio,
+                        "prefers_noise_reduction_enabled": prefers_unprocessed_audio,
+                    },
+                },
+            )
+        )
+        chunks.extend([chunk async for chunk in kwargs["stt_stream"]])
+        pipeline_finished.set()
+
+    # The entity's own preference differs from the request's, as for an
+    # engine that decides by language
+    stt_engine = Mock(
+        audio_processing=stt.SpeechAudioProcessing(
+            requires_external_vad=False,
+            prefers_auto_gain_enabled=prefers_unprocessed_audio,
+            prefers_noise_reduction_enabled=prefers_unprocessed_audio,
+        ),
+        async_get_audio_processing=Mock(
+            return_value=stt.SpeechAudioProcessing(
+                requires_external_vad=False,
+                prefers_auto_gain_enabled=not prefers_unprocessed_audio,
+                prefers_noise_reduction_enabled=not prefers_unprocessed_audio,
+            )
+        ),
+    )
+
+    with (
+        patch(
+            "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+            new=async_pipeline_from_audio_stream,
+        ),
+        patch(
+            "homeassistant.components.esphome.assist_satellite.async_get_pipeline",
+            return_value=Mock(
+                stt_engine="stt.test", stt_language="en-GB", language="en"
+            ),
+        ),
+        patch(
+            "homeassistant.components.stt.async_get_speech_to_text_engine",
+            return_value=stt_engine,
+        ),
+    ):
+        async with asyncio.timeout(1):
+            await satellite.handle_pipeline_start(
+                conversation_id="",
                 flags=VoiceAssistantCommandFlag(0),  # stt
                 audio_settings=VoiceAssistantAudioSettings(),
                 wake_word_phrase=None,
@@ -2365,6 +2642,572 @@ async def test_multichannel_audio(
             await satellite.handle_audio(b"channel 0", b"channel 1")
             await satellite.handle_pipeline_stop(abort=False)
             await pipeline_finished.wait()
+
+    assert chunks == expected_chunks
+    metadata = stt_engine.async_get_audio_processing.call_args.args[0]
+    assert metadata.language == "en-GB"
+
+
+@pytest.mark.parametrize(
+    "get_pipeline",
+    [
+        pytest.param(
+            {"side_effect": PipelineNotFound("pipeline_not_found", "Not found")},
+            id="pipeline_not_found",
+        ),
+        pytest.param({"return_value": Mock(stt_engine=None)}, id="no_stt_engine"),
+        pytest.param(
+            {"return_value": Mock(stt_engine="stt.missing")},
+            id="stt_engine_not_found",
+        ),
+    ],
+)
+async def test_multichannel_audio_unknown_stt_engine(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    get_pipeline: dict[str, Any],
+) -> None:
+    """Test a run starting at stt keeps channel 0 when its engine is unknown."""
+    mock_device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+            | VoiceAssistantFeature.MULTI_CHANNEL_AUDIO
+        },
+    )
+    await hass.async_block_till_done()
+
+    satellite = get_satellite_entity(hass, mock_device.device_info.mac_address)
+    assert satellite is not None
+
+    chunks: list[bytes] = []
+    pipeline_finished = asyncio.Event()
+
+    async def async_pipeline_from_audio_stream(*args, **kwargs):
+        # Too late to switch: the run has already streamed
+        kwargs["event_callback"](
+            PipelineEvent(
+                type=PipelineEventType.STT_START,
+                data={
+                    "engine": "stt.test",
+                    "metadata": {},
+                    "audio_processing": {
+                        "prefers_auto_gain_enabled": False,
+                        "prefers_noise_reduction_enabled": False,
+                    },
+                },
+            )
+        )
+        chunks.extend([chunk async for chunk in kwargs["stt_stream"]])
+        pipeline_finished.set()
+
+    with (
+        patch(
+            "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+            new=async_pipeline_from_audio_stream,
+        ),
+        patch(
+            "homeassistant.components.esphome.assist_satellite.async_get_pipeline",
+            **get_pipeline,
+        ),
+        patch(
+            "homeassistant.components.stt.async_get_speech_to_text_engine",
+            return_value=None,
+        ),
+    ):
+        async with asyncio.timeout(1):
+            await satellite.handle_pipeline_start(
+                conversation_id="",
+                flags=VoiceAssistantCommandFlag(0),  # stt
+                audio_settings=VoiceAssistantAudioSettings(),
+                wake_word_phrase=None,
+            )
+            await satellite.handle_audio(b"channel 0", b"channel 1")
+            await satellite.handle_pipeline_stop(abort=False)
+            await pipeline_finished.wait()
+
+    assert chunks == [b"channel 0"]
+
+
+@pytest.mark.parametrize(
+    ("wanted", "feature_flags", "expected_wake_word_audio"),
+    [
+        pytest.param(True, VoiceAssistantFeature.WAKE_WORD_AUDIO, True, id="wanted"),
+        pytest.param(True, 0, False, id="not_supported"),
+        pytest.param(
+            False, VoiceAssistantFeature.WAKE_WORD_AUDIO, False, id="not_wanted"
+        ),
+    ],
+)
+async def test_wake_word_audio_subscription(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    wanted: bool,
+    feature_flags: VoiceAssistantFeature,
+    expected_wake_word_audio: bool,
+) -> None:
+    """Test the audio is asked for only when the device can send it and something wants it."""
+    with patch.object(
+        EsphomeAssistSatellite,
+        "_wake_word_audio_wanted",
+        property(lambda _self: wanted),
+    ):
+        mock_device = await mock_esphome_device(
+            mock_client=mock_client,
+            device_info={
+                "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+                | VoiceAssistantFeature.API_AUDIO
+                | feature_flags
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert mock_device.voice_assistant_wake_word_audio == expected_wake_word_audio
+
+
+async def test_wake_word_audio_subscribed_again_when_the_answer_moves(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Test a device is told again when something starts wanting its audio.
+
+    The device is told once, in the handshake, so without this a person who
+    turns verification on waits for the device to reconnect.
+    """
+    wanted = False
+    with patch.object(
+        EsphomeAssistSatellite,
+        "_wake_word_audio_wanted",
+        property(lambda _self: wanted),
+    ):
+        mock_device = await mock_esphome_device(
+            mock_client=mock_client,
+            device_info={
+                "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+                | VoiceAssistantFeature.API_AUDIO
+                | VoiceAssistantFeature.WAKE_WORD_AUDIO
+            },
+        )
+        await hass.async_block_till_done()
+        assert mock_device.voice_assistant_wake_word_audio is False
+
+        wanted = True
+        voice_support._async_wake_words_changed(hass)
+        await hass.async_block_till_done()
+        assert mock_device.voice_assistant_wake_word_audio is True
+
+        # And nothing happens when it fires but nothing moved
+        voice_support._async_wake_words_changed(hass)
+        await hass.async_block_till_done()
+        assert mock_device.voice_assistant_wake_word_audio is True
+
+
+@pytest.mark.parametrize(
+    (
+        "prefers_unprocessed_audio",
+        "expected_wake_word_audio_ms",
+        "expected_stt_audio",
+    ),
+    [
+        pytest.param(False, 1500, b"wakewordcmd", id="channel_0"),
+        pytest.param(True, 1443, b"WAKEWOCMD", id="channel_1"),
+    ],
+)
+async def test_wake_word_audio(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    prefers_unprocessed_audio: bool,
+    expected_wake_word_audio_ms: int,
+    expected_stt_audio: bytes,
+) -> None:
+    """Test the wake word audio goes to the pipeline with its channel's length in ms."""
+    mock_device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+            | VoiceAssistantFeature.MULTI_CHANNEL_AUDIO
+            | VoiceAssistantFeature.WAKE_WORD_AUDIO
+        },
+    )
+    await hass.async_block_till_done()
+
+    satellite = get_satellite_entity(hass, mock_device.device_info.mac_address)
+    assert satellite is not None
+
+    pipeline_kwargs: dict[str, Any] = {}
+    stt_audio: bytes | None = None
+    pipeline_finished = asyncio.Event()
+
+    async def async_pipeline_from_audio_stream(*args, **kwargs):
+        nonlocal stt_audio
+        pipeline_kwargs.update(kwargs)
+        stt_audio = b"".join([chunk async for chunk in kwargs["stt_stream"]])
+        pipeline_finished.set()
+
+    stt_engine = Mock(
+        async_get_audio_processing=Mock(
+            return_value=stt.SpeechAudioProcessing(
+                requires_external_vad=True,
+                prefers_auto_gain_enabled=not prefers_unprocessed_audio,
+                prefers_noise_reduction_enabled=not prefers_unprocessed_audio,
+            )
+        )
+    )
+
+    with (
+        patch(
+            "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+            new=async_pipeline_from_audio_stream,
+        ),
+        patch(
+            "homeassistant.components.esphome.assist_satellite.async_get_pipeline",
+            return_value=Mock(
+                stt_engine="stt.test", stt_language="en-US", language="en"
+            ),
+        ),
+        patch(
+            "homeassistant.components.stt.async_get_speech_to_text_engine",
+            return_value=stt_engine,
+        ),
+    ):
+        async with asyncio.timeout(1):
+            # Started like aioesphomeapi starts it
+            start_task = create_eager_task(
+                satellite.handle_pipeline_start(
+                    conversation_id="",
+                    flags=VoiceAssistantCommandFlag(0),  # stt
+                    audio_settings=VoiceAssistantAudioSettings(),
+                    wake_word_phrase="okay nabu",
+                    wake_word_audio=VoiceAssistantWakeWordAudio(
+                        wake_word_id="okay_nabu",
+                        # 1500 ms, and 1443.5 ms rounded down
+                        audio_bytes=48000,
+                        audio_bytes2=46192,
+                        probability=0.75,
+                        probability_cutoff=0.375,
+                    ),
+                )
+            )
+
+            # The device streams without waiting for the response
+            await satellite.handle_audio(b"wakeword", b"WAKEWO")
+            await start_task
+            await satellite.handle_audio(b"cmd", b"CMD")
+            await satellite.handle_pipeline_stop(abort=False)
+            await pipeline_finished.wait()
+
+    assert pipeline_kwargs["wake_word_phrase"] == "okay nabu"
+    assert pipeline_kwargs["wake_word_audio_ms"] == expected_wake_word_audio_ms
+    assert stt_audio == expected_stt_audio
+
+
+@pytest.mark.parametrize(("starts", "announce"), [(2, False), (3, False), (2, True)])
+async def test_replaced_pipeline_events(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    starts: int,
+    announce: bool,
+) -> None:
+    """A previous run ending must not stop the microphone for its replacement."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+            | VoiceAssistantFeature.ANNOUNCE
+        },
+    )
+    await hass.async_block_till_done()
+    satellite = get_satellite_entity(hass, device.device_info.mac_address)
+    assert satellite is not None
+
+    audio: list[bytes] = []
+    finished = asyncio.Event()
+
+    async def run_pipeline(
+        *args: Any,
+        event_callback: Callable[[PipelineEvent], None],
+        stt_stream: AsyncIterable[bytes],
+        **kwargs: Any,
+    ) -> None:
+        event_callback(PipelineEvent(PipelineEventType.RUN_START, {}))
+        try:
+            audio.extend([chunk async for chunk in stt_stream])
+        finally:
+            event_callback(PipelineEvent(PipelineEventType.RUN_END))
+        finished.set()
+
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+        new=run_pipeline,
+    ):
+        async with asyncio.timeout(1):
+            announcement = None
+            for index in range(starts):
+                if announce and index == 1:
+                    announcement = create_eager_task(
+                        satellite.async_internal_announce(
+                            media_id="https://example.com/test.mp3", preannounce=False
+                        )
+                    )
+                await satellite.handle_pipeline_start(
+                    conversation_id="",
+                    flags=0,
+                    audio_settings=VoiceAssistantAudioSettings(),
+                    wake_word_phrase=None,
+                )
+            if announcement is not None:
+                await announcement
+            await satellite.handle_audio(b"new command")
+            await satellite.handle_pipeline_stop(abort=False)
+            await finished.wait()
+
+    assert audio == [b"new command"]
+    assert [
+        call.args[0] for call in mock_client.send_voice_assistant_event.call_args_list
+    ] == [
+        VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START,
+        VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START,
+        VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END,
+    ]
+
+
+@pytest.mark.parametrize(
+    "cancel",
+    [
+        pytest.param(
+            partial(EsphomeAssistSatellite.handle_pipeline_stop, abort=True),
+            id="device-abort",
+        ),
+        pytest.param(
+            partial(
+                EsphomeAssistSatellite.async_internal_announce,
+                media_id="https://example.com/test.mp3",
+                preannounce=False,
+            ),
+            id="announcement",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("socket_enabled")
+async def test_cancel_queued_pipeline(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    cancel: Callable[[EsphomeAssistSatellite], Awaitable[None]],
+) -> None:
+    """A cancelled replacement releases its UDP listener without starting Assist."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.SPEAKER
+            | VoiceAssistantFeature.ANNOUNCE
+        },
+    )
+    await hass.async_block_till_done()
+    satellite = get_satellite_entity(hass, device.device_info.mac_address)
+    assert satellite is not None
+
+    release_previous = asyncio.Event()
+    previous_finished = asyncio.Event()
+
+    async def previous_run(
+        *args: Any, event_callback: Callable[[PipelineEvent], None], **kwargs: Any
+    ) -> None:
+        event_callback(PipelineEvent(PipelineEventType.STT_START, {}))
+        event_callback(
+            PipelineEvent(PipelineEventType.TTS_START, {"tts_input": "Hello"})
+        )
+        try:
+            await asyncio.Future[None]()
+        finally:
+            await release_previous.wait()
+            event_callback(PipelineEvent(PipelineEventType.RUN_END))
+            previous_finished.set()
+
+    pipeline = "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
+    with patch(pipeline, new=previous_run):
+        await satellite.handle_pipeline_start(
+            "", 0, VoiceAssistantAudioSettings(), None
+        )
+
+    with patch(pipeline) as replacement:
+        await satellite.handle_pipeline_start(
+            "", 0, VoiceAssistantAudioSettings(), None
+        )
+        assert (receiver := satellite._udp_server) is not None
+        assert (transport := receiver.transport) is not None
+        async with asyncio.timeout(1):
+            asyncio.get_running_loop().call_soon(release_previous.set)
+            await cancel(satellite)
+            await previous_finished.wait()
+        await hass.async_block_till_done()
+
+    replacement.assert_not_awaited()
+    assert transport.is_closing()
+    assert satellite.state == AssistSatelliteState.IDLE
+    assert not satellite._entry_data.assist_pipeline_state
+
+
+async def test_ask_question_during_pipeline_replacement(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Cleanup of a replaced run cannot answer the next question."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+            | VoiceAssistantFeature.ANNOUNCE
+        },
+    )
+    await hass.async_block_till_done()
+    satellite = get_satellite_entity(hass, device.device_info.mac_address)
+    assert satellite is not None
+
+    release_previous = asyncio.Event()
+    announced = asyncio.Event()
+
+    async def previous_run(
+        *args: Any, event_callback: Callable[[PipelineEvent], None], **kwargs: Any
+    ) -> None:
+        try:
+            await asyncio.Future[None]()
+        finally:
+            await release_previous.wait()
+            event_callback(PipelineEvent(PipelineEventType.RUN_END))
+
+    async def answer_run(
+        *args: Any, event_callback: Callable[[PipelineEvent], None], **kwargs: Any
+    ) -> None:
+        event_callback(
+            PipelineEvent(PipelineEventType.STT_END, {"stt_output": {"text": "yes"}})
+        )
+        event_callback(PipelineEvent(PipelineEventType.RUN_END))
+
+    pipeline = "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
+    mock_client.send_voice_assistant_announcement_await_response.side_effect = (
+        lambda *args, **kwargs: announced.set()
+    )
+    async with asyncio.timeout(1):
+        with patch(pipeline, new=previous_run):
+            await satellite.handle_pipeline_start(
+                "", 0, VoiceAssistantAudioSettings(), None
+            )
+            await satellite.handle_pipeline_start(
+                "", 0, VoiceAssistantAudioSettings(), None
+            )
+            assert (queued := satellite._run_pipeline_task) is not None
+            question = create_eager_task(
+                satellite.async_internal_ask_question(
+                    question_media_id="https://example.com/question.mp3",
+                    preannounce=False,
+                )
+            )
+            await asyncio.wait((queued,))
+            release_previous.set()
+
+        await announced.wait()
+        with patch(pipeline, new=answer_run):
+            await satellite.handle_pipeline_start(
+                "", 0, VoiceAssistantAudioSettings(), None
+            )
+            answer = await question
+    assert answer is not None
+    assert answer.sentence == "yes"
+
+
+async def test_ask_question_answer_run_replaced(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Replacing the run that answers a question ends it without an answer."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+            | VoiceAssistantFeature.ANNOUNCE
+        },
+    )
+    await hass.async_block_till_done()
+    satellite = get_satellite_entity(hass, device.device_info.mac_address)
+    assert satellite is not None
+
+    release_answer_run = asyncio.Event()
+    replacement_finished = asyncio.Event()
+    replacement_ends: list[PipelineStage] = []
+
+    async def answer_run(
+        *args: Any, event_callback: Callable[[PipelineEvent], None], **kwargs: Any
+    ) -> None:
+        try:
+            await asyncio.Future[None]()
+        finally:
+            await release_answer_run.wait()
+            event_callback(PipelineEvent(PipelineEventType.RUN_END))
+
+    async def replacement_run(
+        *args: Any,
+        event_callback: Callable[[PipelineEvent], None],
+        end_stage: PipelineStage,
+        **kwargs: Any,
+    ) -> None:
+        replacement_ends.append(end_stage)
+        event_callback(PipelineEvent(PipelineEventType.RUN_END))
+        replacement_finished.set()
+
+    runs = iter((answer_run, replacement_run))
+
+    async def run_pipeline(*args: Any, **kwargs: Any) -> None:
+        await next(runs)(*args, **kwargs)
+
+    announced = asyncio.Event()
+    mock_client.send_voice_assistant_announcement_await_response.side_effect = (
+        lambda *args, **kwargs: announced.set()
+    )
+    async with asyncio.timeout(1):
+        question = create_eager_task(
+            satellite.async_internal_ask_question(
+                question_media_id="https://example.com/question.mp3",
+                preannounce=False,
+            )
+        )
+        await announced.wait()
+        with patch(
+            "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+            new=run_pipeline,
+        ):
+            await satellite.handle_pipeline_start(
+                "", 0, VoiceAssistantAudioSettings(), None
+            )
+            # The user stops the answer run and starts again before it has ended.
+            await satellite.handle_pipeline_stop(abort=True)
+            await satellite.handle_pipeline_start(
+                "", 0, VoiceAssistantAudioSettings(), None
+            )
+            release_answer_run.set()
+            with pytest.raises(HomeAssistantError) as exc_info:
+                await question
+            await replacement_finished.wait()
+
+    assert exc_info.value.translation_key == "no_answer"
+    # The replacement is a new command, not an answer, so it runs every stage.
+    assert replacement_ends == [PipelineStage.TTS]
+    assert [
+        call.args[0] for call in mock_client.send_voice_assistant_event.call_args_list
+    ] == [VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END]
 
 
 async def test_empty_audio_frame_does_not_end_stream(
@@ -2795,3 +3638,69 @@ async def test_stream_tts_audio_trailing_metadata(
     stream = _ChunkedMockResultStream(hass, "wav", [wav_with_trailing])
     await satellite._stream_tts_audio(stream)
     mock_client.send_voice_assistant_audio.assert_called_once_with(audio_payload)
+
+
+@pytest.mark.parametrize(
+    ("active_wake_words", "verified_wake_words", "expected"),
+    [
+        pytest.param(["1234"], {"okay nabu"}, True, id="active_wake_word"),
+        pytest.param(["1234"], {"hey jarvis"}, False, id="inactive_wake_word"),
+        pytest.param(
+            ["1234", "5678"],
+            {"okay nabu", "hey jarvis"},
+            True,
+            id="all_active_wake_words_supported",
+        ),
+        pytest.param(
+            ["1234", "5678"],
+            {"okay nabu"},
+            False,
+            id="unsupported_active_wake_word",
+        ),
+        pytest.param([], {"okay nabu"}, False, id="no_active_wake_words"),
+        pytest.param(
+            ["hey_computer"], {"hey_computer"}, True, id="unknown_id_fallback"
+        ),
+    ],
+)
+async def test_wake_word_audio_waits_for_the_satellite_configuration(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    active_wake_words: list[str],
+    verified_wake_words: set[str],
+    expected: bool,
+) -> None:
+    """Test audio is requested only when all configured wake words can be verified."""
+    mock_client.get_voice_assistant_configuration.return_value = (
+        AssistSatelliteConfiguration(
+            available_wake_words=[
+                AssistSatelliteWakeWord(
+                    id="1234", wake_word="okay nabu", trained_languages=["en"]
+                ),
+                AssistSatelliteWakeWord(
+                    id="5678", wake_word="hey jarvis", trained_languages=["en"]
+                ),
+            ],
+            active_wake_words=active_wake_words,
+            max_active_wake_words=2,
+        )
+    )
+
+    with patch.object(
+        voice_support,
+        "async_verifies_wake_word",
+        lambda _hass, wake_word: wake_word in verified_wake_words,
+    ):
+        mock_device = await mock_esphome_device(
+            mock_client=mock_client,
+            device_info={
+                "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+                | VoiceAssistantFeature.API_AUDIO
+                | VoiceAssistantFeature.ANNOUNCE
+                | VoiceAssistantFeature.WAKE_WORD_AUDIO
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert mock_device.voice_assistant_wake_word_audio is expected

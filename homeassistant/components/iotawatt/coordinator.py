@@ -1,10 +1,11 @@
 """IoTaWatt DataUpdateCoordinator."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 import logging
 from typing import override
 
 from iotawattpy.iotawatt import Iotawatt
+from iotawattpy.sensor import Sensor
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
@@ -23,7 +24,7 @@ REQUEST_REFRESH_DEFAULT_COOLDOWN = 5
 type IotawattConfigEntry = ConfigEntry[IotawattUpdater]
 
 
-class IotawattUpdater(DataUpdateCoordinator):
+class IotawattUpdater(DataUpdateCoordinator[dict[str, dict[str, Sensor]]]):
     """Class to manage fetching update data from the IoTaWatt Energy Device."""
 
     api: Iotawatt | None = None
@@ -45,18 +46,8 @@ class IotawattUpdater(DataUpdateCoordinator):
             ),
         )
 
-        self._last_run: datetime | None = None
-
-    def update_last_run(self, last_run: datetime) -> None:
-        """Notify coordinator of a sensor last update time."""
-        # We want to fetch the data from the iotawatt since HA was last shutdown.
-        # We retrieve from the sensor last updated.
-        # This method is called from each sensor upon their state being restored.
-        if self._last_run is None or last_run > self._last_run:
-            self._last_run = last_run
-
     @override
-    async def _async_update_data(self):
+    async def _async_update_data(self) -> dict[str, dict[str, Sensor]]:
         """Fetch sensors from IoTaWatt device."""
         if self.api is None:
             api = Iotawatt(
@@ -79,8 +70,7 @@ class IotawattUpdater(DataUpdateCoordinator):
             self.api = api
 
         try:
-            await self.api.update(lastUpdate=self._last_run)
+            await self.api.update()
         except CONNECTION_ERRORS as err:
             raise UpdateFailed("Connection failed") from err
-        self._last_run = None
         return self.api.getSensors()
