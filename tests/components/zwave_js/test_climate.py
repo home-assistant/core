@@ -1667,6 +1667,11 @@ async def test_current_temperature_unit_mismatch_celsius_to_fahrenheit(
             },
         )
     )
+    # State refreshes immediately on metadata change without waiting for value updated
+    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
+    assert state
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 17.7
+
     node.receive_event(
         Event(
             type="value updated",
@@ -1772,6 +1777,22 @@ async def test_setpoint_unit_mismatch(
     assert len(client.async_send_command.call_args_list) == 2
     assert client.async_send_command.call_args_list[0][0][0]["value"] == 70.0
     assert client.async_send_command.call_args_list[1][0][0]["value"] == 25.0
+
+    # High target 90 F passes heating range (32-122 F) but exceeds cooling max (30 C)
+    client.async_send_command.reset_mock()
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: CLIMATE_RADIO_THERMOSTAT_ENTITY,
+            ClimateServiceArgument.TARGET_TEMP_LOW: 70,
+            ClimateServiceArgument.TARGET_TEMP_HIGH: 90,
+        },
+        blocking=True,
+    )
+    assert len(client.async_send_command.call_args_list) == 2
+    assert client.async_send_command.call_args_list[0][0][0]["value"] == 70.0
+    assert client.async_send_command.call_args_list[1][0][0]["value"] == 30
 
     # Switch to COOL mode: min_temp/max_temp and target temp convert from cooling setpoint C
     node.receive_event(

@@ -33,7 +33,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .const import DOMAIN, THERMOSTAT_MODE_SCHEMA
+from .const import DOMAIN, EVENT_METADATA_UPDATED, THERMOSTAT_MODE_SCHEMA
 from .discovery_data_template import DynamicCurrentTempClimateDataTemplate
 from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .helpers import get_value_of_zwave_value
@@ -242,6 +242,34 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
             raise ValueError("Value requested is not available")
 
         return val
+
+    def _temperature_values(self) -> tuple[ZwaveValue | None, ...]:
+        """Return Z-Wave values whose unit metadata affects this entity's state."""
+        return (
+            self._current_temp,
+            self._unit_value,
+            *self._setpoint_values.values(),
+        )
+
+    @callback
+    def _handle_temperature_metadata_updated(self, event_data: dict[str, Any]) -> None:
+        """Refresh entity state when a watched temperature value's metadata changes."""
+        value: ZwaveValue = event_data["value"]
+        if any(
+            watched is not None and watched.value_id == value.value_id
+            for watched in self._temperature_values()
+        ):
+            self.async_write_ha_state()
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Register metadata listener for watched temperature values."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.info.node.on(
+                EVENT_METADATA_UPDATED, self._handle_temperature_metadata_updated
+            )
+        )
 
     def _get_temperature_value(self, zwave_value: ZwaveValue | None) -> float | None:
         """Return a temperature value converted to the entity's native unit."""
@@ -523,9 +551,8 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
             temp = TemperatureConverter.convert(
                 temp, self.native_temperature_unit, setpoint_unit
             )
-        if setpoint_unit != UnitOfTemperature.FAHRENHEIT:
-            return temp
-        rounded = round(temp * 2) / 2
+        if setpoint_unit == UnitOfTemperature.FAHRENHEIT:
+            temp = round(temp * 2) / 2
         # Clamp to the setpoint's own limits (already in its unit). Fall back to
         # the entity limits when the device reports none.
         min_temp = setpoint.metadata.min
@@ -538,7 +565,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
             max_temp = TemperatureConverter.convert(
                 self.max_temp, self.native_temperature_unit, setpoint_unit
             )
-        return min(max(rounded, min_temp), max_temp)
+        return min(max(temp, min_temp), max_temp)
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
@@ -671,6 +698,15 @@ class DynamicCurrentTempClimate(ZWaveClimate):
         super().__init__(config_entry, driver, info)
         self.data_template = cast(
             DynamicCurrentTempClimateDataTemplate, self.info.platform_data_template
+        )
+
+    @override
+    def _temperature_values(self) -> tuple[ZwaveValue | None, ...]:
+        """Include the dynamic current temperature value for metadata updates."""
+        assert self.info.platform_data
+        return (
+            *super()._temperature_values(),
+            self.data_template.current_temperature_value(self.info.platform_data),
         )
 
     @property
