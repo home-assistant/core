@@ -28,11 +28,13 @@ from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.select import (
+    ATTR_CYCLE,
     ATTR_OPTION,
     ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
     SERVICE_SELECT_NEXT,
     SERVICE_SELECT_OPTION,
+    SERVICE_SELECT_PREVIOUS,
 )
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher
@@ -757,6 +759,110 @@ async def test_door_lock_mode_select_option(
         "property": TARGET_MODE_PROPERTY,
     }
     assert args["value"] == expected_value
+
+
+async def test_door_lock_mode_select_target_metadata_updated(
+    hass: HomeAssistant,
+    client: MagicMock,
+    lock_schlage_be469: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the lock mode options follow target mode metadata updates."""
+    node = lock_schlage_be469
+    node.receive_event(
+        Event(
+            "metadata updated",
+            {
+                "source": "node",
+                "event": "metadata updated",
+                "nodeId": node.node_id,
+                "args": {
+                    "commandClassName": "Door Lock",
+                    "commandClass": CommandClass.DOOR_LOCK,
+                    "endpoint": 0,
+                    "property": TARGET_MODE_PROPERTY,
+                    "propertyName": TARGET_MODE_PROPERTY,
+                    "metadata": {
+                        "type": "number",
+                        "readable": True,
+                        "writeable": True,
+                        "label": "Target lock mode",
+                        "min": 0,
+                        "max": 255,
+                        "states": {
+                            "0": "Unsecured",
+                            "1": "UnsecuredWithTimeout",
+                            "255": "Secured",
+                        },
+                    },
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            SELECT_DOMAIN,
+            SERVICE_SELECT_OPTION,
+            {
+                ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY,
+                ATTR_OPTION: "InsideUnsecured",
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "not_valid_option"
+    client.async_send_command.assert_not_called()
+
+
+async def test_door_lock_mode_select_previous_from_not_settable_mode(
+    hass: HomeAssistant,
+    client: MagicMock,
+    lock_home_connect_620: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test select previous from a mode that can't be set picks the last option."""
+    node = lock_home_connect_620
+    node.receive_event(
+        Event(
+            type="value updated",
+            data={
+                "source": "node",
+                "event": "value updated",
+                "nodeId": node.node_id,
+                "args": {
+                    "commandClass": CommandClass.DOOR_LOCK,
+                    "endpoint": 0,
+                    "property": CURRENT_MODE_PROPERTY,
+                    "newValue": 16,
+                    "propertyName": CURRENT_MODE_PROPERTY,
+                },
+            },
+        )
+    )
+
+    state = hass.states.get(HOME_CONNECT_620_LOCK_MODE_SELECT_ENTITY)
+    assert state
+    assert state.state == STATE_UNKNOWN
+
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SERVICE_SELECT_PREVIOUS,
+        {ATTR_ENTITY_ID: HOME_CONNECT_620_LOCK_MODE_SELECT_ENTITY, ATTR_CYCLE: False},
+        blocking=True,
+    )
+
+    assert len(client.async_send_command.call_args_list) == 1
+    args = client.async_send_command.call_args[0][0]
+    assert args["command"] == "node.set_value"
+    assert args["nodeId"] == node.node_id
+    assert args["valueId"] == {
+        "commandClass": CommandClass.DOOR_LOCK,
+        "endpoint": 0,
+        "property": TARGET_MODE_PROPERTY,
+    }
+    assert args["value"] == 255
 
 
 async def test_door_lock_mode_select_unknown_option(

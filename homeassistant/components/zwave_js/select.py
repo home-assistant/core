@@ -128,10 +128,13 @@ class ZWaveDoorLockSelectEntity(ZwaveSelectEntity):
         assert target_value is not None
         self._target_value = target_value
 
-        # Entity class attributes
-        self._attr_options = [
+    @property
+    @override
+    def options(self) -> list[str]:
+        """Return a set of selectable options."""
+        return [
             val
-            for key, val in target_value.metadata.states.items()
+            for key, val in self._target_value.metadata.states.items()
             if int(key) != DoorLockMode.UNKNOWN
         ]
 
