@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 from home_assistant_bluetooth import BluetoothServiceInfo
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 
 from homeassistant import config_entries
 from homeassistant.components.victron_ble.const import DOMAIN
@@ -17,6 +18,7 @@ from .fixtures import (
     NOT_VICTRON_SERVICE_INFO,
     VICTRON_INVERTER_RS_SERVICE_INFO,
     VICTRON_TEST_WRONG_TOKEN,
+    VICTRON_VEBUS_BAD_KEY_SERVICE_INFO,
     VICTRON_VEBUS_SERVICE_INFO,
     VICTRON_VEBUS_TOKEN,
 )
@@ -81,6 +83,32 @@ async def test_async_step_bluetooth_invalid_key_retry(hass: HomeAssistant) -> No
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == VICTRON_VEBUS_SERVICE_INFO.name
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_async_step_bluetooth_key_changed_after_discovery(
+    hass: HomeAssistant,
+) -> None:
+    """Test the key is checked against the latest advertisement of the device."""
+    # Discovered while the device still advertised with its previous key
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_BLUETOOTH},
+        data=VICTRON_VEBUS_BAD_KEY_SERVICE_INFO,
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "access_token"
+
+    inject_bluetooth_service_info(hass, VICTRON_VEBUS_SERVICE_INFO)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == VICTRON_VEBUS_SERVICE_INFO.address
+    assert result["data"] == {CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN}
 
 
 @pytest.mark.parametrize(

@@ -69,6 +69,11 @@ class VictronBLEConfigFlow(ConfigFlow, domain=DOMAIN):
 
         errors: dict[str, str] = {}
         if user_input is not None:
+            # The key changes with the device PIN, so check the latest advertisement
+            if service_info := bluetooth.async_last_service_info(
+                self.hass, self._discovered_device, connectable=False
+            ):
+                discovery_info = service_info
             # see if we can create a device with the access token
             device = VictronBluetoothDeviceData(user_input[CONF_ACCESS_TOKEN])
             if device.validate_advertisement_key(
