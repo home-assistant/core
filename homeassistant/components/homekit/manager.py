@@ -217,7 +217,6 @@ class AppleHomeManager:
         self._removed_entities: set[str] = set()
         # One standalone accessory per entity, also for requests at once
         self._accessory_locks: dict[str, asyncio.Lock] = {}
-        # Accessories that did not start in time to take over from their bridges
         self._debouncer = Debouncer(
             hass,
             _LOGGER,
@@ -1327,6 +1326,9 @@ class AppleHomeManager:
             return entry
         if self.hass.states.get(entity_id) is None:
             raise EntryNotCreated("not_found")
+        # Its accessory would use the shared options, so the user picks first
+        if entity_id in self.option_conflicts:
+            raise EntryNotCreated("option_conflict")
         bridged_on = self.bridges_sharing(entity_id)
         flow_data: dict[str, Any] = {CONF_ENTITY_ID: entity_id}
         if bridged_on:
@@ -1720,10 +1722,22 @@ class AppleHomeManager:
     async def _async_share_entity(self, entity_id: str, share: bool) -> None:
         state = self.hass.states.get(entity_id)
         bridged_on = self.bridges_sharing(entity_id)
-        accessory = self.accessory_entries().get(entity_id)
-        if (
-            state is not None and state_needs_accessory_mode(state) and not bridged_on
-        ) or accessory:
+        accessories = [
+            entry
+            for entry in self.hass.config_entries.async_entries(
+                DOMAIN, include_ignore=False
+            )
+            if entry_is_accessory(entry) and accessory_entity_id(entry) == entity_id
+        ]
+        if state is not None:
+            needs_accessory = state_needs_accessory_mode(state)
+        else:
+            # A disabled camera has no state, but must not join a bridge either
+            needs_accessory = bool(
+                (registry_entry := er.async_get(self.hass).async_get(entity_id))
+                and entity_needs_accessory_mode(registry_entry)
+            )
+        if (needs_accessory and not bridged_on) or accessories:
             if share:
                 await self._async_create_accessory_entry(entity_id)
                 return
@@ -1733,7 +1747,8 @@ class AppleHomeManager:
                 async with self._lock:
                     self._async_keep_off_bridges([entity_id])
                     self._store.async_schedule_save()
-            if accessory:
+            # Setups from before Apple Home can pair it more than once
+            for accessory in accessories:
                 await self.hass.config_entries.async_remove(accessory.entry_id)
             if not bridged_on:
                 return
