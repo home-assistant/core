@@ -122,9 +122,8 @@ class MatterUpdate(MatterEntity, UpdateEntity):
             clusters.BasicInformation.Attributes.SoftwareVersionString
         )
 
-        if self._software_update is not None and (
-            installed_software_version is None
-            or self._software_update.software_version > installed_software_version
+        if self._software_update is not None and self._is_newer_than_installed(
+            self._software_update
         ):
             # The cached update is still newer than the installed version, so
             # keep offering it. Reformat it in case the installed version
@@ -164,6 +163,15 @@ class MatterUpdate(MatterEntity, UpdateEntity):
         else:
             self._attr_update_percentage = None
 
+    def _is_newer_than_installed(
+        self, update_information: MatterSoftwareVersion
+    ) -> bool:
+        """Return whether an update is newer than the installed version."""
+        return (
+            self._installed_software_version is None
+            or update_information.software_version > self._installed_software_version
+        )
+
     def _format_latest_version(
         self, update_information: MatterSoftwareVersion
     ) -> str | None:
@@ -186,7 +194,9 @@ class MatterUpdate(MatterEntity, UpdateEntity):
             update_information = await self.matter_client.check_node_update(
                 node_id=self._endpoint.node.node_id
             )
-            if not update_information:
+            if not update_information or not self._is_newer_than_installed(
+                update_information
+            ):
                 self._software_update = None
                 self._attr_latest_version = self._attr_installed_version
                 self._attr_release_url = None
@@ -249,6 +259,7 @@ class MatterUpdate(MatterEntity, UpdateEntity):
                 extra_data.as_dict()
             )
             self._software_update = matter_extra_data.software_update
+            self._update_from_device()
         else:
             # Check for updates when added the first time.
             await self.async_update()
