@@ -1098,17 +1098,24 @@ async def test_ask_question_unknown_entity(
     }
 
 
+@pytest.mark.parametrize("run_ends", [True, False])
 async def test_ask_question_no_answer(
     hass: HomeAssistant,
     init_components: ConfigEntry,
     entity: MockAssistSatellite,
+    run_ends: bool,
 ) -> None:
-    """Test ask_question raises a translated error when there is no answer."""
+    """Test ask_question raises a translated error when there is no answer.
+
+    The run of the satellite ends without text, or the satellite starts no run.
+    """
 
     async def async_start_conversation(start_announcement):
-        entity._ask_question_future.set_result(None)
+        if run_ends:
+            entity._ask_question_future.set_result(None)
 
     with (
+        patch("homeassistant.components.assist_satellite.entity.ANSWER_TIMEOUT", 0),
         patch(
             "homeassistant.components.media_source.async_resolve_media",
             return_value=PlayMedia(

@@ -37,6 +37,9 @@ from .errors import AssistSatelliteError, SatelliteBusyError
 
 _LOGGER = logging.getLogger(__name__)
 
+# Time that the user has to answer a question, in seconds
+ANSWER_TIMEOUT = 60
+
 
 class AssistSatelliteState(StrEnum):
     """Valid states of an Assist satellite entity."""
@@ -394,7 +397,11 @@ class AssistSatelliteEntity(entity.Entity):
             await self.async_start_conversation(announcement)
 
             # Wait for response text
-            response_text = await self._ask_question_future
+            response_text: str | None = None
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(ANSWER_TIMEOUT):
+                    response_text = await self._ask_question_future
+
             if response_text is None:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
