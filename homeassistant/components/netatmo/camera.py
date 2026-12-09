@@ -1,7 +1,7 @@
 """Support for the Netatmo cameras."""
 
 import logging
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 import aiohttp
 from pyatmo import ApiError as NetatmoApiError, modules as NaModules
@@ -32,6 +32,9 @@ from .const import (
 from .coordinator import EVENT, HOME, SIGNAL_NAME, NetatmoConfigEntry, NetatmoDevice
 from .entity import NetatmoModuleEntity
 from .helper import device_type_to_str
+
+if TYPE_CHECKING:
+    from homeassistant.components.stream import Stream
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -262,15 +265,13 @@ class NetatmoCamera(NetatmoModuleEntity, Camera):
         # The vpn_url expires, so move a running stream to the new one
         if self.device.vpn_url != self._vpn_url:
             self._vpn_url = self.device.vpn_url
-            if self.stream:
-                self.hass.async_create_task(self._async_update_stream_source())
+            if (stream := self.stream) is not None:
+                self.hass.async_create_task(self._async_update_stream_source(stream))
 
         self.async_write_ha_state()
 
-    async def _async_update_stream_source(self) -> None:
-        """Move the existing stream to the current camera URL."""
-        if (stream := self.stream) is None:
-            return
+    async def _async_update_stream_source(self, stream: Stream) -> None:
+        """Move the stream to the current camera URL."""
         if (source := await self.stream_source()) != stream.source:
             stream.update_source(source)
 
