@@ -878,10 +878,12 @@ class ChatLog:
         if llm_api:
             prompt_parts.append(llm_api.api_prompt)
 
-        # Append current date and time to the prompt if the
-        # corresponding tool is not provided
+        # Append current date and time to the prompt if the agent uses an
+        # LLM API and the corresponding tool is not provided. Without an
+        # LLM API the prompt is kept static between turns, so appending
+        # the time here would leave a stale time in the prompt.
         llm_tools: list[llm.Tool] = llm_api.tools if llm_api else []
-        if not any(tool.name.endswith("GetDateTime") for tool in llm_tools):
+        if llm_api and not any(tool.name.endswith("GetDateTime") for tool in llm_tools):
             prompt_parts.append(
                 await self._async_expand_prompt_template(
                     llm_context,

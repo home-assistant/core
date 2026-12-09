@@ -291,16 +291,20 @@ async def test_llm_data_static_without_api(
             )
             system_prompt = chat_log.content[0]
 
-        with freeze_time("2026-12-05 10:01:00"):
-            with async_get_chat_log(hass, session, mock_conversation_input) as chat_log:
-                await chat_log.async_provide_llm_data(
-                    mock_conversation_input.as_llm_context("test"),
-                    user_llm_hass_api=None,
-                    user_llm_prompt=(
-                        "You are a test assistant. "
-                        "Time: {{ now().strftime('%H:%M:%S') }}"
-                    ),
-                )
+        with (
+            freeze_time("2026-12-05 10:01:00"),
+            async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
+        ):
+            await chat_log.async_provide_llm_data(
+                mock_conversation_input.as_llm_context("test"),
+                user_llm_hass_api=None,
+                user_llm_prompt=(
+                    "You are a test assistant. "
+                    "Time: {{ now().strftime('%H:%M:%S') }}"
+                ),
+            )
+            # No date/time is appended for agents without an LLM API.
+            assert "Current time" not in chat_log.content[0].content
 
     # The system prompt is kept static between turns, so providers can
     # cache it and Anthropic keeps the thinking block binding.
@@ -710,7 +714,8 @@ async def test_dynamic_time_injection(
         rendered_prompts.append(prompt)
         return prompt
 
-    # Case 1: No API used -> prompt should contain the time
+    # Case 1: No API used -> prompt should NOT contain the time, as the
+    # prompt is kept static between turns and a rendered time would go stale
     with (
         chat_session.async_get_chat_session(hass, context=None) as session,
         async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
@@ -722,7 +727,7 @@ async def test_dynamic_time_injection(
             user_llm_hass_api=None,
             user_llm_prompt=None,
         )
-        assert llm.DATE_TIME_PROMPT in rendered_prompts
+        assert llm.DATE_TIME_PROMPT not in rendered_prompts
 
     # Case 2: Single API (not assist) -> prompt should contain the time
     with (
