@@ -10,7 +10,7 @@
 # ast-serialize is an internal mypy dependency
 ast-serialize==0.12.1
 astroid==4.3.4
-coverage==7.17.5
+coverage==7.18.0
 freezegun==1.5.5
 # librt is an internal mypy dependency
 librt==0.16.0
@@ -20,7 +20,7 @@ mypy==2.4.1
 prek==0.5.12
 pydantic==2.14.4
 PyGithub==2.10.0
-pylint==4.1.4
+pylint==4.1.5
 pylint-per-file-ignores==4.0.0
 pipdeptree==4.2.16
 pytest-asyncio==1.5.0

@@ -4,6 +4,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.update import (
     DOMAIN as UPDATE_DOMAIN,
@@ -326,3 +327,18 @@ async def test_update_with_manual_action(
     state = hass.states.get(ENTITY_MANUAL_ACTION)
     assert state
     assert state.state == STATE_OFF
+
+
+async def test_manual_action_with_release_notes_message(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the release notes message of the update with a manual action."""
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "update/release_notes", "entity_id": ENTITY_MANUAL_ACTION}
+    )
+    result = await client.receive_json()
+    assert result["success"]
+    assert result["result"]["messages"] == [
+        {"severity": "info", "message": "The device restarts at the end of the update."}
+    ]

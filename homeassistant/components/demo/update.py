@@ -9,6 +9,7 @@ from homeassistant.components.update import (
     UpdateEntityFeature,
     UpdateInstallPhase,
     UpdateManualAction,
+    UpdateReleaseNotesMessage,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -99,10 +100,17 @@ async def async_setup_entry(
                 title="Awesomesoft Inc.",
                 installed_version="1.0.0",
                 latest_version="1.1.0",
+                release_summary="Adds a confirmation screen to updates.",
                 support_progress=True,
+                support_release_notes=True,
                 update_steps=10,
                 manual_action=UpdateManualAction(
                     translation_domain=DOMAIN, translation_key="confirm_on_device"
+                ),
+                release_notes_messages=(
+                    UpdateReleaseNotesMessage(
+                        translation_domain=DOMAIN, translation_key="restart"
+                    ),
                 ),
             ),
         ]
@@ -138,6 +146,7 @@ class DemoUpdate(UpdateEntity):
         display_precision: int = 0,
         update_steps: int = 100,
         manual_action: UpdateManualAction | None = None,
+        release_notes_messages: tuple[UpdateReleaseNotesMessage, ...] = (),
     ) -> None:
         """Initialize the Demo select entity."""
         self._attr_installed_version = installed_version
@@ -153,6 +162,7 @@ class DemoUpdate(UpdateEntity):
             name=device_name,
         )
         self._attr_manual_action = manual_action
+        self._attr_release_notes_messages = release_notes_messages
         self._update_steps = update_steps
         if support_install:
             self._attr_supported_features |= (

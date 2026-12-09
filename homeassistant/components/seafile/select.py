@@ -2,6 +2,13 @@
 
 from typing import override
 
+from aioseafile import (
+    HISTORY_KEEP_DAYS_ALL,
+    HISTORY_KEEP_DAYS_DEFAULT,
+    HISTORY_KEEP_DAYS_NONE,
+    LibraryHistoryMode,
+)
+
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
@@ -13,19 +20,17 @@ from .entity import SeafileEntity
 
 PARALLEL_UPDATES = 0
 
-HISTORY_KEEP_ALL = "keep_all"
-HISTORY_KEEP_NONE = "keep_none"
-HISTORY_LIMITED = "limited"
-# Seafile stores -1 for full history and 0 for no history.
-KEEP_DAYS_ALL = -1
-KEEP_DAYS_NONE = 0
-DEFAULT_KEEP_DAYS = 30
+KEEP_DAYS_BY_MODE = {
+    LibraryHistoryMode.KEEP_ALL: HISTORY_KEEP_DAYS_ALL,
+    LibraryHistoryMode.KEEP_NONE: HISTORY_KEEP_DAYS_NONE,
+    LibraryHistoryMode.LIMITED: HISTORY_KEEP_DAYS_DEFAULT,
+}
 
 HISTORY_DESCRIPTION = SelectEntityDescription(
     key="history",
     translation_key="history",
     entity_category=EntityCategory.CONFIG,
-    options=[HISTORY_KEEP_ALL, HISTORY_KEEP_NONE, HISTORY_LIMITED],
+    options=[mode.value for mode in LibraryHistoryMode],
 )
 
 
@@ -74,21 +79,15 @@ class SeafileHistorySelect(SeafileEntity, SelectEntity):
     @override
     def current_option(self) -> str:
         """Return the history mode of the library."""
-        keep_days = self.coordinator.data.history_limits[self.library_id]
-        if keep_days < 0:
-            return HISTORY_KEEP_ALL
-        if keep_days == KEEP_DAYS_NONE:
-            return HISTORY_KEEP_NONE
-        return HISTORY_LIMITED
+        return LibraryHistoryMode.from_keep_days(
+            self.coordinator.data.history_limits[self.library_id]
+        )
 
     @override
     async def async_select_option(self, option: str) -> None:
         """Change how much history the library keeps."""
-        if option == HISTORY_LIMITED and self.current_option == HISTORY_LIMITED:
+        if option == self.current_option == LibraryHistoryMode.LIMITED:
             return
-        keep_days = {
-            HISTORY_KEEP_ALL: KEEP_DAYS_ALL,
-            HISTORY_KEEP_NONE: KEEP_DAYS_NONE,
-            HISTORY_LIMITED: DEFAULT_KEEP_DAYS,
-        }[option]
-        await self.coordinator.async_set_history_limit(self.library_id, keep_days)
+        await self.coordinator.async_set_history_limit(
+            self.library_id, KEEP_DAYS_BY_MODE[LibraryHistoryMode(option)]
+        )
