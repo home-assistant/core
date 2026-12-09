@@ -3399,6 +3399,175 @@ async def test_choose(
     assert_action_trace(expected_trace)
 
 
+_CHOOSE_SECOND_CONDITION_TRACE = {
+    "0/choose/1": [{"result": {"result": False}}],
+    "0/choose/1/conditions/0": [{"result": {"entities": [], "result": False}}],
+}
+
+
+@pytest.mark.parametrize(
+    ("enabled", "run_variables", "result", "choice", "expected_trace"),
+    [
+        pytest.param(
+            False,
+            {"first_enabled": True, "second_matches": False},
+            "default",
+            "default",
+            {
+                **_CHOOSE_SECOND_CONDITION_TRACE,
+                "0/default/0": [
+                    {
+                        "result": {
+                            "event": "test_event",
+                            "event_data": {"choice": "default"},
+                        }
+                    }
+                ],
+            },
+            id="disabled",
+        ),
+        pytest.param(
+            "{{ first_enabled }}",
+            {"first_enabled": False, "second_matches": False},
+            "default",
+            "default",
+            {
+                **_CHOOSE_SECOND_CONDITION_TRACE,
+                "0/default/0": [
+                    {
+                        "result": {
+                            "event": "test_event",
+                            "event_data": {"choice": "default"},
+                        }
+                    }
+                ],
+            },
+            id="template_disabled",
+        ),
+        pytest.param(
+            "{{ first_enabled }}",
+            {"first_enabled": True, "second_matches": False},
+            "first",
+            0,
+            {
+                "0/choose/0": [{"result": {"result": True}}],
+                "0/choose/0/conditions/0": [
+                    {"result": {"entities": [], "result": True}}
+                ],
+                "0/choose/0/sequence/0": [
+                    {
+                        "result": {
+                            "event": "test_event",
+                            "event_data": {"choice": "first"},
+                        }
+                    }
+                ],
+            },
+            id="template_enabled",
+        ),
+        pytest.param(
+            False,
+            {"first_enabled": True, "second_matches": True},
+            "second",
+            1,
+            {
+                "0/choose/1": [{"result": {"result": True}}],
+                "0/choose/1/conditions/0": [
+                    {"result": {"entities": [], "result": True}}
+                ],
+                "0/choose/1/sequence/0": [
+                    {
+                        "result": {
+                            "event": "test_event",
+                            "event_data": {"choice": "second"},
+                        }
+                    }
+                ],
+            },
+            id="disabled_then_second_matches",
+        ),
+    ],
+)
+async def test_choose_option_enabled(
+    hass: HomeAssistant,
+    enabled: bool | str,
+    run_variables: dict[str, bool],
+    result: str,
+    choice: int | str,
+    expected_trace: dict[str, list[dict[str, Any]]],
+) -> None:
+    """Test a disabled choose option is skipped without shifting option indexes."""
+    event = "test_event"
+    events = async_capture_events(hass, event)
+    sequence = cv.SCRIPT_SCHEMA(
+        {
+            "choose": [
+                {
+                    "enabled": enabled,
+                    "conditions": "{{ true }}",
+                    "sequence": {"event": event, "event_data": {"choice": "first"}},
+                },
+                {
+                    "conditions": "{{ second_matches }}",
+                    "sequence": {"event": event, "event_data": {"choice": "second"}},
+                },
+            ],
+            "default": {"event": event, "event_data": {"choice": "default"}},
+        }
+    )
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+
+    await script_obj.async_run(MappingProxyType(run_variables), Context())
+    await hass.async_block_till_done()
+
+    assert [event.data["choice"] for event in events] == [result]
+    assert_action_trace(
+        {
+            "0": [{"result": {"choice": choice}, "variables": run_variables}],
+            **expected_trace,
+        }
+    )
+
+
+async def test_choose_option_enabled_template_error(hass: HomeAssistant) -> None:
+    """Test a script aborts when a choose option enabled template fails to render."""
+    event = "test_event"
+    events = async_capture_events(hass, event)
+    sequence = cv.SCRIPT_SCHEMA(
+        {
+            "choose": [
+                {
+                    "enabled": "{{ states('sensor.missing') | float }}",
+                    "conditions": "{{ true }}",
+                    "sequence": {"event": event},
+                },
+            ],
+            "default": {"event": event},
+        }
+    )
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+
+    with pytest.raises(exceptions.TemplateError):
+        await script_obj.async_run(context=Context())
+
+    assert len(events) == 0
+    assert_action_trace(
+        {
+            "0": [
+                {
+                    "error": (
+                        "ValueError: Template error: float got"
+                        " invalid input 'unknown' when rendering template"
+                        " '{{ states('sensor.missing') | float }}' but no default"
+                        " was specified"
+                    )
+                }
+            ],
+        },
+        expected_script_execution="error",
+    )
+
+
 async def test_choose_condition_validation(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -5774,6 +5943,33 @@ async def test_update_logger(
     assert log_name in caplog.text
 
 
+async def test_update_logger_choose(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test updating the logger reaches the scripts of a prepared choose action."""
+    sequence = cv.SCRIPT_SCHEMA(
+        {
+            "choose": [
+                {"conditions": "{{ true }}", "sequence": {"event": "test_event"}}
+            ],
+            "default": {"event": "test_event"},
+        }
+    )
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+    await script_obj.async_run(context=Context())
+
+    log_name = "testing.123"
+    script_obj.update_logger(logging.getLogger(log_name))
+    caplog.clear()
+    await script_obj.async_run(context=Context())
+
+    assert [
+        record.name
+        for record in caplog.records
+        if "choice 1: Executing step" in record.getMessage()
+    ] == [log_name]
+
+
 async def test_started_action(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -7908,7 +8104,7 @@ async def test_async_unload_clears_choose_data(hass: HomeAssistant) -> None:
 
     assert len(script_obj._choose_data) == 1
     choose_data = next(iter(script_obj._choose_data.values()))
-    _choice_conditions, choice_script = choose_data["choices"][0]
+    _choice_conditions, _choice_enabled, choice_script = choose_data["choices"][0]
     default_script = choose_data["default"]
 
     with (
