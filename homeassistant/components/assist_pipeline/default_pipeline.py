@@ -20,7 +20,6 @@ from homeassistant.components import (
 )
 from homeassistant.const import EntityStateAttribute
 from homeassistant.core import callback
-from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import (
     chat_session,
     device_registry as dr,
@@ -29,17 +28,17 @@ from homeassistant.helpers import (
 )
 
 from .audio_enhancer import EnhancedAudioChunk
-from .audio_input import AudioInput
+from .audio_input import AudioInput, validate_audio_input
 from .const import ACKNOWLEDGE_PATH, SAMPLE_RATE, SAMPLE_WIDTH, SAMPLES_PER_CHUNK
 from .controller import PipelineController
 from .conversation_helpers import (
     PipelineConversationData,
     async_get_intent_agent,
     async_get_pipeline_conversation_data,
+    convert_intent_errors,
     intent_input_language,
 )
 from .error import (
-    IntentRecognitionError,
     PipelineRunValidationError,
     SpeechToTextError,
     WakeWordDetectionAborted,
@@ -557,7 +556,7 @@ class _DefaultPipelineProcessor:
             await conversation.async_prepare_intents(self.host.hass, language)
         await conversation.async_prepare_agent(self.host.hass, agent_id, language)
 
-    async def recognize_intent(  # noqa: C901
+    async def recognize_intent(
         self,
         intent_input: str,
         conversation_id: str,
@@ -587,7 +586,7 @@ class _DefaultPipelineProcessor:
             )
         )
 
-        try:
+        with convert_intent_errors():
             if self.tts_stream and self.tts_stream.supports_streaming_input:
                 tts_input_stream: asyncio.Queue[str | None] | None = asyncio.Queue()
             else:
@@ -826,23 +825,6 @@ class _DefaultPipelineProcessor:
                         )
                     )
 
-        except conversation.ConversationBusyError as src_error:
-            raise IntentRecognitionError(
-                code="intent-busy",
-                message=str(src_error),
-            ) from src_error
-        except Unauthorized as src_error:
-            raise IntentRecognitionError(
-                code="intent-unauthorized",
-                message="Not allowed to continue this conversation",
-            ) from src_error
-        except Exception as src_error:
-            _LOGGER.exception("Unexpected error during intent recognition")
-            raise IntentRecognitionError(
-                code="intent-failed",
-                message="Unexpected error during intent recognition",
-            ) from src_error
-
         _LOGGER.debug("conversation result %s", conversation_result)
 
         self.host.process_event(
@@ -1055,20 +1037,7 @@ class _DefaultPipelineProcessor:
                 raise PipelineRunValidationError(
                     "the pipeline does not support speech-to-text"
                 )
-            if request.stt_metadata is None:
-                raise PipelineRunValidationError(
-                    "stt_metadata is required for speech-to-text"
-                )
-            if request.stt_stream is None:
-                raise PipelineRunValidationError(
-                    "stt_stream is required for speech-to-text"
-                )
-            if (request.wake_word_audio_ms is not None) and (
-                request.wake_word_phrase is None
-            ):
-                raise PipelineRunValidationError(
-                    "wake_word_phrase is required with wake_word_audio_ms"
-                )
+            validate_audio_input(request)
         elif self.host.start_stage == PipelineStage.INTENT:
             if request.intent_input is None:
                 raise PipelineRunValidationError(
