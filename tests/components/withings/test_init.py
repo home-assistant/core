@@ -1052,7 +1052,7 @@ async def test_webhook_subscription_invalid_params(
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test invalid params error stops retrying."""
+    """Test invalid params error is retried a limited number of times."""
     withings.subscribe_notification.side_effect = WithingsInvalidParamsError(
         "Invalid callback URL"
     )
@@ -1060,8 +1060,56 @@ async def test_webhook_subscription_invalid_params(
     await setup_integration(hass, webhook_config_entry)
     await prepare_webhook_setup(hass, freezer)
 
+    # Retry with exponential backoff: 30, 60, 120 seconds, then give up.
+    for delay in (30, 60, 120):
+        freezer.tick(timedelta(seconds=delay))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
     assert "Webhook URL rejected by Withings" in caplog.text
-    assert withings.subscribe_notification.call_count == 1
+    # Initial attempt + 3 retries.
+    assert withings.subscribe_notification.call_count == 4
+
+    # No further retries are scheduled after the limit is reached.
+    freezer.tick(timedelta(seconds=240))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert withings.subscribe_notification.call_count == 4
+
+
+async def test_webhook_subscription_invalid_params_recovers(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    webhook_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a transient invalid params error recovers on retry."""
+    call_count = 0
+
+    async def subscribe_side_effect(*args, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        if call_count <= 2:
+            raise WithingsInvalidParamsError(
+                "The callback URL is either absent or incorrect"
+            )
+
+    withings.subscribe_notification.side_effect = subscribe_side_effect
+
+    await setup_integration(hass, webhook_config_entry)
+    await prepare_webhook_setup(hass, freezer)
+
+    # Trigger first retry (30s delay for attempt 0)
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # Trigger second retry (60s delay for attempt 1)
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert withings.subscribe_notification.call_count >= 7
 
 
 async def test_unload_during_webhook_subscription(
