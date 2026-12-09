@@ -537,6 +537,8 @@ class HomeKit:
         self.iid_storage: AccessoryIIDStorage | None = None
         self.status = STATUS_READY
         self._changed_while_starting: set[str] = set()
+        # Set once a start finished or gave up
+        self._starting: asyncio.Event | None = None
         self.driver: HomeDriver | None = None
         self.bridge: HomeBridge | None = None
         self._reset_lock = asyncio.Lock()
@@ -919,6 +921,13 @@ class HomeKit:
         """Load storage and start."""
         if self.status != STATUS_READY:
             return
+        self._starting = asyncio.Event()
+        try:
+            await self._async_start()
+        finally:
+            self._starting.set()
+
+    async def _async_start(self) -> None:
         self._async_set_status(STATUS_WAIT)
         self._cancel_reload_dispatcher = async_dispatcher_connect(
             self.hass,
@@ -940,6 +949,10 @@ class HomeKit:
 
         if not await self._async_create_accessories():
             return
+        # Stopped while starting, like when its entry is removed or reloaded
+        if self.status != STATUS_WAIT:
+            self._async_stop_accessories()
+            return
         self._async_register_bridge()
         _LOGGER.debug("Driver start for %s", self._name)
         await self.driver.async_start()
@@ -949,6 +962,9 @@ class HomeKit:
             # need to make sure its persisted to disk.
             async with self.hass.data[PERSIST_LOCK_DATA]:
                 await self.hass.async_add_executor_job(self.driver.persist)
+        if self.status != STATUS_WAIT:
+            await self.driver.async_stop()
+            return
         # The pairing state is persisted now, so later reloads treat the
         # entry as existing.
         self._first_ever_start = False
@@ -961,6 +977,18 @@ class HomeKit:
         if self.driver.state.paired:
             return
         self._async_show_setup_message()
+
+    @callback
+    def _async_stop_accessories(self) -> None:
+        """Stop the accessories a start made, which the driver never ran."""
+        assert self.driver is not None
+        if self.bridge is not None:
+            accessories = list(self.bridge.accessories.values())
+        else:
+            accessories = [self.driver.accessory] if self.driver.accessory else []
+        for accessory in accessories:
+            if isinstance(accessory, HomeAccessory):
+                accessory.async_stop()
 
     @callback
     def _async_show_setup_message(self) -> None:
@@ -1173,6 +1201,13 @@ class HomeKit:
         if self._cancel_reload_dispatcher:
             self._cancel_reload_dispatcher()
             self._cancel_reload_dispatcher = None
+        # Starting checks for this and gives up, and whoever stops it waits
+        # for that, before its storage is used by the next start
+        if self._starting is not None and not self._starting.is_set():
+            if self.status == STATUS_WAIT:
+                self._async_set_status(STATUS_STOPPED)
+            await self._starting.wait()
+        # One that ran by then stops as usual
         if self.status != STATUS_RUNNING:
             return
         async with self._reset_lock:
