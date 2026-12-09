@@ -546,3 +546,53 @@ async def test_bridged_camera_cannot_record(
         entity_id=CAMERA,
         changes={"camera_mode": "secure_video"},
     )
+
+
+async def test_options_bridges_disagree_on_are_chosen_in_repairs(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test options two bridges had of their own are not edited on the page.
+
+    The page would change both, so the repair picks one set first.
+    """
+    hass.states.async_set("light.kitchen", "on")
+    entries = [
+        MockConfigEntry(
+            domain=DOMAIN,
+            data={CONF_NAME: name, CONF_PORT: port},
+            options={
+                CONF_FILTER: {CONF_INCLUDE_ENTITIES: ["light.kitchen"]},
+                CONF_ENTITY_CONFIG: entity_config,
+            },
+        )
+        for name, port, entity_config in (
+            ("First", 21063, {"light.kitchen": {CONF_NAME: "Lamp"}}),
+            ("Second", 21064, {}),
+        )
+    ]
+    for entry in entries:
+        entry.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    result = await ws_client.command(
+        type="homekit/entity_config/get", entity_id="light.kitchen"
+    )
+    assert result["conflict"] is True
+    assert (
+        await ws_client.error(
+            type="homekit/entity_config/update",
+            entity_id="light.kitchen",
+            changes={CONF_NAME: "Kitchen"},
+        )
+        == "option_conflict"
+    )
+
+    await hass.data[DATA_MANAGER].async_resolve_option_conflict(
+        "light.kitchen", entries[1].entry_id
+    )
+
+    result = await ws_client.command(
+        type="homekit/entity_config/get", entity_id="light.kitchen"
+    )
+    assert result["conflict"] is False
+    assert result["values"] == {}
