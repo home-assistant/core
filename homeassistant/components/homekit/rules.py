@@ -287,20 +287,26 @@ def _rules_pick(rules: Rules, state: State, lookup: LocationLookup) -> bool:
 
 
 @callback
-def async_match_state(rules: Rules, state: State, lookup: LocationLookup) -> bool:
-    """Return if the rules share a state."""
+def async_match_state(
+    rules: Rules, state: State, lookup: LocationLookup, *, by_state: bool = True
+) -> bool:
+    """Return if the rules share a state.
+
+    Without by_state, only what the rules say counts, not what the state
+    tells about the entity, like whether HomeKit supports it.
+    """
     entity_id = state.entity_id
     if rules.names_never(entity_id):
         return False
     # An exception keeps a TV, camera or lock on a bridge it was already on
     if not rules.names_always(entity_id) and (
-        state_needs_accessory_mode(state)
+        (by_state and state_needs_accessory_mode(state))
         or rules.never_matches(entity_id)
         or not (rules.always_matches(entity_id) or _rules_pick(rules, state, lookup))
     ):
         return False
     # The accessory type lookup is the costly check, so it runs last
-    return async_state_is_bridgeable(state)
+    return not by_state or async_state_is_bridgeable(state)
 
 
 @callback
@@ -347,10 +353,11 @@ def async_preview_rules(
         entity_id
         for entry_id in scope
         for entity_id in bridges[entry_id]
-        # One unavailable can look unsupported, so it is not judged on that
+        # One unavailable can look unsupported, so only the rules judge it
         if (state := states.get(entity_id)) is not None
-        and state.state != STATE_UNAVAILABLE
-        and not async_match_state(rules, state, lookup)
+        and not async_match_state(
+            rules, state, lookup, by_state=state.state != STATE_UNAVAILABLE
+        )
     }
     assigned = {entity_id for entities in bridges.values() for entity_id in entities}
     added = [
