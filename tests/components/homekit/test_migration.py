@@ -1707,7 +1707,15 @@ async def test_entity_new_since_the_upgrade_is_shared(
     bridge = _dev_bridge(
         "Bridge",
         21063,
-        {**entity_filter, CONF_INCLUDE_ENTITIES: ["light.kitchen", "light.porch"]},
+        # Only the named case names the porch light, so the others take it by
+        # their domain or pattern
+        {
+            **entity_filter,
+            CONF_INCLUDE_ENTITIES: [
+                "light.kitchen",
+                *entity_filter.get(CONF_INCLUDE_ENTITIES, []),
+            ],
+        },
     )
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
