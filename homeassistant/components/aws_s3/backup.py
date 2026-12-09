@@ -7,7 +7,7 @@ import logging
 from time import time
 from typing import Any, cast, override
 
-from botocore.exceptions import BotoCoreError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from homeassistant.components.backup import (
     AgentBackup,
@@ -47,7 +47,7 @@ def handle_boto_errors[T](
         """Catch BotoCoreError and raise BackupAgentError."""
         try:
             return await func(*args, **kwargs)
-        except BotoCoreError as err:
+        except (BotoCoreError, ClientError) as err:
             error_msg = f"Failed during {func.__name__}"
             raise BackupAgentError(error_msg) from err
 
@@ -165,7 +165,7 @@ class S3BackupAgent(BackupAgent):
                 Key=self._with_prefix(metadata_filename),
                 Body=metadata_content,
             )
-        except BotoCoreError as err:
+        except (BotoCoreError, ClientError) as err:
             raise BackupAgentError("Failed to upload backup") from err
         else:
             # Reset cache after successful upload
@@ -286,14 +286,14 @@ class S3BackupAgent(BackupAgent):
                 MultipartUpload={"Parts": parts},
             )
 
-        except BotoCoreError:
+        except BotoCoreError, ClientError:
             try:
                 await self._client.abort_multipart_upload(
                     Bucket=self._bucket,
                     Key=self._with_prefix(tar_filename),
                     UploadId=upload_id,
                 )
-            except BotoCoreError:
+            except BotoCoreError, ClientError:
                 _LOGGER.exception("Failed to abort multipart upload")
             raise
 

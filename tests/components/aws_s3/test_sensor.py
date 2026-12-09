@@ -3,7 +3,7 @@
 import json
 from unittest.mock import AsyncMock
 
-from botocore.exceptions import BotoCoreError
+from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -73,6 +73,59 @@ async def test_sensor_availability(
 
     assert (state := hass.states.get("sensor.bucket_test_total_size_of_backups"))
     assert state.state != STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    "get_object_side_effect",
+    [
+        NoCredentialsError(),
+        ClientError(
+            error_response={"Error": {"Code": "SlowDown"}},
+            operation_name="GetObject",
+        ),
+        ClientError(
+            error_response={"Error": {"Code": "ExpiredToken"}},
+            operation_name="GetObject",
+        ),
+        ClientError(
+            error_response={"Error": {"Code": "404"}},
+            operation_name="AssumeRoleWithWebIdentity",
+        ),
+    ],
+    ids=["no_credentials", "throttled", "expired_token", "credential_error_404"],
+)
+async def test_sensor_unavailable_on_metadata_read_error(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    get_object_side_effect: Exception,
+) -> None:
+    """Test a transient failure while reading metadata fails the update."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_client.get_object.side_effect = get_object_side_effect
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # The listing is not replaced by an incomplete one, so the entity goes away
+    assert (state := hass.states.get("sensor.bucket_test_total_size_of_backups"))
+    assert state.state == STATE_UNAVAILABLE
+
+    # A metadata file that is gone is still skipped instead of failing
+    mock_client.get_object.side_effect = ClientError(
+        error_response={"Error": {"Code": "NoSuchKey"}},
+        operation_name="GetObject",
+    )
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("sensor.bucket_test_total_size_of_backups"))
+    assert state.state == "0.0"
 
 
 @pytest.mark.parametrize(

@@ -6,7 +6,7 @@ import logging
 from typing import override
 
 from aiobotocore.client import AioBaseClient as S3Client
-from botocore.exceptions import BotoCoreError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PREFIX
@@ -62,7 +62,7 @@ class S3DataUpdateCoordinator(DataUpdateCoordinator[SensorData]):
             backups = await async_list_backups_from_s3(
                 self.client, self._bucket, self._prefix
             )
-        except BotoCoreError as error:
+        except (BotoCoreError, ClientError) as error:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="error_fetching_data",

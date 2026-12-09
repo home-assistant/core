@@ -10,7 +10,7 @@ from unittest.mock import ANY, AsyncMock, Mock, call, patch
 
 from aiobotocore.response import StreamingBody
 from aiohttp import ClientConnectionError, ClientPayloadError
-from botocore.exceptions import ConnectTimeoutError
+from botocore.exceptions import ClientError, ConnectTimeoutError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_fixture_path
@@ -371,6 +371,44 @@ async def test_agents_upload_network_failure(
 
     assert resp.status == 201
     assert "Upload failed for aws_s3" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "backup_size", [MULTIPART_MIN_PART_SIZE_BYTES * 2], ids=["large"]
+)
+async def test_agents_upload_aborts_on_client_error(
+    hass_client: ClientSessionGenerator,
+    caplog: pytest.LogCaptureFixture,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_agent_backup: AgentBackup,
+) -> None:
+    """Test the multipart upload is aborted when S3 returns an error."""
+    client = await hass_client()
+    with (
+        patch(
+            "homeassistant.components.backup.manager.BackupManager.async_get_backup",
+            return_value=mock_agent_backup,
+        ),
+        patch(
+            "homeassistant.components.backup.manager.read_backup",
+            return_value=mock_agent_backup,
+        ),
+        patch("pathlib.Path.open") as mocked_open,
+    ):
+        mocked_open.return_value.read = Mock(side_effect=[b"test", b""])
+        mock_client.upload_part.side_effect = ClientError(
+            error_response={"Error": {"Code": "SlowDown"}},
+            operation_name="upload_part",
+        )
+        resp = await client.post(
+            f"/api/backup/upload?agent_id={DOMAIN}.{mock_config_entry.entry_id}",
+            data={"file": StringIO("test")},
+        )
+
+    assert resp.status == 201
+    assert "Upload failed for aws_s3" in caplog.text
+    mock_client.abort_multipart_upload.assert_awaited()
 
 
 @pytest.mark.usefixtures("freezer")
