@@ -1763,7 +1763,7 @@ async def test_camera_unhealthy_status_scenarios(
         # Test turn_off services while camera was on (call to pyatmo)
         with patch("pyatmo.home.Home.async_set_state") as mock_set_state:
             await hass.services.async_call(
-                "camera", "turn_on", service_data={"entity_id": camera_entity}
+                "camera", "turn_off", service_data={"entity_id": camera_entity}
             )
             await hass.async_block_till_done()
             mock_set_state.assert_called()
