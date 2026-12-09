@@ -9,11 +9,17 @@ filter semantics, so each case checks the bridges share exactly that.
 from collections.abc import Iterable
 from copy import deepcopy
 from datetime import timedelta
+import os
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+from uuid import uuid4
 
 from freezegun.api import FrozenDateTimeFactory
+from pyhap.accessory_driver import AccessoryDriver
 from pyhap.const import STANDALONE_AID
+from pyhap.encoder import AccessoryEncoder
+from pyhap.state import State
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
@@ -46,6 +52,7 @@ from homeassistant.components.homekit.rules import Rules
 from homeassistant.components.homekit.store import STORAGE_KEY
 from homeassistant.components.homekit.type_triggers import DeviceTriggerAccessory
 from homeassistant.components.homekit.util import (
+    get_persist_fullpath_for_entry_id,
     state_needs_accessory_mode,
     validate_entity_config,
 )
@@ -97,6 +104,8 @@ from .util import (
 )
 
 pytestmark = pytest.mark.usefixtures("mock_homekit_runtime")
+
+REAL_PERSIST = AccessoryDriver.persist
 
 TV = {
     EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
@@ -1358,6 +1367,81 @@ async def test_restart_after_the_migration_changes_nothing(
     assert _saved() == migrated
     for key in (STORAGE_KEY, *(f"{DOMAIN}.{e.entry_id}.iids" for e in entries)):
         assert key in migrated["storage"]
+
+
+def _write_paired_state(hass: HomeAssistant, entry_id: str) -> State:
+    """Write the state file of an entry that one admin and one user paired with."""
+    state = State(address="10.0.0.2", port=21063)
+    state.add_paired_client(str(uuid4()).encode(), os.urandom(32), b"\x01")
+    state.add_paired_client(str(uuid4()).encode(), os.urandom(32), b"\x00")
+    state.config_version = 7
+    path = get_persist_fullpath_for_entry_id(hass, entry_id)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf8") as file:
+        AccessoryEncoder.persist(file, state)
+    return state
+
+
+def _pairing(state: State) -> tuple[Any, ...]:
+    """Return what Apple Home knows the bridge or accessory by."""
+    return (
+        state.mac,
+        state.private_key.private_bytes_raw(),
+        state.paired_clients,
+        state.client_properties,
+    )
+
+
+def _stored_pairing(hass: HomeAssistant, entry_id: str) -> tuple[Any, ...]:
+    """Return the pairing the state file of an entry holds."""
+    state = State(address="10.0.0.2")
+    with open(
+        get_persist_fullpath_for_entry_id(hass, entry_id), encoding="utf8"
+    ) as file:
+        AccessoryEncoder.load_into(file, state)
+    return _pairing(state)
+
+
+async def test_pairings_survive_the_migration_and_a_restart(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    tmp_path: Path,
+) -> None:
+    """Test bridges and accessories keep who they are paired with and their identity.
+
+    Otherwise the Home app would have to pair them again.
+    """
+    hass.config.config_dir = str(tmp_path)
+    _set_home(hass, entity_registry)
+    yaml_entries = _dev_yaml_entries(YAML_TV_SPEAKER_CAMERA)
+    entries = [
+        _dev_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light", "switch"]}),
+        _dev_accessory("lock.front_door", 21065),
+        *yaml_entries,
+    ]
+    paired: dict[str, tuple[Any, ...]] = {}
+    for entry in entries:
+        entry.add_to_hass(hass)
+        paired[entry.entry_id] = _pairing(_write_paired_state(hass, entry.entry_id))
+    yaml = {DOMAIN: YAML_TV_SPEAKER_CAMERA}
+
+    # Saving the state for real, as the restart reads it back
+    with (
+        patch("pyhap.accessory_driver.AccessoryEncoder", AccessoryEncoder),
+        patch.object(AccessoryDriver, "persist", REAL_PERSIST),
+    ):
+        await _async_setup_yaml(hass, yaml, freezer)
+        await _async_flush(hass, freezer)
+        await _async_restart(hass, freezer, yaml)
+        await _async_flush(hass, freezer)
+
+    for entry in entries:
+        assert entry.state is ConfigEntryState.LOADED
+        assert (
+            _pairing(entry.runtime_data.homekit.driver.state) == paired[entry.entry_id]
+        )
+        assert _stored_pairing(hass, entry.entry_id) == paired[entry.entry_id]
 
 
 def _accessories(entry: MockConfigEntry) -> dict[int, tuple[str, str, Any]]:
