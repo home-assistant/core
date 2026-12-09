@@ -5061,7 +5061,9 @@ async def test_get_entity_details(
             suggested_object_id=object_id.partition(".")[2],
             **kwargs,
         )
-    hass.states.async_set("switch.coffee_plug_switch", "on")
+    hass.states.async_set(
+        "switch.coffee_plug_switch", "on", {"friendly_name": "Coffee plug Switch"}
+    )
     hass.states.async_set("sensor.coffee_plug_power", "5.2")
     hass.states.async_set("sensor.coffee_plug_energy", "unavailable")
     # The voltage sensor is not added and the restart button is disabled, so they
@@ -5121,7 +5123,11 @@ async def test_get_entity_details_setup_retry(
         suggested_object_id="coffee",
         original_name="Coffee",
     )
-    hass.states.async_set("switch.coffee", "unavailable", {ATTR_RESTORED: True})
+    hass.states.async_set(
+        "switch.coffee",
+        "unavailable",
+        {"friendly_name": "Coffee plug Coffee", ATTR_RESTORED: True},
+    )
 
     result = await _get_entity_details(hass, llm_context, "switch.coffee")
     assert result["entity"] == {
@@ -5164,7 +5170,13 @@ async def test_get_entity_details_setup_retry(
         pytest.param(
             {"hidden_by": er.RegistryEntryHider.USER},
             {"switch.coffee": "off"},
-            {"state": "off", "disabled_by": None, "hidden_by": "user"},
+            # The name of the state, like a customized friendly name, comes first
+            {
+                "name": "Coffee",
+                "state": "off",
+                "disabled_by": None,
+                "hidden_by": "user",
+            },
             None,
             id="hidden",
         ),
@@ -5200,7 +5212,7 @@ async def test_get_entity_details_entity_status(
         **registry_kwargs,
     )
     for entity_id, state in states.items():
-        hass.states.async_set(entity_id, state)
+        hass.states.async_set(entity_id, state, {"friendly_name": "Coffee"})
 
     result = await _get_entity_details(hass, llm_context, "switch.coffee")
     assert result["entity"] == {
@@ -5613,13 +5625,15 @@ async def test_get_entity_details_entity_area(
     assert result["entity"]["area"] == "Office"
 
 
+@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
+@pytest.mark.usefixtures("ignore_translations_for_mock_domains")
 async def test_get_entity_details_subentries(
     hass: HomeAssistant,
     llm_context: llm.LLMContext,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test only the subentry of the entity and its device is returned."""
+    """Test only the subentry of the entity and its device, and their issues."""
     entry = MockConfigEntry(
         domain="test",
         title="Broker",
@@ -5653,11 +5667,30 @@ async def test_get_entity_details_subentries(
         suggested_object_id="plug_2",
     )
     hass.states.async_set("switch.plug_2", "on")
+    for issue_id, subentry_id in (
+        ("entry_wide", None),
+        ("plug_1", "01J0000000000000000001A001"),
+        ("plug_2", "01J0000000000000000002A001"),
+    ):
+        ir.async_create_issue(
+            hass,
+            "test",
+            issue_id,
+            config_entry_id=entry.entry_id,
+            config_subentry_id=subentry_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=issue_id,
+        )
 
     result = await _get_entity_details(hass, llm_context, "switch.plug_2")
     assert [
         subentry["title"] for subentry in result["integrations"][0]["subentries"]
     ] == ["Plug 2"]
+    assert [issue["issue_id"] for issue in result["issues"]] == [
+        "entry_wide",
+        "plug_2",
+    ]
 
     # An entity of the entry outside its subentries gets no subentries
     entity_registry.async_get_or_create(

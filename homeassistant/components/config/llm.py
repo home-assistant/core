@@ -1538,16 +1538,23 @@ def _format_device_details(
 
 
 def _get_related_issues(
-    hass: HomeAssistant, config_entry_ids: set[str]
+    hass: HomeAssistant, subentry_ids: dict[str, set[str]]
 ) -> list[ir.IssueEntry]:
-    """Return open repair issues of the config entries."""
+    """Return open repair issues of the config entries.
+
+    An issue of a subentry is only returned for the given subentries.
+    """
     issue_registry = ir.async_get(hass)
     issues = [
         issue
         for issue in issue_registry.issues.values()
         if issue.active
         and not issue_registry.async_is_hidden(issue)
-        and issue.config_entry_id in config_entry_ids
+        and issue.config_entry_id in subentry_ids
+        and (
+            issue.config_subentry_id is None
+            or issue.config_subentry_id in subentry_ids[issue.config_entry_id]
+        )
     ]
     # Like repairs__get_issues: ignored issues last, then by severity
     return sorted(
@@ -1635,7 +1642,11 @@ class GetEntityDetailsTool(Tool):
         entity_config_entry_id: str | None = None
         device: dr.AnyDeviceEntry | None = None
         if registry_entry is not None:
-            entity["name"] = er.async_get_full_entity_name(hass, registry_entry) or None
+            entity["name"] = (
+                state.name
+                if state
+                else er.async_get_full_entity_name(hass, registry_entry) or None
+            )
             entity["state"] = state.state if state else None
             # The area of the entity, or else the one of its device
             area_id = er.async_get_effective_area_id(hass, registry_entry)
@@ -1730,7 +1741,7 @@ class GetEntityDetailsTool(Tool):
             result["integrations"] = integrations
 
         result["issues"] = await _async_format_issues(
-            hass, _get_related_issues(hass, set(provides)), llm_context.language
+            hass, _get_related_issues(hass, subentry_ids), llm_context.language
         )
         if notes:
             result["notes"] = notes
