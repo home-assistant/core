@@ -253,7 +253,7 @@ class _AgentPipelineProcessor:
                 {"engine": self.intent_agent.id, "metadata": asdict(metadata)},
             )
         )
-        self.host.start_debug_recording(f"01_stt-{self.intent_agent.id}")
+        self.host.start_debug_recording(f"01_agent_input-{self.intent_agent.id}")
 
         async def input_audio_stream() -> AsyncGenerator[bytes]:
             # Satellites stop sending audio when listening ends, so a read
@@ -318,7 +318,8 @@ class _AgentPipelineProcessor:
     ) -> None:
         """Play the spoken response of the conversation agent.
 
-        With audio input, the first audio ends the input if it is still open.
+        The first audio chunk ends input if it is still open. The agent can
+        provide the response transcript until the conversation call returns.
         """
         if self._response_audio_set:
             raise RuntimeError("The response audio of this turn is already set")
@@ -457,9 +458,21 @@ class _AgentPipelineProcessor:
                 speech: str = conversation_result.response.speech.get("plain", {}).get(
                     "speech", ""
                 )
+                needs_response_transcript = (
+                    self._response_audio_set
+                    and conversation_result.response.response_type
+                    is not intent.IntentResponseType.ERROR
+                    and not any(
+                        isinstance(item, conversation.AssistantContent)
+                        and item.content
+                        and item.content.strip()
+                        for item in chat_log.content[chat_log.turn_start :]
+                    )
+                )
                 # Agents that do not use the chat log only answer in their result.
-                if speech and (
-                    chat_log.content[-1].role == "user"
+                if speech.strip() and (
+                    needs_response_transcript
+                    or chat_log.content[-1].role == "user"
                     or (
                         len(chat_log.content) == chat_log.turn_start
                         and conversation_result.response.response_type
@@ -503,6 +516,12 @@ class _AgentPipelineProcessor:
         ):
             raise SpeechToTextError(
                 code="stt-no-text-recognized", message="No text recognized"
+            )
+
+        if needs_response_transcript and not speech.strip():
+            raise IntentRecognitionError(
+                code="intent-missing-response-transcript",
+                message="The agent did not provide a transcript of its spoken response",
             )
 
         _LOGGER.debug("conversation result %s", conversation_result)

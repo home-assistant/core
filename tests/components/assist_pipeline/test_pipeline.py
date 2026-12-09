@@ -3775,6 +3775,9 @@ async def test_pipeline_audio_agent_first_audio_ends_input(
         async with asyncio.timeout(1):
             await intent_started.wait()
         chat_log.async_add_user_content(conversation.UserContent(content="hello"))
+        chat_log.async_add_assistant_content_without_tools(
+            conversation.AssistantContent(agent_id=user_input.agent_id, content="Hi")
+        )
         return conversation.ConversationResult(
             response=intent.IntentResponse(language=user_input.language),
             conversation_id=chat_log.conversation_id,
@@ -4163,3 +4166,24 @@ async def test_audio_agent_returned_error_history(
         ] == [
             ("assistant", "Provider is down"),
         ]
+
+
+@pytest.mark.usefixtures("init_audio_agent")
+async def test_audio_agent_requires_response_transcript(
+    hass: HomeAssistant, mock_audio_agent: MockAudioConversationEntity
+) -> None:
+    """A spoken reply needs a transcript even if playback already started."""
+    mock_audio_agent.response_text = " "
+    events: list[assist_pipeline.PipelineEvent] = []
+    await assist_pipeline.async_pipeline_from_audio_stream(
+        hass,
+        context=Context(),
+        event_callback=events.append,
+        stt_metadata=_stt_metadata(),
+        stt_stream=_audio_agent_input(),
+        pipeline_id=AUDIO_AGENT_ID,
+    )
+
+    assert any(event.data == {"tts_start_streaming": True} for event in events)
+    error = next(event for event in events if event.type == PipelineEventType.ERROR)
+    assert error.data["code"] == "intent-missing-response-transcript"
