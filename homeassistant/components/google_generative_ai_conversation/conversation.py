@@ -52,7 +52,10 @@ MS_PER_AUDIO_CHUNK = 40
 # Seconds to wait for the user to start talking
 NO_SPEECH_TIMEOUT = 8
 
-# Seconds to wait for each message from the model
+# Seconds the user can talk; the model sends nothing while it listens
+COMMAND_TIMEOUT = 60
+
+# Seconds to wait for each message of the response of the model
 RESPONSE_TIMEOUT = 15
 
 # The transcript of the user can arrive in pieces; one that ends like this is
@@ -424,18 +427,18 @@ class _LiveTurn:
         self, messages: AsyncIterator[LiveServerMessage]
     ) -> LiveServerMessage | None:
         """Return the next message of the model step, or None at its end."""
-        waiting_for_speech = (
-            self._user_input.audio is not None
-            and not self._speech_started
-            and not self._responding
-        )
+        listening = self._user_input.audio is not None and not self._input_ended
+        if not listening:
+            timeout = RESPONSE_TIMEOUT
+        elif self._speech_started:
+            timeout = COMMAND_TIMEOUT
+        else:
+            timeout = NO_SPEECH_TIMEOUT
         try:
-            async with asyncio.timeout(
-                NO_SPEECH_TIMEOUT if waiting_for_speech else RESPONSE_TIMEOUT
-            ):
+            async with asyncio.timeout(timeout):
                 return await anext(messages, None)
         except TimeoutError:
-            if not waiting_for_speech:
+            if not listening or self._speech_started:
                 raise
         self._async_end_input()
         return None

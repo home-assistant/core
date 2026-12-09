@@ -524,21 +524,32 @@ async def test_late_transcript(
     (
         "steps",
         "no_speech_timeout",
+        "command_timeout",
         "response_timeout",
         "response_type",
         "end_input_calls",
     ),
     [
         pytest.param(
-            [], 0, 10, intent.IntentResponseType.ACTION_DONE, 1, id="no_speech"
+            [], 0, 10, 10, intent.IntentResponseType.ACTION_DONE, 1, id="no_speech"
         ),
         # The input ends when the agent returns
         pytest.param(
             [[SPEECH_STARTED]],
             10,
             0,
+            10,
             intent.IntentResponseType.ERROR,
             0,
+            id="command_too_long",
+        ),
+        pytest.param(
+            [[SPEECH_STARTED, SPEECH_ENDED]],
+            10,
+            10,
+            0,
+            intent.IntentResponseType.ERROR,
+            1,
             id="no_response",
         ),
     ],
@@ -550,11 +561,12 @@ async def test_silence(
     mock_live_connect: MagicMock,
     steps: list[list[LiveServerMessage]],
     no_speech_timeout: int,
+    command_timeout: int,
     response_timeout: int,
     response_type: intent.IntentResponseType,
     end_input_calls: int,
 ) -> None:
-    """Test the user not talking, and the model not answering the user."""
+    """Test the user not talking or talking too long, and the model not answering."""
     mock_live_session.steps = steps
     audio_input = MockAudioInput(asyncio.Event())
 
@@ -562,6 +574,10 @@ async def test_silence(
         patch(
             "homeassistant.components.google_generative_ai_conversation.conversation.NO_SPEECH_TIMEOUT",
             no_speech_timeout,
+        ),
+        patch(
+            "homeassistant.components.google_generative_ai_conversation.conversation.COMMAND_TIMEOUT",
+            command_timeout,
         ),
         patch(
             "homeassistant.components.google_generative_ai_conversation.conversation.RESPONSE_TIMEOUT",
