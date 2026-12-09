@@ -5682,3 +5682,65 @@ async def test_stopped_accessory_does_not_wait_for_its_entity(
     await hass.async_block_till_done()
 
     assert accessory.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_bridge_converted_after_taking_over_keeps_what_it_shares(
+    hass: HomeAssistant, hass_storage: dict[str, Any], issue_registry: ir.IssueRegistry
+) -> None:
+    """Test a bridge that converts once Home Assistant manages them keeps its entities.
+
+    Apple Home's rules keep them as exceptions, as taking over does.
+    """
+    _set_states(hass)
+    main = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
+    )
+    main.add_to_hass(hass)
+    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
+    other.add_to_hass(hass)
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        main.entry_id,
+        {main.entry_id: ["light.kitchen", "light.porch"], other.entry_id: []},
+        rules=Rules(domains=frozenset({"light"})).as_dict(),
+    )
+
+    await async_setup_homekit(hass)
+
+    manager = hass.data[DATA_MANAGER]
+    assert manager.data.management == MANAGEMENT_AUTO
+    assert manager.data.bridges[other.entry_id] == ["switch.fountain"]
+    assert "switch.fountain" in manager.data.rules.always
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"no_longer_matches_{other.entry_id}"
+    )
+
+
+async def test_move_of_an_entry_switched_to_a_bridge_moves_nothing(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test a pending move of an entry that is a bridge now leaves the bridges alone."""
+    _set_states(hass)
+    main = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        options={
+            CONF_RULES: Rules(domains=frozenset(), always=("light.kitchen",)).as_dict()
+        },
+    )
+    main.add_to_hass(hass)
+    switched = _legacy_bridge(
+        "Switched", 21064, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]}
+    )
+    switched.add_to_hass(hass)
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        main.entry_id,
+        {main.entry_id: ["light.kitchen"]},
+        management=MANAGEMENT_MANUAL,
+        pending_moves=[switched.entry_id],
+    )
+
+    await async_setup_homekit(hass)
+
+    assert bridged_entities(hass, main.entry_id) == {"light.kitchen"}
