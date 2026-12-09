@@ -8,7 +8,6 @@ from homeassistant.components.forecast import (
     ForecastPoint,
     ForecastProviderEntity,
     ForecastSeries,
-    NoForecastError,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -95,8 +94,6 @@ class DemoForecastProvider(ForecastProviderEntity):
     @override
     async def async_get_forecast(self, target: er.RegistryEntry) -> ForecastSeries:
         """Return the forecast, created again when the hour has changed."""
-        if not self.has_forecast(target):
-            raise NoForecastError(target.entity_id)
         if dt_util.utcnow() - self._series.points[0].datetime >= timedelta(hours=1):
             self._series = self._create_series()
         return self._series

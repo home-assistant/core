@@ -60,8 +60,7 @@ class ForecastProviderEntity(Entity):
 
         The datetimes are in UTC and strictly increasing. Return the same object
         until the data changes, and a series without points when there is no
-        forecast now. Raise NoForecastError when the provider does not forecast the
-        sensor.
+        forecast now. Only called for a sensor that has_forecast is true for.
         """
         raise NotImplementedError
 
@@ -76,7 +75,9 @@ class ForecastProviderEntity(Entity):
 
         The points are converted to the unit of the sensor state.
         """
-        if (sensor := async_get_target_sensor(self.hass, target)) is None:
+        if (
+            sensor := async_get_target_sensor(self.hass, target)
+        ) is None or not self.has_forecast(target):
             raise NoForecastError(target.entity_id)
         series = await self.async_get_forecast(target)
         if self.__created_at is None or series.created_at > self.__created_at:

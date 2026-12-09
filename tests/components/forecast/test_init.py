@@ -213,16 +213,6 @@ async def test_provider_has_no_forecast_now(
     )
 
 
-async def test_provider_does_not_forecast_sensor(
-    hass: HomeAssistant, provider: MockProvider
-) -> None:
-    """Test a provider that returns no series for a sensor."""
-    provider.forecasts["temperature"] = None
-
-    with pytest.raises(NoForecastError):
-        await async_get_forecast(hass, SENSOR_ENTITY_ID)
-
-
 async def test_provider_is_stored(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,

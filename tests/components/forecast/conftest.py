@@ -12,11 +12,7 @@ from pytest_homeassistant.common import (
     mock_platform,
 )
 
-from homeassistant.components.forecast import (
-    ForecastProviderEntity,
-    ForecastSeries,
-    NoForecastError,
-)
+from homeassistant.components.forecast import ForecastProviderEntity, ForecastSeries
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -65,7 +61,7 @@ class MockProvider(ForecastProviderEntity):
         """Initialize the provider."""
         self._attr_name = name
         self._attr_unique_id = name.lower()
-        self.forecasts: dict[str, ForecastSeries | None] = {}
+        self.forecasts: dict[str, ForecastSeries] = {}
 
     @callback
     @override
@@ -74,9 +70,7 @@ class MockProvider(ForecastProviderEntity):
 
     @override
     async def async_get_forecast(self, target: er.RegistryEntry) -> ForecastSeries:
-        if (series := self.forecasts.get(target.unique_id)) is None:
-            raise NoForecastError(target.entity_id)
-        return series
+        return self.forecasts[target.unique_id]
 
 
 @pytest.fixture
