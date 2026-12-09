@@ -1,19 +1,37 @@
-"""Test the Z-Wave JS number platform."""
+"""Test the Z-Wave JS select platform."""
 
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass
+from zwave_js_server.const import (
+    CURRENT_VALUE_PROPERTY,
+    TARGET_VALUE_PROPERTY,
+    CommandClass,
+)
+from zwave_js_server.const.command_class.lock import (
+    CURRENT_MODE_PROPERTY,
+    TARGET_MODE_PROPERTY,
+)
+from zwave_js_server.const.command_class.protection import LOCAL_PROPERTY
+from zwave_js_server.const.command_class.sound_switch import (
+    DEFAULT_TONE_ID_PROPERTY,
+    TONE_ID_PROPERTY,
+    ToneID,
+)
 from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
 
+from homeassistant.components.cover import DOMAIN as COVER_DOMAIN
+from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
-from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
+from homeassistant.components.select import DOMAIN as SELECT_DOMAIN, SERVICE_SELECT_NEXT
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_UNKNOWN, EntityCategory
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -119,6 +137,45 @@ async def test_default_tone_select(
     state = hass.states.get(DEFAULT_TONE_SELECT_ENTITY)
     assert state
     assert state.state == "30DOOR~1 (27 sec)"
+
+
+@pytest.fixture(name="aeotec_zw164_siren_no_tone_id_endpoint_2")
+def aeotec_zw164_siren_no_tone_id_endpoint_2_fixture(
+    client: MagicMock, aeotec_zw164_siren_state: dict[str, Any]
+) -> Node:
+    """Mock an Aeotec ZW164 siren without the tone ID value on endpoint 2."""
+    node = Node(client, aeotec_zw164_siren_state)
+    del node.values[f"{node.node_id}-{CommandClass.SOUND_SWITCH}-2-{TONE_ID_PROPERTY}"]
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "entity_id"),
+    [
+        pytest.param(1, "select.indoor_siren_6_default_tone", id="endpoint_1"),
+        pytest.param(2, None, id="endpoint_2_no_tone_id"),
+        pytest.param(8, "select.indoor_siren_6_default_tone_8", id="endpoint_8"),
+    ],
+)
+async def test_default_tone_select_requires_tone_id(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    aeotec_zw164_siren_no_tone_id_endpoint_2: Node,
+    integration: MockConfigEntry,
+    endpoint: int,
+    entity_id: str | None,
+) -> None:
+    """Test a default tone select is only created on endpoints with a tone ID value."""
+    unique_id = (
+        f"{client.driver.controller.home_id}"
+        f".{aeotec_zw164_siren_no_tone_id_endpoint_2.node_id}"
+        f"-{CommandClass.SOUND_SWITCH}-{endpoint}-{DEFAULT_TONE_ID_PROPERTY}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(SELECT_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
 
 
 async def test_protection_select(
@@ -370,6 +427,31 @@ async def test_multilevel_switch_select(
     assert state.state == "Strobe ONLY"
 
 
+@pytest.mark.parametrize(
+    ("domain", "entity_id"),
+    [
+        pytest.param(SELECT_DOMAIN, MULTILEVEL_SWITCH_SELECT_ENTITY, id="select"),
+        pytest.param(LIGHT_DOMAIN, None, id="light"),
+        pytest.param(FAN_DOMAIN, None, id="fan"),
+        pytest.param(COVER_DOMAIN, None, id="cover"),
+    ],
+)
+async def test_multilevel_switch_select_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    fortrezz_ssa1_siren: Node,
+    integration: MockConfigEntry,
+    domain: str,
+    entity_id: str | None,
+) -> None:
+    """Test the FortrezZ siren Multilevel Switch value only gets a select entity."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{fortrezz_ssa1_siren.node_id}"
+        f"-{CommandClass.SWITCH_MULTILEVEL}-0-{CURRENT_VALUE_PROPERTY}"
+    )
+    assert entity_registry.async_get_entity_id(domain, DOMAIN, unique_id) == entity_id
+
+
 async def test_multilevel_switch_select_no_value(
     hass: HomeAssistant, client, fortrezz_ssa1_siren_state, integration
 ) -> None:
@@ -552,3 +634,249 @@ async def test_door_lock_mode_select_value_updated(
     state = hass.states.get(SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY)
     assert state
     assert state.state == "Secured"
+
+
+@pytest.fixture(name="select_node")
+def select_node_fixture(request: pytest.FixtureRequest) -> Node:
+    """Load the node fixture named by the test parameter."""
+    return request.getfixturevalue(request.param)
+
+
+@pytest.mark.parametrize(
+    (
+        "select_node",
+        "entity_id",
+        "command_class",
+        "endpoint",
+        "property_",
+        "new_value",
+        "expected_state",
+        "target_property",
+        "expected_next_value",
+    ),
+    [
+        pytest.param(
+            "inovelli_lzw36",
+            PROTECTION_SELECT_ENTITY,
+            CommandClass.PROTECTION,
+            0,
+            LOCAL_PROPERTY,
+            5,
+            STATE_UNKNOWN,
+            LOCAL_PROPERTY,
+            0,
+            id="protection_unknown",
+        ),
+        pytest.param(
+            "inovelli_lzw36",
+            PROTECTION_SELECT_ENTITY,
+            CommandClass.PROTECTION,
+            0,
+            LOCAL_PROPERTY,
+            1,
+            "ProtectedBySequence",
+            LOCAL_PROPERTY,
+            2,
+            id="protection_known",
+        ),
+        pytest.param(
+            "lock_schlage_be469",
+            SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY,
+            CommandClass.DOOR_LOCK,
+            0,
+            CURRENT_MODE_PROPERTY,
+            3,
+            STATE_UNKNOWN,
+            TARGET_MODE_PROPERTY,
+            0,
+            id="door_lock_mode_unknown",
+        ),
+        pytest.param(
+            "lock_schlage_be469",
+            SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY,
+            CommandClass.DOOR_LOCK,
+            0,
+            CURRENT_MODE_PROPERTY,
+            16,
+            "InsideUnsecured",
+            TARGET_MODE_PROPERTY,
+            17,
+            id="door_lock_mode_known",
+        ),
+        pytest.param(
+            "fortrezz_ssa1_siren",
+            MULTILEVEL_SWITCH_SELECT_ENTITY,
+            CommandClass.SWITCH_MULTILEVEL,
+            0,
+            CURRENT_VALUE_PROPERTY,
+            50,
+            STATE_UNKNOWN,
+            TARGET_VALUE_PROPERTY,
+            0,
+            id="multilevel_switch_unknown",
+        ),
+        pytest.param(
+            "fortrezz_ssa1_siren",
+            MULTILEVEL_SWITCH_SELECT_ENTITY,
+            CommandClass.SWITCH_MULTILEVEL,
+            0,
+            CURRENT_VALUE_PROPERTY,
+            66,
+            "Siren ONLY",
+            TARGET_VALUE_PROPERTY,
+            99,
+            id="multilevel_switch_known",
+        ),
+        pytest.param(
+            "aeotec_zw164_siren",
+            DEFAULT_TONE_SELECT_ENTITY,
+            CommandClass.SOUND_SWITCH,
+            2,
+            DEFAULT_TONE_ID_PROPERTY,
+            None,
+            STATE_UNKNOWN,
+            DEFAULT_TONE_ID_PROPERTY,
+            1,
+            id="default_tone_none",
+        ),
+        pytest.param(
+            "aeotec_zw164_siren",
+            DEFAULT_TONE_SELECT_ENTITY,
+            CommandClass.SOUND_SWITCH,
+            2,
+            DEFAULT_TONE_ID_PROPERTY,
+            100,
+            STATE_UNKNOWN,
+            DEFAULT_TONE_ID_PROPERTY,
+            1,
+            id="default_tone_unknown",
+        ),
+        pytest.param(
+            "aeotec_zw164_siren",
+            DEFAULT_TONE_SELECT_ENTITY,
+            CommandClass.SOUND_SWITCH,
+            2,
+            DEFAULT_TONE_ID_PROPERTY,
+            ToneID.OFF,
+            STATE_UNKNOWN,
+            DEFAULT_TONE_ID_PROPERTY,
+            1,
+            id="default_tone_off",
+        ),
+        pytest.param(
+            "aeotec_zw164_siren",
+            DEFAULT_TONE_SELECT_ENTITY,
+            CommandClass.SOUND_SWITCH,
+            2,
+            DEFAULT_TONE_ID_PROPERTY,
+            ToneID.DEFAULT,
+            STATE_UNKNOWN,
+            DEFAULT_TONE_ID_PROPERTY,
+            1,
+            id="default_tone_default",
+        ),
+        pytest.param(
+            "aeotec_zw164_siren",
+            DEFAULT_TONE_SELECT_ENTITY,
+            CommandClass.SOUND_SWITCH,
+            2,
+            DEFAULT_TONE_ID_PROPERTY,
+            29,
+            "29UPWA~1 (2 sec)",
+            DEFAULT_TONE_ID_PROPERTY,
+            30,
+            id="default_tone_known",
+        ),
+    ],
+    indirect=["select_node"],
+)
+async def test_select_next_from_value(
+    hass: HomeAssistant,
+    client: MagicMock,
+    select_node: Node,
+    integration: MockConfigEntry,
+    entity_id: str,
+    command_class: CommandClass,
+    endpoint: int,
+    property_: str,
+    new_value: int | None,
+    expected_state: str,
+    target_property: str,
+    expected_next_value: int,
+) -> None:
+    """Test state and select next for known values and values without an option.
+
+    A value without an option has no current option, so select next picks the
+    first option.
+    """
+    event = Event(
+        type="value updated",
+        data={
+            "source": "node",
+            "event": "value updated",
+            "nodeId": select_node.node_id,
+            "args": {
+                "commandClass": command_class,
+                "endpoint": endpoint,
+                "property": property_,
+                "newValue": new_value,
+                "propertyName": property_,
+            },
+        },
+    )
+    select_node.receive_event(event)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state
+
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SERVICE_SELECT_NEXT,
+        {ATTR_ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+    assert len(client.async_send_command.call_args_list) == 1
+    args = client.async_send_command.call_args[0][0]
+    assert args["command"] == "node.set_value"
+    assert args["nodeId"] == select_node.node_id
+    assert args["valueId"] == {
+        "commandClass": command_class,
+        "endpoint": endpoint,
+        "property": target_property,
+    }
+    assert args["value"] == expected_next_value
+
+
+@pytest.fixture(name="lock_schlage_be469_no_target_mode")
+def lock_schlage_be469_no_target_mode_fixture(
+    client: MagicMock, lock_schlage_be469_state: dict[str, Any]
+) -> Node:
+    """Mock a Schlage BE469 lock without the Door Lock CC target mode value."""
+    node = Node(client, lock_schlage_be469_state)
+    del node.values[f"{node.node_id}-{CommandClass.DOOR_LOCK}-0-{TARGET_MODE_PROPERTY}"]
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+async def test_door_lock_mode_select_requires_target_mode(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    lock_schlage_be469_no_target_mode: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test no current lock mode select is created without a target mode value."""
+    unique_id = (
+        f"{client.driver.controller.home_id}"
+        f".{lock_schlage_be469_no_target_mode.node_id}"
+        f"-{CommandClass.DOOR_LOCK}-0-{CURRENT_MODE_PROPERTY}"
+    )
+    assert entity_registry.async_get_entity_id(SELECT_DOMAIN, DOMAIN, unique_id) is None
+    assert hass.states.get(SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY) is None
+    assert (
+        entity_registry.async_get_entity_id(LOCK_DOMAIN, DOMAIN, unique_id)
+        == SCHLAGE_BE469_LOCK_ENTITY
+    )
+    assert hass.states.get(SCHLAGE_BE469_LOCK_ENTITY)

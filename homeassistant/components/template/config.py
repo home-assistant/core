@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from contextlib import suppress
+import copy
 import itertools
 import logging
 from typing import Any
@@ -318,12 +319,28 @@ TEMPLATE_BLUEPRINT_SCHEMA = probatio.All(
 )
 
 
-def _merge_section_variables(config: ConfigType, section_variables: ConfigType) -> None:
-    """Merges a template entity configuration's variables with the section variables."""
-    if (variables := config.pop(CONF_VARIABLES, None)) and isinstance(variables, dict):
-        config[CONF_VARIABLES] = {**section_variables, **variables}
+def _merge_section_variables(config: Any, section_variables: ConfigType) -> Any:
+    """Return a template entity configuration merged with the section variables."""
+    if not isinstance(config, dict):
+        return config
+    merged = copy.copy(config)
+    if (variables := config.get(CONF_VARIABLES)) and isinstance(variables, dict):
+        merged[CONF_VARIABLES] = {**section_variables, **variables}
     else:
-        config[CONF_VARIABLES] = section_variables
+        merged[CONF_VARIABLES] = section_variables
+    return merged
+
+
+def _merge_platform_section_variables(
+    platform_config: Any, section_variables: ConfigType
+) -> Any:
+    """Return a platform configuration merged with the section variables."""
+    if isinstance(platform_config, list):
+        return [
+            _merge_section_variables(entity_config, section_variables)
+            for entity_config in platform_config
+        ]
+    return _merge_section_variables(platform_config, section_variables)
 
 
 async def _async_resolve_template_config(
@@ -372,11 +389,9 @@ async def _async_resolve_template_config(
             # the trigger and action.
             if CONF_TRIGGERS not in config and CONF_VARIABLES in config:
                 section_variables = config.pop(CONF_VARIABLES)
-                platform_config = config[platform]
-                if isinstance(platform_config, dict):
-                    platform_config = [platform_config]
-                for entity_config in platform_config:
-                    _merge_section_variables(entity_config, section_variables)
+                config[platform] = _merge_platform_section_variables(
+                    config[platform], section_variables
+                )
 
         raw_config = dict(config)
 
@@ -387,16 +402,13 @@ async def _async_resolve_template_config(
         # variables. Variables at the section level and
         # variables at the entity level should be merged
         # together at the entity level.
+        config = copy.copy(config)
         section_variables = config.pop(CONF_VARIABLES)
-        platforms = [platform for platform in PLATFORMS if platform in config]
-        for platform in platforms:
-            platform_config = config[platform]
-            if platform in PLATFORMS:
-                if isinstance(platform_config, dict):
-                    platform_config = [platform_config]
-
-                for entity_config in platform_config:
-                    _merge_section_variables(entity_config, section_variables)
+        for platform in PLATFORMS:
+            if platform in config:
+                config[platform] = _merge_platform_section_variables(
+                    config[platform], section_variables
+                )
 
     validate_trigger_format(hass, config, original_config)
     template_config = TemplateConfig(CONFIG_SECTION_SCHEMA(config))

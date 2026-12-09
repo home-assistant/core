@@ -17813,7 +17813,7 @@
       "connectivity": [
         "network"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "local_polling"
     },
     "zonneplan": {

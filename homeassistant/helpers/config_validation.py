@@ -479,9 +479,11 @@ _WHITESPACE = re.compile(r"\s")
 
 def icon(value: Any) -> str:
     """Validate icon."""
-    str_value = str(value).strip()
-
-    if ":" in str_value and not _WHITESPACE.search(str_value):
+    if (
+        isinstance(value, str)
+        and ":" in (str_value := value.strip())
+        and not _WHITESPACE.search(str_value)
+    ):
         return str_value
 
     raise probatio.Invalid('Icons should be specified in the form "prefix:name"')
@@ -1823,6 +1825,13 @@ DEVICE_CONDITION_SCHEMA = DEVICE_CONDITION_BASE_SCHEMA.extend(
 )
 
 
+# This is first round of validation, we don't want to mutate the config here already:
+# device_automation and the platform of the condition validate it again.
+def _base_device_condition_validator(value: Any) -> Any:
+    DEVICE_CONDITION_SCHEMA(value)
+    return value
+
+
 dynamic_template_condition = probatio.All(
     # Wrap a shorthand template condition in a template condition
     dynamic_template,
@@ -1834,7 +1843,7 @@ dynamic_template_condition = probatio.All(
 
 BUILT_IN_CONDITIONS: ValueSchemas = {
     "and": AND_CONDITION_SCHEMA,
-    "device": DEVICE_CONDITION_SCHEMA,
+    "device": _base_device_condition_validator,
     "not": NOT_CONDITION_SCHEMA,
     "numeric_state": NUMERIC_STATE_CONDITION_SCHEMA,
     "or": OR_CONDITION_SCHEMA,
@@ -2078,6 +2087,14 @@ DEVICE_ACTION_BASE_SCHEMA = probatio.Schema(
 
 DEVICE_ACTION_SCHEMA = DEVICE_ACTION_BASE_SCHEMA.extend({}, extra=probatio.ALLOW_EXTRA)
 
+
+# This is first round of validation, we don't want to mutate the config here already:
+# device_automation and the platform of the action validate it again.
+def _base_device_action_validator(value: Any) -> Any:
+    DEVICE_ACTION_SCHEMA(value)
+    return value
+
+
 _SCRIPT_SCENE_SCHEMA = probatio.Schema(
     {**SCRIPT_ACTION_BASE_SCHEMA, probatio.Required(CONF_SCENE): entity_domain("scene")}
 )
@@ -2275,7 +2292,7 @@ ACTION_TYPE_SCHEMAS: dict[str, Callable[[Any], dict]] = {
     SCRIPT_ACTION_CHECK_CONDITION: CONDITION_ACTION_SCHEMA,
     SCRIPT_ACTION_CHOOSE: _SCRIPT_CHOOSE_SCHEMA,
     SCRIPT_ACTION_DELAY: _SCRIPT_DELAY_SCHEMA,
-    SCRIPT_ACTION_DEVICE_AUTOMATION: DEVICE_ACTION_SCHEMA,
+    SCRIPT_ACTION_DEVICE_AUTOMATION: _base_device_action_validator,
     SCRIPT_ACTION_FIRE_EVENT: EVENT_SCHEMA,
     SCRIPT_ACTION_IF: _SCRIPT_IF_SCHEMA,
     SCRIPT_ACTION_PARALLEL: _SCRIPT_PARALLEL_SCHEMA,

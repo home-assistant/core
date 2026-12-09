@@ -1301,8 +1301,8 @@ async def test_cost_sensor_handle_heat(
 ) -> None:
     """Test heat cost with fixed or entity price across energy units."""
     energy_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: energy_unit,
-        ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: energy_unit,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
     }
     heat_source: dict[str, Any] = {
         "type": "heat",
@@ -1324,8 +1324,8 @@ async def test_cost_sensor_handle_heat(
             entity_energy_price,
             "0.5",
             {
-                ATTR_UNIT_OF_MEASUREMENT: f"EUR/{UnitOfEnergy.KILO_WATT_HOUR}",
-                ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: f"EUR/{UnitOfEnergy.KILO_WATT_HOUR}",
+                SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
             },
         )
 
