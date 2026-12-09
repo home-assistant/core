@@ -129,8 +129,12 @@ def _bridge_found(
     return False
 
 
-def _entry_status(entry: HomeKitConfigEntry) -> dict[str, Any]:
-    """Return the settings and pairing state of a bridge or accessory."""
+def _entry_status(entry: HomeKitConfigEntry, paused: bool) -> dict[str, Any]:
+    """Return the settings and pairing state of a bridge or accessory.
+
+    Its pairing is only known while it runs, so the status tells a stopped
+    one from one that is not paired.
+    """
     config = _with_name_and_port(entry_config(entry))
     status: dict[str, Any] = {
         "entry_id": entry.entry_id,
@@ -150,7 +154,8 @@ def _entry_status(entry: HomeKitConfigEntry) -> dict[str, Any]:
     entry_data = entry.runtime_data
     homekit = entry_data.homekit
     if homekit.status in (STATUS_READY, STATUS_WAIT):
-        status["status"] = "starting"
+        # Set up, but it does not start while Apple Home is paused
+        status["status"] = "paused" if paused else "starting"
     if homekit.status != STATUS_RUNNING or (driver := homekit.driver) is None:
         return status
     status["status"] = "running"
@@ -179,7 +184,7 @@ def _overview(hass: HomeAssistant, manager: AppleHomeManager) -> dict[str, Any]:
             continue
         bridges.append(
             {
-                **_entry_status(entry),
+                **_entry_status(entry, manager.paused),
                 "main": entry_id == data.main_bridge,
                 CONF_DEVICES: entry_config(entry).get(CONF_DEVICES, []),
                 "rules": manager.bridge_rules(entry_id).as_dict()
@@ -202,7 +207,7 @@ def _overview(hass: HomeAssistant, manager: AppleHomeManager) -> dict[str, Any]:
         "bridges": bridges,
         "accessories": [
             {
-                **_entry_status(entry),
+                **_entry_status(entry, manager.paused),
                 CONF_ENTITY_ID: accessory_entity_id(entry),
             }
             for entry in entries
