@@ -205,7 +205,8 @@
     "battery": 100,
     "version": "V6.3",
     "lockState": "unlock",
-    "calibrate": true
+    "calibrate": true,
+    "doorState": "open"
   },
   {
     "deviceId": "8F61D3B597A0",
