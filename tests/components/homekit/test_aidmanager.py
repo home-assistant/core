@@ -1,6 +1,7 @@
 """Tests for the HomeKit AID manager."""
 
 import os
+from typing import Any
 from unittest.mock import patch
 
 from fnv_hash_fast import fnv1a_32
@@ -801,3 +802,23 @@ async def test_accessory_type_survives_entity_renames(
     aid_storage.async_set_accessory_type("climate.renamed", None)
     assert aid_storage.get_accessory_type("climate.renamed") is None
     assert not aid_storage.accessory_types
+
+
+async def test_save_pending_saves_only_what_waits(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test saving what is pending writes nothing new, and saves a pending change."""
+    aid_storage = AccessoryAidStorage(hass, "entry")
+    await aid_storage.async_initialize()
+    key = get_aid_storage_filename_for_entry_id("entry")
+
+    await aid_storage.async_save_pending()
+    assert key not in hass_storage
+
+    aid = aid_storage.get_or_allocate_aid_for_entity_id("light.porch")
+    await aid_storage.async_save_pending()
+    assert hass_storage[key]["data"]["allocations"] == {"light.porch": aid}
+
+    hass_storage.pop(key)
+    await aid_storage.async_save_pending()
+    assert key not in hass_storage
