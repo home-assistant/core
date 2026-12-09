@@ -1,15 +1,26 @@
 """Assist Satellite intents."""
 
+import asyncio
 from typing import Final, override
 
 import probatio
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import TargetKey
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er, intent
 
-from .const import DOMAIN, AssistSatelliteEntityFeature
+from .const import (
+    DOMAIN,
+    AssistSatelliteEntityFeature,
+    AssistSatelliteService,
+    AssistSatelliteServiceArgument,
+)
 
 EXCLUDED_DOMAINS: Final[set[str]] = {"voip"}
+
+# Long enough to report errors that happen before playback starts, such as a
+# busy satellite. The rest of the broadcast runs in the background.
+ANNOUNCE_ERROR_TIMEOUT = 0.1
 
 
 async def async_setup_intents(hass: HomeAssistant) -> None:
@@ -49,6 +60,29 @@ def async_get_broadcast_entity_ids(
     return entity_ids
 
 
+async def async_broadcast(
+    hass: HomeAssistant,
+    message: str,
+    entity_ids: list[str],
+    context: Context | None,
+) -> None:
+    """Announce a message on the satellites without waiting for playback."""
+    announce_task = hass.async_create_task(
+        hass.services.async_call(
+            DOMAIN,
+            AssistSatelliteService.ANNOUNCE,
+            {AssistSatelliteServiceArgument.MESSAGE: message},
+            blocking=True,
+            context=context,
+            target={TargetKey.ENTITY_ID: entity_ids},
+        ),
+        f"{DOMAIN}_broadcast",
+    )
+    done, _ = await asyncio.wait({announce_task}, timeout=ANNOUNCE_ERROR_TIMEOUT)
+    if done:
+        announce_task.result()
+
+
 class BroadcastIntentHandler(intent.IntentHandler):
     """Broadcast a message."""
 
@@ -67,13 +101,8 @@ class BroadcastIntentHandler(intent.IntentHandler):
         hass = intent_obj.hass
         entity_ids = async_get_broadcast_entity_ids(hass, intent_obj.device_id)
 
-        await hass.services.async_call(
-            DOMAIN,
-            "announce",
-            {"message": intent_obj.slots["message"]["value"]},
-            blocking=True,
-            context=intent_obj.context,
-            target={"entity_id": entity_ids},
+        await async_broadcast(
+            hass, intent_obj.slots["message"]["value"], entity_ids, intent_obj.context
         )
 
         response = intent_obj.create_response()
