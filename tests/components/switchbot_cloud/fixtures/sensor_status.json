@@ -190,6 +190,15 @@
     "calibrate": true
   },
   {
+    "deviceId": "9072B4D84512",
+    "deviceType": "Smart Lock Nano",
+    "hubDeviceId": "FFFFFFFFFFF",
+    "battery": 100,
+    "version": "V6.3",
+    "lockState": "unlock",
+    "calibrate": true
+  },
+  {
     "deviceId": "8F61D3B597A0",
     "deviceType": "Smart Lock Pro",
     "hubDeviceId": "FFFFFFFFFFF",
