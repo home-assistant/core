@@ -1050,6 +1050,8 @@ class AppleHomeManager:
             or self.data.management != MANAGEMENT_AUTO
             or entry_id in self.data.bridges
         ):
+            # Back first, so it starts as one that takes nothing new
+            self._async_keep_unused_bridge(entry_id)
             await self.hass.config_entries.async_setup(entry_id)
             return False
         await self.async_remove_entry(entry_id)
@@ -1135,12 +1137,14 @@ class AppleHomeManager:
                 if not async_match_state(rules, state, lookup):
                     self.no_longer_matching.setdefault(entry_id, set()).add(entity_id)
 
-        # A disabled bridge does not run, so new entities go elsewhere
+        # A disabled bridge does not run, and one from before not converted
+        # yet does not start, so new entities go elsewhere
         order = [
             entry_id
             for entry_id in self._fill_order()
             if (entry := hass.config_entries.async_get_entry(entry_id))
             and entry.disabled_by is None
+            and CONF_RULES in entry.options
         ]
         self.waiting = {}
         # Nothing is shared before Apple Home is set up
