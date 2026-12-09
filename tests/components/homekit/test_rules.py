@@ -306,15 +306,39 @@ async def test_preview_rules(hass: HomeAssistant) -> None:
     }
 
     preview = async_preview_rules(
-        hass, Rules(domains=frozenset({"light"})), bridges, ["main", "other"], set()
+        hass,
+        Rules(domains=frozenset({"light", "media_player"})),
+        bridges,
+        ["main", "other"],
+        set(),
     )
 
     assert preview.added == ["light.porch"]
-    # One unavailable can look unsupported, so it is not judged
+    # One unavailable can look unsupported, so it is not judged on that
     assert preview.no_longer_matching == ["switch.fountain"]
+    # but the rules still decide on it, when they leave its domain out
+    preview = async_preview_rules(
+        hass, Rules(domains=frozenset({"light"})), bridges, ["main"], set()
+    )
+    assert preview.no_longer_matching == ["media_player.speaker"]
+    # or never share it
+    preview = async_preview_rules(
+        hass,
+        Rules(domains=frozenset({"light", "media_player"})).with_never(
+            ["media_player.speaker"]
+        ),
+        bridges,
+        ["main"],
+        set(),
+    )
+    assert preview.no_longer_matching == ["media_player.speaker"]
     # Only the bridges in scope are checked, and accessories are never added
     preview = async_preview_rules(
-        hass, Rules(domains=frozenset({"light"})), bridges, ["main"], {"light.porch"}
+        hass,
+        Rules(domains=frozenset({"light", "media_player"})),
+        bridges,
+        ["main"],
+        {"light.porch"},
     )
     assert preview.added == []
     assert preview.no_longer_matching == []

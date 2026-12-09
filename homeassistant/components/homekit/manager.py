@@ -1027,14 +1027,19 @@ class AppleHomeManager:
         """Remove a bridge that is not paired, returning whether it was.
 
         It stops first, so it cannot be paired while it is being removed; one
-        paired meanwhile starts again.
+        paired meanwhile, or that the user manages or that takes entities
+        again by then, starts again.
         """
         entry_data = loaded_entry_data(self.hass, entry_id)
         if entry_data is None or (driver := entry_data.homekit.driver) is None:
             return False
         if not await self.hass.config_entries.async_unload(entry_id):
             return False
-        if driver.state.paired:
+        if (
+            driver.state.paired
+            or self.data.management != MANAGEMENT_AUTO
+            or entry_id in self.data.bridges
+        ):
             await self.hass.config_entries.async_setup(entry_id)
             return False
         await self.async_remove_entry(entry_id)
