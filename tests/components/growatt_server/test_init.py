@@ -581,6 +581,7 @@ async def test_v1_api_unsupported_device_type(
         CONF_URL: "https://openapi.growatt.com/",
         "plant_id": "plant_123",
         CONF_AUTH_TYPE: AUTH_API_TOKEN,
+        CONF_NAME: "Test Plant",
     }
     mock_config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -607,6 +608,7 @@ async def test_v1_api_max_device_type_mapped_to_max(
     hass: HomeAssistant,
     mock_growatt_v1_api,
     caplog: pytest.LogCaptureFixture,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test V1 API maps MAX (type 4) devices to MAX handling."""
     config = {
@@ -614,6 +616,7 @@ async def test_v1_api_max_device_type_mapped_to_max(
         CONF_URL: "https://openapi.growatt.com/",
         "plant_id": "plant_123",
         CONF_AUTH_TYPE: AUTH_API_TOKEN,
+        CONF_NAME: "Test Plant",
     }
     mock_config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -646,6 +649,16 @@ async def test_v1_api_max_device_type_mapped_to_max(
     )
     mock_growatt_v1_api.min_detail.assert_not_called()
     assert "not supported in Open API V1" not in caplog.text
+    # MAX sensors are set up and report the max_last_data values.
+    for unique_id, expected in (
+        ("MOD123456-max_energy_today", "1.0"),
+        ("MOD123456-max_energy_total", "686.5"),
+    ):
+        entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == expected
 
 
 async def test_v1_api_max_rate_limited_keeps_last_values(
@@ -659,6 +672,7 @@ async def test_v1_api_max_rate_limited_keeps_last_values(
         CONF_URL: "https://openapi.growatt.com/",
         "plant_id": "plant_123",
         CONF_AUTH_TYPE: AUTH_API_TOKEN,
+        CONF_NAME: "Test Plant",
     }
     mock_config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -681,6 +695,8 @@ async def test_v1_api_max_rate_limited_keeps_last_values(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
+    # The refresh made a second MAX request, which was rate limited.
+    assert mock_growatt_v1_api.session.post.call_count == 2
     assert coordinator.last_update_success
     assert coordinator.data == {"eacToday": 1.0, "eacTotal": 686.5}
 
