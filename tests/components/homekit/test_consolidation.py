@@ -61,6 +61,23 @@ from homeassistant.components.homekit.consolidation import (
             ),
             id="bridge_over_its_limit_has_no_room",
         ),
+        pytest.param(
+            {
+                "main": ["light.a", "light.b", "light.c"],
+                "copy": ["light.a", "light.b", "light.c"],
+                "other": ["light.d", "light.e"],
+            },
+            3,
+            Consolidation(
+                entities={
+                    "main": ["light.a", "light.b", "light.c"],
+                    "other": ["light.d", "light.e"],
+                },
+                removed_bridges=["copy"],
+                dropped={"light.a", "light.b", "light.c"},
+            ),
+            id="copies_do_not_count",
+        ),
     ],
 )
 def test_plan_consolidation(

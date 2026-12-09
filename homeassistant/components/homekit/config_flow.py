@@ -149,10 +149,10 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="not_found")
         port = async_find_next_available_port(self.hass, DEFAULT_CONFIG_FLOW_PORT)
         title = state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) or entity_id
-        name = self._async_available_name(title)
         # A name in another script has no character mDNS takes
-        if not name.strip():
-            name = self._async_available_name(entity_id)
+        name = self._async_available_name(
+            title if mdns_name(title).strip() else entity_id
+        )
 
         entry_data = {
             CONF_PORT: port,

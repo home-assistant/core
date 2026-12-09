@@ -2,7 +2,7 @@
 
 import asyncio
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 from uuid import UUID
 
 from freezegun.api import FrozenDateTimeFactory
@@ -5074,3 +5074,170 @@ async def test_buttons_shared_before_stay_editable(
     )
 
     assert entry.options["devices"] == [doorbell.id]
+
+
+async def test_bridge_converted_on_a_retry_loses_its_repair(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test a bridge that converts when reloaded drops the repair that it is off."""
+    _set_states(hass)
+    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.homekit.manager.async_rules_from_legacy_config",
+        side_effect=ValueError("Unexpected filter"),
+    ):
+        await async_setup_homekit(hass)
+    issue_id = f"not_converted_{bridge.entry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    await hass.config_entries.async_reload(bridge.entry_id)
+    await hass.async_block_till_done()
+
+    assert CONF_RULES in bridge.options
+    assert bridge.runtime_data.homekit.status == STATUS_RUNNING
+    assert not issue_registry.async_get_issue(DOMAIN, issue_id)
+
+
+async def test_deleted_trigger_device_syncs_its_bridge(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test deleting a bridge's doorbell syncs it, though no entity changes."""
+    _set_states(hass)
+    doorbell = _add_device(hass, device_registry, "Doorbell")
+    main = await async_set_up_apple_home(hass, "recommended")
+    entry = hass.config_entries.async_get_entry(main)
+    assert entry is not None
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "devices": [doorbell.id]}
+    )
+    await hass.async_block_till_done()
+    await async_reconcile(hass, freezer)
+
+    with patch.object(HomeKit, "async_sync_bridged_entities") as sync:
+        device_registry.async_remove_device(doorbell.id)
+        await async_reconcile(hass, freezer)
+
+    sync.assert_called_once()
+
+
+async def test_take_over_stays_with_a_bridge_not_converted_yet(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test a known bridge without rules does not undo Home Assistant managing them.
+
+    Only a bridge that comes back next to Apple Home, like from a backup,
+    makes the user manage the bridges.
+    """
+    _set_states(hass)
+    main = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
+    )
+    main.add_to_hass(hass)
+    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
+    other.add_to_hass(hass)
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        main.entry_id,
+        {main.entry_id: ["light.kitchen", "light.porch"], other.entry_id: []},
+    )
+
+    await async_setup_homekit(hass)
+
+    assert hass.data[DATA_MANAGER].data.management == MANAGEMENT_AUTO
+
+
+async def test_taking_over_adds_nothing_a_disabled_bridge_picks(
+    hass: HomeAssistant, ws_client: AppleHomeClient, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a disabled bridge keeps what it shares, but its rules add nothing new."""
+    _set_states(hass)
+    main = _legacy_bridge("Main", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    main.add_to_hass(hass)
+    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
+    other.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    await hass.config_entries.async_set_disabled_by(
+        other.entry_id, ConfigEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set("switch.garden", "off")
+    await async_reconcile(hass, freezer)
+
+    await ws_client.command(type="homekit/management/set", management="auto")
+    await async_reconcile(hass, freezer)
+
+    bridges = hass.data[DATA_MANAGER].data.bridges
+    assert bridges[other.entry_id] == ["switch.fountain"]
+    assert not any("switch.garden" in entities for entities in bridges.values())
+
+
+@pytest.mark.usefixtures("bridge_size")
+async def test_extra_bridge_paired_while_it_is_removed_stays(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an empty bridge paired while it stops to be removed stays, and runs."""
+    entity_registry.async_get_or_create(
+        "switch", "demo", "fountain", suggested_object_id="fountain"
+    )
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    await async_reconcile(hass, freezer)
+    extra = (await ws_client.overview())["bridges"][1]["entry_id"]
+    entry = hass.config_entries.async_get_entry(extra)
+    assert entry is not None
+    unload = hass.config_entries.async_unload
+    # Kept as the bridge starts again, as a pairing on disk would be
+    paired = False
+
+    async def _paired_as_it_unloads(entry_id: str, **kwargs: Any) -> bool:
+        nonlocal paired
+        paired = paired or entry_id == extra
+        return await unload(entry_id, **kwargs)
+
+    entity_registry.async_remove("switch.fountain")
+    hass.states.async_remove("switch.fountain")
+    with (
+        patch.object(hass.config_entries, "async_unload", _paired_as_it_unloads),
+        patch(
+            "pyhap.state.State.paired",
+            new_callable=PropertyMock,
+            side_effect=lambda: paired,
+        ),
+    ):
+        await async_reconcile(hass, freezer)
+
+    assert hass.config_entries.async_get_entry(extra) is entry
+    assert entry.state is ConfigEntryState.LOADED
+    assert extra in hass.data[DATA_MANAGER].data.bridges
+
+
+async def test_rename_updates_every_accessory_of_the_entity(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a rename reaches each entry from before that pairs the entity."""
+    entity_registry.async_get_or_create(
+        "media_player", "demo", "tv", suggested_object_id="tv"
+    )
+    _set_states(hass)
+    first = _legacy_accessory("media_player.tv", 21070)
+    first.add_to_hass(hass)
+    second = _legacy_accessory("media_player.tv", 21071)
+    second.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    entity_registry.async_update_entity(
+        "media_player.tv", new_entity_id="media_player.living_room"
+    )
+    await hass.async_block_till_done()
+
+    for entry in (first, second):
+        assert entry.options[CONF_FILTER][CONF_INCLUDE_ENTITIES] == [
+            "media_player.living_room"
+        ]
