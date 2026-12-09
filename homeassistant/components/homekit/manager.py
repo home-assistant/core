@@ -44,6 +44,7 @@ from homeassistant.core import (
     valid_entity_id,
 )
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -227,8 +228,8 @@ class AppleHomeManager:
         # Bridges the user adds, one at a time, so a failed one does not
         # undo the switch to managing them that another made
         self._user_bridge_lock = asyncio.Lock()
-        # Rule and management requests, so a bridge that is not added does
-        # not undo one made while it was being added
+        # Rule, management and sharing requests, so a bridge that is not added
+        # does not undo one made while it was being added
         self._user_changes = 0
         self._debouncer = Debouncer(
             hass,
@@ -266,7 +267,18 @@ class AppleHomeManager:
         ):
             self._async_manage_manually()
         await self._async_take_entity_configs(
-            [*self.accessory_entries().values(), *bridges],
+            # Every entry pairing an entity, as setups from before can have
+            # more than one
+            [
+                *(
+                    entry
+                    for entry in self.hass.config_entries.async_entries(
+                        DOMAIN, include_ignore=False
+                    )
+                    if entry_is_accessory(entry)
+                ),
+                *bridges,
+            ],
             # Before Apple Home, an entry without options used the defaults
             with_defaults=not self._store.loaded_from_disk,
         )
@@ -1684,6 +1696,18 @@ class AppleHomeManager:
         async with self._lock:
             if management == data.management:
                 return
+            # Its rules become Apple Home's, which are not known before that
+            if (
+                management == MANAGEMENT_AUTO
+                and data.main_bridge
+                and (main := self.hass.config_entries.async_get_entry(data.main_bridge))
+                and CONF_RULES not in main.options
+            ):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="main_bridge_not_converted",
+                    translation_placeholders={"bridge": main.title},
+                )
             if management == MANAGEMENT_MANUAL:
                 self._async_manage_manually()
                 self._store.async_schedule_save()
@@ -1728,6 +1752,7 @@ class AppleHomeManager:
 
         Raises EntryNotCreated when there is no bridge to share it on.
         """
+        self._user_changes += 1
         # One at a time with pairing it on its own, which takes it off bridges
         async with self._accessory_locks.setdefault(entity_id, asyncio.Lock()):
             await self._async_share_entity(entity_id, share)
@@ -1862,8 +1887,10 @@ class AppleHomeManager:
         self.data.paused = not enabled
         await self._store.async_save()
         for entry in self.hass.config_entries.async_loaded_entries(DOMAIN):
-            # Setting up again starts it, or leaves it stopped while paused
-            await self.hass.config_entries.async_reload(entry.entry_id)
+            # Setting up again starts it, or leaves it stopped while paused;
+            # one removed meanwhile is skipped
+            with suppress(UnknownEntry):
+                await self.hass.config_entries.async_reload(entry.entry_id)
         if enabled:
             # Add the bridge that was held back while switched off
             self.async_schedule_reconcile()

@@ -5445,3 +5445,112 @@ async def test_camera_not_added_keeps_options_saved_meanwhile(
         CONF_NAME: "Porch",
         "video_codec": "copy",
     }
+
+
+async def test_renamed_main_bridge_keeps_its_pairing_reminder_current(
+    hass: HomeAssistant, ws_client: AppleHomeClient, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test the reminder to pair a bridge names it as it is called after taking over."""
+    _set_states(hass)
+    entry = _legacy_bridge(
+        "Living room bridge", 21063, {CONF_INCLUDE_DOMAINS: ["light"]}
+    )
+    entry.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    async_create_new_bridge_issue(hass, entry)
+
+    await ws_client.command(type="homekit/management/set", management="auto")
+
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"new_bridge_to_pair_{entry.entry_id}"
+    )
+    assert issue is not None
+    assert issue.translation_placeholders == {"bridge": entry.title}
+    assert entry.title != "Living room bridge"
+
+
+async def test_take_over_waits_for_the_main_bridge_to_convert(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test Home Assistant does not manage the bridges before the main one converted.
+
+    Its rules become Apple Home's, which would otherwise be empty.
+    """
+    _set_states(hass)
+    main = _legacy_bridge("Main", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    main.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.homekit.manager.async_rules_from_legacy_config",
+        side_effect=ValueError("Unexpected filter"),
+    ):
+        await async_setup_homekit(hass)
+
+    assert (
+        await ws_client.error(type="homekit/management/set", management="auto")
+        == "home_assistant_error"
+    )
+    assert hass.data[DATA_MANAGER].data.management == MANAGEMENT_MANUAL
+
+
+async def test_pausing_skips_an_entry_removed_meanwhile(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test pausing goes on past an entry removed while another reloads."""
+    _set_states(hass)
+    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first.add_to_hass(hass)
+    second = _legacy_accessory("media_player.tv", 21080)
+    second.add_to_hass(hass)
+    third = _legacy_bridge("Third", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
+    third.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    reload = hass.config_entries.async_reload
+
+    async def _remove_the_next(entry_id: str) -> bool:
+        if entry_id == first.entry_id:
+            await hass.config_entries.async_remove(second.entry_id)
+        return await reload(entry_id)
+
+    with patch.object(hass.config_entries, "async_reload", _remove_the_next):
+        await ws_client.command(type="homekit/set_enabled", enabled=False)
+
+    assert third.runtime_data.homekit.status != STATUS_RUNNING
+
+
+async def test_failed_bridge_keeps_sharing_changed_meanwhile(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a bridge not added does not undo stopping sharing while it was added."""
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    manager = hass.data[DATA_MANAGER]
+
+    async def _shared_meanwhile(*args: Any) -> None:
+        await manager.async_share_entity("light.kitchen", False)
+        raise EntryNotCreated("not_created")
+
+    with patch.object(manager, "async_create_bridge_entry", _shared_meanwhile):
+        await ws_client.error(type="homekit/bridge/create")
+
+    assert manager.data.management == MANAGEMENT_MANUAL
+
+
+async def test_stopped_accessory_does_not_wait_for_its_entity(
+    hass: HomeAssistant,
+) -> None:
+    """Test an accessory waiting for its entity stops waiting once unloaded."""
+    hass.states.async_set("media_player.speaker", "on")
+    accessory = _legacy_accessory("media_player.speaker", 21080)
+    accessory.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    assert accessory.runtime_data.homekit.start_stalled
+    await hass.config_entries.async_unload(accessory.entry_id)
+
+    hass.states.async_set(
+        "media_player.speaker",
+        "on",
+        {EntityStateAttribute.SUPPORTED_FEATURES: 384},
+    )
+    await hass.async_block_till_done()
+
+    assert accessory.state is ConfigEntryState.NOT_LOADED
