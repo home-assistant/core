@@ -133,6 +133,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         self._cached_hvac_mode = HVACMode.OFF
         self._cached_fan_mode: str | None = None
         self._cached_swing_mode = SWING_OFF
+        self._unavailable_logged = False
 
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, device.device_id or device.puid)},
@@ -787,7 +788,19 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         if not device_id:
             return
         device = self._coordinator.get_device(device_id)
-        if not device:
-            _LOGGER.warning("Device %s not found during sensor update", device_id)
+        self._log_availability(device)
         if not self._command_pending():
             super()._handle_coordinator_update()
+
+    def _log_availability(self, device: HisenseDeviceInfo | None) -> None:
+        """Log once when the device becomes unavailable or returns."""
+        unavailable = device is None or not device.is_online
+        if unavailable == self._unavailable_logged:
+            return
+        device_id = self._device_id
+        if unavailable:
+            reason = "it is no longer reported" if device is None else "it is offline"
+            _LOGGER.info("Device %s is unavailable because %s", device_id, reason)
+        else:
+            _LOGGER.info("Device %s is available again", device_id)
+        self._unavailable_logged = unavailable

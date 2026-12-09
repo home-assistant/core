@@ -1,6 +1,7 @@
 """Tests for the Hisense climate platform."""
 
 from datetime import timedelta
+import logging
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -299,6 +300,48 @@ async def test_handle_coordinator_update_under_cooldown(
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=6))
         await hass.async_block_till_done()
         mock_super.assert_called_once()
+
+
+async def test_unavailable_is_logged_once(
+    entity: HisenseClimate, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test availability changes are logged once."""
+    caplog.set_level(logging.INFO)
+
+    entity.coordinator.get_device.return_value = None
+    entity._handle_coordinator_update()
+    entity._handle_coordinator_update()
+
+    missing = [
+        record
+        for record in caplog.records
+        if record.name == "homeassistant.components.hisense_connectlife.climate"
+        and "no longer reported" in record.message
+    ]
+    assert len(missing) == 1
+    assert missing[0].levelno == logging.INFO
+
+    caplog.clear()
+    online = MagicMock()
+    online.is_online = True
+    entity.coordinator.get_device.return_value = online
+    entity._handle_coordinator_update()
+
+    assert "available again" in caplog.text
+
+    caplog.clear()
+    online.is_online = False
+    entity._handle_coordinator_update()
+    entity._handle_coordinator_update()
+
+    offline = [
+        record
+        for record in caplog.records
+        if record.name == "homeassistant.components.hisense_connectlife.climate"
+        and "offline" in record.message
+    ]
+    assert len(offline) == 1
+    assert offline[0].levelno == logging.INFO
 
 
 async def test_handle_coordinator_update_after_cooldown(entity) -> None:
