@@ -34,7 +34,7 @@ from homeassistant.components.conversation import (
 )
 from homeassistant.components.google_generative_ai_conversation.const import (
     DEFAULT_LIVE_NAME,
-    RECOMMENDED_LIVE_MODEL,
+    LIVE_MODEL,
     RECOMMENDED_LIVE_OPTIONS,
 )
 from homeassistant.components.google_generative_ai_conversation.entity import (
@@ -345,7 +345,7 @@ async def test_text_turn(
     mock_live_session.send_realtime_input.assert_not_awaited()
 
     kwargs = mock_live_connect.call_args.kwargs
-    assert kwargs["model"] == RECOMMENDED_LIVE_MODEL
+    assert kwargs["model"] == LIVE_MODEL
     config = kwargs["config"]
     assert config.response_modalities == [Modality.AUDIO]
     assert config.speech_config.voice_config.prebuilt_voice_config.voice_name == (

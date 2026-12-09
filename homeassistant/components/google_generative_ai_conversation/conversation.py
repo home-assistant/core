@@ -34,14 +34,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.ulid import ulid_now
 
 from . import GoogleGenerativeAIConfigEntry
-from .const import (
-    CONF_CHAT_MODEL,
-    CONF_VOICE,
-    DOMAIN,
-    LOGGER,
-    RECOMMENDED_LIVE_MODEL,
-    TIMEOUT_MILLIS,
-)
+from .const import CONF_VOICE, DOMAIN, LIVE_MODEL, LOGGER, TIMEOUT_MILLIS
 from .entity import (
     ERROR_GETTING_RESPONSE,
     MAX_TOOL_ITERATIONS,
@@ -158,7 +151,7 @@ class GoogleGenerativeAILiveConversationEntity(
         self, entry: GoogleGenerativeAIConfigEntry, subentry: ConfigSubentry
     ) -> None:
         """Initialize the agent."""
-        super().__init__(entry, subentry, RECOMMENDED_LIVE_MODEL)
+        super().__init__(entry, subentry, LIVE_MODEL)
         self._attr_supported_features = (
             conversation.ConversationEntityFeature.AUDIO_INPUT
             | conversation.ConversationEntityFeature.AUDIO_OUTPUT
@@ -199,7 +192,7 @@ class GoogleGenerativeAILiveConversationEntity(
                 async with asyncio.timeout(TIMEOUT_MILLIS / 1000):
                     session = await stack.enter_async_context(
                         self._genai_client.aio.live.connect(
-                            model=options.get(CONF_CHAT_MODEL, RECOMMENDED_LIVE_MODEL),
+                            model=LIVE_MODEL,
                             config=self._create_live_config(chat_log),
                         )
                     )

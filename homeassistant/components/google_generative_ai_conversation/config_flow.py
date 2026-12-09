@@ -62,7 +62,6 @@ from .const import (
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_CONVERSATION_OPTIONS,
     RECOMMENDED_HARM_BLOCK_THRESHOLD,
-    RECOMMENDED_LIVE_MODEL,
     RECOMMENDED_LIVE_OPTIONS,
     RECOMMENDED_MAX_TOKENS,
     RECOMMENDED_STT_MODEL,
@@ -81,9 +80,6 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-
-# Live models that only transcribe, translate or control robots
-LIVE_MODELS_EXCLUDED_WORDS = ("transcribe", "translate", "robotics")
 
 STEP_API_DATA_SCHEMA = probatio.Schema(
     {
@@ -390,6 +386,7 @@ async def google_generative_ai_config_option_schema(
                 ],
             )
         )
+        return schema
 
     schema.update(
         {
@@ -411,10 +408,10 @@ async def google_generative_ai_config_option_schema(
         )
         if (
             api_model.name
+            and ("tts" in api_model.name) == (subentry_type == "tts")
+            and "vision" not in api_model.name
             and api_model.supported_actions
-            and _supports_subentry_type(
-                api_model.name, api_model.supported_actions, subentry_type
-            )
+            and "generateContent" in api_model.supported_actions
         )
     ]
 
@@ -446,8 +443,6 @@ async def google_generative_ai_config_option_schema(
         default_model = RECOMMENDED_TTS_MODEL
     elif subentry_type == "stt":
         default_model = RECOMMENDED_STT_MODEL
-    elif subentry_type == "live":
-        default_model = RECOMMENDED_LIVE_MODEL
     else:
         default_model = RECOMMENDED_CHAT_MODEL
 
@@ -465,13 +460,6 @@ async def google_generative_ai_config_option_schema(
             ): SelectSelector(
                 SelectSelectorConfig(mode=SelectSelectorMode.DROPDOWN, options=models)
             ),
-        }
-    )
-    if subentry_type == "live":
-        return schema
-
-    schema.update(
-        {
             data_entry_flow.Optional(
                 CONF_TEMPERATURE,
                 description={"suggested_value": options.get(CONF_TEMPERATURE)},
@@ -582,18 +570,3 @@ async def google_generative_ai_config_option_schema(
         )
 
     return schema
-
-
-def _supports_subentry_type(
-    model: str, supported_actions: list[str], subentry_type: str
-) -> bool:
-    """Return whether a model can be used for a subentry type."""
-    if subentry_type == "live":
-        return "bidiGenerateContent" in supported_actions and not any(
-            word in model for word in LIVE_MODELS_EXCLUDED_WORDS
-        )
-    return (
-        ("tts" in model) == (subentry_type == "tts")
-        and "vision" not in model
-        and "generateContent" in supported_actions
-    )

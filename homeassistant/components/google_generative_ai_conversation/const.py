@@ -24,7 +24,7 @@ RECOMMENDED_CHAT_MODEL = "models/gemini-3.1-flash-lite"
 RECOMMENDED_STT_MODEL = RECOMMENDED_CHAT_MODEL
 RECOMMENDED_TTS_MODEL = "models/gemini-3.8-flash-tts"
 RECOMMENDED_IMAGE_MODEL = "models/gemini-2.5-flash-image"
-RECOMMENDED_LIVE_MODEL = "models/gemini-3.8-live"
+LIVE_MODEL = "models/gemini-4-live"
 CONF_TEMPERATURE = "temperature"
 RECOMMENDED_TEMPERATURE = 1.0
 CONF_TOP_P = "top_p"
@@ -75,7 +75,6 @@ RECOMMENDED_LIVE_OPTIONS = {
     CONF_PROMPT: llm.DEFAULT_INSTRUCTIONS_PROMPT,
     CONF_LLM_HASS_API: [llm.LLM_API_ASSIST],
     CONF_VOICE: RECOMMENDED_VOICE,
-    CONF_RECOMMENDED: True,
 }
 
 # See https://ai.google.dev/gemini-api/docs/speech-generation#voices

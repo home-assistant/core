@@ -36,7 +36,6 @@ from homeassistant.components.google_generative_ai_conversation.const import (
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_CONVERSATION_OPTIONS,
     RECOMMENDED_HARM_BLOCK_THRESHOLD,
-    RECOMMENDED_LIVE_MODEL,
     RECOMMENDED_LIVE_OPTIONS,
     RECOMMENDED_MAX_TOKENS,
     RECOMMENDED_STT_MODEL,
@@ -92,16 +91,6 @@ def get_models_pager():
     )
     model_38_flash_tts.name = "models/gemini-3.8-flash-tts"
 
-    model_38_live = Mock(
-        supported_actions=["bidiGenerateContent"],
-    )
-    model_38_live.name = "models/gemini-3.8-live"
-
-    model_35_transcribe_live = Mock(
-        supported_actions=["bidiGenerateContent"],
-    )
-    model_35_transcribe_live.name = "models/gemini-3.5-transcribe-live"
-
     async def models_pager():
         yield model_25_flash
         yield model_20_flash
@@ -109,8 +98,6 @@ def get_models_pager():
         yield model_15_pro
         yield model_31_flash_tts
         yield model_38_flash_tts
-        yield model_38_live
-        yield model_35_transcribe_live
 
     return models_pager()
 
@@ -359,17 +346,6 @@ async def test_creating_subentry(
                 CONF_HATE_BLOCK_THRESHOLD: "BLOCK_MEDIUM_AND_ABOVE",
                 CONF_SEXUAL_BLOCK_THRESHOLD: "BLOCK_MEDIUM_AND_ABOVE",
                 CONF_DANGEROUS_BLOCK_THRESHOLD: "BLOCK_MEDIUM_AND_ABOVE",
-            },
-        ),
-        (
-            "live",
-            RECOMMENDED_LIVE_MODEL,
-            {
-                CONF_PROMPT: "You are Mario",
-                CONF_LLM_HASS_API: ["assist"],
-                CONF_VOICE: "kore",
-                CONF_RECOMMENDED: False,
-                CONF_CHAT_MODEL: RECOMMENDED_LIVE_MODEL,
             },
         ),
     ],
@@ -940,45 +916,38 @@ async def test_reconfigure_conversation_subentry_llm_api_schema(
     ] == expected_options
 
 
-@pytest.mark.parametrize(
-    ("subentry_type", "expected_models"),
-    [
-        pytest.param(
-            "conversation",
-            [
-                "models/gemini-1.5-flash-latest",
-                "models/gemini-1.5-pro-latest",
-                "models/gemini-2.0-flash",
-                "models/gemini-3.1-flash-lite",
-            ],
-            id="conversation",
-        ),
-        pytest.param("live", ["models/gemini-3.8-live"], id="live"),
-    ],
-)
-async def test_subentry_models(
+async def test_creating_live_subentry(
     hass: HomeAssistant,
     mock_init_component: None,
     mock_config_entry: MockConfigEntry,
-    subentry_type: str,
-    expected_models: list[str],
 ) -> None:
-    """Test only Live models that hold a conversation are offered for Live agents."""
-    with patch(
-        "google.genai.models.AsyncModels.list",
-        return_value=get_models_pager(),
-    ):
+    """Test a Live agent has a voice, and no model to select."""
+    with patch("google.genai.models.AsyncModels.list") as mock_list_models:
         result = await hass.config_entries.subentries.async_init(
-            (mock_config_entry.entry_id, subentry_type),
+            (mock_config_entry.entry_id, "live"),
             context={"source": config_entries.SOURCE_USER},
         )
 
     assert result["type"] is FlowResultType.FORM
-    schema_dict = result["data_schema"].schema
-    chat_model_key = next(key for key in schema_dict if key.schema == CONF_CHAT_MODEL)
-    assert [
-        opt["value"] for opt in schema_dict[chat_model_key].config["options"]
-    ] == expected_models
+    assert {key.schema for key in result["data_schema"].schema} == {
+        CONF_NAME,
+        CONF_PROMPT,
+        CONF_LLM_HASS_API,
+        CONF_VOICE,
+    }
+    mock_list_models.assert_not_called()
+
+    options = {
+        CONF_PROMPT: "You are Mario",
+        CONF_LLM_HASS_API: ["assist"],
+        CONF_VOICE: "kore",
+    }
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_NAME: "Mock name", **options}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == options
 
 
 async def test_subentry_chat_model_labels_keep_the_full_model_id(
