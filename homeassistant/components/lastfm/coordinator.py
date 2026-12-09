@@ -194,12 +194,21 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
             "top tracks",
             lambda: user.get_top_tracks(limit=1),
         )
+        now_playing_read_succeeded = False
+
+        def get_now_playing() -> Track | None:
+            nonlocal now_playing_read_succeeded
+            result = user.get_now_playing()
+            now_playing_read_succeeded = True
+            return result
+
         now_playing = self._get_read_data(
             username,
             "now playing",
-            user.get_now_playing,
+            get_now_playing,
             allow_hidden=True,
         )
+
         try:
             last_tracks = self._get_read_data(
                 username,
@@ -211,7 +220,7 @@ class LastFMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LastFMUserData
         except PyLastError:
             return None
 
-        if now_playing is not None and last_tracks is not None:
+        if now_playing_read_succeeded and last_tracks is not None:
             self._warned_hidden_users.discard(username)
 
         top_track = None

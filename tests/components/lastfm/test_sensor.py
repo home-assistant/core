@@ -141,6 +141,45 @@ async def test_sensor_recovers_after_pro_error(
     assert caplog.messages.count(warning) == 1
 
 
+async def test_hidden_listening_warning_resets_after_successful_idle_read(
+    setup_integration: ComponentSetup,
+    config_entry: MockConfigEntry,
+    default_user: MockUser,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test hidden-listening warning resets after a successful idle read."""
+    await setup_integration(config_entry, default_user)
+    coordinator = config_entry.runtime_data
+
+    error = WSError(
+        LastFMNetwork(
+            api_key=API_KEY,
+            api_secret=API_SECRET,
+            session_key=SESSION_KEY,
+        ),
+        "17",
+        "Login required",
+    )
+    warning = (
+        "LastFM user testaccount1 has hidden their recent listening information "
+        "(https://www.last.fm/settings/privacy)"
+    )
+
+    with (
+        patch.object(coordinator._client, "get_user", return_value=default_user),
+        patch.object(default_user, "get_now_playing", side_effect=[error, None, error]),
+        patch.object(default_user, "get_recent_tracks", side_effect=[error, [], error]),
+    ):
+        coordinator._get_user_data("testaccount1")
+        assert caplog.messages.count(warning) == 1
+
+        coordinator._get_user_data("testaccount1")
+        assert caplog.messages.count(warning) == 1
+
+        coordinator._get_user_data("testaccount1")
+        assert caplog.messages.count(warning) == 2
+
+
 async def test_sensor_now_playing_with_hidden_listening_information(
     hass: HomeAssistant,
     setup_integration: ComponentSetup,
