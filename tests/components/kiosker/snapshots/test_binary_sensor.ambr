@@ -60,7 +60,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('kiosker', 'A98BE1CE-5FE7-4A8D-B2C3-123456789ABC')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'binary_sensor',
     'entity_category': None,
     'entity_id': 'binary_sensor.kiosker_a98be1ce_blackout_dismissible',
