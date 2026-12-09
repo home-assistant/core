@@ -1036,6 +1036,65 @@ async def test_long_outage_keeps_hours_until_restart(
     )
 
 
+async def test_missed_refreshes_backfill_hours_before_the_window(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test hours that left the window while every refresh failed are rewritten."""
+    freezer.move_to(NOW)
+    await setup_and_import(hass, config_entry, freezer)
+    hour_fetch = mock_sense.get_hourly_trends.side_effect
+    mock_sense.get_hourly_trends.side_effect = SenseAPIException("boom")
+    freezer.move_to("2026-01-15 12:05:00+00:00")
+    await trigger_trend_refresh(hass, freezer)
+
+    mock_sense.get_hourly_trends.side_effect = hour_fetch
+    freezer.move_to("2026-01-15 17:05:00+00:00")
+    for offset in range(10, 17):
+        await seed_compiled_hour(
+            hass, dt_util.parse_datetime(f"2026-01-15 {offset:02}:00:00+00:00")
+        )
+    await trigger_trend_refresh(hass, freezer)
+    await async_wait_recording_done(hass)
+
+    assert await get_sums(hass, USAGE) == pytest.approx(
+        [HOURLY_ENERGY["usage"] * count for count in range(1, 14)]
+    )
+
+
+async def test_long_outage_while_running_keeps_recorder_rows(
+    hass: HomeAssistant,
+    mock_sense: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test refreshes failing for too long to backfill leave the recorder's rows."""
+    freezer.move_to(NOW)
+    await setup_and_import(hass, config_entry, freezer)
+    now = "2026-01-17 10:05:00+00:00"
+    # The recorder kept compiling every hour since the last import.
+    async_import_statistics(
+        hass,
+        seed_metadata(USAGE),
+        [
+            StatisticData(
+                start=window()[-1] + timedelta(hours=offset), state=1.0, sum=1000.0
+            )
+            for offset in range(1, 49)
+        ],
+    )
+    await async_wait_recording_done(hass)
+
+    freezer.move_to(now)
+    await trigger_trend_refresh(hass, freezer)
+    await async_wait_recording_done(hass)
+
+    rows = (await get_stats(hass, [USAGE], window(now)[0]))[USAGE]
+    assert [row["sum"] for row in rows] == [1000.0] * WINDOW_HOURS
+
+
 @pytest.mark.parametrize(
     ("time_zone", "netted", "hidden"),
     [

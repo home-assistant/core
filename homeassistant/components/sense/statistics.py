@@ -126,13 +126,8 @@ class SenseStatistics:
         self._not_before: datetime | None = None
         self._lock = asyncio.Lock()
 
-    async def _async_load(self, window_end: datetime) -> None:
-        """Find where the imports before the last restart stopped.
-
-        The recorder books an outage's energy into the hour it came back in, so the
-        hours since the last import are rewritten together. An outage too long for
-        that is left as the recorder wrote it.
-        """
+    async def _async_load(self) -> None:
+        """Restore the import progress and netted readings from before the restart."""
         self._loaded = True
         if (data := await self._store.async_load()) is None:
             return
@@ -146,11 +141,7 @@ class SenseStatistics:
         )
         if (last_imported := dt_util.parse_datetime(data["last_imported"])) is None:
             return
-        resume = last_imported + timedelta(hours=1)
-        if window_end - resume > timedelta(hours=WINDOW_HOURS + MAX_BACKFILL_HOURS):
-            self._not_before = window_end + timedelta(hours=1)
-        else:
-            self._resume = resume
+        self._resume = last_imported + timedelta(hours=1)
 
     async def async_import(self) -> None:
         """Fetch any hours still missing from the window and rewrite it."""
@@ -158,19 +149,26 @@ class SenseStatistics:
             await self._async_import()
 
     async def _async_import(self) -> None:
-        """Fetch any hours still missing from the window and rewrite it."""
+        """Fetch any hours still missing from the window and rewrite it.
+
+        The recorder books an outage's energy into the hour it came back in, so the
+        hours since the last import are rewritten together. An outage too long for
+        that is left as the recorder wrote it.
+        """
         now = dt_util.utcnow()
         window_end = _as_utc_hour(now)
         window = _hours_between(window_end - timedelta(hours=WINDOW_HOURS), window_end)
         if not self._loaded:
-            await self._async_load(window_end)
+            await self._async_load()
+        if self._resume is not None and window_end - self._resume > timedelta(
+            hours=WINDOW_HOURS + MAX_BACKFILL_HOURS
+        ):
+            self._resume = None
+            self._not_before = window_end + timedelta(hours=1)
 
         first = window[0]
         if self._resume is not None:
-            first = max(
-                min(first, self._resume),
-                window[0] - timedelta(hours=MAX_BACKFILL_HOURS),
-            )
+            first = min(first, self._resume)
         missing = [
             hour
             for hour in _hours_between(first, window_end)
@@ -196,15 +194,15 @@ class SenseStatistics:
             self._hourly.pop(window[-1], None)
             self._grid.discard(window[-1])
         if written_until is not None:
-            self._resume = (
-                None
-                if written_until >= hours[-1]
-                else written_until + timedelta(hours=1)
-            )
+            self._resume = written_until + timedelta(hours=1)
+            if now.minute < TREND_UPDATE_MINUTES[0]:
+                self._resume = min(self._resume, window[-1])
             # An evicted hour is still unsettled, so it is not counted as imported.
             if settled_hours := [
                 hour for hour in hours if hour <= written_until and hour in self._hourly
             ]:
+                # The imports are only queued, so the progress must not outrun them.
+                await get_instance(self._hass).async_block_till_done()
                 await self._store.async_save(
                     {
                         "last_imported": settled_hours[-1].isoformat(),
