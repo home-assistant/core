@@ -29,6 +29,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import PRECISION_TENTHS, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.unit_conversion import TemperatureConverter
@@ -565,6 +566,15 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
             )
         return min(max(temp, min_temp), max_temp)
 
+    def _setpoint_to_native(self, setpoint: ZwaveValue, temp: float) -> float:
+        """Convert a temperature in the setpoint's unit to the entity's native unit."""
+        setpoint_unit = _get_temperature_unit(setpoint) or self.native_temperature_unit
+        if setpoint_unit == self.native_temperature_unit:
+            return temp
+        return TemperatureConverter.convert(
+            temp, setpoint_unit, self.native_temperature_unit
+        )
+
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
@@ -594,16 +604,30 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
             target_temp_high: float | None = kwargs.get(
                 ClimateServiceArgument.TARGET_TEMP_HIGH
             )
-            if target_temp_low is not None:
-                await self._async_set_value(
-                    setpoint_low,
-                    self._convert_setpoint_temperature(setpoint_low, target_temp_low),
-                )
-            if target_temp_high is not None:
-                await self._async_set_value(
-                    setpoint_high,
-                    self._convert_setpoint_temperature(setpoint_high, target_temp_high),
-                )
+            converted_low = (
+                self._convert_setpoint_temperature(setpoint_low, target_temp_low)
+                if target_temp_low is not None
+                else None
+            )
+            converted_high = (
+                self._convert_setpoint_temperature(setpoint_high, target_temp_high)
+                if target_temp_high is not None
+                else None
+            )
+            if converted_low is not None and converted_high is not None:
+                # Each setpoint is clamped to its own limits and may use its own
+                # unit, so the range can invert after the service validated it.
+                if self._setpoint_to_native(
+                    setpoint_low, converted_low
+                ) > self._setpoint_to_native(setpoint_high, converted_high):
+                    raise ServiceValidationError(
+                        translation_domain=CLIMATE_DOMAIN,
+                        translation_key="low_temp_higher_than_high_temp",
+                    )
+            if converted_low is not None:
+                await self._async_set_value(setpoint_low, converted_low)
+            if converted_high is not None:
+                await self._async_set_value(setpoint_high, converted_high)
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
