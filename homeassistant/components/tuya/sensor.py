@@ -1020,6 +1020,19 @@ SENSORS: dict[DeviceCategory, tuple[TuyaSensorEntityDescription, ...]] = {
             translation_key="air_quality",
         ),
     ),
+    DeviceCategory.KT: (
+        TuyaSensorEntityDescription(
+            key=DPCode.TEMP_SET_BEER,
+            translation_key="beer_zone_target_temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.TEMP_CURRENT_BEER,
+            translation_key="beer_zone_temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+    ),
     DeviceCategory.LDCG: (
         TuyaSensorEntityDescription(
             key=DPCode.BRIGHT_STATE,
