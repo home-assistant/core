@@ -42,6 +42,9 @@ ALL_DOMAIN_EXCLUDE_ATTRS: set[str] = {
     EntityStateAttribute.SUPPORTED_FEATURES,
 }
 
+# Domains with states that have no use as history
+UNRECORDED_DOMAINS: frozenset[str] = frozenset({"forecast"})
+
 KEEPALIVE_TIME = 30
 
 CONTEXT_ID_AS_BINARY_SCHEMA_VERSION = 36

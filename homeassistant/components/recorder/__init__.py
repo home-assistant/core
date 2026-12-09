@@ -36,6 +36,7 @@ from .const import (
     CONF_DB_INTEGRITY_CHECK,
     DOMAIN,
     INTEGRATION_PLATFORM_METHODS,
+    UNRECORDED_DOMAINS,
     SupportedDialect,
 )
 from .core import Recorder
@@ -159,7 +160,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the recorder."""
     conf = config[DOMAIN]
     _filter = convert_include_exclude_filter(conf)
-    entity_filter = None if _filter.empty_filter else _filter.get_filter()
+    config_filter = None if _filter.empty_filter else _filter.get_filter()
+
+    def entity_filter(entity_id: str) -> bool:
+        """Return if the entity is recorded."""
+        return entity_id.partition(".")[0] not in UNRECORDED_DOMAINS and (
+            config_filter is None or config_filter(entity_id)
+        )
+
     auto_purge = conf[CONF_AUTO_PURGE]
     auto_repack = conf[CONF_AUTO_REPACK]
     keep_days = conf[CONF_PURGE_KEEP_DAYS]
