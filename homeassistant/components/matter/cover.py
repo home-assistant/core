@@ -597,10 +597,10 @@ class MatterCover(MatterEntity, CoverEntity):
         )
         self._attr_is_opening = False
         self._attr_is_closing = False
-        if self._write_state_debouncer is not None:
-            self._write_state_debouncer.async_schedule_call()
-        else:
-            self.async_write_ha_state()
+        # the timer is only ever armed once added to hass, which is also
+        # when the debouncer is created, and cancelled before it is torn down
+        assert self._write_state_debouncer is not None
+        self._write_state_debouncer.async_schedule_call()
 
     @override
     async def async_will_remove_from_hass(self) -> None:

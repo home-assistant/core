@@ -1160,6 +1160,34 @@ async def test_cover_reports_target_ahead_of_travel(
 
 
 @pytest.mark.parametrize(
+    "attributes",
+    [{"1/258/11": 10000, "1/258/14": 10000, "1/258/10": 0b1010}],
+)
+@pytest.mark.parametrize(
+    ("node_fixture", "entity_id"),
+    [
+        ("mock_window_covering_pa_lift", "cover.longan_link_wncv_da01"),
+    ],
+)
+async def test_cover_moving_status_masked_at_startup(
+    hass: HomeAssistant,
+    matter_node: MatterNode,
+    entity_id: str,
+) -> None:
+    """Test a moving status already stuck at interview time is masked immediately.
+
+    No fallback timer can be scheduled before the entity is added to hass, so
+    a device already stuck this way at interview time (e.g. a bridge that
+    was moving before Home Assistant started) resolves to the position-
+    derived state right away instead of waiting out the timeout.
+    """
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == CoverState.CLOSED
+
+
+@pytest.mark.parametrize(
     ("node_fixture", "entity_id"),
     [
         ("mock_window_covering_pa_lift", "cover.longan_link_wncv_da01"),
