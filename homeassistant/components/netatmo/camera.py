@@ -132,6 +132,11 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Return a still image response from the camera."""
+        if not self._is_power_ok:
+            _LOGGER.debug(
+                "Camera %s is not powered, cannot fetch live image", self.device.name
+            )
+            return None
         try:
             return cast(bytes, await self.device.async_get_live_snapshot())
         except CAMERA_ERRORS as err:
@@ -151,8 +156,8 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
     @property
     @override
     def is_on(self) -> bool:
-        """Return true if effective monitoring is possible for the camera (power allows)."""
-        return self._monitoring and self._is_power_ok
+        """Return whether monitoring is enabled."""
+        return self._is_monitoring and super().is_on
 
     @property
     @override
@@ -230,8 +235,13 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
         return events
 
     @override
-    async def stream_source(self) -> str:
+    async def stream_source(self) -> str | None:
         """Return the stream source."""
+        if not self._is_power_ok:
+            _LOGGER.debug(
+                "Camera %s is not powered, cannot fetch live stream", self.device.name
+            )
+            return None
         if self.device.is_local:
             await self.device.async_update_camera_urls()
 
@@ -452,12 +462,6 @@ class NetatmoCamera(NetatmoBaseCamera):
 
     @property
     @override
-    def is_on(self) -> bool:
-        """Return whether monitoring is enabled and power allows it."""
-        return self._is_monitoring and super().is_on
-
-    @property
-    @override
     def motion_detection_enabled(self) -> bool:
         """Return motion detection state derived directly from camera state."""
         return self._is_monitoring
@@ -474,16 +478,6 @@ class NetatmoCamera(NetatmoBaseCamera):
     async def async_turn_off(self) -> None:
         """Turn off camera."""
         async with self._lock:
-            if not self._is_power_ok:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="camera_power_issue",
-                    translation_placeholders={
-                        "device_type": self.device_type,
-                        "device_name": self.device.name,
-                        "alim_status": str(self.device.alim_status),
-                    },
-                )
             try:
                 await self.device.async_monitoring_off()
                 self._override_on = False
@@ -495,16 +489,6 @@ class NetatmoCamera(NetatmoBaseCamera):
     async def async_turn_on(self) -> None:
         """Turn on camera."""
         async with self._lock:
-            if not self._is_power_ok:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="camera_power_issue",
-                    translation_placeholders={
-                        "device_type": self.device_type,
-                        "device_name": self.device.name,
-                        "alim_status": str(self.device.alim_status),
-                    },
-                )
             try:
                 await self.device.async_monitoring_on()
                 self._override_on = True

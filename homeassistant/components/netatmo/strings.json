@@ -174,9 +174,6 @@
     }
   },
   "exceptions": {
-    "camera_power_issue": {
-      "message": "Power supply issue detected on {device_type} <{device_name}> (status: {alim_status})."
-    },
     "entry_not_loaded": {
       "message": "The Netatmo integration is not loaded. Please set it up before calling this action."
     },
