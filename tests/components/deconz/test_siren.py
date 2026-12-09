@@ -1,19 +1,23 @@
 """deCONZ switch platform tests."""
 
 from collections.abc import Callable
+from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import snapshot_platform
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.siren import (
     DOMAIN as SIREN_DOMAIN,
     SirenService,
     SirenServiceArgument,
 )
-from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
+from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
-from .conftest import WebsocketDataType
+from .conftest import ConfigEntryFactoryType, WebsocketDataType
 
 
 @pytest.mark.parametrize(
@@ -27,15 +31,18 @@ from .conftest import WebsocketDataType
         }
     ],
 )
-@pytest.mark.usefixtures("config_entry_setup")
 async def test_sirens(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry_factory: ConfigEntryFactoryType,
     light_ws_data: WebsocketDataType,
     mock_put_request: Callable[[str, str], AiohttpClientMocker],
 ) -> None:
     """Test that siren entities are created."""
-    assert len(hass.states.async_all()) == 1
-    assert hass.states.get("siren.warning_device").state == STATE_ON
+    with patch("homeassistant.components.deconz.PLATFORMS", [Platform.SIREN]):
+        config_entry = await config_entry_factory()
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await light_ws_data({"state": {"alert": None}})
     assert hass.states.get("siren.warning_device").state == STATE_OFF
