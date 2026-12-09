@@ -59,7 +59,7 @@ from .vad import VoiceActivityTimeout, VoiceCommandSegmenter
 if TYPE_CHECKING:
     from hassil.recognize import RecognizeResult
 
-    from .run import _PipelineProcessorRequest
+    from .run import PipelineInput
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -949,14 +949,14 @@ class _DefaultPipelineProcessor:
             override_media_path=override_media_path,
         )
 
-    async def async_execute(self, request: _PipelineProcessorRequest) -> None:
+    async def async_execute(self, request: PipelineInput) -> None:
         """Run the configured default pipeline stages."""
         try:
             await self._async_execute(request)
         finally:
             await self._audio_input.async_close_run()
 
-    async def _async_execute(self, request: _PipelineProcessorRequest) -> None:
+    async def _async_execute(self, request: PipelineInput) -> None:
         """Run the stages."""
         current_stage: PipelineStage | None = self.host.start_stage
         stt_audio_buffer: list[EnhancedAudioChunk] = []
@@ -1048,7 +1048,7 @@ class _DefaultPipelineProcessor:
                         assert tts_input is not None
                         await self.text_to_speech(tts_input)
 
-    async def async_validate(self, request: _PipelineProcessorRequest) -> None:
+    async def async_validate(self, request: PipelineInput) -> None:
         """Validate pipeline input and prepare the default stages."""
         if self.host.start_stage in (PipelineStage.WAKE_WORD, PipelineStage.STT):
             if self.host.pipeline.stt_engine is None:

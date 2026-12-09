@@ -36,7 +36,7 @@ from .response_audio import (
 )
 
 if TYPE_CHECKING:
-    from .run import _PipelineProcessorRequest
+    from .run import PipelineInput
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -134,7 +134,7 @@ class _AgentPipelineProcessor:
             self.response_audio.delete()
             self.response_audio = None
 
-    async def async_validate(self, request: _PipelineProcessorRequest) -> None:
+    async def async_validate(self, request: PipelineInput) -> None:
         """Validate the run input and prepare the response audio."""
         self._conversation_data = async_get_pipeline_conversation_data(
             self.host.hass, request.session
@@ -202,14 +202,14 @@ class _AgentPipelineProcessor:
                 message=f"Response audio does not support options {options}: {err}",
             ) from err
 
-    async def async_execute(self, request: _PipelineProcessorRequest) -> None:
+    async def async_execute(self, request: PipelineInput) -> None:
         """Run the stages of the run."""
         try:
             await self._async_run_stages(request)
         finally:
             await self._audio_input.async_close_run()
 
-    async def _async_run_stages(self, request: _PipelineProcessorRequest) -> None:
+    async def _async_run_stages(self, request: PipelineInput) -> None:
         """Run the stages."""
         if self.host.start_stage == PipelineStage.STT:
             if TYPE_CHECKING:

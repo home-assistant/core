@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable, Callable, Generator
 from contextvars import ContextVar
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import replace
 import io
 from pathlib import Path
 from typing import Any
@@ -63,7 +63,6 @@ from homeassistant.components.assist_pipeline.pipeline import (
     async_get_pipelines,
     async_update_pipeline,
 )
-from homeassistant.components.assist_pipeline.run import _PipelineProcessorRequest
 from homeassistant.components.llm import LLMTools
 from homeassistant.components.tts import TextToSpeechCommonOption
 from homeassistant.const import MATCH_ALL, EntityStateAttribute
@@ -878,14 +877,8 @@ async def test_pipeline_run_delegates_to_processor(
 
     await pipeline_input.execute(validate=True)
 
-    validate_request = processor.async_validate.await_args.args[0]
-    execute_request = processor.async_execute.await_args.args[0]
-    assert isinstance(validate_request, _PipelineProcessorRequest)
-    assert validate_request == execute_request
-    assert validate_request.session is pipeline_input.session
-    assert validate_request.intent_input == pipeline_input.intent_input
-    with pytest.raises(FrozenInstanceError):
-        validate_request.intent_input = "changed"
+    assert processor.async_validate.await_args.args[0] is pipeline_input
+    assert processor.async_execute.await_args.args[0] is pipeline_input
     assert [event.type for event in events] == [
         PipelineEventType.RUN_START,
         PipelineEventType.RUN_END,

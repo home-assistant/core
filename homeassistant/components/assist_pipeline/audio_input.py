@@ -20,7 +20,7 @@ from .models import PipelineEvent, PipelineEventType, PipelineStage
 from .vad import AudioBuffer, chunk_samples
 
 if TYPE_CHECKING:
-    from .run import _PipelineProcessorRequest
+    from .run import PipelineInput
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,7 +78,7 @@ class AudioInput:
             )
 
     async def async_open(
-        self, request: _PipelineProcessorRequest
+        self, request: PipelineInput
     ) -> AsyncIterable[EnhancedAudioChunk] | None:
         """Return the processed audio, or None if its wake word was refused."""
         stt_stream = request.stt_stream
@@ -155,7 +155,7 @@ class AudioInput:
 
     async def _async_start_audio_run(
         self,
-        request: _PipelineProcessorRequest,
+        request: PipelineInput,
         audio_stream: AsyncIterable[bytes],
     ) -> voice_support.AudioRun | None:
         """Open an audio run over the stream, or None to go on without one."""
