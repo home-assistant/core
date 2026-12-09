@@ -6,6 +6,7 @@ from dataclasses import replace
 from functools import partial
 from http import HTTPStatus
 import io
+from pathlib import Path
 import socket
 import struct
 from typing import Any
@@ -54,6 +55,7 @@ from homeassistant.components.assist_satellite.entity import AssistSatelliteStat
 from homeassistant.components.esphome.assist_satellite import (
     EsphomeAssistSatellite,
     VoiceAssistantUDPServer,
+    async_get_custom_wake_words,
 )
 from homeassistant.components.esphome.const import NO_WAKE_WORD
 from homeassistant.components.select import DOMAIN as SELECT_DOMAIN, SelectService
@@ -2480,6 +2482,20 @@ async def test_custom_wake_words(
     # Check non-existent wake word
     req = await http_client.get("/api/esphome/wake_words/wrong_wake_word.json")
     assert req.status == HTTPStatus.NOT_FOUND
+
+
+async def test_custom_wake_word_malformed_config(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """Test a custom wake word with a config that is not JSON is skipped."""
+    (tmp_path / "malformed.json").write_text("not JSON")
+    (tmp_path / "malformed.tflite").write_bytes(b"test")
+
+    with patch(
+        "homeassistant.components.esphome.assist_satellite.WAKE_WORDS_DIR_NAME",
+        str(tmp_path),
+    ):
+        assert await async_get_custom_wake_words(hass) == {}
 
 
 async def test_multichannel_audio(

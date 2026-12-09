@@ -1080,7 +1080,14 @@ def _get_custom_wake_words(
             continue
 
         with open(config_path, encoding="utf-8") as config_file:
-            config_dict = json.load(config_file)
+            try:
+                config_dict = json.load(config_file)
+            except ValueError as err:
+                _LOGGER.debug(
+                    "Invalid wake word config: path=%s, error=%s", config_path, err
+                )
+                continue
+
             try:
                 config = _WAKE_WORD_CONFIG_SCHEMA(config_dict)
             except probatio.Invalid as err:
