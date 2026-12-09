@@ -18,7 +18,7 @@ from homeassistant.const import CONF_PASSWORD, CONF_TOKEN, CONF_URL, CONF_USERNA
 from homeassistant.core import HomeAssistant
 
 
-def _mock_max_api(mock_v1_api) -> None:
+def _mock_max_api(mock_v1_api: Mock) -> None:
     """Mock the MAX endpoint called through the library session.
 
     The library has no MAX device class yet, so the coordinator posts to
@@ -45,7 +45,7 @@ def _mock_max_api(mock_v1_api) -> None:
         },
     }
 
-    def _process_response(response, _operation_name=""):
+    def _process_response(response: dict, _operation_name: str = "") -> dict:
         return response["data"]
 
     mock_v1_api.process_response.side_effect = _process_response
