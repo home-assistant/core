@@ -5335,3 +5335,98 @@ async def test_extra_bridge_the_user_manages_while_it_is_removed_stays(
     assert hass.config_entries.async_get_entry(extra) is entry
     assert entry.state is ConfigEntryState.LOADED
     assert extra in manager.data.bridges
+
+
+async def test_unsupported_entity_is_rechecked_only_when_it_could_change(
+    hass: HomeAssistant,
+) -> None:
+    """Test a stalled accessory looks up its type only when its attributes change.
+
+    The lookup logs an error for an unsupported entity each time.
+    """
+    hass.states.async_set("media_player.speaker", "on")
+    accessory = _legacy_accessory("media_player.speaker", 21080)
+    accessory.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    assert accessory.runtime_data.homekit.start_stalled
+
+    with patch(
+        "homeassistant.components.homekit.get_accessory_type", return_value=None
+    ) as lookup:
+        hass.states.async_set("media_player.speaker", "off")
+        await hass.async_block_till_done()
+        assert not lookup.called
+        hass.states.async_set(
+            "media_player.speaker", "off", {EntityStateAttribute.DEVICE_CLASS: "tv"}
+        )
+        await hass.async_block_till_done()
+        assert lookup.called
+
+
+async def test_removed_accessory_has_no_move_left(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test an accessory removed before it ran is no longer waited on to move."""
+    _set_states(hass)
+    bridge = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "First", CONF_PORT: 21063},
+        options={CONF_RULES: Rules(domains=frozenset()).as_dict()},
+    )
+    bridge.add_to_hass(hass)
+    # Its entity is gone, so it does not start
+    accessory = _legacy_accessory("media_player.gone", 21064)
+    accessory.add_to_hass(hass)
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        bridge.entry_id,
+        {bridge.entry_id: []},
+        management=MANAGEMENT_MANUAL,
+        pending_moves=[accessory.entry_id],
+    )
+    await async_setup_homekit(hass)
+
+    await hass.config_entries.async_remove(accessory.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.data[DATA_MANAGER].data.pending_moves == set()
+
+
+async def test_failed_bridge_keeps_a_management_choice_made_meanwhile(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a bridge not added does not undo managing them, chosen while it was added."""
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    manager = hass.data[DATA_MANAGER]
+
+    async def _chosen_meanwhile(*args: Any) -> None:
+        await manager.async_set_management(MANAGEMENT_MANUAL)
+        raise EntryNotCreated("not_created")
+
+    with patch.object(manager, "async_create_bridge_entry", _chosen_meanwhile):
+        await ws_client.error(type="homekit/bridge/create")
+
+    assert manager.data.management == MANAGEMENT_MANUAL
+
+
+async def test_camera_not_added_keeps_options_saved_meanwhile(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a camera that is not added keeps the options saved while it was added."""
+    hass.states.async_set("camera.porch", "idle")
+    await async_set_up_apple_home(hass, "empty")
+    manager = hass.data[DATA_MANAGER]
+
+    async def _saved_meanwhile(*args: Any) -> None:
+        await manager.async_set_entity_config(
+            "camera.porch", {CONF_NAME: "Porch", "video_codec": "copy"}
+        )
+        raise EntryNotCreated("not_created")
+
+    with patch.object(manager, "_async_create_entry", _saved_meanwhile):
+        await ws_client.error(type="homekit/accessory/create", entity_id="camera.porch")
+
+    assert _entity_config(hass)["camera.porch"] == {
+        CONF_NAME: "Porch",
+        "video_codec": "copy",
+    }

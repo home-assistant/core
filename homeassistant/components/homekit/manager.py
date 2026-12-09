@@ -227,6 +227,9 @@ class AppleHomeManager:
         # Bridges the user adds, one at a time, so a failed one does not
         # undo the switch to managing them that another made
         self._user_bridge_lock = asyncio.Lock()
+        # Rule and management requests, so a bridge that is not added does
+        # not undo one made while it was being added
+        self._user_changes = 0
         self._debouncer = Debouncer(
             hass,
             _LOGGER,
@@ -774,6 +777,13 @@ class AppleHomeManager:
         # An accessory removed on the integrations page frees its entity
         if change in (ConfigEntryChange.ADDED, ConfigEntryChange.REMOVED):
             self.async_schedule_reconcile()
+        # One removed before it ran has no move left to finish
+        if (
+            change is ConfigEntryChange.REMOVED
+            and entry.entry_id in self.data.pending_moves
+        ):
+            self.data.pending_moves.discard(entry.entry_id)
+            self._store.async_schedule_save()
         # One that ran before its entry counted as loaded missed its start
         if (
             entry.entry_id in self.data.pending_moves
@@ -1397,12 +1407,17 @@ class AppleHomeManager:
             if switched:
                 self._async_manage_manually()
                 self._store.async_schedule_save()
+            changes = self._user_changes
         try:
             entry = await self.async_create_bridge_entry(name, rules)
         except BaseException:
             # Also when cancelled; managing them takes only the rules of each
             # bridge, which are not used while Home Assistant manages them
-            if switched and data.management == MANAGEMENT_MANUAL:
+            if (
+                switched
+                and data.management == MANAGEMENT_MANUAL
+                and self._user_changes == changes
+            ):
                 data.management = MANAGEMENT_AUTO
                 self._store.async_schedule_save()
                 self.async_notify()
@@ -1462,14 +1477,16 @@ class AppleHomeManager:
             and entity_id not in self.data.entity_config
             and split_entity_id(entity_id)[0] == CAMERA_DOMAIN
         )
+        seeded = {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY}
         if camera_defaults:
-            self.data.entity_config[entity_id] = {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY}
+            self.data.entity_config[entity_id] = seeded
         try:
             entry = await self._async_create_entry("accessory", flow_data)
         except EntryNotCreated:
-            # A later try is a first time too
-            if camera_defaults:
-                self.data.entity_config.pop(entity_id, None)
+            # A later try is a first time too, unless options were saved
+            # meanwhile
+            if camera_defaults and self.data.entity_config.get(entity_id) is seeded:
+                self.data.entity_config.pop(entity_id)
             raise
         self.data.dismissed_suggestions.discard(entity_id)
         self._store.async_schedule_save()
@@ -1563,6 +1580,7 @@ class AppleHomeManager:
         self, entry_id: str | None, rules: Rules, unmatched: Unmatched
     ) -> None:
         """Save the rules of a bridge, or Apple Home, deciding on paired entities."""
+        self._user_changes += 1
         # The main bridge's rules stand for Apple Home while the user manages them
         entry_id = self._rules_entry(entry_id)
         async with self._lock:
@@ -1656,6 +1674,7 @@ class AppleHomeManager:
 
     async def async_set_management(self, management: str) -> None:
         """Switch between Home Assistant and the user managing the bridges."""
+        self._user_changes += 1
         data = self.data
         # Nothing else changes the bridges while they are planned and moved
         async with self._lock:

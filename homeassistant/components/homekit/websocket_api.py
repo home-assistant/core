@@ -21,7 +21,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
 )
 from homeassistant.core import HomeAssistant, callback, split_entity_id
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.json import json_bytes, json_fragment
 from homeassistant.util.hass_dict import HassKey
@@ -32,6 +32,7 @@ from .const import (
     CONF_ADVERTISE_IP,
     CONF_CAMERA_MODE,
     CONF_FEATURE_LIST,
+    CONF_LINKED_MOTION_SENSOR,
     CONF_UNIQUE_LINKED_SENSORS,
     CONF_VIDEO_CODEC,
     DATA_MANAGER,
@@ -184,19 +185,6 @@ def _with_name_and_port(data: Mapping[str, Any]) -> dict[str, Any]:
     return {CONF_NAME: BRIDGE_NAME, CONF_PORT: DEFAULT_PORT, **data}
 
 
-def _shared_devices(hass: HomeAssistant, entry: HomeKitConfigEntry) -> list[str]:
-    """Return the buttons and doorbells a bridge shares.
-
-    The bridge skips devices that are gone, and child devices.
-    """
-    dev_reg = dr.async_get(hass)
-    return [
-        device_id
-        for device_id in entry_config(entry).get(CONF_DEVICES, [])
-        if dev_reg.async_get(device_id, include_child_devices=False)
-    ]
-
-
 @callback
 def _overview(hass: HomeAssistant, manager: AppleHomeManager) -> dict[str, Any]:
     """Return everything the Apple Home page shows."""
@@ -209,7 +197,7 @@ def _overview(hass: HomeAssistant, manager: AppleHomeManager) -> dict[str, Any]:
             {
                 **_entry_status(entry, manager.paused),
                 "main": entry_id == data.main_bridge,
-                CONF_DEVICES: _shared_devices(hass, entry),
+                CONF_DEVICES: manager.trigger_devices(entry_id),
                 "rules": manager.bridge_rules(entry_id).as_dict()
                 if data.management == MANAGEMENT_MANUAL
                 else None,
@@ -310,15 +298,19 @@ def _entity_info(
                     "kind": "waiting",
                     "show_as": None,
                 }
+    # Setups from before Apple Home can pair an entity more than once
+    paired: dict[str, list[str]] = {}
+    for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False):
+        if entry_is_accessory(entry) and (
+            paired_entity_id := accessory_entity_id(entry)
+        ):
+            paired.setdefault(paired_entity_id, []).append(entry.entry_id)
     for entity_id, entry in manager.accessory_entries().items():
         if wanted is None or entity_id in wanted:
-            # Bridges from before Apple Home can share it as well, and more
-            # than one entry of its own can pair it
+            # Bridges from before Apple Home can share it as well
             bridged_on = info.get(entity_id, {}).get("entry_ids", [])
             paired_again = [
-                other.entry_id
-                for other in manager.accessory_entries_of(entity_id)
-                if other is not entry
+                entry_id for entry_id in paired[entity_id] if entry_id != entry.entry_id
             ]
             info[entity_id] = {
                 "entry_id": entry.entry_id,
@@ -593,7 +585,7 @@ async def ws_entry_update(
             )
             return
         devices: list[str] = list(dict.fromkeys(msg[CONF_DEVICES]))
-        shared = _shared_devices(hass, entry)
+        shared = manager.trigger_devices(entry.entry_id)
         # One it shares already stays allowed, also once it lost its triggers
         if not all(
             device_id in supported or device_id in shared for device_id in devices
@@ -862,6 +854,24 @@ async def ws_entity_config_update(
                 f"The media player does not support {', '.join(sorted(unsupported))}",
             )
             return
+    # The camera records only with a motion sensor, linked or found
+    if (
+        values.get(CONF_CAMERA_MODE) == CAMERA_MODE_SECURE_VIDEO
+        and (CONF_CAMERA_MODE in changes or CONF_LINKED_MOTION_SENSOR in changes)
+        and not values.get(CONF_LINKED_MOTION_SENSOR)
+        and CONF_LINKED_MOTION_SENSOR
+        not in async_detect_linked_sensors(
+            hass,
+            entity_id,
+            entry.data.get(CONF_UNIQUE_LINKED_SENSORS, False) if entry else True,
+        )
+    ):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_INVALID_FORMAT,
+            "HomeKit Secure Video needs a motion sensor",
+        )
+        return
     # What sharing a camera on its own starts with, as the options page shows
     if (
         entry is None
