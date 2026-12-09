@@ -107,6 +107,10 @@ class SmartTubController:
         try:
             async with asyncio.timeout(POLLING_TIMEOUT):
                 data = await self._get_spa_data(spa)
+        except LoginFailed as err:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="auth_failed"
+            ) from err
         except (APIError, TimeoutError) as err:
             failed_polls = self._failed_polls.get(spa.id, 0) + 1
             self._failed_polls[spa.id] = failed_polls

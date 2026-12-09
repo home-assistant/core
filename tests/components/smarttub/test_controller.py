@@ -10,7 +10,7 @@ import smarttub
 
 from homeassistant.components.climate import ClimateEntityStateAttribute
 from homeassistant.components.smarttub.const import MAX_STALE_POLLS
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, State
 
@@ -110,6 +110,26 @@ async def test_successful_poll_resets_failure_count(
         spa.get_status_full.side_effect = None
         spa.get_status_full.return_value = spa_state
         await trigger_update(hass)
+
+
+@pytest.mark.parametrize("method", ["get_status_full", "get_reminders"])
+async def test_login_failure_during_poll_starts_reauth(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    spa: smarttub.Spa,
+    setup_entry: None,
+    method: str,
+) -> None:
+    """Test a failed re-login while polling starts reauth without keeping stale data."""
+    getattr(spa, method).side_effect = smarttub.LoginFailed
+
+    await trigger_update(hass)
+
+    assert _thermostat_state(hass, spa) == STATE_UNAVAILABLE
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == config_entry.entry_id
 
 
 @pytest.mark.parametrize("failure", FAILURES)
