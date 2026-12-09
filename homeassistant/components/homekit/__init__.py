@@ -938,11 +938,15 @@ class HomeKit:
         )
         async_zc_instance = await zeroconf.async_get_async_instance(self.hass)
         uuid = await instance_id.async_get(self.hass)
-        self.aid_storage = AccessoryAidStorage(self.hass, self._entry_id)
-        self.iid_storage = AccessoryIIDStorage(self.hass, self._entry_id)
+        aid_storage = AccessoryAidStorage(self.hass, self._entry_id)
+        iid_storage = AccessoryIIDStorage(self.hass, self._entry_id)
         # Avoid gather here since it will be I/O bound anyways
-        await self.aid_storage.async_initialize()
-        await self.iid_storage.async_initialize()
+        await aid_storage.async_initialize()
+        await iid_storage.async_initialize()
+        # Only once loaded, as Apple Home renames entities in the loaded ones
+        # and waits for the rest
+        self.aid_storage = aid_storage
+        self.iid_storage = iid_storage
         loaded_from_disk = await self.hass.async_add_executor_job(
             self.setup, async_zc_instance, uuid
         )

@@ -231,7 +231,18 @@ class AppleHomeManager:
         ):
             self._async_manage_manually()
         await self._async_take_entity_configs(
-            [*self.accessory_entries().values(), *bridges],
+            # Every entry pairing an entity, as setups from before can have
+            # more than one
+            [
+                *(
+                    entry
+                    for entry in self.hass.config_entries.async_entries(
+                        DOMAIN, include_ignore=False
+                    )
+                    if entry_is_accessory(entry)
+                ),
+                *bridges,
+            ],
             # Before Apple Home, an entry without options used the defaults
             with_defaults=not self._store.loaded_from_disk,
         )
