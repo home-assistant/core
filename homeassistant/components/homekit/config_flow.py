@@ -70,8 +70,7 @@ from .const import (
     TYPE_THERMOSTAT,
     VIDEO_CODEC_COPY,
 )
-from .manager import entry_is_accessory
-from .models import HomeKitConfigEntry, HomeKitEntryData
+from .models import HomeKitConfigEntry, HomeKitEntryData, entry_is_accessory
 from .rules import Rules
 from .util import async_find_next_available_port
 
