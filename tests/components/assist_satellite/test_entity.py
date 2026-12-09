@@ -1146,7 +1146,7 @@ async def test_ask_question_busy_keeps_answer(
     init_components: ConfigEntry,
     entity: MockAssistSatellite,
 ) -> None:
-    """Test an announcement fails while the satellite listens for an answer."""
+    """Test satellite actions fail while the satellite listens for an answer."""
     await async_update_pipeline(
         hass, async_get_pipeline(hass), stt_engine="test-stt-engine", stt_language="en"
     )
@@ -1201,6 +1201,14 @@ async def test_ask_question_busy_keeps_answer(
             with pytest.raises(SatelliteBusyError):
                 await entity.async_internal_announce(
                     media_id="https://www.home-assistant.io/resolved.mp3"
+                )
+            with pytest.raises(SatelliteBusyError):
+                await entity.async_internal_start_conversation(
+                    start_media_id="https://www.home-assistant.io/resolved.mp3"
+                )
+            with pytest.raises(SatelliteBusyError):
+                await entity.async_internal_ask_question(
+                    question_media_id="https://www.home-assistant.io/resolved.mp3"
                 )
 
             answered.set()
