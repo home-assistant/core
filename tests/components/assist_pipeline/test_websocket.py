@@ -984,6 +984,47 @@ async def test_invalid_stage_order(
     # result
     msg = await client.receive_json()
     assert not msg["success"]
+    assert msg["error"]["code"] == "validation-error"
+
+
+@pytest.mark.parametrize(
+    ("end_stage", "error_code"),
+    [("wake_word", "validation-error"), ("tts", "tts-not-supported")],
+)
+async def test_invalid_audio_run_releases_binary_handler(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    init_components,
+    mock_tts_provider,
+    caplog: pytest.LogCaptureFixture,
+    end_stage: str,
+    error_code: str,
+) -> None:
+    """Test an audio run that fails validation does not keep its binary handler."""
+    client = await hass_ws_client(hass)
+
+    pipelines = async_get_pipelines(hass)
+    await async_update_pipeline(hass, pipelines[0], tts_engine="unavailable")
+
+    await client.send_json_auto_id(
+        {
+            "type": "assist_pipeline/run",
+            "start_stage": "stt",
+            "end_stage": end_stage,
+            "input": {"sample_rate": 16000},
+        }
+    )
+
+    # result
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == error_code
+
+    # The first binary handler of a connection has ID 1
+    await client.send_bytes(bytes([1]) + b"audio")
+    await client.send_json_auto_id({"type": "ping"})
+    await client.receive_json()
+    assert "Received binary message for non-existing handler 1" in caplog.text
 
 
 async def test_add_pipeline(

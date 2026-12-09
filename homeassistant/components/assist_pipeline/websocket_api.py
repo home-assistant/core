@@ -213,20 +213,32 @@ async def websocket_run(
         # Input to text-to-speech system
         input_args["tts_input"] = msg["input"]["text"]
 
-    input_args["run"] = PipelineRun(
-        hass,
-        context=connection.context(msg),
-        pipeline=pipeline,
-        start_stage=start_stage,
-        end_stage=end_stage,
-        event_callback=lambda event: connection.send_event(msg["id"], event),
-        runner_data={
-            "stt_binary_handler_id": handler_id,
-            "timeout": timeout,
-        },
-        wake_word_settings=wake_word_settings,
-        audio_settings=audio_settings or AudioSettings(),
-    )
+    @callback
+    def send_validation_error(error: PipelineError) -> None:
+        """Report an invalid run, which does not use its binary handler."""
+        if unregister_handler is not None:
+            unregister_handler()
+        # Report more specific error when possible
+        connection.send_error(msg["id"], error.code, error.message)
+
+    try:
+        input_args["run"] = PipelineRun(
+            hass,
+            context=connection.context(msg),
+            pipeline=pipeline,
+            start_stage=start_stage,
+            end_stage=end_stage,
+            event_callback=lambda event: connection.send_event(msg["id"], event),
+            runner_data={
+                "stt_binary_handler_id": handler_id,
+                "timeout": timeout,
+            },
+            wake_word_settings=wake_word_settings,
+            audio_settings=audio_settings or AudioSettings(),
+        )
+    except PipelineError as error:
+        send_validation_error(error)
+        return
 
     # The intent stage checks the owner with the input of the user.
     with chat_session.async_get_chat_session(
@@ -238,8 +250,7 @@ async def websocket_run(
         try:
             await pipeline_input.validate()
         except PipelineError as error:
-            # Report more specific error when possible
-            connection.send_error(msg["id"], error.code, error.message)
+            send_validation_error(error)
             return
 
         # Confirm subscription
