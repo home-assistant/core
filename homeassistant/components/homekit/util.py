@@ -886,15 +886,19 @@ async def async_import_new_bridges_from_yaml(
             unmatched.append((index, conf))
     # Only the place of a bridge whose name and port both changed matches an
     # entry: it can be that bridge, or a new one where one was removed
+    unclaimed = [entry for entry in entries if entry.entry_id not in claimed]
     taken_places = {
         entry.data[CONF_ENTRY_INDEX]
-        for entry in entries
-        if CONF_ENTRY_INDEX in entry.data and entry.entry_id not in claimed
+        for entry in unclaimed
+        if CONF_ENTRY_INDEX in entry.data
     }
+    # Starts before Apple Home dropped the place, so such an entry can be any
+    # of them
+    place_unknown = any(CONF_ENTRY_INDEX not in entry.data for entry in unclaimed)
     imports: list[dict[str, Any]] = []
     reasons: set[str] = set()
     for index, conf in unmatched:
-        if index in taken_places:
+        if place_unknown or index in taken_places:
             reasons.add("ambiguous")
             continue
         conf[CONF_ENTRY_INDEX] = index
