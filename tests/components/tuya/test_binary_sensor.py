@@ -185,3 +185,33 @@ async def test_camera_pet_feeder(
     await notification_helper.async_send_device_update(mock_device, {dpcode: True})
 
     assert hass.states.get(entity_id).state == "on"
+
+
+@pytest.mark.parametrize("mock_device_code", ["jg_z3srxdwcicg3bla4"])
+async def test_wine_cooler_door_heater(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the door heater of a wine cooler re-categorized as kt."""
+    # The door heater datapoint is only provided by a quirk
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+    # The door heater datapoint is only known once the device reports it
+    entity_id = "binary_sensor.evol_beer_wine_jc_115_door_heater"
+    mock_device.status["heating_door"] = None
+    await notification_helper.async_send_device_update(
+        mock_device, {"heating_door": True}
+    )
+    assert hass.states.get(entity_id).state == "on"
+
+    await notification_helper.async_send_device_update(
+        mock_device, {"heating_door": False}
+    )
+    assert hass.states.get(entity_id).state == "off"

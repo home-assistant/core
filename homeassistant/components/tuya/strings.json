@@ -66,6 +66,9 @@
       "defrost": {
         "name": "Defrost"
       },
+      "door_heater": {
+        "name": "Door heater"
+      },
       "drop": {
         "name": "Drop"
       },
