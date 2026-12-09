@@ -2110,7 +2110,7 @@ pyControl4==2.0.2
 pyDuotecno==2024.10.1
 
 # homeassistant.components.electrasmart
-pyElectra==2.1.1
+pyElectra==2.5.0
 
 # homeassistant.components.emby
 pyEmby==1.11
