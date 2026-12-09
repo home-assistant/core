@@ -122,7 +122,6 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
 
     _default_name = None
     _entity_id_format = device_tracker.ENTITY_ID_FORMAT
-    _location_name: str | None = None
     _in_zones_from_state_topic = False
     _payloads: dict[str, str]
     _value_template: Callable[[ReceivePayloadType], ReceivePayloadType]
