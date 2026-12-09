@@ -14,7 +14,7 @@ from homeassistant.components.homekit.const import (
     FIRST_BRIDGE_NAME,
 )
 from homeassistant.components.homekit.rules import Rules
-from homeassistant.config_entries import SOURCE_IGNORE
+from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_IMPORT
 from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_ENTITY_ID, CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
