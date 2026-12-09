@@ -2,6 +2,7 @@
 
 import asyncio
 from unittest.mock import patch
+from uuid import uuid4
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -120,6 +121,15 @@ async def test_new_bridge_repair_shows_code(
     assert len(placeholders["code"]) == 10
     assert placeholders["qr_code"].startswith("![QR code](/api/homekit/pairingqr?")
 
+    # It stays until the bridge is paired, as nothing raises it again
+    data = await process_repair_fix_flow(client, data["flow_id"], json={})
+    assert data["type"] == "form"
+    assert data["errors"] == {"base": "not_paired"}
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    entry = hass.config_entries.async_get_entry(new_bridge)
+    assert entry is not None
+    entry.runtime_data.homekit.driver.state.paired_clients[uuid4()] = b"key"
     data = await process_repair_fix_flow(client, data["flow_id"], json={})
     assert data["type"] == "create_entry"
 

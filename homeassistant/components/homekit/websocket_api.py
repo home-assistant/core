@@ -196,7 +196,7 @@ def _overview(hass: HomeAssistant, manager: AppleHomeManager) -> dict[str, Any]:
         )
     entries = hass.config_entries.async_entries(DOMAIN, include_ignore=False)
     return {
-        "enabled": any(entry.disabled_by is None for entry in entries),
+        "enabled": not manager.paused,
         "management": data.management,
         "rules": manager.rules_for(None).as_dict(),
         "bridges": bridges,

@@ -51,7 +51,6 @@ from homeassistant.config_entries import (
     ConfigEntryDisabler,
     ConfigEntryState,
     ConfigFlowResult,
-    UnknownEntry,
 )
 from homeassistant.const import (
     CONF_NAME,
@@ -183,7 +182,8 @@ async def test_subscribe_pushes_changes(
     subscription = await ws_client.subscribe()
     overview = (await ws_client.event(subscription))["overview"]
     assert overview["bridges"] == []
-    assert overview["enabled"] is False
+    # Nothing is paused before Apple Home is set up
+    assert overview["enabled"] is True
 
     await async_set_up_apple_home(hass, "empty")
     await async_notify(hass, freezer)
@@ -1368,8 +1368,10 @@ async def test_pause_apple_home(
 
     await ws_client.command(type="homekit/set_enabled", enabled=False)
     entries = hass.config_entries.async_entries(DOMAIN)
-    assert all(entry.disabled_by is not None for entry in entries)
-    assert all(entry.state is ConfigEntryState.NOT_LOADED for entry in entries)
+    # They stay set up, so the integration loads after a restart
+    assert all(entry.disabled_by is None for entry in entries)
+    assert all(entry.state is ConfigEntryState.LOADED for entry in entries)
+    assert all(entry.runtime_data.homekit.status != STATUS_RUNNING for entry in entries)
     assert (await ws_client.overview())["enabled"] is False
 
     # The added bridge has room for one light, the other waits for a new bridge
@@ -1380,7 +1382,7 @@ async def test_pause_apple_home(
 
     await ws_client.command(type="homekit/set_enabled", enabled=True)
     await async_reconcile(hass, freezer)
-    assert all(entry.disabled_by is None for entry in entries)
+    assert all(entry.runtime_data.homekit.status == STATUS_RUNNING for entry in entries)
     assert (await ws_client.overview())["enabled"] is True
     assert len(hass.config_entries.async_entries(DOMAIN)) == 4
 
@@ -3160,10 +3162,10 @@ async def test_bridge_failing_to_convert_does_not_start(
     assert bridged_entities(hass, second.entry_id) == {"switch.fountain"}
 
 
-async def test_resume_keeps_what_was_switched_off_on_its_own(
+async def test_pausing_keeps_what_was_switched_off_on_its_own(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:
-    """Test resuming Apple Home switches on only what pausing switched off."""
+    """Test pausing and resuming leave an accessory switched off on its own off."""
     _set_states(hass)
     main = await _set_up_recommended(hass, ws_client)
     accessory = (await ws_client.overview())["accessories"][0]["entry_id"]
@@ -3172,18 +3174,13 @@ async def test_resume_keeps_what_was_switched_off_on_its_own(
     await ws_client.command(type="homekit/set_enabled", enabled=False)
     await ws_client.command(type="homekit/set_enabled", enabled=True)
 
-    assert hass.config_entries.async_get_entry(main).disabled_by is None
+    entry = hass.config_entries.async_get_entry(main)
+    assert entry is not None
+    assert entry.runtime_data.homekit.status == STATUS_RUNNING
     assert (
         hass.config_entries.async_get_entry(accessory).disabled_by
         is ConfigEntryDisabler.USER
     )
-
-    # With everything switched off on its own, resuming switches it all on
-    await hass.config_entries.async_set_disabled_by(main, ConfigEntryDisabler.USER)
-    await ws_client.command(type="homekit/set_enabled", enabled=True)
-
-    assert hass.config_entries.async_get_entry(main).disabled_by is None
-    assert hass.config_entries.async_get_entry(accessory).disabled_by is None
 
 
 async def test_rename_keeps_accessory_id_on_a_disabled_bridge(
@@ -3693,27 +3690,33 @@ async def test_bridge_unloaded_while_it_waits_does_not_start(
     start.assert_not_called()
 
 
-async def test_pausing_counts_as_paused_from_the_start(
-    hass: HomeAssistant, ws_client: AppleHomeClient
+async def test_paused_apple_home_loads_after_a_restart(
+    hass: HomeAssistant, hass_storage: dict[str, Any], ws_client: AppleHomeClient
 ) -> None:
-    """Test Apple Home counts as paused while its entries switch off one by one.
-
-    A bridge it would otherwise add meanwhile would stay on.
-    """
+    """Test Apple Home paused before a restart loads, stays stopped, and resumes."""
     _set_states(hass)
-    await _set_up_recommended(hass, ws_client)
-    manager = hass.data[DATA_MANAGER]
-    paused: list[bool] = []
-    set_disabled_by = hass.config_entries.async_set_disabled_by
+    bridge = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "First", CONF_PORT: 21063},
+        options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
+    )
+    bridge.add_to_hass(hass)
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        bridge.entry_id,
+        {bridge.entry_id: ["light.kitchen"]},
+        management=MANAGEMENT_MANUAL,
+        paused=True,
+    )
+    await async_setup_homekit(hass)
 
-    async def _set_disabled_by(entry_id: str, disabled_by: Any) -> bool:
-        paused.append(manager.paused)
-        return await set_disabled_by(entry_id, disabled_by)
+    assert (await ws_client.overview())["enabled"] is False
+    assert bridge.state is ConfigEntryState.LOADED
+    assert bridge.runtime_data.homekit.status != STATUS_RUNNING
 
-    with patch.object(hass.config_entries, "async_set_disabled_by", _set_disabled_by):
-        await ws_client.command(type="homekit/set_enabled", enabled=False)
+    await ws_client.command(type="homekit/set_enabled", enabled=True)
 
-    assert paused == [True, True]
+    assert bridge.runtime_data.homekit.status == STATUS_RUNNING
+    assert bridged_entities(hass, bridge.entry_id) == {"light.kitchen", "light.porch"}
 
 
 async def test_bridge_reloaded_while_it_waits_starts_once(hass: HomeAssistant) -> None:
@@ -3804,33 +3807,6 @@ async def test_second_switch_waits_for_the_first(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     assert manager.data.management == MANAGEMENT_MANUAL
-
-
-async def test_pausing_skips_an_entry_removed_meanwhile(
-    hass: HomeAssistant, ws_client: AppleHomeClient
-) -> None:
-    """Test pausing goes on when an entry it switches off is removed meanwhile."""
-    _set_states(hass)
-    await _set_up_recommended(hass, ws_client)
-    set_disabled_by = hass.config_entries.async_set_disabled_by
-    calls = 0
-
-    async def _set_disabled_by(entry_id: str, disabled_by: Any) -> bool:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            await hass.config_entries.async_remove(entry_id)
-            raise UnknownEntry
-        return await set_disabled_by(entry_id, disabled_by)
-
-    with patch.object(hass.config_entries, "async_set_disabled_by", _set_disabled_by):
-        await ws_client.command(type="homekit/set_enabled", enabled=False)
-
-    assert calls == 2
-    assert all(
-        entry.disabled_by is ConfigEntryDisabler.USER
-        for entry in hass.config_entries.async_entries(DOMAIN)
-    )
 
 
 async def test_bridge_paired_meanwhile_is_not_removed(
@@ -4250,28 +4226,6 @@ async def test_rules_without_a_bridge_are_the_main_bridges_in_manual_mode(
     )
     assert bridged_entities(hass, main.entry_id) == {"switch.fountain"}
     assert bridged_entities(hass, other.entry_id) == {"light.porch"}
-
-
-async def test_pausing_switches_off_an_entry_added_meanwhile(
-    hass: HomeAssistant, ws_client: AppleHomeClient
-) -> None:
-    """Test an accessory added while Apple Home is switched off is switched off too."""
-    _set_states(hass)
-    await async_set_up_apple_home(hass, "empty")
-    added = MockConfigEntry(domain=DOMAIN, data={CONF_NAME: "TV", CONF_PORT: 21080})
-    set_disabled_by = hass.config_entries.async_set_disabled_by
-
-    async def _set_disabled_by(entry_id: str, disabled_by: Any) -> bool:
-        if hass.config_entries.async_get_entry(added.entry_id) is None:
-            added.add_to_hass(hass)
-        return await set_disabled_by(entry_id, disabled_by)
-
-    with patch.object(hass.config_entries, "async_set_disabled_by", _set_disabled_by):
-        await ws_client.command(type="homekit/set_enabled", enabled=False)
-    assert added.disabled_by is ConfigEntryDisabler.USER
-
-    await ws_client.command(type="homekit/set_enabled", enabled=True)
-    assert added.disabled_by is None
 
 
 def _legacy_accessory(entity_id: str, port: int) -> MockConfigEntry:
