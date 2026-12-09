@@ -402,8 +402,6 @@ class _DefaultPipelineProcessor:
                     command_timeout_ms=command_timeout_ms,
                 ),
             )
-        except asyncio.CancelledError, TimeoutError:
-            raise  # expected
         except hass_nabucasa.auth.Unauthenticated as src_error:
             raise SpeechToTextError(
                 code="cloud-auth-failed",
