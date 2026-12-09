@@ -1374,8 +1374,10 @@ class AppleHomeManager:
     ) -> HomeKitConfigEntry:
         """Add a bridge the user asked for, so the user manages the bridges.
 
-        Raises EntryNotCreated when it is not added, and then Home Assistant
-        manages them as before.
+        The first bridge is like setting up Apple Home again: its rules become
+        Apple Home's, and Home Assistant keeps managing the bridges. Raises
+        EntryNotCreated when it is not added, and then the bridges are managed
+        as before.
         """
         async with self._user_bridge_lock:
             return await self._async_add_bridge_for_user(name, rules)
@@ -1392,9 +1394,9 @@ class AppleHomeManager:
                 self._store.async_schedule_save()
         try:
             entry = await self.async_create_bridge_entry(name, rules)
-        except EntryNotCreated:
-            # Managing them takes only the rules of each bridge, which are not
-            # used while Home Assistant manages them
+        except BaseException:
+            # Also when cancelled; managing them takes only the rules of each
+            # bridge, which are not used while Home Assistant manages them
             if switched and data.management == MANAGEMENT_MANUAL:
                 data.management = MANAGEMENT_AUTO
                 self._store.async_schedule_save()

@@ -72,7 +72,6 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 from .const import (
     BRIDGE_NAME,
     CAMERA_MODES,
-    CLIMATE_TYPES,
     CONF_AUDIO_CODEC,
     CONF_AUDIO_MAP,
     CONF_AUDIO_PACKET_SIZE,
@@ -125,20 +124,21 @@ from .const import (
     DEFAULT_VIDEO_PACKET_SIZE,
     DEFAULT_VIDEO_PROFILE_NAMES,
     DOMAIN,
-    FAN_TYPES,
     FEATURE_ON_OFF,
     FEATURE_PLAY_PAUSE,
     FEATURE_PLAY_STOP,
     FEATURE_TOGGLE_MUTE,
     MAX_NAME_LENGTH,
     MAX_STREAM_COUNT,
-    MEDIA_PLAYER_TYPES,
-    SWITCH_TYPES,
     TYPE_FAN,
     TYPE_SWITCH,
     VALID_AUDIO_CODECS,
+    VALID_CLIMATE_TYPES,
+    VALID_FAN_TYPES,
+    VALID_MEDIA_PLAYER_TYPES,
+    VALID_SWITCH_TYPES,
+    VALID_VALVE_TYPES,
     VALID_VIDEO_CODECS,
-    VALVE_TYPES,
 )
 from .models import HomeKitConfigEntry, HomeKitEntryData
 
@@ -177,7 +177,7 @@ FEATURE_SCHEMA = BASIC_INFO_SCHEMA.extend(
 MEDIA_PLAYER_ENTITY_SCHEMA = FEATURE_SCHEMA.extend(
     {
         probatio.Optional(CONF_TYPE): probatio.All(
-            cv.string, probatio.In(MEDIA_PLAYER_TYPES)
+            cv.string, probatio.In(VALID_MEDIA_PLAYER_TYPES)
         ),
     }
 )
@@ -235,7 +235,7 @@ HUMIDIFIER_SCHEMA = BASIC_INFO_SCHEMA.extend(
 FAN_SCHEMA = BASIC_INFO_SCHEMA.extend(
     {
         probatio.Optional(CONF_TYPE, default=TYPE_FAN): probatio.All(
-            cv.string, probatio.In(FAN_TYPES)
+            cv.string, probatio.In(VALID_FAN_TYPES)
         ),
         probatio.Optional(CONF_LINKED_HUMIDITY_SENSOR): cv.entity_domain(SENSOR_DOMAIN),
         probatio.Optional(CONF_LINKED_PM25_SENSOR): cv.entity_domain(SENSOR_DOMAIN),
@@ -263,7 +263,7 @@ COVER_SCHEMA = BASIC_INFO_SCHEMA.extend(
 CLIMATE_SCHEMA = BASIC_INFO_SCHEMA.extend(
     {
         probatio.Optional(CONF_TYPE): probatio.All(
-            cv.string, probatio.In(CLIMATE_TYPES)
+            cv.string, probatio.In(VALID_CLIMATE_TYPES)
         ),
     }
 )
@@ -299,7 +299,7 @@ MEDIA_PLAYER_SCHEMA = probatio.Schema(
 SWITCH_TYPE_SCHEMA = BASIC_INFO_SCHEMA.extend(
     {
         probatio.Optional(CONF_TYPE, default=TYPE_SWITCH): probatio.All(
-            cv.string, probatio.In(SWITCH_TYPES)
+            cv.string, probatio.In(VALID_SWITCH_TYPES)
         ),
         probatio.Optional(CONF_LINKED_VALVE_DURATION): cv.entity_domain(
             [INPUT_NUMBER_DOMAIN, NUMBER_DOMAIN]
@@ -317,7 +317,9 @@ SENSOR_SCHEMA = BASIC_INFO_SCHEMA.extend(
 
 VALVE_SCHEMA = BASIC_INFO_SCHEMA.extend(
     {
-        probatio.Optional(CONF_TYPE): probatio.All(cv.string, probatio.In(VALVE_TYPES)),
+        probatio.Optional(CONF_TYPE): probatio.All(
+            cv.string, probatio.In(VALID_VALVE_TYPES)
+        ),
         probatio.Optional(CONF_LINKED_VALVE_DURATION): cv.entity_domain(
             [INPUT_NUMBER_DOMAIN, NUMBER_DOMAIN]
         ),
