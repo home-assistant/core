@@ -772,7 +772,15 @@ def test_icon() -> None:
     """Test icon validation."""
     schema = probatio.Schema(cv.icon)
 
-    for value in (False, "work", "mdi:wo rk", "mdi:\twork", "mdi: work"):
+    for value in (
+        False,
+        "work",
+        "mdi:wo rk",
+        "mdi:\twork",
+        "mdi: work",
+        ["mdi:work"],
+        {"mdi:work"},
+    ):
         with pytest.raises(probatio.MultipleInvalid):
             schema(value)
 
