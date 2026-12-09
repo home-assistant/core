@@ -16,6 +16,7 @@ from homeassistant.const import (
     CONF_LATITUDE,
     CONF_LOCATION,
     CONF_LONGITUDE,
+    STATE_OFF,
     STATE_ON,
 )
 from homeassistant.core import HomeAssistant
@@ -222,8 +223,9 @@ async def test_setup_location(
     await _setup(hass, location_entry)
 
     assert location_entry.state is ConfigEntryState.LOADED
-    assert mock_update_geocodes.call_args.args[1:] == (LATITUDE, LONGITUDE, GEOCODES)
-    assert mock_update_geocodes.call_args.kwargs == {"outdated": False}
+    setup_call = mock_update_geocodes.call_args_list[0]
+    assert setup_call.args[1:] == (LATITUDE, LONGITUDE, GEOCODES)
+    assert setup_call.kwargs == {"outdated": False}
     assert location_entry.data[CONF_GEOCODES] == newer
     assert mock_meteoalert.call_args.args == ("united-kingdom", None, "en")
     assert mock_meteoalert.call_args.kwargs["geocodes"] == GEOCODES
@@ -289,11 +291,13 @@ async def test_setup_location_retries_without_areas(
     assert location_entry.state is ConfigEntryState.SETUP_RETRY
 
     mock_update_geocodes.side_effect = None
+    mock_update_geocodes.reset_mock()
     await hass.config_entries.async_reload(location_entry.entry_id)
     await hass.async_block_till_done()
 
     assert location_entry.state is ConfigEntryState.LOADED
-    assert mock_update_geocodes.call_args.args[3] is None
+    # Set up without stored areas
+    assert mock_update_geocodes.call_args_list[0].args[3] is None
     assert location_entry.data[CONF_GEOCODES] == GEOCODES
 
 
@@ -326,4 +330,58 @@ async def test_outdated_areas_are_updated(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert location_entry.data[CONF_GEOCODES] == newer
+    assert hass.states.get("binary_sensor.meteoalarm_ullapool").state == STATE_ON
+
+
+async def test_areas_checked_on_every_update(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    location_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+    mock_update_geocodes: AsyncMock,
+) -> None:
+    """Test each update asks the library for the areas, which keeps them fresh."""
+    await _setup(hass, location_entry)
+    api = mock_meteoalert.return_value
+    mock_update_geocodes.reset_mock()
+    api.async_get_alert.reset_mock()
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_update_geocodes.call_args.args[1:] == (LATITUDE, LONGITUDE, GEOCODES)
+    assert mock_update_geocodes.call_args.kwargs == {"outdated": False}
+    # The areas didn't change, so the feed isn't matched again
+    assert api.async_get_alert.call_count == 1
+
+
+async def test_alert_fetched_again_when_areas_change(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    location_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+    mock_update_geocodes: AsyncMock,
+) -> None:
+    """Test a warning for a newly known area is shown in the same update."""
+    api = mock_meteoalert.return_value
+    api.async_get_alert.return_value = {}
+    await _setup(hass, location_entry)
+    assert hass.states.get("binary_sensor.meteoalarm_ullapool").state == STATE_OFF
+
+    api.geocodes_outdated = True
+    mock_update_geocodes.return_value = {
+        **GEOCODES,
+        "codes": ["UK012"],
+        "known": ["UK012"],
+    }
+    api.async_get_alert.reset_mock()
+    api.async_get_alert.side_effect = [{}, CURRENT_ALERT]
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_update_geocodes.call_args.kwargs == {"outdated": True}
+    assert api.async_get_alert.call_count == 2
     assert hass.states.get("binary_sensor.meteoalarm_ullapool").state == STATE_ON
