@@ -580,6 +580,22 @@ async def test_escape_decode() -> None:
             {"type": "STRING", "enum": ["a", "b", "c"]},
         ),
         (
+            # None enum values (e.g. disabled_by/hidden_by of an enabled,
+            # visible entity) are not valid Gemini enum values and must be
+            # dropped, otherwise FunctionDeclaration raises a pydantic
+            # ValidationError (see #197383).
+            {"type": "string", "enum": ["user", "integration", None]},
+            {"type": "STRING", "enum": ["user", "integration"]},
+        ),
+        (
+            {"type": "integer", "enum": [1, 2, None]},
+            {"type": "STRING", "enum": ["1", "2"]},
+        ),
+        (
+            {"type": "string", "enum": [None]},
+            {"type": "STRING"},
+        ),
+        (
             {"type": "string", "default": "default"},
             {"type": "STRING"},
         ),
