@@ -104,8 +104,11 @@
     },
     "option_conflict": {
       "fix_flow": {
+        "abort": {
+          "resolved": "{name} uses the same settings everywhere now, so there is nothing to choose."
+        },
         "step": {
-          "init": {
+          "choose": {
             "data": {
               "entry_id": "Settings to use"
             },
