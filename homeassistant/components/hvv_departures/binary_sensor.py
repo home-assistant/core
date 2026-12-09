@@ -109,6 +109,7 @@ async def async_setup_entry(
             raise UpdateFailed(f"GTI API error: {err}") from err
         except ClientConnectorError as err:
             raise UpdateFailed(f"Network not available: {err}") from err
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             raise UpdateFailed(f"Error occurred while fetching data: {err}") from err
 

@@ -60,6 +60,7 @@ class FlumeDeviceDataUpdateCoordinator(DataUpdateCoordinator[None]):
         """Get the latest data from the Flume."""
         try:
             await self.hass.async_add_executor_job(self.flume_device.update_force)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as ex:
             raise UpdateFailed(f"Error communicating with flume API: {ex}") from ex
         LOGGER.debug(
@@ -112,6 +113,7 @@ class FlumeDeviceConnectionUpdateCoordinator(DataUpdateCoordinator[None]):
         """Update the device list."""
         try:
             await self.hass.async_add_executor_job(self._update_device_status)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as ex:
             raise UpdateFailed(f"Error communicating with flume API: {ex}") from ex
 
@@ -167,5 +169,6 @@ class FlumeNotificationDataUpdateCoordinator(DataUpdateCoordinator[None]):
         LOGGER.debug("Updating Flume Notification")
         try:
             await self.hass.async_add_executor_job(self._update_lists)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as ex:
             raise UpdateFailed(f"Error communicating with flume API: {ex}") from ex

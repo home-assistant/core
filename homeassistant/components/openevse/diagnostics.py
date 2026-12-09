@@ -86,6 +86,7 @@ async def async_get_config_entry_diagnostics(
             continue
         except asyncio.CancelledError:
             raise
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:  # noqa: BLE001
             charger_data[prop] = f"Error: {type(err).__name__}"
             continue

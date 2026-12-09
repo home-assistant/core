@@ -81,6 +81,7 @@ def adb_decorator[_ADBDeviceT: AndroidTVEntity, **_P, _R](
             except ServiceValidationError:
                 # Service validation error is thrown because raised by remote services
                 raise
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception as err:  # noqa: BLE001
                 # An unforeseen exception occurred. Close the ADB connection so that
                 # it doesn't happen over and over again.

@@ -345,6 +345,7 @@ class GoogleGenerativeAISttEntity(
                 input=[audio_content],
                 generation_config={"transcription_config": transcription_config},
             )
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:  # noqa: BLE001
             # This API has no public exception type to catch narrowly.
             LOGGER.error("Error during STT: %s", err)

@@ -70,6 +70,7 @@ class HaBluetoothScanSource(BleScanSource):
                 return
             try:
                 callback_fn(_to_advertisement_data(service_info))
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception:
                 _LOGGER.exception("BLE proxy advertisement forward failed")
 

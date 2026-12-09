@@ -47,6 +47,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: TVCameraConfigEntry) -
 
         try:
             camera_info = await camera_api.async_get_camera(location)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             raise ConfigEntryError(
                 translation_domain=DOMAIN,
@@ -77,6 +78,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: TVCameraConfigEntry) -
 
         try:
             camera_info = await camera_api.async_get_camera(location)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             raise ConfigEntryError(
                 translation_domain=DOMAIN,

@@ -95,6 +95,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiebherrConfigEntry) -> 
         ):
             _LOGGER.debug("Failed to scan for new devices")
             return
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             _LOGGER.exception("Unexpected error scanning for new devices")
             return

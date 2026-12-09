@@ -676,6 +676,7 @@ class ESPHomeManager:
             return
         try:
             unregister = async_register_outgoing_target(self.hass, mac, reconnect_logic)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             # Dial-in is an optional extra; it must not fail the entry
             _LOGGER.exception("%s: Could not set up dial-in routing", entry.title)

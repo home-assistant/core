@@ -160,6 +160,7 @@ class MinioEventThread(threading.Thread):
                     presigned_url = minio_client.presigned_get_object(bucket, key)
                 # Fail gracefully. If for whatever reason this stops working,
                 # it shouldn't prevent it from firing events.
+                # pylint: disable-next=home-assistant-broad-exception-caught
                 except Exception as error:  # noqa: BLE001
                     _LOGGER.error("Failed to generate presigned url: %s", error)
 

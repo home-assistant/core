@@ -131,6 +131,7 @@ class OctoPrintTemperatureNumber(
                 await self._client.set_bed_temperature(int(value))
             elif is_extruder(self._api_tool):
                 await self._client.set_tool_temperature(self._api_tool, int(value))
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

@@ -109,6 +109,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> Non
         raise ConfigEntryError(
             translation_domain=DOMAIN, translation_key="key_data_missing"
         ) from err
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as err:
         await close_session()
         raise ConfigEntryError(
@@ -137,6 +138,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> Non
     except ConfigEntryNotReady, ConfigEntryAuthFailed:
         await close_session()
         raise
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as err:
         await close_session()
         raise ConfigEntryError(

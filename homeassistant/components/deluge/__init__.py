@@ -38,6 +38,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DelugeConfigEntry) -> No
         daemon_version = await hass.async_add_executor_job(_connect, api)
     except (ConnectionRefusedError, TimeoutError, SSLError) as ex:
         raise ConfigEntryNotReady("Connection to Deluge Daemon failed") from ex
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as ex:
         if type(ex).__name__ == "BadLoginError":
             raise ConfigEntryAuthFailed(

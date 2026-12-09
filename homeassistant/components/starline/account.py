@@ -75,6 +75,7 @@ class StarlineAccount:
                     DATA_USER_ID: user_id,
                 },
             )
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:  # noqa: BLE001
             LOGGER.error("Error updating SLNet token: %s", err)
 

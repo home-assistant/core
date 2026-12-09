@@ -86,6 +86,7 @@ class HikvisionCamera(HikvisionEntity, Camera):
             return await self.hass.async_add_executor_job(
                 self._camera.get_snapshot, self._video_channel.id
             )
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             raise HomeAssistantError(
                 f"Error getting image from {self._video_channel.name}: {err}"

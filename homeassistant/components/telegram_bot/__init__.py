@@ -238,6 +238,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TelegramBotConfigEntry) 
     module = cast(BotPlatformModule, MODULES[p_type])
     try:
         receiver_service = await module.async_setup_bot_platform(hass, bot, entry)
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as err:
         await bot.shutdown()
         raise ConfigEntryError(

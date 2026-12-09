@@ -267,6 +267,7 @@ class SynologyDSMBackupAgent(BackupAgent):
 
             try:
                 return json_loads_object(await resp.read())
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception as err:
                 raise BackupAgentError("Failed to read meta data") from err
 

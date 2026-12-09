@@ -113,6 +113,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             translation_key="timeout_connect",
             translation_placeholders={"host": host, "port": str(port)},
         ) from err
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as err:
         # pylint: disable-next=home-assistant-log-and-raise
         _LOGGER.exception("Unexpected setup error at %s:%s", host, port)
@@ -202,6 +203,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         except ClientResponseError as err:
             log_send_failure(logging.WARNING, "Splunk response error: %s", err.message)
             return
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             # Logged in the handler, so the traceback is still available.
             _LOGGER.log(

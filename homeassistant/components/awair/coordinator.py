@@ -96,6 +96,7 @@ class AwairCloudDataUpdateCoordinator(AwairDataUpdateCoordinator):
                 return {result.device.uuid: result for result in results}
             except AuthError as err:
                 raise ConfigEntryAuthFailed from err
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception as err:
                 raise UpdateFailed(err) from err
 

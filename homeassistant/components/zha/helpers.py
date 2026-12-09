@@ -1771,6 +1771,7 @@ def async_add_entities(
         # device or a bad quirk. Not ideal but the
         # alternative is adding try/catch to each entity
         # class __init__ method with a specific exception
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             _LOGGER.exception(
                 "Error while adding entity from entity data: %s", entity_data

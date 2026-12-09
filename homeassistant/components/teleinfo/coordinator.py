@@ -55,6 +55,7 @@ class TeleinfoCoordinator(DataUpdateCoordinator[dict[str, str]]):
 
         try:
             return decode(frame)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,

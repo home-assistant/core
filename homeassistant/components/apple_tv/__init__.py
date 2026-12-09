@@ -188,6 +188,7 @@ class AppleTVManager(DeviceListener):
             if self._task:
                 self._task.cancel()
                 self._task = None
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             _LOGGER.exception("An error occurred while disconnecting")
 
@@ -234,6 +235,7 @@ class AppleTVManager(DeviceListener):
             return
         except asyncio.CancelledError:
             pass
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             _LOGGER.exception("Failed to connect")
 

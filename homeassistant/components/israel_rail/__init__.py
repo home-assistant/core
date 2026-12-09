@@ -28,6 +28,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IsraelRailConfigEntry) -
 
     try:
         await hass.async_add_executor_job(train_schedule.query, start, destination)
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as e:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,

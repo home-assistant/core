@@ -221,6 +221,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
         ) from exc
     except TransientConnectionError as exc:
         raise ConfigEntryNotReady from exc
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as exc:
         _LOGGER.debug("Failed to set up ZHA", exc_info=exc)
         _raise_if_port_in_use(hass, device_path)

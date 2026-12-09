@@ -41,6 +41,7 @@ async def async_setup_platform(
         try:
             event = json_loads_object(msg.payload)
             device = parse_message(msg.topic, event)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             _LOGGER.debug(
                 "Failed to parse ARWN message on topic %s",

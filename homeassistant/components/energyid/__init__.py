@@ -97,6 +97,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnergyIDConfigEntry) -> 
             translation_domain=DOMAIN,
             translation_key="auth_connection_error",
         ) from err
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as err:
         # Unknown errors - log and retry (safer than forcing reauth)
         # pylint: disable-next=home-assistant-log-and-raise
@@ -436,9 +437,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: EnergyIDConfigEntry) ->
 
             try:
                 await runtime_data.client.close()
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception:
                 _LOGGER.exception("Error closing EnergyID client for %s", entry.title)
             del entry.runtime_data
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as err:
         raise ConfigEntryError(
             translation_domain=DOMAIN,

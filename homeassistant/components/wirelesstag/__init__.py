@@ -114,6 +114,7 @@ class WirelessTagPlatform:
                                 ),
                                 tag,
                             )
+                # pylint: disable-next=home-assistant-broad-exception-caught
                 except Exception as ex:  # noqa: BLE001
                     _LOGGER.error(
                         "Unable to handle tag update: %s error: %s",

@@ -273,6 +273,7 @@ class CoordinatedTPLinkEntity(CoordinatorEntity[TPLinkDataUpdateCoordinator], AB
         """Call update_attrs and make entity unavailable on errors."""
         try:
             available = self._async_update_attrs()
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as ex:  # noqa: BLE001
             if self._attr_available:
                 _LOGGER.warning(

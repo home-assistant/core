@@ -852,6 +852,7 @@ async def async_search_media(
         result = _process_search_results(mass, search_results, media_types)
         return SearchMedia(result=result)
 
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as err:
         LOGGER.debug(
             "Search error details for %s: %s", query.search_query, err, exc_info=True

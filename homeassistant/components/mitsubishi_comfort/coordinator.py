@@ -43,6 +43,7 @@ class MitsubishiComfortCoordinator(DataUpdateCoordinator[IndoorUnit | KumoStatio
         """Poll the device and return it."""
         try:
             success = await self.device.update_status()
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             # The user-facing UpdateFailed message is translated and omits the IP;
             # log it here so the failing address is visible in debug logs.

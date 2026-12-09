@@ -93,6 +93,7 @@ class IsraelRailDataUpdateCoordinator(DataUpdateCoordinator[list[DataConnection]
                 query_time.strftime("%Y-%m-%d"),
                 query_time.strftime("%H:%M"),
             )
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as e:
             raise UpdateFailed(
                 "Unable to connect and retrieve data from israelrail api",

@@ -330,6 +330,7 @@ class ModelContextProtocolCoordinator(DataUpdateCoordinator[list[llm.Tool]]):
         for tool in result.tools:
             try:
                 parameters = from_openapi(tool.input_schema)
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception as err:
                 raise UpdateFailed(
                     f"Error converting schema {err}: {tool.input_schema}"

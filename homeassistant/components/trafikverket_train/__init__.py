@@ -75,6 +75,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: TVTrainConfigEntry) ->
                     "to_station": entry.data[CONF_TO],
                 },
             ) from error
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as error:
             raise ConfigEntryError(
                 translation_domain=DOMAIN,

@@ -87,6 +87,7 @@ class PajGpsCoordinator(DataUpdateCoordinator[PajGpsData]):
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
             ) from exc
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as exc:
             raise ConfigEntryNotReady from exc
 

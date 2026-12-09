@@ -56,6 +56,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolaxConfigEntry) -> Non
             entry.data[CONF_PASSWORD],
             **kwargs,
         )
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as err:
         raise ConfigEntryNotReady from err
     api = RealTimeAPI(inverter)

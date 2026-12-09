@@ -493,6 +493,7 @@ class RuntimeEntryData:
         if subscription := self.state_subscriptions.get(subscription_key):
             try:
                 subscription()
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception:
                 # If we allow this exception to raise it will
                 # make it all the way to data_received in aioesphomeapi

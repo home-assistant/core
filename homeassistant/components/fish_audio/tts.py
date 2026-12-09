@@ -165,6 +165,7 @@ class FishAudioTTSEntity(TextToSpeechEntity):
             raise HomeAssistantError(f"Rate limited: {err}") from err
         except APIError as err:
             raise HomeAssistantError(f"TTS request failed: {err}") from err
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             raise UnexpectedError(err) from err
 
@@ -200,6 +201,7 @@ class FishAudioTTSEntity(TextToSpeechEntity):
                 raise HomeAssistantError(
                     f"Websocket connection closed unexpectedly: {err}"
                 ) from err
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception as err:
                 raise UnexpectedError(err) from err
 

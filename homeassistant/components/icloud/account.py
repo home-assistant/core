@@ -389,6 +389,7 @@ class IcloudAccount:
 
             try:
                 replacement.authenticate()
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception as login_err:
                 if not _is_auth_failure(login_err):
                     raise
@@ -574,6 +575,7 @@ class IcloudAccount:
 
         try:
             api_devices = self.api.devices
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             if _is_auth_failure(err):
                 # Refreshing the devices is where a stored session is usually
@@ -593,6 +595,7 @@ class IcloudAccount:
             # every poll instead of Apple's cached location.
             try:
                 api_devices.refresh(locate=True)
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception as err:
                 if _is_auth_failure(err):
                     raise
@@ -909,6 +912,7 @@ class IcloudAccount:
             # the entry, which is what recovers the account.
             try:
                 self.setup()
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception:
                 # setup() reports its own failures; it must not stop the loop.
                 # Drop whatever session it did establish: it may have failed
@@ -949,6 +953,7 @@ class IcloudAccount:
                 self._ask_to_authenticate(err)
                 self._fetch_interval = self._max_interval
                 self._schedule_next_fetch()
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             # update_devices() reschedules itself on the errors it handles;
             # this covers the rest, such as a device missing fields.

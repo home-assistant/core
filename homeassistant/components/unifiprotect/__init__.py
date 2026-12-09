@@ -365,6 +365,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> None
         return
     try:
         await protect.clear_session()
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as err:  # noqa: BLE001
         _LOGGER.warning("Failed to clear session credentials: %s", err)
 

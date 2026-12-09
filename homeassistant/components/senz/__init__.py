@@ -62,6 +62,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SENZConfigEntry) -> None
             translation_domain=DOMAIN,
             translation_key="config_entry_not_ready",
         ) from err
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as err:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,

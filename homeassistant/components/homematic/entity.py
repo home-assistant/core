@@ -104,6 +104,7 @@ class HMDevice(Entity):
 
             # Link events from pyhomematic
             self._attr_available = not self._hmdevice.UNREACH
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:  # noqa: BLE001
             self._connected = False
             _LOGGER.error("Exception while linking %s: %s", self._address, str(err))

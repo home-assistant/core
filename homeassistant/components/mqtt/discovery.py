@@ -381,6 +381,7 @@ def _valid_origin_info(discovery_payload: MQTTDiscoveryPayload) -> bool:
         return True
     try:
         MQTT_ORIGIN_INFO_SCHEMA(discovery_payload[CONF_ORIGIN])
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as exc:  # noqa:BLE001
         _LOGGER.warning(
             "Unable to parse origin information from discovery message: %s, got %s",

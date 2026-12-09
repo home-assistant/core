@@ -86,6 +86,7 @@ class CasperGlowCoordinator(ActiveBluetoothDataUpdateCoordinator[None]):
                 _LOGGER.info("%s is unavailable: %s", self.title, exc)
                 self.last_poll_successful = False
             return
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             if self.last_poll_successful:
                 _LOGGER.exception("%s: unexpected error while polling", self.title)

@@ -157,6 +157,7 @@ class EnsureJobAfterCooldown:
             await self._task
         except asyncio.CancelledError:
             pass
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             _LOGGER.exception("Error cleaning up task")
 

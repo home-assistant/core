@@ -58,6 +58,7 @@ def _setup_entry(
         flume_devices = FlumeDeviceList(flume_auth, http_session=http_session)
     except RequestException as ex:
         raise ConfigEntryNotReady from ex
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as ex:
         raise ConfigEntryAuthFailed from ex
 

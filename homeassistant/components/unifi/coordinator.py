@@ -244,6 +244,7 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
             self._connection.verify_session(err)
         except aiounifi.AiounifiException as err:
             LOGGER.debug("Could not refetch UniFi %s data: %s", name, err)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:  # noqa: BLE001
             LOGGER.exception("Unexpected error refetching UniFi %s data", name)
         else:
@@ -280,6 +281,7 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
                     continue
             try:
                 update_callback()
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception:
                 self.logger.exception(
                     "Unexpected error updating listener %s for %s",

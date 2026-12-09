@@ -260,6 +260,7 @@ class Router:
             ResponseErrorNotSupportedException,
         ):
             pass  # Ok, normal, nothing to do
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             _LOGGER.warning("Logout error", exc_info=True)
 
@@ -351,6 +352,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HuaweiLteConfigEntry) ->
         wlan_settings = await hass.async_add_executor_job(
             router.client.wlan.multi_basic_settings
         )
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception:  # noqa: BLE001
         # Assume not supported, or authentication required but in unauthenticated mode
         wlan_settings = {}

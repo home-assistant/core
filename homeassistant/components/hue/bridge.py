@@ -98,6 +98,7 @@ class HueBridge:
             raise ConfigEntryNotReady(
                 f"Error connecting to the Hue bridge at {self.host}"
             ) from err
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             self.logger.exception("Unknown error connecting to Hue bridge")
             return False

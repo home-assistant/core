@@ -580,6 +580,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                         self.fritz_hosts.get_hosts_info
                     ),
                 )
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as ex:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

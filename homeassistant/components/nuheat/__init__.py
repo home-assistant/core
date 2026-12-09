@@ -47,6 +47,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NuHeatConfigEntry) -> No
                 translation_key="login_failed",
             ) from ex
         raise ConfigEntryNotReady from ex
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as ex:
         raise ConfigEntryError(
             translation_domain=DOMAIN,

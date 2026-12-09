@@ -281,5 +281,6 @@ class SatelIntegraTemperaturesCoordinator(
 
         try:
             return await self.client.controller.read_temperatures(self._zone_numbers)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             raise UpdateFailed(f"Failed to fetch temperatures: {err}") from err

@@ -97,6 +97,7 @@ class SharkIqUpdateCoordinator(DataUpdateCoordinator[bool]):
         ) as err:
             LOGGER.debug("Bad auth state.  Attempting re-auth", exc_info=err)
             raise ConfigEntryAuthFailed from err
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             # pylint: disable-next=home-assistant-log-and-raise
             LOGGER.exception("Unexpected error updating SharkIQ.  Attempting re-auth")

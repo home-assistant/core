@@ -524,6 +524,7 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
             stream_source = await camera.async_get_stream_source(
                 self.hass, self.entity_id
             )
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             _LOGGER.exception(
                 "Failed to get stream source - this could be a transient error or your"

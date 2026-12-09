@@ -109,6 +109,7 @@ class Hub:
         _LOGGER.info("Stopping hub")
         try:
             await self._hub.disconnect()
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             _LOGGER.warning(
                 "Ignoring error while disconnecting from hub %s during shutdown",

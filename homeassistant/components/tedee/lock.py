@@ -109,6 +109,7 @@ class TedeeLockEntity(TedeeEntity, LockEntity):
 
             await self.coordinator.tedee_client.unlock(self._lock.id)
             await self.coordinator.async_request_refresh()
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except (TedeeClientException, Exception) as ex:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -125,6 +126,7 @@ class TedeeLockEntity(TedeeEntity, LockEntity):
 
             await self.coordinator.tedee_client.lock(self._lock.id)
             await self.coordinator.async_request_refresh()
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except (TedeeClientException, Exception) as ex:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -151,6 +153,7 @@ class TedeeLockWithLatchEntity(TedeeLockEntity):
 
             await self.coordinator.tedee_client.open(self._lock.id)
             await self.coordinator.async_request_refresh()
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except (TedeeClientException, Exception) as ex:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

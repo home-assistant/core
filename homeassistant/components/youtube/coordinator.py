@@ -179,6 +179,7 @@ class YouTubeDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return self._is_short_cache[video_id]
         try:
             result = await youtube.is_short(video_id)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning(
                 "Error determining if video %s is a Short; treating as non-Short: %s",

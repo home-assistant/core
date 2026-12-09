@@ -581,6 +581,7 @@ class HomeKit:
                         state.entity_id, pending_type
                     )
                 return acc
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             _LOGGER.exception(
                 "Failed to create a HomeKit accessory for %s", state.entity_id

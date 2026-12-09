@@ -164,6 +164,7 @@ class HomematicipHAP:
             raise ConfigEntryNotReady from err
         except HmipcConnectionError as err:
             raise ConfigEntryNotReady from err
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:  # noqa: BLE001
             _LOGGER.error("Error connecting with HomematicIP Cloud: %s", err)
             return False
@@ -344,6 +345,7 @@ class HomematicipHAP:
             future.result()
         except asyncio.CancelledError:
             _LOGGER.debug("HomematicIP reconnect state refresh task was cancelled")
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:  # noqa: BLE001
             _LOGGER.error(
                 "Error updating state after HMIP access point reconnect: %s", err

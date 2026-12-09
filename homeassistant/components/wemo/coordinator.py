@@ -213,6 +213,7 @@ class DeviceCoordinator(DataUpdateCoordinator[None]):
             if self.last_update_success:
                 _LOGGER.exception("Subscription callback failed")
                 self.last_update_success = False
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             self.last_exception = err
             self.last_update_success = False

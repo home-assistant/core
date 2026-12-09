@@ -52,6 +52,7 @@ class BlinkUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ConfigEntryNotReady("Can not connect to host") from ex
         except (BlinkTwoFARequiredError, UnauthorizedError) as ex:
             raise ConfigEntryAuthFailed("Required Blink re-authentication") from ex
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as ex:
             raise ConfigEntryError("Unknown error connecting to Blink") from ex
 

@@ -133,6 +133,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     GoogleTravelTimeServiceArgument.TRAVEL_ROUTING_PREFERENCE,
                 ),
             )
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as ex:  # noqa: BLE001
             _raise_service_error(hass, entry, ex)
 
@@ -170,6 +171,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     GoogleTravelTimeServiceArgument.ARRIVAL_TIME
                 ),
             )
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as ex:  # noqa: BLE001
             _raise_service_error(hass, entry, ex)
 

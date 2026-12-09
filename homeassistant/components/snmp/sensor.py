@@ -271,6 +271,7 @@ class SnmpData:
             try:
                 decoded_value, _ = decoder.decode(bytes(value))
                 return str(decoded_value)
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception as decode_exception:  # noqa: BLE001
                 _LOGGER.error(
                     "SNMP error in decoding opaque type: %s", decode_exception

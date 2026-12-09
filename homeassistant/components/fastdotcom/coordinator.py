@@ -32,5 +32,6 @@ class FastdotcomDataUpdateCoordinator(DataUpdateCoordinator[dict[str, float] | N
         """Run an executor job to retrieve Fast.com data."""
         try:
             return await self.hass.async_add_executor_job(fast_com)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as exc:
             raise UpdateFailed(f"Error communicating with Fast.com: {exc}") from exc

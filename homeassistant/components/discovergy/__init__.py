@@ -34,6 +34,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DiscovergyConfigEntry) -
             translation_domain=DOMAIN,
             translation_key="invalid_auth",
         ) from err
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as err:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,

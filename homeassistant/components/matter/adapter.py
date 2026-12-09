@@ -340,6 +340,7 @@ class MatterAdapter:
                 # Node endpoints are translated into HA devices
                 self._setup_endpoint(node.endpoints[endpoint_id])
             self._reload_if_child_device_owners_changed(node)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:  # noqa: BLE001
             # We don't want to crash the whole setup when a single node fails to setup
             # for whatever reason, so we catch all exceptions here.

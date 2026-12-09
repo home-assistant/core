@@ -310,6 +310,7 @@ class UnifiConnectionManager:
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
                 await self.api.login()
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             self._handle_login_error(err)
             if not isinstance(err, (TimeoutError, aiounifi.AiounifiException)):

@@ -328,6 +328,7 @@ class Telegrams:
                 "Database error stopping KNX telegram storage backend: %s", err
             )
             return
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Error stopping KNX telegram storage backend: %s", err)
             return
@@ -481,6 +482,7 @@ class Telegrams:
             await history_store.async_remove()
         except KnxTelegramStoreException as err:
             _LOGGER.error("Database error migrating KNX telegram history: %s", err)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:  # noqa: BLE001
             _LOGGER.error("Error migrating KNX telegram history: %s", err)
 

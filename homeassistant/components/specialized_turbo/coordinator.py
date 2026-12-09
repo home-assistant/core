@@ -273,10 +273,12 @@ class SpecializedTurboCoordinator(
         if monitor is not None:
             try:
                 await monitor.stop()
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception:
                 self.logger.debug("Error stopping telemetry monitor", exc_info=True)
         if connection is not None:
             try:
                 await connection.disconnect()
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception:
                 self.logger.debug("Error disconnecting", exc_info=True)

@@ -149,6 +149,7 @@ class CometBlueDataUpdateCoordinator(DataUpdateCoordinator[CometBlueCoordinatorD
                     ex,
                 )
                 await asyncio.sleep(COMMAND_RETRY_INTERVAL)
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception as ex:
                 raise UpdateFailed(
                     translation_domain=DOMAIN,

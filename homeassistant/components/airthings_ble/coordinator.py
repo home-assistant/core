@@ -85,6 +85,7 @@ class AirthingsBLEDataUpdateCoordinator(DataUpdateCoordinator[AirthingsDevice]):
             _LOGGER.debug("Fetching device info for migration")
             try:
                 data = await self.airthings.update_device(self.ble_device)
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception as err:
                 raise UpdateFailed(
                     f"Unable to fetch data for migration: {err}"
@@ -105,6 +106,7 @@ class AirthingsBLEDataUpdateCoordinator(DataUpdateCoordinator[AirthingsDevice]):
         """Get data from Airthings BLE."""
         try:
             data = await self.airthings.update_device(self.ble_device)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             raise UpdateFailed(f"Unable to fetch data: {err}") from err
 

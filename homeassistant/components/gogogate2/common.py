@@ -47,6 +47,7 @@ def create_data_update_coordinator(
     async def async_update_data() -> GogoGate2InfoResponse | ISmartGateInfoResponse:
         try:
             return await api.async_info()
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as exception:
             raise UpdateFailed(
                 f"Error communicating with API: {exception}"

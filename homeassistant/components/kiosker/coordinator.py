@@ -94,6 +94,7 @@ class KioskerDataUpdateCoordinator(DataUpdateCoordinator[KioskerData]):
             raise UpdateFailed(f"Bad request: {exc}") from exc
         except (OSError, TimeoutError) as exc:
             raise UpdateFailed(f"Connection timeout: {exc}") from exc
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as exc:
             # pylint: disable-next=home-assistant-log-and-raise
             _LOGGER.exception("Unexpected error updating Kiosker data")

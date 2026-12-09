@@ -229,6 +229,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: RiscoConfigEntry) -> No
             await local_data.system.disconnect()
         except CancelledError:
             raise
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             _LOGGER.exception(
                 "Failed to disconnect from local Risco panel for entry %s (host: %s)",

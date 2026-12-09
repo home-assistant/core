@@ -145,6 +145,7 @@ class HVVDepartureSensor(SensorEntity):
                 self._last_error = ClientConnectorError
             self._attr_available = False
             return
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as error:  # noqa: BLE001
             if self._last_error != error:
                 _LOGGER.error("Error occurred while fetching data: %r", error)

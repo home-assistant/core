@@ -140,6 +140,7 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
             for reader in list(self._value_readers):
                 try:
                     reader()
+                # pylint: disable-next=home-assistant-broad-exception-caught
                 except Exception:
                     # One unreadable value must not take the whole device down.
                     _LOGGER.exception("Error reading a ViCare entity value")

@@ -1413,6 +1413,7 @@ class MQTT:
                 # its expensive and we have to do it 2x for every entity
                 try:
                     job.target(receive_msg)
+                # pylint: disable-next=home-assistant-broad-exception-caught
                 except Exception:  # noqa: BLE001
                     log_exception(
                         partial(self._exception_message, job.target, receive_msg)

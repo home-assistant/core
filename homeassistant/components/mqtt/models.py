@@ -558,6 +558,7 @@ class EntityTopicState:
                     msg.payload,
                     exc,
                 )
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception:
                 _LOGGER.exception(
                     "Exception raised while updating state of %s, topic: "

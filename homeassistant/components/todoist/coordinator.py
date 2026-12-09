@@ -61,6 +61,7 @@ class TodoistCoordinator(DataUpdateCoordinator[list[Task]]):
             return await flatten_async_pages(tasks_async)
         except asyncio.CancelledError:
             raise
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             raise UpdateFailed(f"Error communicating with API: {err}") from err
 

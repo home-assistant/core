@@ -60,6 +60,7 @@ def get_game_url(raw_game_data: dict[str, Any], language: str) -> str:
     url_slug: str | None = None
     try:
         url_slug = raw_game_data["offerMappings"][0]["pageSlug"]
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception:  # noqa: BLE001
         with contextlib.suppress(Exception):
             url_slug = raw_game_data["catalogNs"]["mappings"][0]["pageSlug"]

@@ -220,6 +220,7 @@ class Remote:
             self._control = None
             self.state = MediaPlayerState.OFF
             self.available = self._on_action is not None
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             _LOGGER.exception("An unknown error occurred")
             self._control = None
@@ -355,6 +356,7 @@ class Remote:
             self.available = self._on_action is not None
             await self.async_create_remote_control()
             return None
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception:
             _LOGGER.exception("An unknown error occurred")
             self.state = MediaPlayerState.OFF

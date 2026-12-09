@@ -28,6 +28,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IdasenDeskConfigEntry) -
     try:
         if not await coordinator.async_connect():
             raise ConfigEntryNotReady(f"Unable to connect to desk {address}")  # noqa: TRY301
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except (AuthFailedError, TimeoutError, BleakError, Exception) as ex:
         raise ConfigEntryNotReady(f"Unable to connect to desk {address}") from ex
 

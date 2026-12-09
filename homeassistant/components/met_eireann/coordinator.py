@@ -80,5 +80,6 @@ class MetEireannUpdateCoordinator(DataUpdateCoordinator[MetEireannWeatherData]):
         """Fetch data from Met Éireann."""
         try:
             return await self._weather_data.fetch_data()
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as err:
             raise UpdateFailed(f"Update failed: {err}") from err

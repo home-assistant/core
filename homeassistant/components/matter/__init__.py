@@ -136,6 +136,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> No
             )
         raise ConfigEntryNotReady(f"Invalid server version: {err}") from err
 
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as err:
         # pylint: disable-next=home-assistant-log-and-raise
         LOGGER.exception("Failed to connect to matter server")
@@ -155,6 +156,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> No
         if ble_proxy is not None:
             try:
                 await ble_proxy.disconnect()
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception:  # noqa: BLE001
                 LOGGER.exception(
                     "Failed to disconnect BLE proxy during Home Assistant stop"
@@ -224,6 +226,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> No
                     err,
                 )
                 ble_proxy = None
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception:  # noqa: BLE001
                 LOGGER.exception("Unexpected error connecting BLE proxy")
                 ble_proxy = None
@@ -234,6 +237,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> No
     try:
         await hass.config_entries.async_forward_entry_setups(entry, SUPPORTED_PLATFORMS)
         await matter.setup_nodes()
+    # pylint: disable-next=home-assistant-broad-exception-caught
     except Exception as err:  # noqa: BLE001
         # Platform/node setup raised. Cancel the listen task so the cleanup
         # block below tears down the matter client and BLE proxy alongside
@@ -252,6 +256,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> No
         if ble_proxy is not None:
             try:
                 await ble_proxy.disconnect()
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception:  # noqa: BLE001
                 LOGGER.exception("Failed to disconnect BLE proxy during setup abort")
         await matter_client.disconnect()
@@ -393,6 +398,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> N
         if (ble_proxy := entry.runtime_data.ble_proxy) is not None:
             try:
                 await ble_proxy.disconnect()
+            # pylint: disable-next=home-assistant-broad-exception-caught
             except Exception:  # noqa: BLE001
                 LOGGER.exception("Failed to disconnect BLE proxy during unload")
         entry.runtime_data.listen_task.cancel()

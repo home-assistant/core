@@ -130,6 +130,7 @@ class MinecraftServer:
 
         try:
             status_response = await self._server.async_status(tries=DATA_UPDATE_RETRIES)
+        # pylint: disable-next=home-assistant-broad-exception-caught
         except Exception as error:
             raise MinecraftServerConnectionError(
                 f"Status request to '{self._address}' failed: {error!r}"
