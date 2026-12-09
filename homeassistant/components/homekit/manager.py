@@ -224,6 +224,9 @@ class AppleHomeManager:
         self._accessory_locks: dict[str, asyncio.Lock] = {}
         # Bridges a deleted button or doorbell left since the last reconcile
         self._push_pending: set[str] = set()
+        # Bridges the user adds, one at a time, so a failed one does not
+        # undo the switch to managing them that another made
+        self._user_bridge_lock = asyncio.Lock()
         self._debouncer = Debouncer(
             hass,
             _LOGGER,
@@ -613,6 +616,10 @@ class AppleHomeManager:
             self.data.entity_config[entity_id] = config
         else:
             self.data.entity_config.pop(entity_id, None)
+        # The options saved here are the ones it uses, also on a bridge from
+        # before that had its own
+        for overrides in self.data.entity_config_overrides.values():
+            overrides.pop(entity_id, None)
         self._store.async_schedule_save()
         await self.async_push_entity_config()
         # Show as comes from the options
@@ -1383,6 +1390,12 @@ class AppleHomeManager:
         Raises EntryNotCreated when it is not added, and then Home Assistant
         manages them as before.
         """
+        async with self._user_bridge_lock:
+            return await self._async_add_bridge_for_user(name, rules)
+
+    async def _async_add_bridge_for_user(
+        self, name: str | None, rules: Rules
+    ) -> HomeKitConfigEntry:
         data = self.data
         async with self._lock:
             # First, so the empty bridge is not removed as unused meanwhile
