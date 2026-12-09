@@ -949,22 +949,19 @@ class AppleHomeManager:
             for entry_id in unused:
                 self.data.bridges.pop(entry_id, None)
         try:
-            while unused:
-                entry_id = unused.pop(0)
-                # Back while another was being removed
-                if entry_id in self.data.bridges:
-                    continue
-                # One paired while another was being removed stays, and so
-                # does one once the user manages the bridges
-                if self.data.management != MANAGEMENT_AUTO or not self._unpaired(
-                    entry_id
+            for entry_id in list(unused):
+                # Not when it is back in use or paired while another was
+                # being removed, or the user manages the bridges now
+                if entry_id not in self.data.bridges and (
+                    self.data.management == MANAGEMENT_AUTO and self._unpaired(entry_id)
                 ):
+                    await self._async_remove_entry(entry_id)
+                    self._rules_cache.pop(entry_id, None)
+                else:
                     self._async_keep_unused_bridge(entry_id)
-                    continue
-                await self._async_remove_entry(entry_id)
-                self._rules_cache.pop(entry_id, None)
+                unused.remove(entry_id)
         finally:
-            # Those not reached when removing one failed
+            # Also the one whose removal failed
             for entry_id in unused:
                 self._async_keep_unused_bridge(entry_id)
         self.async_notify()
