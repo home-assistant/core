@@ -51,6 +51,9 @@
     "column": {
       "name": "Column {column}"
     },
+    "phase": {
+      "name": "Phase {number}"
+    },
     "position_bottom": {
       "name": "Bottom"
     },

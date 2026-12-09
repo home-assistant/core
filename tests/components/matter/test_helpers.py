@@ -25,39 +25,74 @@ from .common import (
     setup_integration_with_node_fixture,
 )
 
+# Two phase sensors composed under the bridged device of "mock_composed_bridge"
+# (endpoint 2), replacing its two plain TemperatureSensor composed parts
+# (endpoints 4 and 5) with ElectricalSensor endpoints tagged ACPhase1/ACPhase2.
+MOCK_COMPOSED_BRIDGE_PHASE_SENSORS = {
+    "4/29/0": [{"0": 1296, "1": 1}],
+    "4/29/4": [{"0": None, "1": 10, "2": 2}],
+    "5/29/0": [{"0": 1296, "1": 1}],
+    "5/29/4": [{"0": None, "1": 10, "2": 3}],
+}
+
+# Same two composed ElectricalSensor endpoints, without the tags that name them.
+MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS = {
+    "4/29/0": [{"0": 1296, "1": 1}],
+    "5/29/0": [{"0": 1296, "1": 1}],
+}
+
 
 @pytest.mark.parametrize(
-    ("node_fixture", "endpoint_id", "expected"),
+    ("node_fixture", "attributes", "endpoint_id", "expected"),
     [
         # Root endpoint always maps to the node (parent) device.
-        ("eve_energy_20ecn4101", 0, False),
+        ("eve_energy_20ecn4101", None, 0, False),
         # Each socket of the dual-socket plug (same device type) splits off,
         # named from its vendor label.
-        ("eve_energy_20ecn4101", 1, True),
-        ("eve_energy_20ecn4101", 2, True),
-        ("tp_link_smart_outdoor_plug", 1, True),
+        ("eve_energy_20ecn4101", None, 1, True),
+        ("eve_energy_20ecn4101", None, 2, True),
+        ("tp_link_smart_outdoor_plug", None, 1, True),
         # Each relay named from its Common Number semantic tag splits off.
-        ("lifx_switch_115", 41, True),
+        ("lifx_switch_115", None, 41, True),
         # Sockets without semantic tags or vendor labels naming them don't split.
-        ("tapo_smart_wi_fi_power_strip", 1, False),
-        ("dewenwils_3_zone_transformer", 1, False),
+        ("tapo_smart_wi_fi_power_strip", None, 1, False),
+        ("dewenwils_3_zone_transformer", None, 1, False),
         # Endpoints sharing a primary attribute but of different device types are
         # the same physical unit, so they are not split.
-        ("inovelli_vtm31", 1, False),
+        ("inovelli_vtm31", None, 1, False),
         # Generic Switch (button) endpoints are not split.
-        ("haojai_switch", 1, False),
+        ("haojai_switch", None, 1, False),
         # A nested composed endpoint collapses onto its compose parent device.
-        ("silabs_refrigerator", 2, False),
+        ("silabs_refrigerator", None, 2, False),
         # A bridge's endpoints are never split into child devices; their bridged
         # devices are already separate HA devices.
-        ("mock_composed_bridge", 3, False),
+        ("mock_composed_bridge", None, 3, False),
+        # Each phase sensor composed under the same bridged device (same device
+        # type), named from its Electrical Measurement AC phase tag, splits off.
+        ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_PHASE_SENSORS, 4, True),
+        ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_PHASE_SENSORS, 5, True),
+        # Composed phase sensors without tags naming them don't split.
+        ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS, 4, False),
+        # Real Shelly Pro 3EM behind a Matterbridge bridge: its Total, Phase A,
+        # Phase B and Phase C Electrical Sensor endpoints are composed parts of
+        # the bridged device, named from their Common Number semantic tags.
+        ("shelly_pro_3em", None, 464, True),
+        ("shelly_pro_3em", None, 465, True),
+        ("shelly_pro_3em", None, 466, True),
+        ("shelly_pro_3em", None, 467, True),
+        # Its internal temperature sensor is a composed part of a different
+        # device type, so it isn't split off.
+        ("shelly_pro_3em", None, 468, False),
     ],
 )
 def test_endpoint_requires_child_device(
-    node_fixture: str, endpoint_id: int, expected: bool
+    node_fixture: str,
+    attributes: dict[str, Any] | None,
+    endpoint_id: int,
+    expected: bool,
 ) -> None:
     """Test which endpoints are represented as their own child device."""
-    node = create_node_from_fixture(node_fixture)
+    node = create_node_from_fixture(node_fixture, attributes)
 
     assert endpoint_requires_child_device(node.endpoints[endpoint_id]) is expected
 
@@ -116,6 +151,40 @@ EVE_ENERGY_COMPOSED_PART_ATTRIBUTES = {
             3,
             1,
             id="composed_part_of_split_endpoint",
+        ),
+        pytest.param(
+            "mock_composed_bridge",
+            MOCK_COMPOSED_BRIDGE_PHASE_SENSORS,
+            4,
+            4,
+            id="composed_phase_sensor_owns_itself",
+        ),
+        pytest.param(
+            "mock_composed_bridge",
+            MOCK_COMPOSED_BRIDGE_PHASE_SENSORS,
+            5,
+            5,
+            id="composed_phase_sensor_sibling_owns_itself",
+        ),
+        pytest.param(
+            "mock_composed_bridge",
+            MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS,
+            4,
+            None,
+            id="composed_phase_sensors_without_tags_stay_on_bridged_device",
+        ),
+        pytest.param(
+            "shelly_pro_3em", None, 464, 464, id="shelly_pro_3em_total_owns_itself"
+        ),
+        pytest.param(
+            "shelly_pro_3em", None, 467, 467, id="shelly_pro_3em_phase_owns_itself"
+        ),
+        pytest.param(
+            "shelly_pro_3em",
+            None,
+            468,
+            None,
+            id="shelly_pro_3em_temperature_stays_on_bridged_device",
         ),
     ],
 )

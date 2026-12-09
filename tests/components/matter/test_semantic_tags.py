@@ -22,7 +22,9 @@ NODE_FIXTURE = "tapo_smart_wi_fi_outlet"
 
 NAMESPACE_COMMON_NUMBER = 0x07
 NAMESPACE_COMMON_POSITION = 0x08
+NAMESPACE_ELECTRICAL_MEASUREMENT = 0x0A
 LEFT, RIGHT, TOP, BOTTOM, MIDDLE, ROW, COLUMN = range(7)
+DC, AC, AC_PHASE_1, AC_PHASE_2, AC_PHASE_3 = range(5)
 
 TP_LINK_DUAL_OUTDOOR_PLUG = {"0/40/2": 4488, "0/40/4": 259}
 
@@ -44,6 +46,11 @@ def _number(*numbers: int) -> list[dict[str, Any]]:
     return [_tag(NAMESPACE_COMMON_NUMBER, number) for number in numbers]
 
 
+def _phase(*tags: int) -> list[dict[str, Any]]:
+    """Return a raw tag list of Electrical Measurement tags."""
+    return [_tag(NAMESPACE_ELECTRICAL_MEASUREMENT, tag) for tag in tags]
+
+
 def _fixed_label(label: str, value: str) -> list[dict[str, Any]]:
     """Return a raw FixedLabel list with a single label."""
     return [{"0": label, "1": value}]
@@ -61,6 +68,11 @@ def _key(translation_key: str, **translation_placeholders: str) -> ChildDeviceNa
 def _channel(number: str) -> ChildDeviceName:
     """Return a channel child device name."""
     return _key("channel", number=number)
+
+
+def _phase_name(number: str) -> ChildDeviceName:
+    """Return a phase child device name."""
+    return _key("phase", number=number)
 
 
 @pytest.mark.parametrize(
@@ -220,6 +232,40 @@ def test_number_names(
     expected: dict[int, ChildDeviceName],
 ) -> None:
     """Test Common Number tags."""
+    node = create_node_from_fixture(NODE_FIXTURE, {"1/29/4": tags_1, "2/29/4": tags_2})
+    assert get_child_device_names(node) == expected
+
+
+@pytest.mark.parametrize(
+    ("tags_1", "tags_2", "expected"),
+    [
+        pytest.param(
+            _phase(AC_PHASE_1),
+            _phase(AC_PHASE_2),
+            {1: _phase_name("1"), 2: _phase_name("2")},
+            id="phase_1_and_2",
+        ),
+        pytest.param(
+            _phase(AC_PHASE_1),
+            _phase(AC_PHASE_3),
+            {1: _phase_name("1"), 2: _phase_name("3")},
+            id="phase_1_and_3",
+        ),
+        pytest.param(
+            _phase(AC_PHASE_1, AC_PHASE_2), _phase(AC_PHASE_3), {}, id="several_tags"
+        ),
+        pytest.param(_phase(AC_PHASE_1), _phase(AC_PHASE_1), {}, id="duplicate_phase"),
+        # The DC and (single-phase or collective) AC tags don't number a sibling.
+        pytest.param(_phase(DC), _phase(AC), {}, id="dc_and_ac_not_numbered"),
+        pytest.param(_phase(AC_PHASE_1), [], {}, id="one_endpoint_unnamed"),
+    ],
+)
+def test_phase_names(
+    tags_1: list[dict[str, Any]],
+    tags_2: list[dict[str, Any]],
+    expected: dict[int, ChildDeviceName],
+) -> None:
+    """Test Electrical Measurement AC phase tags."""
     node = create_node_from_fixture(NODE_FIXTURE, {"1/29/4": tags_1, "2/29/4": tags_2})
     assert get_child_device_names(node) == expected
 
