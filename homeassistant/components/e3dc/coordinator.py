@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_NAME, DOMAIN, SCAN_INTERVAL, PartKind
 
@@ -32,6 +33,8 @@ POLLED_COMPONENTS = (
 )
 # The components that tell which optional hardware is installed, read once
 HARDWARE_COMPONENTS = ("wallboxes",)
+# Rescan the empty inverter slots this often, because a rescan reads each of them
+INVERTER_SCAN_INTERVAL = timedelta(minutes=10)
 
 
 @dataclass(frozen=True, kw_only=True, order=True)
@@ -104,6 +107,7 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
         self.device = device
         # The parts the power station reported in the last successful poll
         self.parts: set[E3dcPart] = set()
+        self._next_inverter_scan = dt_util.utcnow() + INVERTER_SCAN_INTERVAL
 
     @cached_property
     def device_info(self) -> dr.DeviceInfo:
@@ -141,12 +145,25 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
     @override
     async def _async_update_data(self) -> None:
+        if dt_util.utcnow() >= self._next_inverter_scan:
+            await self._async_find_inverters()
         await self._async_poll(POLLED_COMPONENTS)
         self.parts = {
             E3dcPart(kind=kind, slot=slot)
             for kind, slots_fn in PART_SLOTS.items()
             for slot in slots_fn(self.device)
         }
+
+    async def _async_find_inverters(self) -> None:
+        """Look for inverters connected since setup, or raise."""
+        try:
+            await self.device.async_find_inverters()
+        except ModbusError as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="modbus_error",
+            ) from err
+        self._next_inverter_scan = dt_util.utcnow() + INVERTER_SCAN_INTERVAL
 
     async def _async_poll(self, components: tuple[str, ...]) -> None:
         """Read the components from the power station, or raise."""

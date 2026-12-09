@@ -10,9 +10,8 @@ from tuya_device_handlers.device_wrapper.light import ColorTempWrapper
 from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.components.light import (
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityCapabilityAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -183,5 +182,9 @@ async def test_color_temp_range_override(
 
     state = hass.states.get("light.ieskas")
     assert state is not None
-    assert state.attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 1600
-    assert state.attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 4000
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 1600
+    )
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 4000
+    )
