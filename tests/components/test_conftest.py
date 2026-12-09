@@ -140,6 +140,28 @@ def device_id(hass: HomeAssistant, device_registry: dr.DeviceRegistry) -> str:
     ).id
 
 
+_ANY_SCHEMA = probatio.Schema({}, extra=probatio.ALLOW_EXTRA)
+_NARROW_SCHEMA = probatio.Schema(
+    {probatio.Required("type"): "static"}, extra=probatio.ALLOW_EXTRA
+)
+
+
+@pytest.fixture
+def device_automation_config(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> ConfigType:
+    """Return a device automation config for a device of the test integration."""
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.mock_state(hass, ConfigEntryState.LOADED)
+    config_entry.add_to_hass(hass)
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={("test", "device")},
+    )
+    hass.config.components.add("test")
+    return {"device_id": device_entry.id, "domain": "test", "type": "dynamic"}
+
+
 def _mock_device_automation_platform(
     hass: HomeAssistant,
     automation_type: DeviceAutomationType,
@@ -176,6 +198,32 @@ def _mock_device_automation_platform(
     # Only used by device triggers
     platform.async_attach_trigger = async_attach_trigger  # type: ignore[attr-defined]
     mock_platform(hass, f"test.{details.section}", platform)
+
+
+def _mock_static_schema_platform(
+    hass: HomeAssistant,
+    automation_type: DeviceAutomationType,
+    static_schema: probatio.Schema,
+    dynamic_schema: probatio.Schema,
+) -> None:
+    """Mock a device automation platform with a static and a dynamic validator."""
+
+    async def _async_validate(hass: HomeAssistant, config: ConfigType) -> ConfigType:
+        return dynamic_schema(config)
+
+    platform_name = automation_type.value.section
+    platform = ModuleType(f"homeassistant.components.test.{platform_name}")
+    setattr(
+        platform,
+        device_automation_helpers.STATIC_VALIDATOR[automation_type],
+        static_schema,
+    )
+    setattr(
+        platform,
+        device_automation_helpers.DYNAMIC_VALIDATOR[automation_type],
+        _async_validate,
+    )
+    mock_platform(hass, f"test.{platform_name}", platform)
 
 
 @pytest.mark.parametrize(
@@ -292,6 +340,76 @@ async def test_check_device_automation_base_keys_violated(
         pytest.param(DeviceAutomationType.ACTION, id="action"),
     ],
 )
+async def test_check_device_automation_static_schema_kept(
+    hass: HomeAssistant,
+    check_device_automation_static_schema: list[str],
+    device_automation_config: ConfigType,
+    automation_type: DeviceAutomationType,
+) -> None:
+    """Test a static schema which accepts what the dynamic validator accepts."""
+    _mock_static_schema_platform(hass, automation_type, _ANY_SCHEMA, _ANY_SCHEMA)
+
+    await device_automation_helpers.async_validate_device_automation_config(
+        hass, device_automation_config, _ANY_SCHEMA, automation_type
+    )
+
+    assert check_device_automation_static_schema == []
+
+
+@pytest.mark.parametrize(
+    ("automation_type", "expected_violation"),
+    [
+        pytest.param(
+            DeviceAutomationType.TRIGGER,
+            "TRIGGER_SCHEMA of homeassistant.components.test.device_trigger rejects "
+            "a config which async_validate_trigger_config accepts: ",
+            id="trigger",
+        ),
+        pytest.param(
+            DeviceAutomationType.CONDITION,
+            "CONDITION_SCHEMA of homeassistant.components.test.device_condition "
+            "rejects a config which async_validate_condition_config accepts: ",
+            id="condition",
+        ),
+        pytest.param(
+            DeviceAutomationType.ACTION,
+            "ACTION_SCHEMA of homeassistant.components.test.device_action rejects "
+            "a config which async_validate_action_config accepts: ",
+            id="action",
+        ),
+    ],
+)
+async def test_check_device_automation_static_schema_violated(
+    hass: HomeAssistant,
+    check_device_automation_static_schema: list[str],
+    device_automation_config: ConfigType,
+    automation_type: DeviceAutomationType,
+    expected_violation: str,
+) -> None:
+    """Test a static schema which rejects what the dynamic validator accepts."""
+    _mock_static_schema_platform(hass, automation_type, _NARROW_SCHEMA, _ANY_SCHEMA)
+
+    await device_automation_helpers.async_validate_device_automation_config(
+        hass, device_automation_config, _ANY_SCHEMA, automation_type
+    )
+
+    assert check_device_automation_static_schema == [
+        f"{expected_violation}{device_automation_config}: not a valid value at "
+        "'type'. The static schema must accept every config the dynamic validator "
+        "accepts"
+    ]
+    # Prevent the fixture from failing this test
+    check_device_automation_static_schema.clear()
+
+
+@pytest.mark.parametrize(
+    "automation_type",
+    [
+        pytest.param(DeviceAutomationType.TRIGGER, id="trigger"),
+        pytest.param(DeviceAutomationType.CONDITION, id="condition"),
+        pytest.param(DeviceAutomationType.ACTION, id="action"),
+    ],
+)
 async def test_check_device_automation_base_keys_not_valid_as_listed(
     hass: HomeAssistant,
     check_device_automation_base_keys: list[str],
@@ -310,3 +428,28 @@ async def test_check_device_automation_base_keys_not_valid_as_listed(
     await async_get_device_automations(hass, automation_type, device_id)
 
     assert check_device_automation_base_keys == []
+
+
+@pytest.mark.parametrize(
+    "automation_type",
+    [
+        pytest.param(DeviceAutomationType.TRIGGER, id="trigger"),
+        pytest.param(DeviceAutomationType.CONDITION, id="condition"),
+        pytest.param(DeviceAutomationType.ACTION, id="action"),
+    ],
+)
+async def test_check_device_automation_static_schema_rejected_config(
+    hass: HomeAssistant,
+    check_device_automation_static_schema: list[str],
+    device_automation_config: ConfigType,
+    automation_type: DeviceAutomationType,
+) -> None:
+    """Test a config which both the static schema and the dynamic validator reject."""
+    _mock_static_schema_platform(hass, automation_type, _NARROW_SCHEMA, _NARROW_SCHEMA)
+
+    with pytest.raises(probatio.Invalid):
+        await device_automation_helpers.async_validate_device_automation_config(
+            hass, device_automation_config, _ANY_SCHEMA, automation_type
+        )
+
+    assert check_device_automation_static_schema == []
