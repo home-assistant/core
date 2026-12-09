@@ -139,6 +139,12 @@ async def test_monitoring_component(
 
     assert hass.states.get(camera_entity).state == "idle"
     assert hass.states.get(camera_entity).attributes.get("monitoring") is False
+    with pytest.raises(HomeAssistantError) as excinfo:
+        await camera.async_get_image(hass, camera_entity)
+    assert excinfo.value.translation_key == "camera_off"
+    with pytest.raises(HomeAssistantError) as excinfo:
+        await camera.async_get_stream_source(hass, camera_entity)
+    assert excinfo.value.translation_key == "camera_off"
 
     # Change mocked status (sync optimistic off) to simulate camera status change after the webhook
     mock_state["timestamp"] = int(dt_util.utcnow().timestamp())
@@ -1738,9 +1744,12 @@ async def test_camera_unhealthy_status_scenarios(
             is expected_alim_status
         )
 
-        # Validate image fetch raises exception
+        # Validate image/stream fetch raises exception
         with pytest.raises(HomeAssistantError) as excinfo:
             await camera.async_get_image(hass, camera_entity)
+        assert excinfo.value.translation_key == "camera_off"
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await camera.async_get_stream_source(hass, camera_entity)
         assert excinfo.value.translation_key == "camera_off"
 
         # Test turn_off services (early return, no call to pyatmo)
