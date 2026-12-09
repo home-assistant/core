@@ -4572,8 +4572,9 @@ async def test_bridge_stopped_while_its_driver_starts(hass: HomeAssistant) -> No
     driver_stop.assert_called()
 
 
+@pytest.mark.usefixtures("bridge_size")
 async def test_merging_keeps_bridges_not_converted_yet(
-    hass: HomeAssistant, ws_client: AppleHomeClient
+    hass: HomeAssistant, ws_client: AppleHomeClient, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test letting Home Assistant manage keeps a bridge that could not convert.
 
@@ -4602,8 +4603,16 @@ async def test_merging_keeps_bridges_not_converted_yet(
         )
         await ws_client.command(type="homekit/management/set", management="auto")
 
-    assert preview["removed_bridges"] == []
-    assert hass.config_entries.async_get_entry(other.entry_id) is not None
+        assert preview["removed_bridges"] == []
+        assert hass.config_entries.async_get_entry(other.entry_id) is not None
+        # It cannot start, so a new entity does not go there once the main
+        # bridge is full
+        hass.states.async_set("light.garage", "on")
+        await async_reconcile(hass, freezer)
+
+    bridges = hass.data[DATA_MANAGER].data.bridges
+    assert len(bridges[main.entry_id]) == 2
+    assert "light.garage" not in bridges[other.entry_id]
 
 
 async def test_merging_moves_options_a_bridge_had_of_its_own(
@@ -5446,6 +5455,10 @@ async def test_extra_bridge_the_user_manages_while_it_is_removed_stays(
     extra = (await ws_client.overview())["bridges"][1]["entry_id"]
     entry = hass.config_entries.async_get_entry(extra)
     assert entry is not None
+    # Rules of its own, which managing the bridges yourself leaves unused
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_RULES: Rules().as_dict()}
+    )
     manager = hass.data[DATA_MANAGER]
     unload = hass.config_entries.async_unload
 
@@ -5463,6 +5476,8 @@ async def test_extra_bridge_the_user_manages_while_it_is_removed_stays(
     assert hass.config_entries.async_get_entry(extra) is entry
     assert entry.state is ConfigEntryState.LOADED
     assert extra in manager.data.bridges
+    # Like the others the user manages, it takes nothing new
+    assert entry.options[CONF_RULES] == Rules.empty().as_dict()
 
 
 async def test_unsupported_entity_is_rechecked_only_when_it_could_change(
