@@ -5,6 +5,7 @@ import asyncio
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any, override
 
 from aiosolaredge.v2 import (
@@ -655,9 +656,7 @@ def _meter_value(meters: dict[str, MeterTelemetry], name: str) -> float | None:
 def _delta(readings: list[Reading]) -> float | None:
     """Return the change between non-null counter samples, unless they reset."""
     values = [reading.value for reading in readings if reading.value is not None]
-    if len(values) < 2 or any(
-        after < before for before, after in zip(values, values[1:])
-    ):
+    if len(values) < 2 or any(after < before for before, after in pairwise(values)):
         return None
     return values[-1] - values[0]
 
