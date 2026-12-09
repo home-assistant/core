@@ -18,8 +18,9 @@ from homeassistant.const import (
     CONF_NAME,
     CONF_PORT,
     CONF_TYPE,
+    STATE_UNAVAILABLE,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, callback, split_entity_id
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.json import json_bytes, json_fragment
@@ -814,9 +815,10 @@ async def ws_entity_config_update(
             "Its bridges use different options; choose one set in Repairs first",
         )
         return
+    entry = _sharing_entry(hass, manager, entity_id)
     if (
         changes.get(CONF_CAMERA_MODE) == CAMERA_MODE_SECURE_VIDEO
-        and (entry := _sharing_entry(hass, manager, entity_id)) is not None
+        and entry is not None
         and entry.entry_id in manager.data.bridges
     ):
         connection.send_error(
@@ -825,25 +827,35 @@ async def ws_entity_config_update(
             "HomeKit Secure Video needs the camera paired on its own",
         )
         return
-    # A stale page can offer controls the player no longer has
-    if isinstance(features := changes.get(CONF_FEATURE_LIST), list) and all(
+    values = to_form(manager.data.entity_config.get(entity_id, {})) | changes
+    # A stale page can offer controls the player no longer has, and the
+    # player can lose controls the saved ones list
+    if isinstance(features := values.get(CONF_FEATURE_LIST), list) and all(
         isinstance(feature, str) for feature in features
     ):
-        if (state := hass.states.get(entity_id)) is None:
-            connection.send_error(
-                msg["id"],
-                websocket_api.ERR_NOT_FOUND,
-                "The media player is not loaded, so its controls are not known",
-            )
-            return
-        if unsupported := set(features) - set(get_media_player_features(state)):
+        state = hass.states.get(entity_id)
+        if state is None or state.state == STATE_UNAVAILABLE:
+            if CONF_FEATURE_LIST in changes:
+                connection.send_error(
+                    msg["id"],
+                    websocket_api.ERR_NOT_FOUND,
+                    "The media player is not loaded, so its controls are not known",
+                )
+                return
+        elif unsupported := set(features) - set(get_media_player_features(state)):
             connection.send_error(
                 msg["id"],
                 websocket_api.ERR_INVALID_FORMAT,
                 f"The media player does not support {', '.join(sorted(unsupported))}",
             )
             return
-    values = to_form(manager.data.entity_config.get(entity_id, {})) | changes
+    # What sharing a camera on its own starts with, as the options page shows
+    if (
+        entry is None
+        and split_entity_id(entity_id)[0] == CAMERA_DOMAIN
+        and entity_id not in manager.data.entity_config
+    ):
+        values = {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY} | values
     try:
         config = from_form(entity_id, values)
     except probatio.Invalid as err:

@@ -299,11 +299,18 @@ async def test_preview_rules(hass: HomeAssistant) -> None:
     hass.states.async_set("switch.fountain", "off")
     bridges = {"main": ["light.kitchen"], "other": ["switch.fountain"]}
 
+    hass.states.async_set("media_player.speaker", "unavailable")
+    bridges = {
+        "main": ["light.kitchen", "media_player.speaker"],
+        "other": ["switch.fountain"],
+    }
+
     preview = async_preview_rules(
         hass, Rules(domains=frozenset({"light"})), bridges, ["main", "other"], set()
     )
 
     assert preview.added == ["light.porch"]
+    # One unavailable can look unsupported, so it is not judged
     assert preview.no_longer_matching == ["switch.fountain"]
     # Only the bridges in scope are checked, and accessories are never added
     preview = async_preview_rules(
@@ -468,3 +475,43 @@ async def test_merge_keeps_a_bridged_entity_that_is_also_an_accessory(
     )
 
     assert exceptions == ["switch.fountain"]
+
+
+@pytest.mark.usefixtures("legacy_states")
+async def test_rules_from_legacy_config_leaves_room_for_devices(
+    hass: HomeAssistant,
+) -> None:
+    """Test new entities wait where buttons and doorbells take the slots."""
+    config = {"filter": {"include_domains": ["light", "switch"]}}
+
+    rules, shared = async_rules_from_legacy_config(
+        hass, config, ["switch.fountain", "light.kitchen"], capacity=1
+    )
+
+    # What it paired stays, also over the capacity
+    assert sorted(shared) == ["light.kitchen", "switch.fountain"]
+    assert async_matching_states(hass, rules) == {
+        "light.kitchen",
+        "light.porch",
+        "switch.fountain",
+    }
+
+
+async def test_rules_from_legacy_config_skips_disabled_cameras(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a disabled camera without a state takes no slot."""
+    entity_registry.async_get_or_create(
+        "camera", "test", "porch", suggested_object_id="porch"
+    )
+    entity_registry.async_get_or_create(
+        "camera",
+        "test",
+        "garage",
+        suggested_object_id="garage",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+
+    _, shared = async_rules_from_legacy_config(hass, {})
+
+    assert shared == ["camera.porch"]
