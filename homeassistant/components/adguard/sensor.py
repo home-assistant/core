@@ -12,9 +12,10 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import PERCENTAGE, UnitOfTime
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
+from homeassistant.util.variance import ignore_variance
 
 from .coordinator import (
     AdGuardConfigEntry,
@@ -158,26 +159,16 @@ class AdGuardHomeProtectionResumesSensor(
         """Initialize the sensor."""
         super().__init__(coordinator)
         self._attr_unique_id = f"{coordinator.config_entry.entry_id}_protection_resumes"
-        self._attr_native_value = self._resumes_at()
+        self._resumes_at = ignore_variance(
+            lambda remaining: dt_util.utcnow() + remaining,
+            PROTECTION_RESUMES_TOLERANCE,
+        )
 
-    def _resumes_at(self) -> datetime | None:
+    @property
+    @override
+    def native_value(self) -> datetime | None:
         """Return when protection resumes, or None while it is not paused."""
         status = self.coordinator.data.status
         if status.protection_enabled or status.protection_resumes_in is None:
             return None
-
-        resumes_at = dt_util.utcnow() + status.protection_resumes_in
-        previous = self._attr_native_value
-        if (
-            isinstance(previous, datetime)
-            and abs(resumes_at - previous) < PROTECTION_RESUMES_TOLERANCE
-        ):
-            return previous
-        return resumes_at
-
-    @callback
-    @override
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        self._attr_native_value = self._resumes_at()
-        super()._handle_coordinator_update()
+        return self._resumes_at(status.protection_resumes_in)
