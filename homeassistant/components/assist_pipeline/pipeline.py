@@ -86,7 +86,6 @@ PIPELINE_FIELDS: VolDictType = {
     probatio.Required("wake_word_entity"): probatio.Any(str, None),
     probatio.Required("wake_word_id"): probatio.Any(str, None),
     probatio.Optional("prefer_local_intents"): bool,
-    probatio.Optional("acknowledge_media_id"): str,
 }
 
 
