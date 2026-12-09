@@ -12,7 +12,7 @@ from modbus_connection.model import UpdateReport
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
@@ -20,7 +20,8 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailedUnreachable,
 )
 
-from .const import DOMAIN
+from .const import DOMAIN, ISSUE_WRONG_MODEL
+from .helpers import async_create_reconfigure_issue
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -74,6 +75,9 @@ class IntesisCoordinator(DataUpdateCoordinator[UpdateReport]):
         try:
             report: UpdateReport = await self.device.async_update()
         except WrongGatewayError as err:
+            async_create_reconfigure_issue(
+                self.hass, self.config_entry, ISSUE_WRONG_MODEL
+            )
             raise ConfigEntryError(
                 translation_domain=DOMAIN, translation_key="wrong_model"
             ) from err
@@ -81,6 +85,10 @@ class IntesisCoordinator(DataUpdateCoordinator[UpdateReport]):
             raise UpdateFailed(
                 translation_domain=DOMAIN, translation_key="modbus_error"
             ) from err
+        # The gateway answered as the model of the entry
+        ir.async_delete_issue(
+            self.hass, DOMAIN, f"{ISSUE_WRONG_MODEL}_{self.config_entry.entry_id}"
+        )
         self.last_report = report
         if not report.updated:
             raise UpdateFailed(

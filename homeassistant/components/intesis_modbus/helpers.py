@@ -5,9 +5,12 @@ from typing import Any
 
 from modbus_connection import ModbusSerialParams, ModbusTcpParams
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 
-from .const import CONF_BAUDRATE, CONF_UNIT_ID, TYPE_SERIAL
+from .const import CONF_BAUDRATE, CONF_UNIT_ID, DOMAIN, TYPE_SERIAL
 
 
 def create_modbus_params(
@@ -38,3 +41,24 @@ def link_match(data: Mapping[str, Any]) -> dict[str, Any]:
         CONF_PORT: data[CONF_PORT],
         CONF_UNIT_ID: data[CONF_UNIT_ID],
     }
+
+
+@callback
+def async_create_reconfigure_issue(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    issue: str,
+    placeholders: Mapping[str, str] | None = None,
+) -> None:
+    """Raise a repair issue that is fixed by reconfiguring the entry."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"{issue}_{entry.entry_id}",
+        data={"entry_id": entry.entry_id},
+        is_fixable=True,
+        is_persistent=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=issue,
+        translation_placeholders={"name": entry.title, **(placeholders or {})},
+    )
