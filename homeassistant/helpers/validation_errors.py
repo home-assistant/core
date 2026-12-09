@@ -25,7 +25,18 @@ MAX_HUMANIZED_ERRORS = 10
 _SECRET_MESSAGE = "invalid value"
 _SECRET_VALUE = "<redacted>"
 
-type ValidationErrorLocator = Callable[[tuple[Any, ...]], tuple[str, int | str] | None]
+
+@dataclass(slots=True, frozen=True)
+class ValidationErrorLocation:
+    """The file and the line a value of a config is written at."""
+
+    file: str
+    line: int | str
+
+
+type ValidationErrorLocator = Callable[
+    [tuple[Any, ...]], ValidationErrorLocation | None
+]
 
 
 @dataclass(slots=True, frozen=True, repr=False)
@@ -310,7 +321,7 @@ def _humanize_validation_error(
             break
     text = str(info)
     if locate is not None and (location := locate(path)) is not None:
-        text = f"{text} ({location[0]}, line {location[1]})"
+        text = f"{text} ({location.file}, line {location.line})"
     if isinstance(err, probatio.Invalid) and err.secret:
         return f"{text}. Got {_SECRET_VALUE}"
     offending = repr(value)

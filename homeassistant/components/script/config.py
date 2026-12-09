@@ -41,6 +41,7 @@ from homeassistant.helpers.selector import validate_selector
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.validation_errors import (
     ValidationErrorInfo,
+    ValidationErrorLocation,
     ValidationErrors,
     humanize_validation_errors,
     iter_validation_errors,
@@ -129,7 +130,7 @@ async def _async_validate_config_item(  # noqa: C901
     def _humanize(data: Any, err: probatio.Invalid | HomeAssistantError) -> str:
         """Return the errors in err, with the values they are about in data."""
 
-        def _locate(path: tuple[Any, ...]) -> tuple[str, int | str] | None:
+        def _locate(path: tuple[Any, ...]) -> ValidationErrorLocation | None:
             """Return the file and the line the item at path is written at."""
             annotation = None
             if (
@@ -145,7 +146,7 @@ async def _async_validate_config_item(  # noqa: C901
                 annotation = find_annotation(data, list(path))
             if annotation is None:
                 return None
-            return (
+            return ValidationErrorLocation(
                 os.path.relpath(annotation[0], hass.config.config_dir),
                 annotation[1],
             )

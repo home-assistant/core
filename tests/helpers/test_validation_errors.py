@@ -25,6 +25,7 @@ from homeassistant.helpers.json import json_bytes
 from homeassistant.helpers.validation_errors import (
     MAX_HUMANIZED_ERRORS,
     ValidationErrorInfo,
+    ValidationErrorLocation,
     ValidationErrors,
     humanize_validation_errors,
     iter_validation_errors,
@@ -1032,7 +1033,7 @@ def test_humanize_validation_errors_secret() -> None:
         pytest.param(
             {"actions": [{"delay": 1}, {"bogus": 2}]},
             lambda: _invalid("not a valid option", ["actions", 1, "bogus"]),
-            ("automations.yaml", 12),
+            ValidationErrorLocation("automations.yaml", 12),
             "not a valid option at 'actions[1].bogus' (automations.yaml, line 12)."
             " Got 2",
             [("actions", 1, "bogus")],
@@ -1049,7 +1050,7 @@ def test_humanize_validation_errors_secret() -> None:
         pytest.param(
             {"actions": [{"delay": 1}]},
             lambda: _invalid("bad", ["actions", 0]),
-            ("automations.yaml", "?"),
+            ValidationErrorLocation("automations.yaml", "?"),
             "bad at 'actions[0]' (automations.yaml, line ?). Got {'delay': 1}",
             [("actions", 0)],
             id="line_not_known",
@@ -1057,7 +1058,7 @@ def test_humanize_validation_errors_secret() -> None:
         pytest.param(
             {"actions": {"delay": 1}},
             lambda: _invalid("required key not provided", ["triggers"]),
-            ("automations.yaml", 3),
+            ValidationErrorLocation("automations.yaml", 3),
             "required key not provided at 'triggers' (automations.yaml, line 3)."
             " Got None",
             [("triggers",)],
@@ -1066,7 +1067,7 @@ def test_humanize_validation_errors_secret() -> None:
         pytest.param(
             "Bad Id",
             lambda: _invalid("invalid slug Bad Id"),
-            ("scripts.yaml", 5),
+            ValidationErrorLocation("scripts.yaml", 5),
             "invalid slug Bad Id (scripts.yaml, line 5). Got 'Bad Id'",
             [()],
             id="without_path",
@@ -1074,7 +1075,7 @@ def test_humanize_validation_errors_secret() -> None:
         pytest.param(
             {"repeat": {"count": 1, "while": []}},
             lambda: _invalid("bad", ["repeat", VirtualPathComponent("repeat")]),
-            ("scripts.yaml", 7),
+            ValidationErrorLocation("scripts.yaml", 7),
             "bad at 'repeat.<repeat>' (scripts.yaml, line 7)."
             " Got {'count': 1, 'while': []}",
             [("repeat",)],
@@ -1083,7 +1084,7 @@ def test_humanize_validation_errors_secret() -> None:
         pytest.param(
             {"triggers": [{"event_type": "{{ broken"}]},
             lambda: _invalid("invalid template", ["triggers", 0, "event_type", 0]),
-            ("automations.yaml", 4),
+            ValidationErrorLocation("automations.yaml", 4),
             "invalid template at 'triggers[0].event_type[0]'"
             " (automations.yaml, line 4). Got '{{ broken'",
             [("triggers", 0, "event_type")],
@@ -1092,7 +1093,7 @@ def test_humanize_validation_errors_secret() -> None:
         pytest.param(
             {"password": _SECRET},
             _secret_multiple_invalid,
-            ("configuration.yaml", 2),
+            ValidationErrorLocation("configuration.yaml", 2),
             "invalid value at 'password' (configuration.yaml, line 2). Got <redacted>",
             [("password",)],
             id="secret",
@@ -1102,7 +1103,7 @@ def test_humanize_validation_errors_secret() -> None:
             lambda: _validation_errors(
                 (HomeAssistantError("Unknown device 'abc'"), ("actions", 0))
             ),
-            ("automations.yaml", 9),
+            ValidationErrorLocation("automations.yaml", 9),
             "Unknown device 'abc' at 'actions[0]' (automations.yaml, line 9)."
             " Got {'device_id': 'abc'}",
             [("actions", 0)],
@@ -1111,7 +1112,7 @@ def test_humanize_validation_errors_secret() -> None:
         pytest.param(
             {"use_blueprint": {"path": "test.yaml"}},
             lambda: HomeAssistantError("Missing input a_number"),
-            ("automations.yaml", 1),
+            ValidationErrorLocation("automations.yaml", 1),
             "Missing input a_number",
             [],
             id="homeassistant_error_without_path",
@@ -1121,7 +1122,7 @@ def test_humanize_validation_errors_secret() -> None:
             lambda: _multiple_invalid(
                 _invalid("first", ["a"]), _invalid("next", ["b"])
             ),
-            ("automations.yaml", 6),
+            ValidationErrorLocation("automations.yaml", 6),
             "first at 'a' (automations.yaml, line 6). Got 1\n"
             "next at 'b' (automations.yaml, line 6). Got 2",
             [("a",), ("b",)],
@@ -1132,7 +1133,7 @@ def test_humanize_validation_errors_secret() -> None:
 def test_humanize_validation_errors_locate(
     data: Any,
     err: Callable[[], probatio.Invalid | HomeAssistantError],
-    location: tuple[str, int | str] | None,
+    location: ValidationErrorLocation | None,
     expected: str,
     located_paths: list[tuple[Any, ...]],
 ) -> None:
@@ -1204,8 +1205,8 @@ def test_humanize_validation_errors_locate_with_find_annotation(
     content.name = "test.yaml"
     data = parse_yaml(content)
 
-    def locate(path: tuple[Any, ...]) -> tuple[str, int | str] | None:
-        return find_annotation(data, list(path))
+    def locate(path: tuple[Any, ...]) -> ValidationErrorLocation:
+        return ValidationErrorLocation(*find_annotation(data, list(path)))
 
     assert humanize_validation_errors(data, _invalid("bad", path), locate=locate) == (
         expected

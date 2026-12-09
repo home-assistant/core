@@ -35,6 +35,7 @@ from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.validation_errors import (
     ValidationErrorInfo,
+    ValidationErrorLocation,
     ValidationErrors,
     humanize_validation_errors,
     iter_validation_errors,
@@ -132,7 +133,7 @@ async def _async_validate_config_item(  # noqa: C901
         """Return the errors in err, with the values they are about as written."""
         data: Any = config if raw_config is None else raw_config
 
-        def _locate(path: tuple[Any, ...]) -> tuple[str, int | str] | None:
+        def _locate(path: tuple[Any, ...]) -> ValidationErrorLocation | None:
             """Return the file and the line the item at path is written at."""
             annotation = None
             if (
@@ -149,7 +150,7 @@ async def _async_validate_config_item(  # noqa: C901
                 annotation = find_annotation(config, list(path))
             if annotation is None:
                 return None
-            return (
+            return ValidationErrorLocation(
                 os.path.relpath(annotation[0], hass.config.config_dir),
                 annotation[1],
             )
