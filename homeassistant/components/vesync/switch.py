@@ -33,7 +33,7 @@ from .common import (
     is_wall_switch,
     rgetattr,
 )
-from .const import DOMAIN, VS_DEVICES, VS_DISCOVERY
+from .const import DOMAIN, VS_DISCOVERY
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
 from .entity import VeSyncBaseEntity
 
@@ -218,7 +218,9 @@ async def async_setup_entry(
         _setup_entities(devices, async_add_entities, coordinator)
 
     config_entry.async_on_unload(
-        async_dispatcher_connect(hass, VS_DISCOVERY.format(VS_DEVICES), discover)
+        async_dispatcher_connect(
+            hass, VS_DISCOVERY.format(config_entry.entry_id), discover
+        )
     )
 
     _setup_entities(

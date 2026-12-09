@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
+import copy
 from datetime import timedelta
 import logging
 from typing import Any
@@ -23,6 +24,7 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.components.repairs import get_repairs
 from pytest_homeassistant.typing import WebSocketGenerator
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import automation, input_boolean, script
 from homeassistant.components.automation import (
@@ -37,6 +39,7 @@ from homeassistant.components.automation.const import (
     AutomationServiceArgument,
 )
 from homeassistant.components.automation.entity import BaseAutomationEntity
+from homeassistant.config import async_hass_config_yaml
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -2111,6 +2114,22 @@ def _error_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
             "validation_failed_schema",
         ),
         (
+            # The legacy key service is reported as it was written
+            {
+                "triggers": [],
+                "actions": [
+                    {"service": 5},
+                    {"if": [], "then": [{"service": "not_a_service"}]},
+                ],
+            },
+            "could not be validated",
+            "Service 5 does not match format <domain>.<name> at"
+            " 'actions[0].service'. Got 5\n"
+            "Service not_a_service does not match format <domain>.<name> at"
+            " 'actions[1].then[0].service'. Got 'not_a_service'",
+            "validation_failed_schema",
+        ),
+        (
             # A null key, which YAML gives for `~:`, next to a renamed key
             {
                 None: "oops",
@@ -2201,6 +2220,135 @@ async def test_automation_bad_config_validation(
         )
     issues = await get_repairs(hass, hass_ws_client)
     assert len(issues) == 0
+
+
+_FILE_AND_LINE_YAML_FILES = {
+    "configuration.yaml": """\
+homeassistant:
+  packages:
+    my_package:
+      automation:
+        - alias: in_package
+          triggers:
+            - trigger: event
+              event_type: test_event
+          actions:
+            - not_an_action: 1
+
+automation:
+  - alias: two_sections
+    triggers:
+      - trigger: event
+        event_type: test_event
+      - trigger: not_a_platform
+    conditions:
+      - condition: or
+        conditions:
+          - condition: state
+            entity_id: light.kitchen
+            state: "on"
+          - condition: not_a_condition
+    actions:
+      - delay: 1
+      - choose:
+          - conditions: []
+            sequence:
+              - delay: not_a_delay
+
+  - alias: string_value
+    triggers:
+      - trigger: event
+        event_type: "{{ broken"
+    actions: []
+
+  - !include included_automation.yaml
+
+  - alias: blueprint_instance
+    use_blueprint:
+      path: bad_blueprint.yaml
+      input:
+        trigger_event: test_event
+        a_delay: not_a_delay
+
+  - alias: missing_key
+    triggers:
+      - trigger: event
+    actions: []
+
+  - alias: missing_section
+    triggers:
+      - trigger: event
+        event_type: test_event
+
+  - alias: blueprint_inputs
+    use_blueprint:
+      path: input_blueprint.yaml
+      input:
+        a_delay: -1
+        an_action:
+          dict: not allowed
+""",
+    "included_automation.yaml": """\
+alias: included
+trigger:
+  trigger: event
+  event_type: test_event
+action:
+  - delay: 1
+  - not_an_action: 1
+""",
+    "blueprints/automation/bad_blueprint.yaml": """\
+blueprint:
+  name: Bad blueprint
+  domain: automation
+  input:
+    trigger_event:
+    a_delay:
+triggers:
+  - trigger: event
+    event_type: !input trigger_event
+actions:
+  - delay: !input a_delay
+  - not_an_action: 1
+""",
+    "blueprints/automation/input_blueprint.yaml": """\
+blueprint:
+  name: Input blueprint
+  domain: automation
+  input:
+    a_delay:
+    an_action:
+    a_default:
+      default: -1
+triggers:
+  - trigger: event
+    event_type: test_event
+actions:
+  - delay: !input a_delay
+  - action: !input an_action
+  - delay: !input a_default
+""",
+}
+
+
+@pytest.mark.parametrize("hass_config_yaml_files", [_FILE_AND_LINE_YAML_FILES])
+@pytest.mark.usefixtures("mock_hass_config_yaml")
+async def test_automation_bad_config_validation_file_and_line(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the errors of a config loaded from YAML have the file and the line."""
+    config = await async_hass_config_yaml(hass)
+    assert await async_setup_component(hass, automation.DOMAIN, config)
+
+    assert _error_messages(caplog) == snapshot(name="log")
+    issues = await get_repairs(hass, hass_ws_client)
+    assert {
+        issue["issue_id"]: issue["translation_placeholders"]["error"]
+        for issue in issues
+    } == snapshot(name="issues")
 
 
 async def test_automation_valid_config_does_not_collect_errors(
@@ -2334,6 +2482,17 @@ _GOOD_AUTOMATION = {
 }
 
 
+def _logged_exceptions(
+    caplog: pytest.LogCaptureFixture,
+) -> list[tuple[str, str, type[BaseException] | None]]:
+    """Return the logger, the message and the class of each logged exception."""
+    return [
+        (record.name, record.getMessage(), record.exc_info[0])
+        for record in caplog.records
+        if record.exc_info
+    ]
+
+
 def _unexpected_error(key: str, item: dict[str, str]) -> str:
     """Return the error of an item whose validator raised an unexpected exception."""
     return (
@@ -2366,13 +2525,6 @@ async def _assert_only_bad_automation_is_disabled(
     assert len(calls) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "An unexpected exception of a trigger, condition or action validator"
-        " fails the setup of the automation integration"
-    ),
-)
 @pytest.mark.parametrize(
     ("key", "item_name"),
     [
@@ -2411,13 +2563,6 @@ async def test_automation_validator_unexpected_error(
     await _assert_only_bad_automation_is_disabled(hass, caplog, calls, key, error)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "An unexpected exception of a trigger, condition or action validator"
-        " fails the reload of all automations"
-    ),
-)
 async def test_reload_automation_validator_unexpected_error(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
@@ -2446,6 +2591,84 @@ async def test_reload_automation_validator_unexpected_error(
     await _assert_only_bad_automation_is_disabled(
         hass, caplog, calls, "triggers", error
     )
+
+
+@pytest.mark.parametrize(
+    ("items", "logged_items"),
+    [
+        pytest.param(
+            {"triggers": ["device_trigger", "device_trigger"]},
+            [("trigger", "device_trigger"), ("trigger", "device_trigger")],
+            id="trigger",
+        ),
+        pytest.param(
+            {"conditions": ["condition", "condition"]},
+            [("condition", "condition"), ("condition", "condition")],
+            id="condition",
+        ),
+        pytest.param(
+            {"actions": ["device_action", "device_action"]},
+            [("action", "device_action"), ("action", "device_action")],
+            id="action",
+        ),
+        pytest.param(
+            {"triggers": ["missing_event_type", "legacy_trigger"]},
+            [("trigger", "legacy_trigger")],
+            id="after_schema_error",
+        ),
+        pytest.param(
+            {"triggers": ["missing_event_type"], "conditions": ["condition"]},
+            [("condition", "condition")],
+            id="after_error_in_other_block",
+        ),
+    ],
+)
+async def test_automation_validator_unexpected_error_logged_once(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    broken_items: dict[str, dict[str, str]],
+    items: dict[str, list[str]],
+    logged_items: list[tuple[str, str]],
+) -> None:
+    """Test each unexpected exception is logged once each time the config is loaded."""
+    known_items = {**broken_items, "missing_event_type": {"trigger": "event"}}
+    config = {
+        automation.DOMAIN: [
+            {
+                **_GOOD_AUTOMATION,
+                "alias": "bad_automation",
+                **{
+                    key: [known_items[name] for name in names]
+                    for key, names in items.items()
+                },
+            }
+        ]
+    }
+    expected = [
+        (
+            "homeassistant.helpers.script",
+            f"Unexpected error validating {item_kind}: {broken_items[name]}",
+            KeyError,
+        )
+        for item_kind, name in logged_items
+    ]
+
+    assert await async_setup_component(hass, automation.DOMAIN, config)
+
+    # The automation is validated again to collect all its errors
+    assert _logged_exceptions(caplog) == expected
+
+    caplog.clear()
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value=config,
+    ):
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, blocking=True
+        )
+
+    assert _logged_exceptions(caplog) == expected
 
 
 async def test_automation_with_error_in_script(
@@ -4088,7 +4311,9 @@ async def test_blueprint_automation_override(
             "Blueprint 'Call service based on event' generated invalid automation"
             " with inputs {'trigger_event': 'blueprint_event',"
             " 'service_to_call': {'dict': 'not allowed'}, 'a_number': 5}",
-            "value should be a string at 'actions.action'. Got {'dict': 'not allowed'}",
+            "value should be a string at 'actions.service'"
+            " (blueprints/automation/test_event_service.yaml, line 19)."
+            " Got {'dict': 'not allowed'}",
         ),
         (
             # Wrong inputs, used in triggers and actions
@@ -4100,9 +4325,11 @@ async def test_blueprint_automation_override(
             "Blueprint 'Call service based on event' generated invalid automation"
             " with inputs {'trigger_event': {'dict': 'not allowed'},"
             " 'service_to_call': {'dict': 'not allowed'}, 'a_number': 5}",
-            "value should be a string at 'actions.action'."
+            "value should be a string at 'actions.service'"
+            " (blueprints/automation/test_event_service.yaml, line 19)."
             " Got {'dict': 'not allowed'}\n"
-            "template value should be a string at 'triggers.event_type[0]'. Got None",
+            "template value should be a string at 'triggers.event_type[0]'"
+            " (blueprints/automation/test_event_service.yaml, line 17). Got None",
         ),
     ],
 )
@@ -4576,17 +4803,45 @@ async def test_recursive_automation_restart_mode(
         assert "Disallowed recursion detected" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param(
+            {
+                "alias": "hello",
+                "triggers": {"trigger": "event", "event_type": "test_event"},
+                "actions": {"action": "test.automation", "data": 100},
+            },
+            id="plural_keys",
+        ),
+        pytest.param(
+            {
+                "alias": "hello",
+                "trigger": {"trigger": "event", "event_type": "test_event"},
+                "condition": [],
+                "action": {"action": "test.automation", "data": 100},
+            },
+            id="singular_keys",
+        ),
+        pytest.param(
+            {
+                "alias": "hello",
+                "triggers": {"trigger": "event", "event_type": "test_event"},
+                "actions": [
+                    {"service": "test.automation", "data": 100},
+                    {"if": [], "then": [{"service": "test.automation"}]},
+                ],
+            },
+            id="legacy_service",
+        ),
+    ],
+)
 async def test_websocket_config(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, config: dict[str, Any]
 ) -> None:
-    """Test config command."""
-    config = {
-        "alias": "hello",
-        "triggers": {"trigger": "event", "event_type": "test_event"},
-        "actions": {"action": "test.automation", "data": 100},
-    }
+    """Test config command returns the config as it is written."""
     assert await async_setup_component(
-        hass, automation.DOMAIN, {automation.DOMAIN: config}
+        hass, automation.DOMAIN, {automation.DOMAIN: copy.deepcopy(config)}
     )
     client = await hass_ws_client(hass)
     await client.send_json(
