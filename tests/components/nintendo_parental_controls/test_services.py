@@ -4,9 +4,11 @@ from datetime import time
 from typing import Any
 from unittest.mock import AsyncMock
 
+from pynintendoparental.enum import ExtraPlayingTimeStatus
 from pynintendoparental.exceptions import (
     BedtimeOutOfRangeError,
     ExtraPlayingTimeActiveError,
+    ExtraPlayingTimeRequestError,
     InvalidDeviceStateError,
 )
 import pytest
@@ -27,7 +29,11 @@ from homeassistant.components.nintendo_parental_controls.services import (
 )
 from homeassistant.const import CommonServiceArgument
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, Context, HomeAssistant
-from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
@@ -57,6 +63,37 @@ async def test_add_bonus_time(
         blocking=True,
     )
     assert len(mock_nintendo_device.add_extra_time.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("mock_nintendo_client")
+async def test_add_bonus_time_refused(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_device: AsyncMock,
+) -> None:
+    """Test add bonus time raises when Nintendo refuses the request."""
+    mock_nintendo_device.add_extra_time.side_effect = ExtraPlayingTimeRequestError(
+        ExtraPlayingTimeStatus.OVERTIME_ERROR, {}
+    )
+    await setup_integration(hass, mock_config_entry)
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "testdevid"), mock_config_entry.entry_id
+    )
+    assert device_entry
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            NintendoParentalService.ADD_BONUS_TIME,
+            {
+                CommonServiceArgument.DEVICE_ID: device_entry.id,
+                NintendoParentalServiceArgument.BONUS_TIME: 15,
+            },
+            blocking=True,
+        )
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "add_bonus_time_failed"
+    assert err.value.translation_placeholders == {"status": "OVERTIME_ERROR"}
 
 
 @pytest.mark.parametrize(

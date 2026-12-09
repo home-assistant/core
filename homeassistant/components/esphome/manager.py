@@ -554,7 +554,15 @@ class ESPHomeManager:
         new_state = event_data["new_state"]
         old_state = event_data["old_state"]
 
+        # ESPHome keeps the last value it received, so tell it when the entity
+        # or the attribute is removed. It treats "None" as an unset value.
         if new_state is None:
+            if old_state is not None and (
+                not attribute or attribute in old_state.attributes
+            ):
+                self.cli.send_home_assistant_state(
+                    event_data["entity_id"], attribute, "None"
+                )
             return
 
         # Only communicate changes to the state or attribute tracked, an entity
@@ -567,6 +575,13 @@ class ESPHomeManager:
                 == new_state.attributes.get(attribute)
             )
         ):
+            return
+
+        if attribute and attribute not in new_state.attributes:
+            if old_state is not None:
+                self.cli.send_home_assistant_state(
+                    event_data["entity_id"], attribute, "None"
+                )
             return
 
         self._send_home_assistant_state(event.data["entity_id"], attribute, new_state)
