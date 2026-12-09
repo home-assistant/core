@@ -77,10 +77,10 @@
   },
   "exceptions": {
     "communication_error": {
-      "message": "An error occurred while communicating with the Zendure device: {error}"
+      "message": "An error occurred while communicating with the Zendure device."
     },
     "unknown_error": {
-      "message": "An unknown error occurred with the Zendure device: {error}"
+      "message": "An unknown error occurred with the Zendure device."
     }
   }
 }
