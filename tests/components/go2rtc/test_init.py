@@ -6,7 +6,6 @@ from datetime import timedelta
 import errno
 from http import HTTPStatus
 import logging
-import os
 from pathlib import Path
 import re
 import shutil
@@ -1649,9 +1648,8 @@ async def test_working_dir_removed_on_cancelled_start(
 
 
 @pytest.mark.usefixtures("mock_get_binary", "mock_is_docker_env", "server")
-@pytest.mark.parametrize("start_fails", [False, True])
 async def test_working_dir_removed_when_cancelled_while_session_closes(
-    hass: HomeAssistant, rest_client: AsyncMock, server_dir: Path, start_fails: bool
+    hass: HomeAssistant, rest_client: AsyncMock, server_dir: Path
 ) -> None:
     """Test the working directory is removed when cancelled while the session closes."""
     validating = asyncio.Event()
@@ -1659,8 +1657,6 @@ async def test_working_dir_removed_when_cancelled_while_session_closes(
 
     async def validate_server_version() -> None:
         validating.set()
-        if start_fails:
-            raise Go2RtcVersionError("1.9.4", "1.9.5", "2.0.0")
         await asyncio.Event().wait()
 
     async def close(_session: object) -> None:
@@ -1676,9 +1672,8 @@ async def test_working_dir_removed_when_cancelled_while_session_closes(
             await validating.wait()
         tasks = asyncio.all_tasks() - before
         assert tasks
-        if not start_fails:
-            for task in tasks:
-                task.cancel()
+        for task in tasks:
+            task.cancel()
         async with asyncio.timeout(5):
             await closing.wait()
         # Cancelled again while the session closes, as when every task is
@@ -1692,13 +1687,22 @@ async def test_working_dir_removed_when_cancelled_while_session_closes(
     assert not server_dir.exists()
 
 
+async def _close_never(_session: ClientSession) -> None:
+    """Fake a session close that never finishes."""
+    await asyncio.Event().wait()
+
+
 @pytest.mark.usefixtures("mock_get_binary", "mock_is_docker_env", "server")
-@pytest.mark.parametrize("session_closes", [True, False])
+@pytest.mark.parametrize(
+    "close",
+    [ClientSession.close, _close_never],
+    ids=["session_closes", "session_close_hangs"],
+)
 async def test_cancelled_setup_waits_for_working_dir_removal(
     hass: HomeAssistant,
     rest_client: AsyncMock,
     server_dir: Path,
-    session_closes: bool,
+    close: Callable[[ClientSession], Awaitable[None]],
 ) -> None:
     """Test a cancelled setup waits until the working directory is removed."""
     removing = threading.Event()
@@ -1709,14 +1713,6 @@ async def test_cancelled_setup_waits_for_working_dir_removal(
         removing.set()
         release.wait(5)
         rmtree(*args, **kwargs)
-
-    session_close = ClientSession.close
-
-    async def close(session: ClientSession) -> None:
-        if session_closes:
-            await session_close(session)
-        else:
-            await asyncio.Event().wait()
 
     rest_client.validate_server_version.side_effect = Go2RtcVersionError(
         "1.9.4", "1.9.5", "2.0.0"
@@ -1808,14 +1804,10 @@ async def test_working_dir_removal_failure_logged(
     rest_client.validate_server_version.side_effect = Go2RtcVersionError(
         "1.9.4", "1.9.5", "2.0.0"
     )
-    rmdir = os.rmdir
-
-    def fail_rmdir(path: str, *args: Any, **kwargs: Any) -> None:
-        if path == str(server_dir):
-            raise PermissionError(errno.EACCES, "Permission denied")
-        rmdir(path, *args, **kwargs)
-
-    with patch("homeassistant.components.go2rtc.shutil.os.rmdir", fail_rmdir):
+    with patch(
+        "homeassistant.components.go2rtc.shutil.os.rmdir",
+        side_effect=PermissionError(errno.EACCES, "Permission denied"),
+    ):
         assert not await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
         await hass.async_block_till_done(wait_background_tasks=True)
 
