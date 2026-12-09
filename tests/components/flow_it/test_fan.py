@@ -8,12 +8,10 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.fan import (
     DOMAIN as FAN_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     FanService,
     FanServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_ON, TargetKey
+from homeassistant.const import STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 
 ENTITY_ID = "fan.001122334455"
@@ -22,8 +20,8 @@ ENTITY_ID = "fan.001122334455"
 @pytest.mark.parametrize(
     ("service", "speed"),
     [
-        (SERVICE_TURN_ON, Speed.LEVEL_1),
-        (SERVICE_TURN_OFF, Speed.OFF),
+        (FanService.TURN_ON, Speed.LEVEL_1),
+        (FanService.TURN_OFF, Speed.OFF),
     ],
 )
 async def test_fan_turn_on_off(
@@ -44,7 +42,7 @@ async def test_fan_turn_on_off(
     await hass.services.async_call(
         FAN_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_ariaq.return_value.send_command.assert_awaited_once_with(

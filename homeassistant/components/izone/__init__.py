@@ -16,6 +16,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.network import is_ip_address
 
 from .const import DOMAIN, VERIFY_FAILURE_KEYS
 from .coordinator import IZoneConfigEntry, IZoneCoordinator
@@ -64,16 +65,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             await _async_resolve_legacy_entry(hass, entry)
 
     if conf := config.get(DOMAIN):
-        if conf[CONF_EXCLUDE]:
-            ir.async_create_issue(
-                hass,
-                DOMAIN,
-                "yaml_exclude_unused",
-                is_fixable=False,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key="yaml_exclude_unused",
-            )
-
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            "deprecated_yaml",
+            breaks_in_ha_version="2027.7.0",
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=(
+                "deprecated_yaml_exclude" if conf[CONF_EXCLUDE] else "deprecated_yaml"
+            ),
+        )
         hass.async_create_task(
             hass.config_entries.flow.async_init(
                 DOMAIN, context={"source": config_entries.SOURCE_IMPORT}
@@ -135,7 +137,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> Non
 
     @callback
     def _async_on_address_changed(endpoint: pizone.ControllerEndpoint) -> None:
-        if endpoint.host == entry.data[CONF_HOST]:
+        host = entry.data[CONF_HOST]
+        # A hostname is the user's way to follow the bridge where discovery can't.
+        if endpoint.host == host or not is_ip_address(host):
             return
         hass.config_entries.async_update_entry(
             entry,

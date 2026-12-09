@@ -14,13 +14,12 @@ from systembridgeconnector.models.notification import (
 from systembridgeconnector.models.response import Response
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     DOMAIN as NOTIFY_DOMAIN,
     BaseNotificationService,
     NotifyEntity,
     NotifyEntityFeature,
+    NotifyServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_ENTITY_ID, CONF_HOST, CONF_PORT
@@ -37,12 +36,6 @@ from .issue import async_deprecated_notify_action_call
 from .services import SystemBridgeService, async_send_command
 
 _LOGGER = logging.getLogger(__name__)
-
-ATTR_ACTIONS = "actions"
-ATTR_AUDIO = "audio"
-ATTR_ICON = "icon"
-ATTR_IMAGE = "image"
-ATTR_TIMEOUT = "timeout"
 
 PARALLEL_UPDATES = 0
 
@@ -235,16 +228,18 @@ class SystemBridgeNotificationService(BaseNotificationService):
         """Send a message."""
         async_deprecated_notify_action_call(self.hass, self._service_name)
 
-        data = kwargs.get(ATTR_DATA, {}) or {}
+        data = kwargs.get(NotifyServiceArgument.DATA, {}) or {}
 
         notification = Notification(
-            actions=data.get(ATTR_ACTIONS),
-            audio=data.get(ATTR_AUDIO),
-            icon=data.get(ATTR_ICON),
-            image=data.get(ATTR_IMAGE),
+            actions=data.get("actions"),
+            audio=data.get("audio"),
+            icon=data.get("icon"),
+            image=data.get("image"),
             message=message,
-            timeout=data.get(ATTR_TIMEOUT),
-            title=kwargs.get(ATTR_TITLE, data.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)),
+            timeout=data.get("timeout"),
+            title=kwargs.get(
+                NotifyServiceArgument.TITLE, data.get("title", ATTR_TITLE_DEFAULT)
+            ),
         )
 
         _LOGGER.debug("Sending notification: %s", notification)

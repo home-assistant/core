@@ -233,7 +233,7 @@ async def test_stt_connection_error_marks_entity_unavailable(
     """Test connection errors mark the entity unavailable."""
     entity = await _setup_stt(hass)
     mock_openai_client.audio.transcriptions.create = AsyncMock(
-        side_effect=APIConnectionError(request=None)
+        side_effect=APIConnectionError(request=httpx2.Request("POST", TEST_URL))
     )
 
     result = await entity.async_process_audio_stream(

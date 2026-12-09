@@ -31,6 +31,8 @@ from homeassistant.components import (
     media_player,
     script,
 )
+from homeassistant.components.climate import ClimateEntityStateAttribute
+from homeassistant.components.cover import CoverService
 from homeassistant.components.emulated_hue import Config, hue_api
 from homeassistant.components.emulated_hue.hue_api import (
     HUE_API_STATE_BRI,
@@ -53,14 +55,27 @@ from homeassistant.components.emulated_hue.hue_api import (
     HueUsernameView,
     _remote_is_allowed,
 )
+from homeassistant.components.fan import FanService
+from homeassistant.components.humidifier import (
+    HumidifierEntityStateAttribute,
+    HumidifierService,
+)
+from homeassistant.components.light import (
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
+)
+from homeassistant.components.media_player import (
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+)
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     CONTENT_TYPE_JSON,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.typing import ConfigType
@@ -404,7 +419,7 @@ async def test_light_without_brightness_can_be_turned_off(
         hass_hue.states.async_set("light.no_brightness", "off", {})
 
     hass_hue.services.async_register(
-        light.DOMAIN, SERVICE_TURN_OFF, mock_service_call, schema=None
+        light.DOMAIN, LightService.TURN_OFF, mock_service_call, schema=None
     )
 
     no_brightness_result = await perform_put_light_state(
@@ -416,14 +431,14 @@ async def test_light_without_brightness_can_be_turned_off(
     assert CONTENT_TYPE_JSON in no_brightness_result.headers["content-type"]
     assert len(no_brightness_result_json) == 1
 
-    # Verify that SERVICE_TURN_OFF has been called
+    # Verify that LightService.TURN_OFF has been called
     await hass_hue.async_block_till_done()
     assert len(turn_off_calls) == 1
     call = turn_off_calls[-1]
 
     assert call.domain == light.DOMAIN
-    assert call.service == SERVICE_TURN_OFF
-    assert "light.no_brightness" in call.data[ATTR_ENTITY_ID]
+    assert call.service == LightService.TURN_OFF
+    assert "light.no_brightness" in call.data[TargetKey.ENTITY_ID]
 
 
 async def test_light_without_brightness_can_be_turned_on(
@@ -442,7 +457,7 @@ async def test_light_without_brightness_can_be_turned_on(
         hass_hue.states.async_set("light.no_brightness", "on", {})
 
     hass_hue.services.async_register(
-        light.DOMAIN, SERVICE_TURN_ON, mock_service_call, schema=None
+        light.DOMAIN, LightService.TURN_ON, mock_service_call, schema=None
     )
 
     no_brightness_result = await perform_put_light_state(
@@ -461,14 +476,14 @@ async def test_light_without_brightness_can_be_turned_on(
     assert CONTENT_TYPE_JSON in no_brightness_result.headers["content-type"]
     assert len(no_brightness_result_json) == 1
 
-    # Verify that SERVICE_TURN_ON has been called
+    # Verify that LightService.TURN_ON has been called
     await hass_hue.async_block_till_done()
     assert len(turn_on_calls) == 1
     call = turn_on_calls[-1]
 
     assert call.domain == light.DOMAIN
-    assert call.service == SERVICE_TURN_ON
-    assert "light.no_brightness" in call.data[ATTR_ENTITY_ID]
+    assert call.service == LightService.TURN_ON
+    assert "light.no_brightness" in call.data[TargetKey.ENTITY_ID]
 
 
 @pytest.mark.parametrize(
@@ -606,11 +621,11 @@ async def test_get_light_state(hass_hue: HomeAssistant, hue_client: TestClient) 
     # Turn ceiling lights on and set to 127 brightness, and set light color
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            const.ATTR_ENTITY_ID: "light.ceiling_lights",
-            light.ATTR_BRIGHTNESS: 127,
-            light.ATTR_RGB_COLOR: (1, 2, 7),
+            TargetKey.ENTITY_ID: "light.ceiling_lights",
+            LightServiceArgument.BRIGHTNESS: 127,
+            LightServiceArgument.RGB_COLOR: (1, 2, 7),
         },
         blocking=True,
     )
@@ -637,8 +652,8 @@ async def test_get_light_state(hass_hue: HomeAssistant, hue_client: TestClient) 
     # Turn office light off
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "light.ceiling_lights"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.ceiling_lights"},
         blocking=True,
     )
 
@@ -671,14 +686,17 @@ async def test_put_light_state(
     # Turn the bedroom light on first
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_ON,
-        {const.ATTR_ENTITY_ID: "light.ceiling_lights", light.ATTR_BRIGHTNESS: 153},
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: "light.ceiling_lights",
+            LightServiceArgument.BRIGHTNESS: 153,
+        },
         blocking=True,
     )
 
     ceiling_lights = hass_hue.states.get("light.ceiling_lights")
     assert ceiling_lights.state == STATE_ON
-    assert ceiling_lights.attributes[light.ATTR_BRIGHTNESS] == 153
+    assert ceiling_lights.attributes[LightEntityStateAttribute.BRIGHTNESS] == 153
 
     # update light state through api
     await perform_put_light_state(
@@ -692,7 +710,10 @@ async def test_put_light_state(
     )
 
     assert (
-        hass.states.get("light.ceiling_lights").attributes[light.ATTR_BRIGHTNESS] == 129
+        hass.states.get("light.ceiling_lights").attributes[
+            LightEntityStateAttribute.BRIGHTNESS
+        ]
+        == 129
     )
 
     # update light state through api
@@ -707,7 +728,10 @@ async def test_put_light_state(
     )
 
     assert (
-        hass.states.get("light.ceiling_lights").attributes[light.ATTR_BRIGHTNESS] == 123
+        hass.states.get("light.ceiling_lights").attributes[
+            LightEntityStateAttribute.BRIGHTNESS
+        ]
+        == 123
     )
 
     # go through api to get the state back
@@ -752,9 +776,9 @@ async def test_put_light_state(
         hue_client, "light.ceiling_lights", HTTPStatus.OK
     )
     assert ceiling_json["state"][HUE_API_STATE_BRI] == 100
-    assert hass.states.get("light.ceiling_lights").attributes[light.ATTR_XY_COLOR] == (
-        (0.488, 0.48)
-    )
+    assert hass.states.get("light.ceiling_lights").attributes[
+        LightEntityStateAttribute.XY_COLOR
+    ] == ((0.488, 0.48))
 
     # Go through the API to turn it off
     ceiling_result = await perform_put_light_state(
@@ -793,10 +817,10 @@ async def test_put_light_state(
     # Turn the ceiling lights on first and color temp.
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            const.ATTR_ENTITY_ID: "light.ceiling_lights",
-            light.ATTR_COLOR_TEMP_KELVIN: 50000,
+            TargetKey.ENTITY_ID: "light.ceiling_lights",
+            LightServiceArgument.COLOR_TEMP_KELVIN: 50000,
         },
         blocking=True,
     )
@@ -807,7 +831,7 @@ async def test_put_light_state(
 
     assert (
         hass_hue.states.get("light.ceiling_lights").attributes[
-            light.ATTR_COLOR_TEMP_KELVIN
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN
         ]
         == 20000
     )
@@ -815,9 +839,13 @@ async def test_put_light_state(
     # mock light.turn_on call
     attributes = hass.states.get("light.ceiling_lights").attributes
     supported_features = (
-        attributes[ATTR_SUPPORTED_FEATURES] | light.LightEntityFeature.TRANSITION
+        attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        | light.LightEntityFeature.TRANSITION
     )
-    attributes = {**attributes, ATTR_SUPPORTED_FEATURES: supported_features}
+    attributes = {
+        **attributes,
+        EntityStateAttribute.SUPPORTED_FEATURES: supported_features,
+    }
     hass.states.async_set("light.ceiling_lights", STATE_ON, attributes)
     call_turn_on = async_mock_service(hass, "light", "turn_on")
 
@@ -834,10 +862,10 @@ async def test_put_light_state(
 
     await hass.async_block_till_done()
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == ["light.ceiling_lights"]
-    assert call_turn_on[0].data[light.ATTR_BRIGHTNESS] == 99
-    assert call_turn_on[0].data[light.ATTR_XY_COLOR] == ((0.488, 0.48))
-    assert call_turn_on[0].data[light.ATTR_TRANSITION] == 6
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == ["light.ceiling_lights"]
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS] == 99
+    assert call_turn_on[0].data[LightServiceArgument.XY_COLOR] == ((0.488, 0.48))
+    assert call_turn_on[0].data[LightServiceArgument.TRANSITION] == 6
 
 
 async def test_put_light_state_script(
@@ -847,8 +875,8 @@ async def test_put_light_state_script(
     # Turn the kitchen light off first
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "light.kitchen_lights"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.kitchen_lights"},
         blocking=True,
     )
 
@@ -867,10 +895,13 @@ async def test_put_light_state_script(
 
     kitchen_light = hass_hue.states.get("light.kitchen_lights")
     assert kitchen_light.state == "on"
-    assert kitchen_light.attributes[light.ATTR_BRIGHTNESS] == level
+    assert kitchen_light.attributes[LightEntityStateAttribute.BRIGHTNESS] == level
 
     assert (
-        hass.states.get("light.kitchen_lights").attributes[light.ATTR_BRIGHTNESS] == 23
+        hass.states.get("light.kitchen_lights").attributes[
+            LightEntityStateAttribute.BRIGHTNESS
+        ]
+        == 23
     )
 
 
@@ -892,7 +923,9 @@ async def test_put_light_state_climate_set_temperature(
 
     hvac = hass_hue.states.get("climate.hvac")
     assert hvac.state == climate.HVACMode.COOL
-    assert hvac.attributes[climate.ATTR_TEMPERATURE] == temperature
+    assert (
+        hvac.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == temperature
+    )
 
     # Make sure we can't change the ecobee temperature since it's not exposed
     ecobee_result = await perform_put_light_state(
@@ -908,8 +941,8 @@ async def test_put_light_state_humidifier_set_humidity(
     # Turn the humidifier off first
     await hass_hue.services.async_call(
         humidifier.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "humidifier.humidifier"},
+        HumidifierService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "humidifier.humidifier"},
         blocking=True,
     )
 
@@ -927,7 +960,7 @@ async def test_put_light_state_humidifier_set_humidity(
 
     hvac = hass_hue.states.get("humidifier.humidifier")
     assert hvac.state == "on"
-    assert hvac.attributes[humidifier.ATTR_HUMIDITY] == humidity
+    assert hvac.attributes[HumidifierEntityStateAttribute.HUMIDITY] == humidity
 
     # Make sure we can't change the hygrostat humidity since it's not exposed
     hygrostat_result = await perform_put_light_state(
@@ -943,8 +976,8 @@ async def test_put_light_state_media_player(
     # Turn the music player off first
     await hass_hue.services.async_call(
         media_player.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "media_player.walkman"},
+        MediaPlayerService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "media_player.walkman"},
         blocking=True,
     )
 
@@ -963,7 +996,9 @@ async def test_put_light_state_media_player(
 
     walkman = hass_hue.states.get("media_player.walkman")
     assert walkman.state == "playing"
-    assert walkman.attributes[media_player.ATTR_MEDIA_VOLUME_LEVEL] == level
+    assert (
+        walkman.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == level
+    )
 
 
 @patch.object(hue_api, "STATE_CHANGE_WAIT_TIMEOUT", 0.000001)
@@ -975,8 +1010,8 @@ async def test_open_cover_without_position(
     # Close cover first
     await hass_hue.services.async_call(
         cover.DOMAIN,
-        const.SERVICE_CLOSE_COVER,
-        {const.ATTR_ENTITY_ID: cover_id},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: cover_id},
         blocking=True,
     )
 
@@ -1042,8 +1077,8 @@ async def test_set_position_cover(
     # Turn the office light off first
     await hass_hue.services.async_call(
         cover.DOMAIN,
-        const.SERVICE_CLOSE_COVER,
-        {const.ATTR_ENTITY_ID: cover_id},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: cover_id},
         blocking=True,
     )
 
@@ -1099,8 +1134,8 @@ async def test_put_light_state_fan(
     # Turn the fan off first
     await hass_hue.services.async_call(
         fan.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "fan.living_room_fan"},
+        FanService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "fan.living_room_fan"},
         blocking=True,
     )
 
@@ -1119,7 +1154,7 @@ async def test_put_light_state_fan(
 
     living_room_fan = hass_hue.states.get("fan.living_room_fan")
     assert living_room_fan.state == "on"
-    assert living_room_fan.attributes[fan.ATTR_PERCENTAGE] == 43
+    assert living_room_fan.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 43
 
     # Check setting the brightness of a fan to 0, 33%, 66% and 100%
     # will respectively turn it off, low, medium or high.
@@ -1136,7 +1171,10 @@ async def test_put_light_state_fan(
         brightness=round(33 * 254 / 100),
     )
     assert (
-        hass_hue.states.get("fan.living_room_fan").attributes[fan.ATTR_PERCENTAGE] == 33
+        hass_hue.states.get("fan.living_room_fan").attributes[
+            fan.FanEntityStateAttribute.PERCENTAGE
+        ]
+        == 33
     )
     freezer.tick(timedelta(seconds=STATE_CACHED_TIMEOUT))
     fan_json = await perform_get_light_state(
@@ -1153,7 +1191,10 @@ async def test_put_light_state_fan(
         brightness=round(66 * 254 / 100),
     )
     assert (
-        hass_hue.states.get("fan.living_room_fan").attributes[fan.ATTR_PERCENTAGE] == 66
+        hass_hue.states.get("fan.living_room_fan").attributes[
+            fan.FanEntityStateAttribute.PERCENTAGE
+        ]
+        == 66
     )
     freezer.tick(timedelta(seconds=STATE_CACHED_TIMEOUT))
     fan_json = await perform_get_light_state(
@@ -1172,7 +1213,9 @@ async def test_put_light_state_fan(
         brightness=round(100 * 254 / 100),
     )
     assert (
-        hass_hue.states.get("fan.living_room_fan").attributes[fan.ATTR_PERCENTAGE]
+        hass_hue.states.get("fan.living_room_fan").attributes[
+            fan.FanEntityStateAttribute.PERCENTAGE
+        ]
         == 100
     )
     freezer.tick(timedelta(seconds=STATE_CACHED_TIMEOUT))
@@ -1190,7 +1233,10 @@ async def test_put_light_state_fan(
         brightness=0,
     )
     assert (
-        hass_hue.states.get("fan.living_room_fan").attributes[fan.ATTR_PERCENTAGE] == 0
+        hass_hue.states.get("fan.living_room_fan").attributes[
+            fan.FanEntityStateAttribute.PERCENTAGE
+        ]
+        == 0
     )
     freezer.tick(timedelta(seconds=STATE_CACHED_TIMEOUT))
     fan_json = await perform_get_light_state(
@@ -1291,8 +1337,8 @@ async def perform_put_test_on_ceiling_lights(
     # Turn the office light off first
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "light.ceiling_lights"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.ceiling_lights"},
         blocking=True,
     )
 
@@ -1319,7 +1365,7 @@ async def perform_put_test_on_ceiling_lights(
     # Check to make sure the state changed
     ceiling_lights = hass_hue.states.get("light.ceiling_lights")
     assert ceiling_lights.state == STATE_ON
-    assert ceiling_lights.attributes[light.ATTR_BRIGHTNESS] == 56
+    assert ceiling_lights.attributes[LightEntityStateAttribute.BRIGHTNESS] == 56
 
 
 async def perform_get_light_state_by_number(
@@ -1459,17 +1505,17 @@ async def test_put_then_get_cached_properly(
     # Turn the bedroom light on first
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            const.ATTR_ENTITY_ID: "light.ceiling_lights",
-            light.ATTR_BRIGHTNESS: 153,
+            TargetKey.ENTITY_ID: "light.ceiling_lights",
+            LightServiceArgument.BRIGHTNESS: 153,
         },
         blocking=True,
     )
 
     ceiling_lights = hass_hue.states.get("light.ceiling_lights")
     assert ceiling_lights.state == STATE_ON
-    assert ceiling_lights.attributes[light.ATTR_BRIGHTNESS] == 153
+    assert ceiling_lights.attributes[LightEntityStateAttribute.BRIGHTNESS] == 153
 
     # update light state through api
     await perform_put_light_state(
@@ -1485,7 +1531,10 @@ async def test_put_then_get_cached_properly(
     # Check that a Hue brightness level of 254 becomes 255
     # in HA realm.
     assert (
-        hass.states.get("light.ceiling_lights").attributes[light.ATTR_BRIGHTNESS] == 255
+        hass.states.get("light.ceiling_lights").attributes[
+            LightEntityStateAttribute.BRIGHTNESS
+        ]
+        == 255
     )
 
     # Make sure that the GET response is the same as the PUT
@@ -1495,8 +1544,11 @@ async def test_put_then_get_cached_properly(
     # values directly.
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_ON,
-        {const.ATTR_ENTITY_ID: "light.ceiling_lights", light.ATTR_BRIGHTNESS: 153},
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: "light.ceiling_lights",
+            LightServiceArgument.BRIGHTNESS: 153,
+        },
         blocking=True,
     )
 
@@ -1515,8 +1567,8 @@ async def test_put_then_get_cached_properly(
     # and the state does not change.
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "light.ceiling_lights"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.ceiling_lights"},
         blocking=True,
     )
 
@@ -1535,8 +1587,8 @@ async def test_put_then_get_cached_properly(
     # Turn the bedroom light back on first
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_ON,
-        {const.ATTR_ENTITY_ID: "light.ceiling_lights"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.ceiling_lights"},
         blocking=True,
     )
 
@@ -1553,11 +1605,11 @@ async def test_put_then_get_cached_properly(
 
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            const.ATTR_ENTITY_ID: "light.ceiling_lights",
-            light.ATTR_BRIGHTNESS: 127,
-            light.ATTR_RGB_COLOR: (1, 2, 7),
+            TargetKey.ENTITY_ID: "light.ceiling_lights",
+            LightServiceArgument.BRIGHTNESS: 127,
+            LightServiceArgument.RGB_COLOR: (1, 2, 7),
         },
         blocking=True,
     )
@@ -1595,8 +1647,8 @@ async def test_put_than_get_when_service_call_fails(
     # Turn the bedroom light off first
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "light.ceiling_lights"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.ceiling_lights"},
         blocking=True,
     )
 
@@ -1609,7 +1661,7 @@ async def test_put_than_get_when_service_call_fails(
         turn_on_calls.append(call)
 
     hass_hue.services.async_register(
-        light.DOMAIN, SERVICE_TURN_ON, mock_service_call, schema=None
+        light.DOMAIN, LightService.TURN_ON, mock_service_call, schema=None
     )
 
     ceiling_lights = hass_hue.states.get("light.ceiling_lights")
@@ -1655,8 +1707,8 @@ async def test_put_light_state_scene(
     # Turn the kitchen lights off first
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "light.kitchen_lights"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.kitchen_lights"},
         blocking=True,
     )
 
@@ -1674,8 +1726,11 @@ async def test_put_light_state_scene(
     # brightness via the hue API will do nothing.
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_ON,
-        {const.ATTR_ENTITY_ID: "light.kitchen_lights", light.ATTR_BRIGHTNESS: 127},
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: "light.kitchen_lights",
+            LightServiceArgument.BRIGHTNESS: 127,
+        },
         blocking=True,
     )
 
@@ -1685,7 +1740,9 @@ async def test_put_light_state_scene(
 
     assert hass_hue.states.get("light.kitchen_lights").state == STATE_ON
     assert (
-        hass_hue.states.get("light.kitchen_lights").attributes[light.ATTR_BRIGHTNESS]
+        hass_hue.states.get("light.kitchen_lights").attributes[
+            LightEntityStateAttribute.BRIGHTNESS
+        ]
         == 127
     )
 
@@ -1701,8 +1758,8 @@ async def test_only_change_contrast(
     # Turn the kitchen lights off first
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "light.ceiling_lights"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.ceiling_lights"},
         blocking=True,
     )
 
@@ -1726,7 +1783,7 @@ async def test_only_change_contrast(
     # emulated_hue however will always turn on the light.
     ceiling_lights = hass_hue.states.get("light.ceiling_lights")
     assert ceiling_lights.state == STATE_ON
-    assert ceiling_lights.attributes[light.ATTR_BRIGHTNESS] == 255
+    assert ceiling_lights.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
 
 
 async def test_only_change_hue_or_saturation(
@@ -1742,8 +1799,11 @@ async def test_only_change_hue_or_saturation(
     # Turn the ceiling lights on first and set hue and saturation.
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_ON,
-        {const.ATTR_ENTITY_ID: "light.ceiling_lights", light.ATTR_HS_COLOR: (10, 10)},
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: "light.ceiling_lights",
+            LightServiceArgument.HS_COLOR: (10, 10),
+        },
         blocking=True,
     )
 
@@ -1752,13 +1812,16 @@ async def test_only_change_hue_or_saturation(
     )
 
     assert hass_hue.states.get("light.ceiling_lights").attributes[
-        light.ATTR_HS_COLOR
+        LightEntityStateAttribute.HS_COLOR
     ] == (24, 0)
 
     await hass_hue.services.async_call(
         light.DOMAIN,
-        const.SERVICE_TURN_ON,
-        {const.ATTR_ENTITY_ID: "light.ceiling_lights", light.ATTR_HS_COLOR: (10, 10)},
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: "light.ceiling_lights",
+            LightServiceArgument.HS_COLOR: (10, 10),
+        },
         blocking=True,
     )
     await perform_put_light_state(
@@ -1766,7 +1829,7 @@ async def test_only_change_hue_or_saturation(
     )
 
     assert hass_hue.states.get("light.ceiling_lights").attributes[
-        light.ATTR_HS_COLOR
+        LightEntityStateAttribute.HS_COLOR
     ] == (0, 3)
 
 
@@ -1857,17 +1920,17 @@ async def test_get_light_state_when_none(
         "light.ceiling_lights",
         STATE_ON,
         {
-            light.ATTR_BRIGHTNESS: None,
-            light.ATTR_RGB_COLOR: None,
-            light.ATTR_HS_COLOR: None,
-            light.ATTR_COLOR_TEMP_KELVIN: None,
-            light.ATTR_XY_COLOR: None,
-            light.ATTR_SUPPORTED_COLOR_MODES: [
+            LightEntityStateAttribute.BRIGHTNESS: None,
+            LightEntityStateAttribute.RGB_COLOR: None,
+            LightEntityStateAttribute.HS_COLOR: None,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: None,
+            LightEntityStateAttribute.XY_COLOR: None,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
                 light.ColorMode.COLOR_TEMP,
                 light.ColorMode.HS,
                 light.ColorMode.XY,
             ],
-            light.ATTR_COLOR_MODE: light.ColorMode.XY,
+            LightEntityStateAttribute.COLOR_MODE: light.ColorMode.XY,
         },
     )
 
@@ -1885,17 +1948,17 @@ async def test_get_light_state_when_none(
         "light.ceiling_lights",
         STATE_OFF,
         {
-            light.ATTR_BRIGHTNESS: None,
-            light.ATTR_RGB_COLOR: None,
-            light.ATTR_HS_COLOR: None,
-            light.ATTR_COLOR_TEMP_KELVIN: None,
-            light.ATTR_XY_COLOR: None,
-            light.ATTR_SUPPORTED_COLOR_MODES: [
+            LightEntityStateAttribute.BRIGHTNESS: None,
+            LightEntityStateAttribute.RGB_COLOR: None,
+            LightEntityStateAttribute.HS_COLOR: None,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: None,
+            LightEntityStateAttribute.XY_COLOR: None,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
                 light.ColorMode.COLOR_TEMP,
                 light.ColorMode.HS,
                 light.ColorMode.XY,
             ],
-            light.ATTR_COLOR_MODE: light.ColorMode.XY,
+            LightEntityStateAttribute.COLOR_MODE: light.ColorMode.XY,
         },
     )
 
