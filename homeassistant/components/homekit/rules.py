@@ -443,9 +443,10 @@ def async_rules_from_legacy_config(
     )
     for state in states:
         entity_id = state.entity_id
-        if not legacy_filter_shares(
-            entity_filter, entity_id, lookup.entry(entity_id)
-        ) or not async_state_is_bridgeable(state):
+        if not legacy_filter_shares(entity_filter, entity_id, lookup.entry(entity_id)):
+            continue
+        # One it paired stays, also while it is unavailable and looks unsupported
+        if entity_id not in paired_set and not async_state_is_bridgeable(state):
             continue
         if exclude_accessory_mode and state_needs_accessory_mode(state):
             continue
