@@ -1106,6 +1106,9 @@ class MySensor(SensorEntity):
 Give the entity a name (or a `translation_key`) and let Home Assistant
 generate the entity ID instead.
 
+Internal integrations (`quality_scale: internal` in `manifest.json`) are not
+checked.
+
 
 ## `home_assistant_entity_description_defaults` checker
 
