@@ -195,7 +195,7 @@
     "hubDeviceId": "FFFFFFFFFFF",
     "battery": 100,
     "version": "V6.3",
-    "lockState": "unlock",
+    "lockState": "unlocked",
     "calibrate": true
   },
   {
@@ -204,9 +204,9 @@
     "hubDeviceId": "FFFFFFFFFFF",
     "battery": 100,
     "version": "V6.3",
-    "lockState": "unlock",
+    "lockState": "unlocked",
     "calibrate": true,
-    "doorState": "open"
+    "doorState": "opened"
   },
   {
     "deviceId": "8F61D3B597A0",
