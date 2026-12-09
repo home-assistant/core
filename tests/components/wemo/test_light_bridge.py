@@ -19,7 +19,7 @@ from homeassistant.components.light import (
     LightEntityStateAttribute,
     LightService,
 )
-from homeassistant.components.wemo.const import DOMAIN as WEMO_DOMAIN
+from homeassistant.components.wemo.const import DOMAIN
 from homeassistant.const import STATE_OFF, STATE_ON, CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -166,9 +166,9 @@ async def test_bridge_light_device(
     pywemo_device.Lights = {light.uniqueID: light}
     assert await async_setup_component(hass, "config", {})
     await async_create_wemo_entity(hass, pywemo_device, "")
-    entry = hass.config_entries.async_entries(WEMO_DOMAIN)[0]
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
     light_device = device_registry.async_get_device_by_identifier(
-        (WEMO_DOMAIN, light.uniqueID), entry.entry_id
+        (DOMAIN, light.uniqueID), entry.entry_id
     )
     assert light_device is not None
     client = await hass_ws_client(hass)
@@ -177,4 +177,4 @@ async def test_bridge_light_device(
     triggers = await async_get_device_automations(
         hass, DeviceAutomationType.TRIGGER, light_device.id
     )
-    assert [trigger for trigger in triggers if trigger["domain"] == WEMO_DOMAIN] == []
+    assert [trigger for trigger in triggers if trigger["domain"] == DOMAIN] == []
