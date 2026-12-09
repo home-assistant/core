@@ -1144,7 +1144,8 @@ class HomeKit:
 
         @callback
         def _async_start_if_supported(state: State) -> None:
-            if get_accessory_type(state, conf) is not None:
+            # With the options as they are now, which can have been fixed
+            if get_accessory_type(state, self._config.get(state.entity_id, conf)):
                 self._async_stop_waiting_until_supported()
                 self.hass.config_entries.async_schedule_reload(self._entry_id)
 
