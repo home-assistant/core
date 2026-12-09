@@ -51,7 +51,6 @@ async def async_setup_entry(
     for automation in coordinator.data.values():
         if pv_entry.scene_data.get(automation.scene_id) is None:
             continue
-        await automation.fetch_associated_scene_data()
         entities.extend(
             PowerViewSwitch(coordinator, pv_entry.device_info, automation, description)
             for description in SWITCHES

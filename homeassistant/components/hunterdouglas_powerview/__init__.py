@@ -92,6 +92,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: PowerviewConfigEntry) ->
         shades = Shades(pv_request)
         shade_data: PowerviewData = await shades.get_shades()
 
+        schedule_coordinator = None
+        if hub.api_version < 3:
+            schedule_coordinator = PowerviewScheduleUpdateCoordinator(
+                hass, entry, pv_request, hub
+            )
+            await schedule_coordinator.async_config_entry_first_refresh()
+            for automation in schedule_coordinator.data.values():
+                if automation.scene_id in scene_data.processed:
+                    await automation.fetch_associated_scene_data()
+
     except HUB_EXCEPTIONS as err:
         raise ConfigEntryNotReady(
             f"Connection error to PowerView hub {hub_address}: {err}"
@@ -116,13 +126,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: PowerviewConfigEntry) ->
     shade_coordinator.async_remove_stale_devices(
         {str(shade_id) for shade_id in shade_data.processed}
     )
-
-    schedule_coordinator = None
-    if hub.api_version < 3:
-        schedule_coordinator = PowerviewScheduleUpdateCoordinator(
-            hass, entry, pv_request, hub
-        )
-        await schedule_coordinator.async_config_entry_first_refresh()
 
     entry.runtime_data = PowerviewEntryData(
         api=pv_request,
