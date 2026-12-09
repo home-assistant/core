@@ -1114,18 +1114,26 @@ class HomeKit:
                 self._name,
                 state.entity_id,
             )
-            self._async_wait_until_supported(state.entity_id, conf)
+            self._async_wait_until_supported(state, conf)
             return None
         if pending_type:
             self.aid_storage.async_set_accessory_type(state.entity_id, pending_type)
         return acc
 
     @callback
-    def _async_wait_until_supported(self, entity_id: str, conf: dict[str, Any]) -> None:
+    def _async_wait_until_supported(
+        self, state_seen: State, conf: dict[str, Any]
+    ) -> None:
         """Start again once the entity is one HomeKit supports.
 
         A media player can tell its device class or controls only later.
         """
+
+        @callback
+        def _async_start_if_supported(state: State) -> None:
+            if get_accessory_type(state, conf) is not None:
+                self._async_stop_waiting_until_supported()
+                self.hass.config_entries.async_schedule_reload(self._entry_id)
 
         @callback
         def _state_changed(event: Event[EventStateChangedData]) -> None:
@@ -1139,17 +1147,21 @@ class HomeKit:
                 for attr in RELOAD_ON_CHANGE_ATTRS
             ):
                 return
-            if get_accessory_type(new_state, conf) is not None:
-                self._async_stop_waiting_until_supported()
-                self.hass.config_entries.async_schedule_reload(self._entry_id)
+            _async_start_if_supported(new_state)
 
         self._async_stop_waiting_until_supported()
         # Stopped while it started, so nothing is to start again
         if self.status != STATUS_WAIT:
             return
+        entity_id = state_seen.entity_id
         self._cancel_wait_supported = async_track_state_change_event(
             self.hass, [entity_id], _state_changed
         )
+        # It may have changed while the start looked at an older state
+        if (state := self.hass.states.get(entity_id)) is not None and (
+            state.attributes != state_seen.attributes
+        ):
+            _async_start_if_supported(state)
 
     @callback
     def _async_stop_waiting_until_supported(self) -> None:
