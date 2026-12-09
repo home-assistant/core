@@ -401,6 +401,68 @@ async def test_http_error_is_logged_once(
     assert "is unavailable" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("failure", "log_fragment", "logs_as_unavailable"),
+    [
+        pytest.param("timeout", "did not respond in time", True, id="timeout"),
+        pytest.param(
+            "invalid_response",
+            "could not be read",
+            False,
+            id="invalid_response",
+        ),
+        pytest.param(
+            "validation",
+            "could not be read",
+            False,
+            id="validation",
+        ),
+        pytest.param("unexpected", "Something went wrong", False, id="unexpected"),
+    ],
+)
+@pytest.mark.usefixtures("mock_success")
+async def test_poll_failure_logs_the_matching_error(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+    failure: str,
+    log_fragment: str,
+    logs_as_unavailable: bool,
+) -> None:
+    """Test each coordinator failure is logged once at the right level."""
+    caplog.set_level(logging.INFO)
+    await setup_sensor_platform(hass)
+    aioclient_mock.clear_requests()
+    caplog.clear()
+
+    if failure == "timeout":
+        aioclient_mock.get(RESOURCE_URL, exc=TimeoutError())
+        await fire_polling_update(hass, 31)
+    elif failure == "invalid_response":
+        aioclient_mock.get(RESOURCE_URL, text="not-json")
+        await fire_polling_update(hass, 31)
+    elif failure == "validation":
+        aioclient_mock.get(RESOURCE_URL, json={"setupState": "bad"})
+        await fire_polling_update(hass, 31)
+    else:
+        entry = hass.config_entries.async_entries(const.DOMAIN)[0]
+        with patch.object(
+            entry.runtime_data.api,
+            "async_update",
+            side_effect=GoogleWifiException("boom"),
+        ):
+            await fire_polling_update(hass, 31)
+
+    assert hass.states.get("sensor.google_wifi_status").state == STATE_UNAVAILABLE
+    assert log_fragment in caplog.text
+    if logs_as_unavailable:
+        assert "google_wifi is unavailable" in caplog.text
+        assert "Error fetching google_wifi data" not in caplog.text
+        return
+    assert "Error fetching google_wifi data" in caplog.text
+    assert "is unavailable" not in caplog.text
+
+
 @pytest.mark.usefixtures("mock_success")
 async def test_yaml_import_already_configured_creates_deprecation_issue(
     hass: HomeAssistant,
