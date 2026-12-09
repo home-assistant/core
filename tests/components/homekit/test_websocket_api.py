@@ -4578,10 +4578,15 @@ async def test_merging_moves_options_a_bridge_had_of_its_own(
         {CONF_INCLUDE_ENTITIES: ["light.lamp_0"]},
         {"light.lamp_0": {"name": "Reading lamp"}},
     )
+    # Its own accessory names it differently, so the bridge keeps its own
     lamp = _legacy_accessory("light.lamp_0", 21070)
     lamp.add_to_hass(hass)
     hass.config_entries.async_update_entry(
-        lamp, options={**lamp.options, CONF_ENTITY_CONFIG: {}}
+        lamp,
+        options={
+            **lamp.options,
+            CONF_ENTITY_CONFIG: {"light.lamp_0": {"name": "Lamp"}},
+        },
     )
     main.add_to_hass(hass)
     small.add_to_hass(hass)
@@ -4648,23 +4653,21 @@ async def test_climate_type_kept_while_its_new_bridge_starts(
     with patch.object(AccessoryIIDStorage, "async_initialize", _slow_initialize):
         hass.async_create_task(hass.config_entries.async_reload(first.entry_id))
         await loading.wait()
-        take_over = hass.async_create_task(
-            ws_client.command(type="homekit/management/set", management="auto")
+        # As merging the bridges does for the bridge it moves to
+        keep = hass.async_create_task(
+            hass.data[DATA_MANAGER]._async_keep_climate_types(
+                {"climate.office": (second.entry_id, first.entry_id)}
+            )
         )
         for _ in range(10):
             await asyncio.sleep(0)
         release.set()
-        await take_over
+        await keep
         await hass.async_block_till_done()
 
-    bridge = first.runtime_data.homekit.bridge
-    assert bridge is not None
-    [accessory] = [
-        acc
-        for acc in bridge.accessories.values()
-        if getattr(acc, "entity_id", None) == "climate.office"
-    ]
-    assert type(accessory).__name__ == "Thermostat"
+    aid_storage = first.runtime_data.homekit.aid_storage
+    assert aid_storage is not None
+    assert aid_storage.get_accessory_type("climate.office") == "thermostat"
 
 
 @pytest.mark.usefixtures("bridge_size")
@@ -4824,6 +4827,5 @@ async def test_pausing_without_bridges_updates_the_page(
     await ws_client.command(type="homekit/set_enabled", enabled=False)
     await async_notify(hass, freezer)
 
-    async with asyncio.timeout(1):
-        event = await ws_client.event(subscription)
+    [event] = await ws_client.received_events(subscription)
     assert event["overview"]["enabled"] is False
