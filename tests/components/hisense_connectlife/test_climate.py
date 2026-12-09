@@ -197,6 +197,7 @@ async def test_async_set_hvac_mode(entity) -> None:
     """Test setting HVAC mode."""
     await entity.async_set_hvac_mode(HVACMode.HEAT)
     assert entity.coordinator.async_control_device.await_count >= 1
+    assert entity.hvac_mode is HVACMode.HEAT
 
 
 async def test_async_set_fan_mode(entity) -> None:
@@ -456,6 +457,37 @@ async def test_set_temperature_rejects_fan_only(entity: HisenseClimate) -> None:
     with pytest.raises(ServiceValidationError):
         await entity.async_set_temperature(**{ATTR_TEMPERATURE: 26})
 
+    entity.coordinator.async_control_device.assert_not_awaited()
+
+
+async def test_set_temperature_rejects_incompatible_hvac_mode(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_client: MagicMock,
+) -> None:
+    """Test a rejected setpoint does not change the HVAC mode."""
+    _install_parser(mock_api_client)
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_SET_TEMPERATURE,
+            {
+                ATTR_ENTITY_ID: "climate.test_ac",
+                ATTR_TEMPERATURE: 21,
+                ATTR_HVAC_MODE: HVACMode.FAN_ONLY,
+            },
+            blocking=True,
+        )
+
+    mock_api_client.async_control_device.assert_not_awaited()
+    state = hass.states.get("climate.test_ac")
+    assert state is not None
+    assert state.state == HVACMode.COOL
+
 
 async def test_set_temperature_rejects_unavailable_hvac_mode(
     entity: HisenseClimate,
@@ -482,6 +514,38 @@ async def test_fahrenheit_temperature_range(mock_coordinator, mock_device) -> No
     assert climate.temperature_unit == UnitOfTemperature.FAHRENHEIT
     assert climate.min_temp == 61
     assert climate.max_temp == 90
+
+
+async def test_fahrenheit_fallback_without_range(
+    mock_coordinator: MagicMock, mock_device: MagicMock
+) -> None:
+    """Test Fahrenheit is kept when the device publishes no temperature range."""
+    mock_device.status[StatusKey.T_TEMP_TYPE] = "1"
+    mock_coordinator.api_client.parsers[DEVICE_ID].attributes[
+        StatusKey.TARGET_TEMP
+    ].value_range = None
+
+    climate = HisenseClimate(mock_coordinator, mock_device)
+
+    assert climate.temperature_unit == UnitOfTemperature.FAHRENHEIT
+    assert climate.min_temp == 61
+    assert climate.max_temp == 86
+    assert climate.current_temperature == 25.0
+
+
+async def test_fahrenheit_fallback_without_parser(
+    mock_coordinator: MagicMock, mock_device: MagicMock
+) -> None:
+    """Test Fahrenheit is kept when the device has no parser."""
+    mock_device.status[StatusKey.T_TEMP_TYPE] = "1"
+    mock_coordinator.api_client.parsers = {}
+
+    climate = HisenseClimate(mock_coordinator, mock_device)
+
+    assert climate.temperature_unit == UnitOfTemperature.FAHRENHEIT
+    assert climate.min_temp == 61
+    assert climate.max_temp == 86
+    assert climate.current_temperature == 25.0
 
 
 async def test_heat_mode_omitted_when_disabled(mock_coordinator, mock_device) -> None:
@@ -694,10 +758,14 @@ async def test_command_errors(entity: HisenseClimate) -> None:
 
     with pytest.raises(HomeAssistantError):
         await entity.async_set_hvac_mode(HVACMode.HEAT)
+    assert entity.hvac_mode is HVACMode.COOL
+    assert not entity._command_pending()
     with pytest.raises(HomeAssistantError):
         await entity.async_set_fan_mode(FAN_LOW)
+    assert entity.fan_mode == FAN_AUTO
     with pytest.raises(HomeAssistantError):
-        await entity.async_set_swing_mode(SWING_OFF)
+        await entity.async_set_swing_mode(SWING_VERTICAL)
+    assert entity.swing_mode == SWING_OFF
     with pytest.raises(HomeAssistantError):
         await entity.async_turn_on()
     with pytest.raises(HomeAssistantError):
