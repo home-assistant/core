@@ -761,6 +761,8 @@ def ws_entity_config_get(
             "values": values,
             "defaults": entity_option_defaults(state),
             "detected": detected,
+            # Bridges with options of their own for it, chosen in a repair
+            "conflict": entity_id in manager.option_conflicts,
         },
     )
 
@@ -783,6 +785,13 @@ async def ws_entity_config_update(
     entity_id: str = msg[CONF_ENTITY_ID]
     changes: dict[str, Any] = msg["changes"]
     manager = hass.data[DATA_MANAGER]
+    if entity_id in manager.option_conflicts:
+        connection.send_error(
+            msg["id"],
+            "option_conflict",
+            "Its bridges use different options; choose one set in Repairs first",
+        )
+        return
     if (
         changes.get(CONF_CAMERA_MODE) == CAMERA_MODE_SECURE_VIDEO
         and (entry := _sharing_entry(hass, manager, entity_id)) is not None

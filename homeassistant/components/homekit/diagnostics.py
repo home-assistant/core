@@ -32,6 +32,7 @@ async def async_get_config_entry_diagnostics(
         },
         # Apple Home keeps them for every bridge and accessory
         "entity_config": hass.data[DATA_MANAGER].data.entity_config,
+        "entity_config_overrides": hass.data[DATA_MANAGER].data.entity_config_overrides,
     }
     if homekit.iid_storage:
         data["iid_storage"] = homekit.iid_storage.allocations
