@@ -223,7 +223,7 @@
         },
         "step": {
           "confirm": {
-            "description": "The connection {endpoint} is already in use with other link settings: {existing_params} against {params}. All devices on one line must use the same link settings.\n\nSelect **Submit** to reconfigure {name} with the settings the connection already uses.",
+            "description": "The connection {endpoint} is already in use with other link settings: {existing_params} against {params}. All devices on one line must use the same link settings.\n\nThis gateway always uses 8 data bits, no parity and 2 stop bits. If only the baud rate differs, select **Submit** and enter the baud rate the connection already uses. Otherwise, change the settings of the other integration that uses this connection, or select **Submit** to move {name} to a separate connection.",
             "title": "{name} uses a connection with other link settings"
           }
         }
