@@ -81,6 +81,7 @@ from . import (  # noqa: F401
     type_thermostats,
 )
 from .accessories import (
+    RELOAD_ON_CHANGE_ATTRS,
     HomeAccessory,
     HomeBridge,
     HomeDriver,
@@ -1126,13 +1127,24 @@ class HomeKit:
 
         @callback
         def _state_changed(event: Event[EventStateChangedData]) -> None:
-            if (new_state := event.data["new_state"]) is not None and (
-                get_accessory_type(new_state, conf) is not None
+            new_state = event.data["new_state"]
+            old_state = event.data["old_state"]
+            if new_state is None:
+                return
+            # Only what decides the accessory, as the lookup logs each time
+            if old_state is not None and all(
+                old_state.attributes.get(attr) == new_state.attributes.get(attr)
+                for attr in RELOAD_ON_CHANGE_ATTRS
             ):
+                return
+            if get_accessory_type(new_state, conf) is not None:
                 self._async_stop_waiting_until_supported()
                 self.hass.config_entries.async_schedule_reload(self._entry_id)
 
         self._async_stop_waiting_until_supported()
+        # Stopped while it started, so nothing is to start again
+        if self.status != STATUS_WAIT:
+            return
         self._cancel_wait_supported = async_track_state_change_event(
             self.hass, [entity_id], _state_changed
         )

@@ -557,10 +557,25 @@ async def test_bridged_camera_cannot_record(
     await ws_client.command(type="homekit/accessory/create", entity_id=CAMERA)
     result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
     assert "camera_mode" in {field["name"] for field in result["fields"]}
+    # It records only with a motion sensor
+    assert (
+        await ws_client.error(
+            type="homekit/entity_config/update",
+            entity_id=CAMERA,
+            changes={"camera_mode": "secure_video"},
+        )
+        == "invalid_format"
+    )
+    hass.states.async_set(
+        "binary_sensor.porch_motion", "off", {"device_class": "motion"}
+    )
     await ws_client.command(
         type="homekit/entity_config/update",
         entity_id=CAMERA,
-        changes={"camera_mode": "secure_video"},
+        changes={
+            "camera_mode": "secure_video",
+            "linked_motion_sensor": "binary_sensor.porch_motion",
+        },
     )
 
 
@@ -736,13 +751,25 @@ async def test_saved_controls_the_player_lost_are_refused(
 
 
 async def test_saving_options_drops_those_a_bridge_had_of_its_own(
-    hass: HomeAssistant, ws_client: AppleHomeClient
+    hass: HomeAssistant, hass_storage: dict[str, Any], ws_client: AppleHomeClient
 ) -> None:
     """Test the saved options are the ones an entity uses, also on an old bridge."""
     hass.states.async_set(CAMERA, "idle")
-    main = await async_set_up_apple_home(hass, "empty")
+    bridge = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "Bridge", CONF_PORT: 21063},
+        options={CONF_RULES: Rules().as_dict()},
+    )
+    bridge.add_to_hass(hass)
+    # The bridge kept options of its own while the camera was not shared
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        bridge.entry_id,
+        {bridge.entry_id: []},
+        entity_config_overrides={bridge.entry_id: {CAMERA: {CONF_NAME: "Old porch"}}},
+    )
+    await async_setup_homekit(hass)
     manager = hass.data[DATA_MANAGER]
-    manager.data.entity_config_overrides[main] = {CAMERA: {CONF_NAME: "Old porch"}}
+    assert manager.entity_config_for(bridge.entry_id)[CAMERA][CONF_NAME] == "Old porch"
 
     await ws_client.command(
         type="homekit/entity_config/update",
@@ -750,8 +777,7 @@ async def test_saving_options_drops_those_a_bridge_had_of_its_own(
         changes={CONF_NAME: "Porch"},
     )
 
-    assert manager.data.entity_config_overrides[main] == {}
-    assert manager.entity_config_for(main)[CAMERA][CONF_NAME] == "Porch"
+    assert manager.entity_config_for(bridge.entry_id)[CAMERA][CONF_NAME] == "Porch"
 
 
 async def test_yaml_tv_with_controls_it_does_not_use_can_be_edited(
