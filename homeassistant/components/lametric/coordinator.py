@@ -60,7 +60,6 @@ class LaMetricDataUpdateCoordinator(DataUpdateCoordinator[Device]):
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
-                translation_placeholders={"error": str(ex)},
             ) from ex
 
 
@@ -96,5 +95,4 @@ class LaMetricAppsUpdateCoordinator(DataUpdateCoordinator[dict[str, App]]):
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
-                translation_placeholders={"error": str(ex)},
             ) from ex

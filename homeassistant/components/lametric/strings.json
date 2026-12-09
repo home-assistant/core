@@ -175,7 +175,7 @@
       "message": "Unknown sound: {sound}"
     },
     "update_failed": {
-      "message": "Could not fetch the state of the LaMetric device: {error}"
+      "message": "Could not fetch the state of the LaMetric device"
     }
   },
   "selector": {
