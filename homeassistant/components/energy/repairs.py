@@ -93,6 +93,7 @@ async def async_check_gas_in_energy_units(
                 data={"stat_energy_from": stat_energy_from, "name": name},
                 is_fixable=True,
                 is_persistent=False,
+                learn_more_url="https://www.home-assistant.io/docs/energy/",
                 severity=ir.IssueSeverity.WARNING,
                 translation_key=ISSUE_GAS_IN_ENERGY_UNITS,
                 translation_placeholders={"name": name},

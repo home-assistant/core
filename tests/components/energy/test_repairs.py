@@ -118,6 +118,7 @@ async def test_issue_per_gas_source_in_energy_units(
     assert issue.is_fixable
     assert not issue.is_persistent
     assert issue.translation_placeholders == {"name": "District heating"}
+    assert issue.learn_more_url == "https://www.home-assistant.io/docs/energy/"
 
     await manager.async_update({"energy_sources": [GAS_M3_SOURCE]})
 
