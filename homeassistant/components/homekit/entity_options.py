@@ -346,7 +346,10 @@ def from_form(entity_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
     if (
         CONF_VIDEO_PROFILE_NAMES in config
         and validated.get(CONF_VIDEO_CODEC) != VIDEO_CODEC_COPY
-        and len(validated[CONF_VIDEO_PROFILE_NAMES]) != 3
+        and (
+            len(names := validated[CONF_VIDEO_PROFILE_NAMES]) != 3
+            or not all(name.strip() for name in names)
+        )
     ):
         raise probatio.Invalid("Video profiles need a name for each of the three")
     for key, (minimum, maximum) in NUMBER_RANGES.items():

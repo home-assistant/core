@@ -3,13 +3,19 @@
 import asyncio
 import itertools
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+import probatio
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    mock_platform,
+)
 from pytest_homeassistant.typing import MockHAClientWebSocket
 from syrupy.types import PropertyMatcher, PropertyPath, SerializableData
 
+from homeassistant.components.device_automation import DEVICE_TRIGGER_BASE_SCHEMA
 from homeassistant.components.homekit.accessories import HomeAccessory
 from homeassistant.components.homekit.const import DOMAIN, MANAGEMENT_AUTO
 from homeassistant.components.homekit.manager import NOTIFY_COOLDOWN
@@ -215,3 +221,38 @@ def stored_apple_home(
             **data,
         },
     }
+
+
+def mock_device_triggers(
+    hass: HomeAssistant, triggers: dict[str, list[dict[str, str]]]
+) -> None:
+    """Give devices of the test integration their triggers."""
+
+    async def async_get_triggers(
+        hass: HomeAssistant, device_id: str
+    ) -> list[dict[str, str]]:
+        return [
+            {
+                "platform": "device",
+                "domain": "test",
+                "device_id": device_id,
+                "type": "pressed",
+                **trigger,
+            }
+            for trigger in triggers.get(device_id, [])
+        ]
+
+    mock_platform(
+        hass,
+        "test.device_trigger",
+        Mock(
+            TRIGGER_SCHEMA=DEVICE_TRIGGER_BASE_SCHEMA.extend(
+                {
+                    probatio.Required("type"): "pressed",
+                    probatio.Required("event_type"): str,
+                }
+            ),
+            async_get_triggers=async_get_triggers,
+            spec=["TRIGGER_SCHEMA", "async_get_triggers"],
+        ),
+    )

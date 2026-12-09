@@ -2,14 +2,12 @@
 
 from collections.abc import Iterable
 from copy import deepcopy
-from operator import itemgetter
 import random
 import string
 from typing import Any, Final, TypedDict, override
 
 import probatio
 
-from homeassistant.components import device_automation
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
@@ -35,7 +33,6 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback, split_entity_id
 from homeassistant.helpers import (
     config_validation as cv,
-    device_registry as dr,
     entity_registry as er,
     selector,
 )
@@ -72,7 +69,7 @@ from .const import (
 from .manager import entry_is_accessory
 from .models import HomeKitConfigEntry, HomeKitEntryData
 from .rules import Rules
-from .util import async_find_next_available_port, mdns_name
+from .util import async_find_next_available_port, async_get_trigger_devices, mdns_name
 
 CONF_SHARE = "share"
 SHARE_RECOMMENDED = "recommended"
@@ -516,7 +513,7 @@ class OptionsFlowHandler(OptionsFlow):
             hk_options.pop(CONF_INCLUDE_EXCLUDE_MODE, None)
             return self.async_create_entry(title="", data=self.hk_options)
 
-        all_supported_devices = await _async_get_supported_devices(self.hass)
+        all_supported_devices = await async_get_trigger_devices(self.hass)
         # Strip out devices that no longer exist to prevent error in the UI
         devices = [
             device_id
@@ -805,19 +802,6 @@ class OptionsFlowHandler(OptionsFlow):
                 }
             ),
         )
-
-
-async def _async_get_supported_devices(hass: HomeAssistant) -> dict[str, str]:
-    """Return all supported devices."""
-    results = await device_automation.async_get_device_automations(
-        hass, device_automation.DeviceAutomationType.TRIGGER
-    )
-    dev_reg = dr.async_get(hass)
-    unsorted: dict[str, str] = {}
-    for device_id in results:
-        entry = dev_reg.async_get(device_id)
-        unsorted[device_id] = entry.name or device_id if entry else device_id
-    return dict(sorted(unsorted.items(), key=itemgetter(1)))
 
 
 def _exclude_by_entity_registry(

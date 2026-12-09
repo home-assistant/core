@@ -9,6 +9,7 @@ from typing import Any
 import probatio
 
 from homeassistant.components import websocket_api
+from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_DEVICES,
@@ -31,10 +32,13 @@ from .const import (
     CONF_CAMERA_MODE,
     CONF_FEATURE_LIST,
     CONF_UNIQUE_LINKED_SENSORS,
+    CONF_VIDEO_CODEC,
     DATA_MANAGER,
     DEFAULT_PORT,
     DEFAULT_SHARED_DOMAINS,
     DOMAIN,
+    ERR_OPTION_CONFLICT,
+    ERR_PAUSED,
     MANAGEMENT_AUTO,
     MANAGEMENT_MANUAL,
     SHARED_DOMAINS,
@@ -42,6 +46,7 @@ from .const import (
     STATUS_READY,
     STATUS_RUNNING,
     STATUS_WAIT,
+    VIDEO_CODEC_COPY,
     Unmatched,
 )
 from .entity_options import (
@@ -176,6 +181,19 @@ def _with_name_and_port(data: Mapping[str, Any]) -> dict[str, Any]:
     return {CONF_NAME: BRIDGE_NAME, CONF_PORT: DEFAULT_PORT, **data}
 
 
+def _shared_devices(hass: HomeAssistant, entry: HomeKitConfigEntry) -> list[str]:
+    """Return the buttons and doorbells a bridge shares.
+
+    The bridge skips devices that are gone, and child devices.
+    """
+    dev_reg = dr.async_get(hass)
+    return [
+        device_id
+        for device_id in entry_config(entry).get(CONF_DEVICES, [])
+        if dev_reg.async_get(device_id, include_child_devices=False)
+    ]
+
+
 @callback
 def _overview(hass: HomeAssistant, manager: AppleHomeManager) -> dict[str, Any]:
     """Return everything the Apple Home page shows."""
@@ -188,7 +206,7 @@ def _overview(hass: HomeAssistant, manager: AppleHomeManager) -> dict[str, Any]:
             {
                 **_entry_status(entry, manager.paused),
                 "main": entry_id == data.main_bridge,
-                CONF_DEVICES: entry_config(entry).get(CONF_DEVICES, []),
+                CONF_DEVICES: _shared_devices(hass, entry),
                 "rules": manager.bridge_rules(entry_id).as_dict()
                 if data.management == MANAGEMENT_MANUAL
                 else None,
@@ -506,13 +524,11 @@ async def ws_bridge_create(
     manager = hass.data[DATA_MANAGER]
     # Checked first, as adding a bridge switches to managing them yourself
     if manager.paused:
-        connection.send_error(msg["id"], "paused", "Apple Home is switched off")
+        connection.send_error(msg["id"], ERR_PAUSED, "Apple Home is switched off")
         return
-    if manager.data.management == MANAGEMENT_AUTO and manager.data.bridges:
-        await manager.async_set_management(MANAGEMENT_MANUAL)
     rules = Rules.empty() if msg["empty"] else Rules()
     try:
-        entry = await manager.async_create_bridge_entry(msg.get(CONF_NAME), rules)
+        entry = await manager.async_add_bridge_for_user(msg.get(CONF_NAME), rules)
     except EntryNotCreated as err:
         connection.send_error(msg["id"], err.reason, "The bridge was not added")
         return
@@ -536,12 +552,14 @@ async def ws_bridge_create(
         probatio.Optional("main"): True,
     }
 )
-@callback
-def ws_entry_update(
+@websocket_api.async_response
+async def ws_entry_update(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Change the name, network or buttons and doorbells of a bridge or accessory."""
     manager = hass.data[DATA_MANAGER]
+    # Looked up first, so the entry is not read before a wait
+    supported = await async_get_trigger_devices(hass) if CONF_DEVICES in msg else {}
     if (entry := _get_entry(hass, connection, msg)) is None:
         return
     data = _with_name_and_port(entry.data)
@@ -563,25 +581,18 @@ def ws_entry_update(
             )
             return
         devices: list[str] = list(dict.fromkeys(msg[CONF_DEVICES]))
-        dev_reg = dr.async_get(hass)
-        # The bridge skips devices that are gone, and child devices
+        shared = _shared_devices(hass, entry)
+        # One it shares already stays allowed, also once it lost its triggers
         if not all(
-            dev_reg.async_get(device_id, include_child_devices=False)
-            for device_id in devices
+            device_id in supported or device_id in shared for device_id in devices
         ):
             connection.send_error(
                 msg["id"],
                 websocket_api.ERR_INVALID_FORMAT,
-                "Only a device that exists, and is not part of another, can be shared",
+                "Only a device with triggers HomeKit supports can be shared",
             )
             return
-        current = len(
-            [
-                device_id
-                for device_id in entry_config(entry).get(CONF_DEVICES, [])
-                if dev_reg.async_get(device_id, include_child_devices=False)
-            ]
-        )
+        current = len(shared)
         # The entities already on the bridge stay, so new devices need room
         room = manager.capacity(entry.entry_id) + current
         entities = len(manager.bridge_entities(entry.entry_id))
@@ -755,13 +766,21 @@ def ws_entity_config_get(
         ).items()
         if key not in values
     }
+    defaults = entity_option_defaults(state)
+    # What sharing a camera on its own starts with
+    if (
+        entry is None
+        and state.domain == CAMERA_DOMAIN
+        and entity_id not in manager.data.entity_config
+    ):
+        defaults[CONF_VIDEO_CODEC] = VIDEO_CODEC_COPY
     connection.send_result(
         msg["id"],
         {
             "entry_id": entry.entry_id if entry else None,
             "fields": entity_option_fields(state, on_bridge),
             "values": values,
-            "defaults": entity_option_defaults(state),
+            "defaults": defaults,
             "detected": detected,
             # Bridges with options of their own for it, chosen in a repair
             "conflict": entity_id in manager.option_conflicts,
@@ -790,7 +809,7 @@ async def ws_entity_config_update(
     if entity_id in manager.option_conflicts:
         connection.send_error(
             msg["id"],
-            "option_conflict",
+            ERR_OPTION_CONFLICT,
             "Its bridges use different options; choose one set in Repairs first",
         )
         return
@@ -806,11 +825,16 @@ async def ws_entity_config_update(
         )
         return
     # A stale page can offer controls the player no longer has
-    if (
-        isinstance(features := changes.get(CONF_FEATURE_LIST), list)
-        and all(isinstance(feature, str) for feature in features)
-        and (state := hass.states.get(entity_id))
+    if isinstance(features := changes.get(CONF_FEATURE_LIST), list) and all(
+        isinstance(feature, str) for feature in features
     ):
+        if (state := hass.states.get(entity_id)) is None:
+            connection.send_error(
+                msg["id"],
+                websocket_api.ERR_NOT_FOUND,
+                "The media player is not loaded, so its controls are not known",
+            )
+            return
         if unsupported := set(features) - set(get_media_player_features(state)):
             connection.send_error(
                 msg["id"],
