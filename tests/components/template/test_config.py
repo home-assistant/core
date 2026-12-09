@@ -1,5 +1,6 @@
 """Test Template config."""
 
+import copy
 from pathlib import Path
 from unittest.mock import patch
 
@@ -942,10 +943,12 @@ async def test_combined_state_variables(
     hass: HomeAssistant, config: dict, expected: dict
 ) -> None:
     """Tests combining variables for state based template entities."""
+    original = copy.deepcopy(config)
     validated = (await async_validate_config(hass, {DOMAIN: config}))[DOMAIN][0]
     assert "variables" not in validated
     variables: ScriptVariables = validated["button"][0]["variables"]
     assert variables.as_dict() == expected
+    assert config == original
 
 
 async def test_trigger_variables_schema(hass: HomeAssistant) -> None:
@@ -1428,8 +1431,12 @@ async def test_invalid_schema_raises_issue(
     expected_warning: str,
     issue_registry: ir.IssueRegistry,
     caplog: pytest.LogCaptureFixture,
+    snapshot: SnapshotAssertion,
 ) -> None:
-    """Test invalid config schemas create issue and log warning."""
+    """Test invalid config schemas create issue and log warning.
+
+    The issue has the config as it is written.
+    """
 
     await async_setup_component(hass, DOMAIN, {"template": [config]})
 
@@ -1440,6 +1447,7 @@ async def test_invalid_schema_raises_issue(
 
     assert issue.domain == "template"
     assert issue.severity == ir.IssueSeverity.WARNING
+    assert issue.translation_placeholders == snapshot
 
 
 async def test_multiple_configuration_keys(

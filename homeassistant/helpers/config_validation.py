@@ -3,6 +3,7 @@
 from collections.abc import Callable, Hashable, Iterable, Mapping
 import contextlib
 from contextvars import ContextVar
+import copy
 from datetime import (
     date as date_sys,
     datetime as datetime_sys,
@@ -478,9 +479,11 @@ _WHITESPACE = re.compile(r"\s")
 
 def icon(value: Any) -> str:
     """Validate icon."""
-    str_value = str(value).strip()
-
-    if ":" in str_value and not _WHITESPACE.search(str_value):
+    if (
+        isinstance(value, str)
+        and ":" in (str_value := value.strip())
+        and not _WHITESPACE.search(str_value)
+    ):
         return str_value
 
     raise probatio.Invalid('Icons should be specified in the form "prefix:name"')
@@ -980,10 +983,13 @@ def _deprecated_or_removed(
         - No warning if only replacement_key provided
         - No warning if neither key nor replacement_key are provided
             - Adds replacement_key with default value in this case
+        - Returns a changed copy when it changes the config, the given config
+          is never changed
     """
 
     def validator(config: dict) -> dict:
         """Check if key is in config and log warning or error."""
+        copied = False
         if key in config:
             if option_removed:
                 level = logging.ERROR
@@ -1019,6 +1025,9 @@ def _deprecated_or_removed(
             get_integration_logger(__name__).log(level, warning, *arguments)
             value = config[key]
             if replacement_key or option_removed:
+                # copy.copy keeps the type and the YAML location of the config
+                config = copy.copy(config)
+                copied = True
                 config.pop(key)
         else:
             value = default
@@ -1026,9 +1035,16 @@ def _deprecated_or_removed(
         keys = [key]
         if replacement_key:
             keys.append(replacement_key)
-            if value is not None and (
-                replacement_key not in config or default == config.get(replacement_key)
+            if (
+                value is not None
+                and (
+                    replacement_key not in config
+                    or default == config.get(replacement_key)
+                )
+                and config.get(replacement_key) is not value
             ):
+                if not copied:
+                    config = copy.copy(config)
                 config[replacement_key] = value
 
         return probatio.AtMostOne(*keys)(config)
@@ -1092,7 +1108,8 @@ def renamed(
 ) -> Callable[[Any], Any]:
     """Replace key with a new key.
 
-    Fails if both the new and old key are present.
+    Returns a copy when the key is replaced. Fails if both the new and old key
+    are present.
     """
 
     def validator(value: Any) -> Any:
@@ -1105,6 +1122,8 @@ def renamed(
                     f"Cannot specify both '{old_key}' and"
                     f" '{new_key}'. Please use '{new_key}' only."
                 )
+            # Not dict(value): the copy keeps the location a YAML dict has
+            value = copy.copy(value)
             value[new_key] = value.pop(old_key)
 
         return value
@@ -1567,25 +1586,7 @@ EVENT_SCHEMA = probatio.Schema(
 )
 
 
-def _backward_compat_service_schema(value: Any | None) -> Any:
-    """Backward compatibility for service schemas."""
-
-    if not isinstance(value, dict):
-        return value
-
-    # `service` has been renamed to `action`
-    if CONF_SERVICE in value:
-        if CONF_ACTION in value:
-            raise probatio.Invalid(
-                "Cannot specify both 'service' and 'action'. Please use 'action' only."
-            )
-        value[CONF_ACTION] = value.pop(CONF_SERVICE)
-
-    return value
-
-
-SERVICE_SCHEMA = probatio.All(
-    _backward_compat_service_schema,
+_SERVICE_SCHEMA = probatio.All(
     probatio.Schema(
         {
             **SCRIPT_ACTION_BASE_SCHEMA,
@@ -1613,6 +1614,38 @@ SERVICE_SCHEMA = probatio.All(
     ),
     probatio.AtLeastOne(CONF_ACTION, CONF_SERVICE_TEMPLATE),
 )
+
+
+def SERVICE_SCHEMA(value: Any | None) -> Any:
+    """Validate a service action, which may use the legacy service key.
+
+    Errors about the action key are located at the service key if that is the
+    key which was written.
+    """
+    if not isinstance(value, dict) or CONF_SERVICE not in value:
+        return _SERVICE_SCHEMA(value)
+
+    if CONF_ACTION in value:
+        raise probatio.MultipleInvalid(
+            [
+                probatio.Invalid(
+                    "Cannot specify both 'service' and 'action'. "
+                    "Please use 'action' only."
+                )
+            ]
+        )
+    # `service` has been renamed to `action`
+    config = copy.copy(value)
+    config[CONF_ACTION] = config.pop(CONF_SERVICE)
+    try:
+        return _SERVICE_SCHEMA(config)
+    except probatio.Invalid as err:
+        errors = err.errors if isinstance(err, probatio.MultipleInvalid) else [err]
+        for error in errors:
+            if error.path and error.path[0] == CONF_ACTION:
+                error.path[0] = CONF_SERVICE
+        raise
+
 
 NUMERIC_STATE_THRESHOLD_SCHEMA = probatio.Any(
     probatio.Coerce(float),
@@ -1792,6 +1825,13 @@ DEVICE_CONDITION_SCHEMA = DEVICE_CONDITION_BASE_SCHEMA.extend(
 )
 
 
+# This is first round of validation, we don't want to mutate the config here already:
+# device_automation and the platform of the condition validate it again.
+def _base_device_condition_validator(value: Any) -> Any:
+    DEVICE_CONDITION_SCHEMA(value)
+    return value
+
+
 dynamic_template_condition = probatio.All(
     # Wrap a shorthand template condition in a template condition
     dynamic_template,
@@ -1803,7 +1843,7 @@ dynamic_template_condition = probatio.All(
 
 BUILT_IN_CONDITIONS: ValueSchemas = {
     "and": AND_CONDITION_SCHEMA,
-    "device": DEVICE_CONDITION_SCHEMA,
+    "device": _base_device_condition_validator,
     "not": NOT_CONDITION_SCHEMA,
     "numeric_state": NUMERIC_STATE_CONDITION_SCHEMA,
     "or": OR_CONDITION_SCHEMA,
@@ -2047,6 +2087,14 @@ DEVICE_ACTION_BASE_SCHEMA = probatio.Schema(
 
 DEVICE_ACTION_SCHEMA = DEVICE_ACTION_BASE_SCHEMA.extend({}, extra=probatio.ALLOW_EXTRA)
 
+
+# This is first round of validation, we don't want to mutate the config here already:
+# device_automation and the platform of the action validate it again.
+def _base_device_action_validator(value: Any) -> Any:
+    DEVICE_ACTION_SCHEMA(value)
+    return value
+
+
 _SCRIPT_SCENE_SCHEMA = probatio.Schema(
     {**SCRIPT_ACTION_BASE_SCHEMA, probatio.Required(CONF_SCENE): entity_domain("scene")}
 )
@@ -2244,7 +2292,7 @@ ACTION_TYPE_SCHEMAS: dict[str, Callable[[Any], dict]] = {
     SCRIPT_ACTION_CHECK_CONDITION: CONDITION_ACTION_SCHEMA,
     SCRIPT_ACTION_CHOOSE: _SCRIPT_CHOOSE_SCHEMA,
     SCRIPT_ACTION_DELAY: _SCRIPT_DELAY_SCHEMA,
-    SCRIPT_ACTION_DEVICE_AUTOMATION: DEVICE_ACTION_SCHEMA,
+    SCRIPT_ACTION_DEVICE_AUTOMATION: _base_device_action_validator,
     SCRIPT_ACTION_FIRE_EVENT: EVENT_SCHEMA,
     SCRIPT_ACTION_IF: _SCRIPT_IF_SCHEMA,
     SCRIPT_ACTION_PARALLEL: _SCRIPT_PARALLEL_SCHEMA,

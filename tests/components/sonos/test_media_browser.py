@@ -11,20 +11,13 @@ from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerat
 from soco.data_structures import SearchResult
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    BrowseMedia,
-    MediaClass,
-    MediaType,
-)
+from homeassistant.components.media_player import BrowseMedia, MediaClass, MediaType
 from homeassistant.components.sonos.const import MEDIA_TYPE_DIRECTORY, SONOS_TRACKS
 from homeassistant.components.sonos.media_browser import (
     build_item_response,
     get_media,
     get_thumbnail_url_full,
 )
-from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 
 from .conftest import MockMusicServiceItem, SoCoMockFactory
@@ -534,9 +527,9 @@ async def test_browse_media_library_folders(
         {
             "id": 1,
             "type": "media_player/browse_media",
-            ATTR_ENTITY_ID: "media_player.zone_a",
-            ATTR_MEDIA_CONTENT_ID: media_content_id,
-            ATTR_MEDIA_CONTENT_TYPE: MEDIA_TYPE_DIRECTORY,
+            "entity_id": "media_player.zone_a",
+            "media_content_id": media_content_id,
+            "media_content_type": MEDIA_TYPE_DIRECTORY,
         }
     )
     response = await client.receive_json()
