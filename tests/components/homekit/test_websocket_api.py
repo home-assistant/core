@@ -5378,3 +5378,88 @@ async def test_failed_bridge_keeps_home_assistant_managing(
         await ws_client.error(type="homekit/bridge/create")
 
     assert manager.data.management == MANAGEMENT_AUTO
+
+
+async def test_options_flow_keeps_the_options_a_bridge_has_of_its_own(
+    hass: HomeAssistant,
+) -> None:
+    """Test saving an unrelated change in the options flow keeps a bridge's own options."""
+    _set_states(hass)
+    first = _legacy_bridge(
+        "First",
+        21063,
+        {CONF_INCLUDE_DOMAINS: ["light"]},
+        {"light.kitchen": {CONF_NAME: "Kitchen"}},
+    )
+    second = _legacy_bridge(
+        "Second",
+        21064,
+        {CONF_INCLUDE_DOMAINS: ["light"]},
+        {
+            "light.kitchen": {CONF_NAME: "Ceiling"},
+            "light.porch": {CONF_NAME: "Porch"},
+        },
+    )
+    first.add_to_hass(hass)
+    second.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    manager = hass.data[DATA_MANAGER]
+    assert manager.entity_config_for(second.entry_id)["light.kitchen"] == {
+        CONF_NAME: "Ceiling"
+    }
+
+    result = await hass.config_entries.options.async_init(second.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"domains": ["light"], "include_exclude_mode": "exclude"},
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"entities": ["light.porch"]}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"devices": []}
+    )
+    await hass.async_block_till_done()
+
+    assert manager.entity_config_for(second.entry_id)["light.kitchen"] == {
+        CONF_NAME: "Ceiling"
+    }
+    assert manager.entity_config_for(first.entry_id)["light.kitchen"] == {
+        CONF_NAME: "Kitchen"
+    }
+
+
+@pytest.mark.usefixtures("bridge_size")
+async def test_extra_bridge_the_user_manages_while_it_is_removed_stays(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an empty bridge stays when the user manages the bridges once it stopped."""
+    entity_registry.async_get_or_create(
+        "switch", "demo", "fountain", suggested_object_id="fountain"
+    )
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    await async_reconcile(hass, freezer)
+    extra = (await ws_client.overview())["bridges"][1]["entry_id"]
+    entry = hass.config_entries.async_get_entry(extra)
+    assert entry is not None
+    manager = hass.data[DATA_MANAGER]
+    unload = hass.config_entries.async_unload
+
+    async def _managed_as_it_unloads(entry_id: str, **kwargs: Any) -> bool:
+        unloaded = await unload(entry_id, **kwargs)
+        if entry_id == extra:
+            manager.data.management = MANAGEMENT_MANUAL
+        return unloaded
+
+    entity_registry.async_remove("switch.fountain")
+    hass.states.async_remove("switch.fountain")
+    with patch.object(hass.config_entries, "async_unload", _managed_as_it_unloads):
+        await async_reconcile(hass, freezer)
+
+    assert hass.config_entries.async_get_entry(extra) is entry
+    assert entry.state is ConfigEntryState.LOADED
+    assert extra in manager.data.bridges
