@@ -6,11 +6,13 @@ import logging
 import time
 from typing import TYPE_CHECKING
 
+from sqlalchemy import exists
 from sqlalchemy.orm.session import Session
 
 from homeassistant.helpers.recorder import session_scope
 from homeassistant.util.collection import chunked_or_all
 
+from .const import DOMAIN
 from .db_schema import Events, States, StatesMeta, StatisticsMeta
 from .models import DatabaseEngine
 from .queries import (
@@ -726,12 +728,16 @@ def is_statistics_only(
     with session_scope(session=instance.get_session(), read_only=True) as session:
         if any(
             entity_id is not None and entity_filter(entity_id)
-            for (entity_id,) in session.query(StatesMeta.entity_id)
+            for (entity_id,) in session.query(StatesMeta.entity_id).filter(
+                exists().where(States.metadata_id == StatesMeta.metadata_id)
+            )
         ):
             return False
         return any(
             statistic_id is not None and entity_filter(statistic_id)
-            for (statistic_id,) in session.query(StatisticsMeta.statistic_id)
+            for (statistic_id,) in session.query(StatisticsMeta.statistic_id).filter(
+                StatisticsMeta.source == DOMAIN
+            )
         )
 
 

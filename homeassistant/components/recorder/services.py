@@ -172,6 +172,8 @@ async def _async_handle_purge_entities_service(service: ServiceCall) -> None:
     entity_filter = generate_filter(domains, list(entity_ids), [], [], entity_globs)
     purge_before = dt_util.utcnow() - timedelta(days=keep_days)
     instance = service.hass.data[DATA_INSTANCE]
+    # Commit pending writes first, so states of a new entity are seen
+    await instance.async_block_till_done()
     if await instance.async_add_executor_job(
         is_statistics_only, instance, entity_filter
     ):

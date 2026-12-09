@@ -1812,16 +1812,39 @@ async def test_purge_entities_statistics_only(
     hass: HomeAssistant, recorder_mock: Recorder
 ) -> None:
     """Test purge_entities rejects entities which only have statistics."""
-    with session_scope(hass=hass) as session:
-        session.add(
-            StatisticsMeta(
-                statistic_id="sensor.orphan",
-                source="recorder",
-                unit_of_measurement="kWh",
-                has_sum=True,
-                name=None,
-            )
+    for statistic_id, source in (
+        ("demo:total_energy_import", "demo"),
+        ("sensor.orphan", "recorder"),
+    ):
+        # An external statistic is not an entity and must not break the check
+        await hass.services.async_call(
+            DOMAIN,
+            RecorderService.PURGE_ENTITIES,
+            {"entity_id": "sensor.orphan"},
+            blocking=True,
         )
+        with session_scope(hass=hass) as session:
+            session.add(
+                StatisticsMeta(
+                    statistic_id=statistic_id,
+                    source=source,
+                    unit_of_measurement="kWh",
+                    has_sum=True,
+                    name=None,
+                )
+            )
+
+    with pytest.raises(ServiceValidationError, match="has long-term statistics"):
+        await hass.services.async_call(
+            DOMAIN,
+            RecorderService.PURGE_ENTITIES,
+            {"entity_id": "sensor.orphan"},
+            blocking=True,
+        )
+
+    # A states_meta row can outlive the last state of its entity
+    with session_scope(hass=hass) as session:
+        session.add(StatesMeta(entity_id="sensor.orphan"))
 
     with pytest.raises(ServiceValidationError, match="has long-term statistics"):
         await hass.services.async_call(
@@ -1832,7 +1855,7 @@ async def test_purge_entities_statistics_only(
         )
 
     with session_scope(hass=hass, read_only=True) as session:
-        assert session.query(StatisticsMeta).count() == 1
+        assert session.query(StatisticsMeta).count() == 2
 
 
 @pytest.mark.parametrize(
