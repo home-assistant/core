@@ -2,8 +2,8 @@
 
 The config entries here are as the integration left them before Apple Home:
 bridges with an include and exclude filter, accessory mode entries, entity
-options per entry and imports from YAML. What dev did is computed from its
-filter semantics, so each case checks the bridges share exactly that.
+options per entry and imports from YAML. What legacy HomeKit did is computed
+from its filter semantics, so each case checks the bridges share exactly that.
 """
 
 from collections.abc import Iterable
@@ -121,8 +121,8 @@ TEMPERATURE = {
 
 DEFAULT_LISTEN = ["0.0.0.0", "::"]
 
-# The domains dev's config flow offered by default
-DEV_DEFAULT_DOMAINS = [
+# The domains legacy HomeKit's config flow offered by default
+LEGACY_DEFAULT_DOMAINS = [
     "alarm_control_panel",
     "climate",
     "cover",
@@ -211,7 +211,7 @@ def _set_home(hass: HomeAssistant, entity_registry: er.EntityRegistry) -> None:
     hass.states.async_set(config.entity_id, "off")
 
 
-def _dev_bridge(
+def _legacy_bridge(
     title: str,
     port: int,
     entity_filter: dict[str, list[str]] | None = None,
@@ -222,7 +222,7 @@ def _dev_bridge(
     options_devices: list[str] | None = None,
     **kwargs: Any,
 ) -> MockConfigEntry:
-    """Return a bridge entry as dev left it once it had been set up."""
+    """Return a bridge entry as legacy HomeKit left it once it had been set up."""
     data: dict[str, Any] = {CONF_NAME: title, CONF_PORT: port}
     if exclude_accessory_mode:
         data[CONF_EXCLUDE_ACCESSORY_MODE] = True
@@ -247,13 +247,13 @@ def _dev_bridge(
     )
 
 
-def _dev_accessory(
+def _legacy_accessory(
     entity_id: str,
     port: int,
     entity_config: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> MockConfigEntry:
-    """Return an accessory mode entry as dev left it once it had been set up."""
+    """Return an accessory mode entry as legacy HomeKit left it once it had been set up."""
     title = entity_id.split(".")[1]
     return MockConfigEntry(
         domain=DOMAIN,
@@ -273,9 +273,9 @@ def _dev_accessory(
     )
 
 
-# Of the entities these tests set up, what dev had no accessory for, and
+# Of the entities these tests set up, what legacy HomeKit had no accessory for, and
 # what it paired only on its own; fixed, so a change to either is caught
-DEV_UNSUPPORTED = frozenset(
+LEGACY_UNSUPPORTED = frozenset(
     {
         "media_player.no_features",
         "sensor.unsupported",
@@ -284,7 +284,7 @@ DEV_UNSUPPORTED = frozenset(
         "zone.home",
     }
 )
-DEV_ACCESSORY_MODE = frozenset(
+LEGACY_ACCESSORY_MODE = frozenset(
     {
         "camera.garden",
         "camera.porch",
@@ -297,16 +297,16 @@ DEV_ACCESSORY_MODE = frozenset(
 )
 
 
-def _dev_shares(
+def _legacy_shares(
     hass: HomeAssistant,
     entity_filter: dict[str, list[str]],
     exclude_accessory_mode: bool = False,
     entity_ids: Iterable[str] | None = None,
 ) -> set[str]:
-    """Return what a dev bridge with the filter shared, as its start did.
+    """Return what a legacy HomeKit bridge with the filter shared, as its start did.
 
     Mirrors HomeKit.async_configure_accessories and add_bridge_accessory of
-    dev: the filter, hidden and configuration entities only when named,
+    legacy HomeKit: the filter, hidden and configuration entities only when named,
     accessory mode entities unless excluded, and only entities with an
     accessory.
     """
@@ -325,9 +325,9 @@ def _dev_shares(
             and not compiled.explicitly_included(entity_id)
         ):
             continue
-        if exclude_accessory_mode and entity_id in DEV_ACCESSORY_MODE:
+        if exclude_accessory_mode and entity_id in LEGACY_ACCESSORY_MODE:
             continue
-        if entity_id in DEV_UNSUPPORTED:
+        if entity_id in LEGACY_UNSUPPORTED:
             continue
         shared.add(entity_id)
     return shared
@@ -365,7 +365,9 @@ FILTERS = [
         {CONF_INCLUDE_DOMAINS: ["camera", "lock", "media_player", "remote"]},
         id="include_accessory_mode_domains",
     ),
-    pytest.param({CONF_INCLUDE_DOMAINS: DEV_DEFAULT_DOMAINS}, id="dev_default_domains"),
+    pytest.param(
+        {CONF_INCLUDE_DOMAINS: LEGACY_DEFAULT_DOMAINS}, id="dev_default_domains"
+    ),
     pytest.param(
         {CONF_INCLUDE_DOMAINS: ["input_boolean", "scene", "script", "automation"]},
         id="include_domains_off_by_default",
@@ -487,20 +489,20 @@ FILTERS = [
         pytest.param(True, id="excludes_accessory_mode"),
     ],
 )
-async def test_bridge_shares_what_dev_shared(
+async def test_bridge_shares_what_legacy_homekit_shared(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
     entity_filter: dict[str, list[str]],
     exclude_accessory_mode: bool,
 ) -> None:
-    """Test a bridge from dev shares exactly what its filter shared, nothing more."""
+    """Test a bridge from legacy HomeKit shares exactly what its filter shared, nothing more."""
     _set_home(hass, entity_registry)
-    bridge = _dev_bridge(
+    bridge = _legacy_bridge(
         "Bridge", 21063, entity_filter, exclude_accessory_mode=exclude_accessory_mode
     )
     bridge.add_to_hass(hass)
-    expected = _dev_shares(hass, entity_filter, exclude_accessory_mode)
+    expected = _legacy_shares(hass, entity_filter, exclude_accessory_mode)
 
     await async_setup_homekit(hass)
     await async_reconcile(hass, freezer)
@@ -510,7 +512,7 @@ async def test_bridge_shares_what_dev_shared(
     assert CONF_RULES in bridge.options
 
 
-# Tested on its own, as it is where the rules differ from dev on purpose
+# Tested on its own, as it is where the rules differ from legacy HomeKit on purpose
 NEW_ENTITY_FILTERS = [
     param for param in FILTERS if param.id != "include_and_exclude_glob_overlap"
 ]
@@ -556,20 +558,20 @@ def _add_new_entities(
         pytest.param(True, id="excludes_accessory_mode"),
     ],
 )
-async def test_new_entities_follow_the_dev_filter(
+async def test_new_entities_follow_the_legacy_filter(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
     entity_filter: dict[str, list[str]],
     exclude_accessory_mode: bool,
 ) -> None:
-    """Test entities added after the migration join the bridge as dev's filter took them.
+    """Test entities added after the migration join the bridge as legacy HomeKit's filter took them.
 
-    Dev took them at its next start. New TVs, cameras and locks are suggested
+    Legacy HomeKit took them at its next start. New TVs, cameras and locks are suggested
     to pair on their own instead, also for bridges that took them before.
     """
     _set_home(hass, entity_registry)
-    bridge = _dev_bridge(
+    bridge = _legacy_bridge(
         "Bridge", 21063, entity_filter, exclude_accessory_mode=exclude_accessory_mode
     )
     bridge.add_to_hass(hass)
@@ -579,7 +581,7 @@ async def test_new_entities_follow_the_dev_filter(
     accessory_mode = _add_new_entities(hass, entity_registry)
     await async_reconcile(hass, freezer)
 
-    expected = _dev_shares(hass, entity_filter, exclude_accessory_mode)
+    expected = _legacy_shares(hass, entity_filter, exclude_accessory_mode)
     assert bridged_entities(hass, bridge.entry_id) == expected - accessory_mode
     # Those are suggested to pair on their own instead, whatever the filter
     assert set(hass.data[DATA_MANAGER].data.new_accessories) == accessory_mode
@@ -592,12 +594,12 @@ async def test_never_share_pattern_wins_for_new_entities(
 ) -> None:
     """Test a new entity both an included and an excluded pattern match is not shared.
 
-    Dev shared it, as an included pattern won there; Apple Home lets a never
+    Legacy HomeKit shared it, as an included pattern won there; Apple Home lets a never
     share pattern win, as on the Exceptions page. Ones shared before stay.
     """
     _set_home(hass, entity_registry)
     hass.states.async_set("light.kitchen_test", "on")
-    bridge = _dev_bridge(
+    bridge = _legacy_bridge(
         "Bridge",
         21063,
         {
@@ -644,7 +646,7 @@ async def test_overlapping_bridges_keep_what_each_shared(
     }
     ages = {"Newest": 1, "Oldest": 30, "Middle": 10}
     bridges = {
-        title: _dev_bridge(
+        title: _legacy_bridge(
             title,
             21063 + index,
             entity_filter,
@@ -660,7 +662,7 @@ async def test_overlapping_bridges_keep_what_each_shared(
 
     manager = hass.data[DATA_MANAGER]
     for title, bridge in bridges.items():
-        assert bridged_entities(hass, bridge.entry_id) == _dev_shares(
+        assert bridged_entities(hass, bridge.entry_id) == _legacy_shares(
             hass, filters[title]
         )
     assert manager.data.main_bridge == bridges["Oldest"].entry_id
@@ -681,11 +683,13 @@ async def test_new_entity_joins_one_bridge(
 ) -> None:
     """Test a new light joins one of the bridges that include lights.
 
-    Dev put it on each; Apple Home shares an entity once.
+    Legacy HomeKit put it on each; Apple Home shares an entity once.
     """
     _set_home(hass, entity_registry)
-    first = _dev_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
-    second = _dev_bridge("Second", 21064, {CONF_INCLUDE_DOMAINS: ["light", "switch"]})
+    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    second = _legacy_bridge(
+        "Second", 21064, {CONF_INCLUDE_DOMAINS: ["light", "switch"]}
+    )
     first.add_to_hass(hass)
     second.add_to_hass(hass)
     await async_setup_homekit(hass)
@@ -725,11 +729,13 @@ async def test_accessory_entries_stay_as_they_were(
     exclude_accessory_mode: bool,
     also_bridged: bool,
 ) -> None:
-    """Test an entity paired on its own keeps its entry, and its bridge copy only if dev had one."""
+    """Test an entity paired on its own keeps its entry, and its bridge copy only if legacy HomeKit had one."""
     _set_home(hass, entity_registry)
-    bridge = _dev_bridge("Bridge", 21063, exclude_accessory_mode=exclude_accessory_mode)
+    bridge = _legacy_bridge(
+        "Bridge", 21063, exclude_accessory_mode=exclude_accessory_mode
+    )
     bridge.add_to_hass(hass)
-    accessory = _dev_accessory(entity_id, 21080)
+    accessory = _legacy_accessory(entity_id, 21080)
     accessory.add_to_hass(hass)
     data, options = dict(accessory.data), deepcopy(dict(accessory.options))
     title = accessory.title
@@ -763,7 +769,7 @@ async def test_only_accessory_entries(
 ) -> None:
     """Test a setup with only accessories gets no bridge and shares nothing more."""
     _set_home(hass, entity_registry)
-    accessory = _dev_accessory("media_player.tv", 21080)
+    accessory = _legacy_accessory("media_player.tv", 21080)
     accessory.add_to_hass(hass)
 
     await async_setup_homekit(hass)
@@ -804,9 +810,9 @@ async def test_bridged_tvs_cameras_and_locks_stay_without_repairs(
     Ones it did not share are not new either, so nothing asks about them.
     """
     _set_home(hass, entity_registry)
-    bridge = _dev_bridge("Bridge", 21063, entity_filter)
+    bridge = _legacy_bridge("Bridge", 21063, entity_filter)
     bridge.add_to_hass(hass)
-    expected = _dev_shares(hass, entity_filter)
+    expected = _legacy_shares(hass, entity_filter)
 
     await async_setup_homekit(hass)
     await async_reconcile(hass, freezer)
@@ -821,10 +827,10 @@ async def test_bridged_tvs_cameras_and_locks_stay_without_repairs(
     assert hass.data[DATA_MANAGER].data.new_accessories == []
 
 
-def _dev_yaml_entries(bridges: list[dict[str, Any]]) -> list[MockConfigEntry]:
-    """Return the entries of YAML bridges as dev left them after a start.
+def _legacy_yaml_entries(bridges: list[dict[str, Any]]) -> list[MockConfigEntry]:
+    """Return the entries of YAML bridges as legacy HomeKit left them after a start.
 
-    Dev wrote the YAML into its entry at every start, the options apart.
+    Legacy HomeKit wrote the YAML into its entry at every start, the options apart.
     """
     entries = []
     config = CONFIG_SCHEMA({DOMAIN: deepcopy(bridges)})[DOMAIN]
@@ -915,7 +921,7 @@ YAML_TV_SPEAKER_CAMERA: list[dict[str, Any]] = [
         ),
     ],
 )
-async def test_yaml_entries_from_dev_stay_as_they_are(
+async def test_legacy_yaml_entries_stay_as_they_are(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     issue_registry: ir.IssueRegistry,
@@ -923,13 +929,13 @@ async def test_yaml_entries_from_dev_stay_as_they_are(
     yaml: list[dict[str, Any]],
     conflicts: list[str],
 ) -> None:
-    """Test YAML bridges imported on dev keep their entries, network and options.
+    """Test YAML bridges imported in legacy HomeKit keep their entries, network and options.
 
     Nothing is imported again, the YAML is asked to be removed, and the
     bridges share what their filter shared with the options YAML gave.
     """
     _set_home(hass, entity_registry)
-    entries = _dev_yaml_entries(yaml)
+    entries = _legacy_yaml_entries(yaml)
     for entry in entries:
         entry.add_to_hass(hass)
     before = {entry.entry_id: (entry.title, dict(entry.data)) for entry in entries}
@@ -953,7 +959,7 @@ async def test_yaml_entries_from_dev_stay_as_they_are(
         driver = entry.runtime_data.homekit.driver
         assert driver.listen_address() == data.get(CONF_IP_ADDRESS, DEFAULT_LISTEN)
         assert driver.state.addresses == data.get(CONF_ADVERTISE_IP, ["10.0.0.2"])
-        assert _shared(hass, entry) == _dev_shares(hass, entry.options[CONF_FILTER])
+        assert _shared(hass, entry) == _legacy_shares(hass, entry.options[CONF_FILTER])
     assert manager.data.imported_yaml == {entry.title for entry in entries}
     assert _homekit_issues(issue_registry) == [
         f"deprecated_yaml_{DOMAIN}",
@@ -1024,7 +1030,7 @@ async def test_yaml_changed_with_the_upgrade_is_ignored(
         CONF_FILTER: {CONF_INCLUDE_DOMAINS: ["light"]},
         CONF_ENTITY_CONFIG: {"light.kitchen": {CONF_NAME: "Kitchen lamp"}},
     }
-    [entry] = _dev_yaml_entries([old])
+    [entry] = _legacy_yaml_entries([old])
     entry.add_to_hass(hass)
 
     new = {
@@ -1036,7 +1042,9 @@ async def test_yaml_changed_with_the_upgrade_is_ignored(
     await _async_setup_yaml(hass, {DOMAIN: [new]}, freezer)
 
     assert hass.config_entries.async_entries(DOMAIN) == [entry]
-    assert bridged_entities(hass, entry.entry_id) == _dev_shares(hass, old[CONF_FILTER])
+    assert bridged_entities(hass, entry.entry_id) == _legacy_shares(
+        hass, old[CONF_FILTER]
+    )
     assert CONF_IP_ADDRESS not in entry.data
     assert hass.data[DATA_MANAGER].data.entity_config == validate_entity_config(
         old[CONF_ENTITY_CONFIG]
@@ -1052,7 +1060,7 @@ async def test_yaml_renamed_with_the_upgrade_is_not_imported_twice(
 ) -> None:
     """Test a YAML bridge with a new name and port is reported, not added again.
 
-    Starts of dev wrote the YAML into the entry without its place, so the
+    Starts of legacy HomeKit wrote the YAML into the entry without its place, so the
     entry can be this bridge renamed, or one removed from YAML.
     """
     _set_home(hass, entity_registry)
@@ -1061,7 +1069,7 @@ async def test_yaml_renamed_with_the_upgrade_is_not_imported_twice(
         CONF_PORT: 21070,
         CONF_FILTER: {CONF_INCLUDE_DOMAINS: ["light"]},
     }
-    [entry] = _dev_yaml_entries([old])
+    [entry] = _legacy_yaml_entries([old])
     entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
         entry, data={k: v for k, v in entry.data.items() if k != CONF_ENTRY_INDEX}
@@ -1082,7 +1090,7 @@ async def test_yaml_bridge_without_entry_is_imported_once(
     issue_registry: ir.IssueRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a YAML bridge dev never imported is imported, sharing what its filter takes.
+    """Test a YAML bridge legacy HomeKit never imported is imported, sharing what its filter takes.
 
     Its options go to Apple Home, and a restart imports nothing more.
     """
@@ -1141,7 +1149,7 @@ async def test_yaml_removed_with_the_upgrade(
     share with different options.
     """
     _set_home(hass, entity_registry)
-    entries = _dev_yaml_entries(YAML_TV_SPEAKER_CAMERA)
+    entries = _legacy_yaml_entries(YAML_TV_SPEAKER_CAMERA)
     for entry in entries:
         entry.add_to_hass(hass)
 
@@ -1149,7 +1157,7 @@ async def test_yaml_removed_with_the_upgrade(
 
     assert hass.config_entries.async_entries(DOMAIN) == entries
     assert {entry.state for entry in entries} == {ConfigEntryState.LOADED}
-    assert bridged_entities(hass, entries[0].entry_id) == _dev_shares(
+    assert bridged_entities(hass, entries[0].entry_id) == _legacy_shares(
         hass, entries[0].options[CONF_FILTER]
     )
     assert _homekit_issues(issue_registry) == ["option_conflict_media_player.tv"]
@@ -1172,11 +1180,11 @@ async def test_disabled_yaml_entry_stays_disabled(
 ) -> None:
     """Test a YAML bridge the user disabled stays off, and YAML adds no second one.
 
-    Once enabled, it shares what its filter took, as dev wrote the YAML into
+    Once enabled, it shares what its filter took, as legacy HomeKit wrote the YAML into
     the entry at every start, also while disabled.
     """
     _set_home(hass, entity_registry)
-    [entry] = _dev_yaml_entries([{CONF_FILTER: {CONF_INCLUDE_DOMAINS: ["light"]}}])
+    [entry] = _legacy_yaml_entries([{CONF_FILTER: {CONF_INCLUDE_DOMAINS: ["light"]}}])
     entry = MockConfigEntry(
         domain=DOMAIN,
         source=SOURCE_IMPORT,
@@ -1202,13 +1210,13 @@ async def test_disabled_yaml_entry_stays_disabled(
 
     assert entry.data[CONF_NAME] == BRIDGE_NAME
     assert entry.data[CONF_PORT] == DEFAULT_PORT
-    assert bridged_entities(hass, entry.entry_id) == _dev_shares(
+    assert bridged_entities(hass, entry.entry_id) == _legacy_shares(
         hass, {CONF_INCLUDE_DOMAINS: ["light"]}
     )
 
 
 def _never_set_up_dev_bridge(title: str, port: int) -> MockConfigEntry:
-    """Return a bridge dev's config flow made, that never started since.
+    """Return a bridge legacy HomeKit's config flow made, that never started since.
 
     Its filter is still in its data, where the config flow put it.
     """
@@ -1242,18 +1250,18 @@ async def test_entries_keep_their_identity(
     """
     _set_home(hass, entity_registry)
     entries = [
-        _dev_bridge(
+        _legacy_bridge(
             "Bridge",
             21063,
             {CONF_INCLUDE_DOMAINS: ["light"]},
             exclude_accessory_mode=True,
             entity_config={"light.kitchen": {CONF_NAME: "Kitchen lamp"}},
         ),
-        _dev_accessory(
+        _legacy_accessory(
             "camera.porch", 21064, {"camera.porch": {"video_codec": "copy"}}
         ),
         _never_set_up_dev_bridge("Garage", 21065),
-        *_dev_yaml_entries([{CONF_NAME: "Living room", CONF_PORT: 21070}]),
+        *_legacy_yaml_entries([{CONF_NAME: "Living room", CONF_PORT: 21070}]),
     ]
     before = {}
     for entry in entries:
@@ -1323,13 +1331,13 @@ async def test_accessories_keep_their_ids(
     hass.states.async_set(porch.entity_id, "on")
     # Without a unique ID, an accessory ID is kept by entity ID
     hass.states.async_set("switch.fountain", "off")
-    first = _dev_bridge(
+    first = _legacy_bridge(
         "First",
         21063,
         {CONF_INCLUDE_DOMAINS: ["light", "switch"]},
         options_devices=[doorbell.id],
     )
-    second = _dev_bridge("Second", 21064, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    second = _legacy_bridge("Second", 21064, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
     aids = {
         first.entry_id: {
             "test.light.kitchen_uid": 1001,
@@ -1382,16 +1390,16 @@ async def test_restart_after_the_migration_changes_nothing(
 ) -> None:
     """Test the next start leaves the entries, Apple Home and the accessories alone."""
     _set_home(hass, entity_registry)
-    yaml_entries = _dev_yaml_entries(YAML_TV_SPEAKER_CAMERA)
+    yaml_entries = _legacy_yaml_entries(YAML_TV_SPEAKER_CAMERA)
     entries = [
-        _dev_bridge(
+        _legacy_bridge(
             "First",
             21066,
             {CONF_INCLUDE_DOMAINS: ["light", "switch", "media_player"]},
             entity_config={"switch.fountain": {"type": "valve"}},
         ),
-        _dev_bridge("Second", 21064, {CONF_INCLUDE_ENTITY_GLOBS: ["light.*"]}),
-        _dev_accessory("lock.front_door", 21065),
+        _legacy_bridge("Second", 21064, {CONF_INCLUDE_ENTITY_GLOBS: ["light.*"]}),
+        _legacy_accessory("lock.front_door", 21065),
         *yaml_entries,
     ]
     for entry in entries:
@@ -1513,10 +1521,10 @@ async def test_pairings_survive_the_migration_and_a_restart(
     """
     hass.config.config_dir = str(tmp_path)
     _set_home(hass, entity_registry)
-    yaml_entries = _dev_yaml_entries(YAML_TV_SPEAKER_CAMERA)
+    yaml_entries = _legacy_yaml_entries(YAML_TV_SPEAKER_CAMERA)
     entries = [
-        _dev_bridge("First", 21066, {CONF_INCLUDE_DOMAINS: ["light", "switch"]}),
-        _dev_accessory("lock.front_door", 21065),
+        _legacy_bridge("First", 21066, {CONF_INCLUDE_DOMAINS: ["light", "switch"]}),
+        _legacy_accessory("lock.front_door", 21065),
         *yaml_entries,
     ]
     paired: dict[str, tuple[Any, ...]] = {}
@@ -1577,7 +1585,7 @@ async def test_sensors_are_linked_as_before(
     device_registry: dr.DeviceRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a bridge from dev links the last sensor of each kind, as it did.
+    """Test a bridge from legacy HomeKit links the last sensor of each kind, as it did.
 
     New bridges only link a kind the device has once.
     """
@@ -1600,7 +1608,7 @@ async def test_sensors_are_linked_as_before(
             original_device_class="battery",
         )
         hass.states.async_set(battery.entity_id, "50")
-    bridge = _dev_bridge("Bridge", 21063, {CONF_INCLUDE_ENTITIES: ["light.lamp"]})
+    bridge = _legacy_bridge("Bridge", 21063, {CONF_INCLUDE_ENTITIES: ["light.lamp"]})
     bridge.add_to_hass(hass)
 
     await async_setup_homekit(hass)
@@ -1633,7 +1641,7 @@ async def test_climate_keeps_its_accessory_type(
             "hvac_modes": ["off", "heat", "cool"],
         },
     )
-    bridge = _dev_bridge("Bridge", 21063, {CONF_INCLUDE_DOMAINS: ["climate"]})
+    bridge = _legacy_bridge("Bridge", 21063, {CONF_INCLUDE_DOMAINS: ["climate"]})
     bridge.add_to_hass(hass)
     key = f"{DOMAIN}.{bridge.entry_id}.aids"
     hass_storage[key] = {
@@ -1723,7 +1731,7 @@ async def test_entity_options_stay_per_bridge(
     accessory_config: dict[str, Any],
     expected: dict[str, tuple[str, str, str]],
 ) -> None:
-    """Test each bridge keeps showing an entity it shares as it did on dev.
+    """Test each bridge keeps showing an entity it shares as it did in legacy HomeKit.
 
     Each entry had its own entity options there, so the same entity could
     have another name or accessory type on each bridge.
@@ -1733,9 +1741,9 @@ async def test_entity_options_stay_per_bridge(
         CONF_INCLUDE_ENTITIES: ["light.kitchen", "switch.fountain", "media_player.tv"]
     }
     entries = {
-        "First": _dev_bridge("First", 21063, shared, entity_config=first_config),
-        "Second": _dev_bridge("Second", 21064, shared, entity_config=second_config),
-        "Accessory": _dev_accessory("media_player.tv", 21080, accessory_config),
+        "First": _legacy_bridge("First", 21063, shared, entity_config=first_config),
+        "Second": _legacy_bridge("Second", 21064, shared, entity_config=second_config),
+        "Accessory": _legacy_accessory("media_player.tv", 21080, accessory_config),
     }
     for entry in entries.values():
         entry.add_to_hass(hass)
@@ -1833,7 +1841,7 @@ async def test_entity_options_stay_in_the_entry_when_saving_fails(
 def _store_aids(
     hass_storage: dict[str, Any], entry: MockConfigEntry, allocations: dict[str, int]
 ) -> None:
-    """Store the accessory IDs a bridge allocated on dev."""
+    """Store the accessory IDs a bridge allocated in legacy HomeKit."""
     key = f"{DOMAIN}.{entry.entry_id}.aids"
     hass_storage[key] = {
         "version": 1,
@@ -1883,8 +1891,8 @@ async def test_entity_not_ready_at_the_upgrade_stays_on_each_bridge(
     for state, attributes in states:
         hass.states.async_set("media_player.speaker", state, attributes)
     hass.states.async_set("light.kitchen", "on")
-    first = _dev_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["media_player"]})
-    second = _dev_bridge(
+    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["media_player"]})
+    second = _legacy_bridge(
         "Second", 21064, {CONF_INCLUDE_DOMAINS: ["light", "media_player"]}
     )
     for index, entry in enumerate((first, second)):
@@ -1896,7 +1904,7 @@ async def test_entity_not_ready_at_the_upgrade_stays_on_each_bridge(
     hass.states.async_set("media_player.speaker", "playing", SPEAKER)
     await async_reconcile(hass, freezer)
     # One a bridge could not add when it started is added at its next
-    # start, as on dev
+    # start, as in legacy HomeKit
     for entry in (first, second):
         await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
@@ -1923,7 +1931,7 @@ async def test_entity_new_since_the_upgrade_is_shared(
 ) -> None:
     """Test an entity a filter takes, that is not there at the upgrade, is shared once it is."""
     hass.states.async_set("light.kitchen", "on")
-    bridge = _dev_bridge(
+    bridge = _legacy_bridge(
         "Bridge",
         21063,
         # Only the named case names the porch light, so the others take it by
@@ -1964,13 +1972,13 @@ async def test_camera_not_loaded_at_the_upgrade_joins_its_bridge(
 ) -> None:
     """Test a camera the bridge never had, not loaded at the upgrade, joins it later.
 
-    Dev took it at its next start; the rules alone take no camera.
+    Legacy HomeKit took it at its next start; the rules alone take no camera.
     """
     entity_registry.async_get_or_create(
         "camera", "test", "garden", suggested_object_id="garden"
     )
     hass.states.async_set("light.kitchen", "on")
-    bridge = _dev_bridge(
+    bridge = _legacy_bridge(
         "Bridge",
         21063,
         {
@@ -2016,9 +2024,9 @@ async def test_renamed_entity_keeps_its_accessory(
     )
     hass.states.async_set("light.porch", "on")
     hass.states.async_set("switch.fountain", "off")
-    bridge = _dev_bridge("Bridge", 21063, entity_filter)
+    bridge = _legacy_bridge("Bridge", 21063, entity_filter)
     bridge.add_to_hass(hass)
-    expected = _dev_shares(hass, entity_filter)
+    expected = _legacy_shares(hass, entity_filter)
     await async_setup_homekit(hass)
     await async_reconcile(hass, freezer)
     aids = _aids(hass, bridge.entry_id)
@@ -2050,14 +2058,14 @@ async def test_disabled_and_ignored_entries_stay_as_they_are(
     They do not pause Apple Home, and pausing and resuming leaves them off.
     """
     _set_home(hass, entity_registry)
-    enabled = _dev_bridge("Enabled", 21063, {CONF_INCLUDE_DOMAINS: ["switch"]})
-    disabled = _dev_bridge(
+    enabled = _legacy_bridge("Enabled", 21063, {CONF_INCLUDE_DOMAINS: ["switch"]})
+    disabled = _legacy_bridge(
         "Disabled",
         21064,
         {CONF_INCLUDE_DOMAINS: ["light"]},
         disabled_by=ConfigEntryDisabler.USER,
     )
-    accessory = _dev_accessory(
+    accessory = _legacy_accessory(
         "media_player.tv", 21065, disabled_by=ConfigEntryDisabler.USER
     )
     ignored = MockConfigEntry(domain=DOMAIN, source=SOURCE_IGNORE, data={})
@@ -2074,13 +2082,13 @@ async def test_disabled_and_ignored_entries_stay_as_they_are(
     assert disabled.disabled_by is ConfigEntryDisabler.USER
     assert accessory.disabled_by is ConfigEntryDisabler.USER
     assert disabled.state is ConfigEntryState.NOT_LOADED
-    assert set(manager.data.bridges[disabled.entry_id]) == _dev_shares(
+    assert set(manager.data.bridges[disabled.entry_id]) == _legacy_shares(
         hass, {CONF_INCLUDE_DOMAINS: ["light"]}
     ) - {"light.garage"}
     assert ignored.entry_id not in manager.data.bridges
     assert dict(ignored.options) == ignored_options
     assert not manager.paused
-    assert bridged_entities(hass, enabled.entry_id) == _dev_shares(
+    assert bridged_entities(hass, enabled.entry_id) == _legacy_shares(
         hass, {CONF_INCLUDE_DOMAINS: ["switch"]}
     )
     assert _homekit_issues(issue_registry) == []
@@ -2106,7 +2114,7 @@ async def test_conversion_cut_short_converts_again(
     """
     _set_home(hass, entity_registry)
     entity_filter = {CONF_INCLUDE_DOMAINS: ["light", "media_player"]}
-    bridge = _dev_bridge("Bridge", 21063, entity_filter)
+    bridge = _legacy_bridge("Bridge", 21063, entity_filter)
     bridge.add_to_hass(hass)
     hass_storage[STORAGE_KEY] = stored_apple_home(
         bridge.entry_id,
@@ -2117,11 +2125,13 @@ async def test_conversion_cut_short_converts_again(
     await async_setup_homekit(hass)
     await async_reconcile(hass, freezer)
 
-    assert bridged_entities(hass, bridge.entry_id) == _dev_shares(hass, entity_filter)
+    assert bridged_entities(hass, bridge.entry_id) == _legacy_shares(
+        hass, entity_filter
+    )
     assert CONF_RULES in bridge.options
 
 
-async def test_bridge_from_dev_next_to_apple_home_keeps_what_it_shared(
+async def test_legacy_bridge_next_to_apple_home_keeps_what_it_shared(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     entity_registry: er.EntityRegistry,
@@ -2149,7 +2159,7 @@ async def test_bridge_from_dev_next_to_apple_home_keeps_what_it_shared(
         main.entry_id, {main.entry_id: ["light.kitchen", "light.porch"]}
     )
     entity_filter = {CONF_INCLUDE_ENTITIES: ["switch.fountain", "media_player.tv"]}
-    legacy = _dev_bridge("Legacy", 21063, entity_filter)
+    legacy = _legacy_bridge("Legacy", 21063, entity_filter)
     legacy.add_to_hass(hass)
 
     await async_setup_homekit(hass)
@@ -2158,7 +2168,9 @@ async def test_bridge_from_dev_next_to_apple_home_keeps_what_it_shared(
     await async_reconcile(hass, freezer)
 
     manager = hass.data[DATA_MANAGER]
-    assert bridged_entities(hass, legacy.entry_id) == _dev_shares(hass, entity_filter)
+    assert bridged_entities(hass, legacy.entry_id) == _legacy_shares(
+        hass, entity_filter
+    )
     assert manager.data.management == MANAGEMENT_MANUAL
     assert manager.no_longer_matching == {}
 
@@ -2182,7 +2194,7 @@ async def test_tv_loading_after_the_upgrade_is_not_new(
         original_device_class=MediaPlayerDeviceClass.TV,
     )
     hass.states.async_set("light.kitchen", "on")
-    bridge = _dev_bridge(
+    bridge = _legacy_bridge(
         "Bridge", 21063, {CONF_INCLUDE_DOMAINS: ["light"]}, exclude_accessory_mode=True
     )
     bridge.add_to_hass(hass)
@@ -2202,17 +2214,17 @@ async def test_migrated_setup(
     freezer: FrozenDateTimeFactory,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test what Apple Home stores for a typical setup from dev, and the rules of each bridge."""
+    """Test what Apple Home stores for a typical setup from legacy HomeKit, and the rules of each bridge."""
     _set_home(hass, entity_registry)
     entries = [
-        _dev_bridge(
+        _legacy_bridge(
             "Main",
             21066,
-            {CONF_INCLUDE_DOMAINS: DEV_DEFAULT_DOMAINS},
+            {CONF_INCLUDE_DOMAINS: LEGACY_DEFAULT_DOMAINS},
             exclude_accessory_mode=True,
             entity_config={"light.kitchen": {CONF_NAME: "Kitchen lamp"}},
         ),
-        _dev_bridge(
+        _legacy_bridge(
             "Sensors",
             21064,
             {
@@ -2221,10 +2233,10 @@ async def test_migrated_setup(
                 CONF_EXCLUDE_ENTITIES: ["sensor.temperature"],
             },
         ),
-        _dev_accessory(
+        _legacy_accessory(
             "camera.porch", 21065, {"camera.porch": {"video_codec": "copy"}}
         ),
-        *_dev_yaml_entries(YAML_TV_SPEAKER_CAMERA),
+        *_legacy_yaml_entries(YAML_TV_SPEAKER_CAMERA),
     ]
     for entry in entries:
         entry.add_to_hass(hass)
@@ -2258,10 +2270,10 @@ async def test_two_accessories_of_an_entity_keep_their_own_names(
     Only one had a name of its own, so the repair asks which to keep.
     """
     _set_home(hass, entity_registry)
-    named = _dev_accessory(
+    named = _legacy_accessory(
         "media_player.tv", 21080, {"media_player.tv": {CONF_NAME: "Television"}}
     )
-    plain = _dev_accessory("media_player.tv", 21081)
+    plain = _legacy_accessory("media_player.tv", 21081)
     for entry in (named, plain):
         entry.add_to_hass(hass)
 
@@ -2287,7 +2299,9 @@ async def test_camera_loading_before_the_start_joins_its_bridge(
     as one it had, not as a new one to suggest.
     """
     hass.states.async_set("light.kitchen", "on")
-    bridge = _dev_bridge("Bridge", 21063, {CONF_INCLUDE_DOMAINS: ["light", "camera"]})
+    bridge = _legacy_bridge(
+        "Bridge", 21063, {CONF_INCLUDE_DOMAINS: ["light", "camera"]}
+    )
     bridge.add_to_hass(hass)
     hass.set_state(CoreState.not_running)
     await async_setup_homekit(hass)
@@ -2313,8 +2327,8 @@ async def test_entity_without_unique_id_missing_at_the_upgrade_is_removed(
     When it comes back, it joins one bridge, like a new one.
     """
     hass.states.async_set("light.kitchen", "on")
-    first = _dev_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["media_player"]})
-    second = _dev_bridge(
+    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["media_player"]})
+    second = _legacy_bridge(
         "Second", 21064, {CONF_INCLUDE_DOMAINS: ["light", "media_player"]}
     )
     for index, entry in enumerate((first, second)):
