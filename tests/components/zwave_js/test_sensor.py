@@ -208,6 +208,301 @@ async def test_battery_sensors(
     )
 
 
+@pytest.mark.parametrize(
+    ("value_property", "entity_id"),
+    [
+        ("level", "sensor.keypad_v2_battery_level"),
+        ("maximumCapacity", "sensor.keypad_v2_maximum_capacity"),
+        ("temperature", "sensor.keypad_v2_temperature"),
+        ("chargingStatus", "sensor.keypad_v2_chargingstatus"),
+        ("rechargeOrReplace", "sensor.keypad_v2_rechargeorreplace"),
+        ("backup", None),
+        ("disconnected", None),
+        ("isLow", None),
+        ("lowFluid", None),
+        ("overheating", None),
+        ("rechargeable", None),
+    ],
+)
+async def test_battery_sensor_discovery(
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+    value_property: str,
+    entity_id: str | None,
+) -> None:
+    """Test which Battery CC values get a sensor entity."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{ring_keypad.node_id}-128-0-"
+        f"{value_property}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
+        == entity_id
+    )
+
+
+def _battery_value_updated_event(
+    node: Node, value_property: str, new_value: float | None
+) -> Event:
+    """Return a value updated event for a Battery CC value."""
+    return Event(
+        "value updated",
+        {
+            "source": "node",
+            "event": "value updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Battery",
+                "commandClass": 128,
+                "endpoint": 0,
+                "property": value_property,
+                "newValue": new_value,
+                "prevValue": None,
+                "propertyName": value_property,
+            },
+        },
+    )
+
+
+def _battery_metadata_updated_event(
+    node: Node, value_property: str, states: dict[str, str]
+) -> Event:
+    """Return a metadata updated event for a Battery CC value."""
+    metadata: dict[str, Any] = {
+        "type": "number",
+        "readable": True,
+        "writeable": False,
+        "label": value_property,
+        "min": 0,
+        "max": 255,
+        "states": states,
+        "stateful": True,
+        "secret": False,
+    }
+    return Event(
+        "metadata updated",
+        {
+            "source": "node",
+            "event": "metadata updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Battery",
+                "commandClass": 128,
+                "endpoint": 0,
+                "property": value_property,
+                "propertyName": value_property,
+                "metadata": metadata,
+            },
+        },
+    )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("value_property", "entity_id", "new_value", "expected_state"),
+    [
+        ("maximumCapacity", "sensor.keypad_v2_maximum_capacity", 80, "80.0"),
+        ("temperature", "sensor.keypad_v2_temperature", 21.5, "21.5"),
+    ],
+)
+async def test_battery_sensor_state_update(
+    hass: HomeAssistant,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+    value_property: str,
+    entity_id: str,
+    new_value: float,
+    expected_state: str,
+) -> None:
+    """Test Battery CC maximum capacity and temperature sensor state updates."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNKNOWN
+
+    ring_keypad.receive_event(
+        _battery_value_updated_event(ring_keypad, value_property, new_value)
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    (
+        "value_property",
+        "entity_id",
+        "initial_state",
+        "new_value",
+        "expected_state",
+        "expected_value_attribute",
+    ),
+    [
+        (
+            "chargingStatus",
+            "sensor.keypad_v2_chargingstatus",
+            "Maintaining",
+            1,
+            "Charging",
+            1,
+        ),
+        (
+            "rechargeOrReplace",
+            "sensor.keypad_v2_rechargeorreplace",
+            "No",
+            2,
+            "Now",
+            2,
+        ),
+        (
+            "chargingStatus",
+            "sensor.keypad_v2_chargingstatus",
+            "Maintaining",
+            None,
+            STATE_UNKNOWN,
+            None,
+        ),
+    ],
+)
+async def test_battery_list_sensor_state_update(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+    value_property: str,
+    entity_id: str,
+    initial_state: str,
+    new_value: int | None,
+    expected_state: str,
+    expected_value_attribute: int | None,
+) -> None:
+    """Test Battery CC charging status and recharge or replace sensors."""
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category is EntityCategory.DIAGNOSTIC
+    assert entity_entry.original_device_class is SensorDeviceClass.ENUM
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == initial_state
+
+    ring_keypad.receive_event(
+        _battery_value_updated_event(ring_keypad, value_property, new_value)
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state
+    assert state.attributes.get(ATTR_VALUE) == expected_value_attribute
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_list_sensor_metadata_states_change(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a change of metadata states rediscovers the list sensor."""
+    entity_id = "sensor.keypad_v2_chargingstatus"
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "Discharging",
+        "Charging",
+        "Maintaining",
+    ]
+
+    states = {"0": "Discharging", "1": "Charging", "2": "Maintaining", "3": "Full"}
+    ring_keypad.receive_event(
+        _battery_metadata_updated_event(ring_keypad, "chargingStatus", states)
+    )
+    await hass.async_block_till_done()
+    ring_keypad.receive_event(
+        _battery_value_updated_event(ring_keypad, "chargingStatus", 3)
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "Full"
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "Discharging",
+        "Charging",
+        "Maintaining",
+        "Full",
+    ]
+    new_entity_entry = entity_registry.async_get(entity_id)
+    assert new_entity_entry
+    assert new_entity_entry.unique_id == entity_entry.unique_id
+    assert new_entity_entry.capabilities == {
+        SensorEntityCapabilityAttribute.OPTIONS: [
+            "Discharging",
+            "Charging",
+            "Maintaining",
+            "Full",
+        ]
+    }
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_list_sensor_state_not_in_options(
+    hass: HomeAssistant,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a state the entity has no option for yet is unknown.
+
+    This covers a value update that arrives after the metadata states changed
+    but before the entity is rediscovered with the new options.
+    """
+    entity_id = "sensor.keypad_v2_chargingstatus"
+    value = ring_keypad.values[f"{ring_keypad.node_id}-128-0-chargingStatus"]
+    # The metadata states change without a metadata updated event,
+    # so the entity keeps its old options.
+    value.metadata.data["states"] = {**value.metadata.states, "3": "Full"}
+
+    ring_keypad.receive_event(
+        _battery_value_updated_event(ring_keypad, "chargingStatus", 3)
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[ATTR_VALUE] == 3
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_list_sensor_without_metadata_states(
+    hass: HomeAssistant,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a list sensor shows the raw value when the metadata has no states.
+
+    The device class still comes from the entity description.
+    """
+    entity_id = "sensor.keypad_v2_chargingstatus"
+    ring_keypad.receive_event(
+        _battery_metadata_updated_event(ring_keypad, "chargingStatus", {})
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "2"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert SensorEntityCapabilityAttribute.OPTIONS not in state.attributes
+    assert state.attributes[ATTR_VALUE] == 2
+
+
 async def test_numeric_sensor(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
