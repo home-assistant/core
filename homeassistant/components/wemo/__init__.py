@@ -9,7 +9,7 @@ import probatio
 import pywemo
 
 from homeassistant import config_entries
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_DISCOVERY, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import CALLBACK_TYPE, Event, HassJob, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, device_registry as dr
@@ -150,10 +150,20 @@ async def async_remove_config_entry_device(
     hass: HomeAssistant, config_entry: ConfigEntry, device_entry: dr.AnyDeviceEntry
 ) -> bool:
     """Allow removing a device that no discovered WeMo device uses."""
-    coordinators = hass.data[DATA_WEMO].config_entry_data.device_coordinators
-    return device_entry.id not in coordinators and not any(
+    if config_entry.state is not ConfigEntryState.LOADED:
+        return True
+    coordinators = hass.data[DATA_WEMO].config_entry_data.device_coordinators.values()
+    used_identifiers = {
+        (DOMAIN, coordinator.wemo.serial_number) for coordinator in coordinators
+    }
+    for coordinator in coordinators:
+        if isinstance(coordinator.wemo, pywemo.Bridge):
+            used_identifiers.update(
+                (DOMAIN, light.uniqueID) for light in coordinator.wemo.Lights.values()
+            )
+    return not device_entry.identifiers & used_identifiers and not any(
         coordinator.device_info.via_device_id == device_entry.id
-        for coordinator in coordinators.values()
+        for coordinator in coordinators
     )
 
 

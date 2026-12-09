@@ -361,6 +361,25 @@ async def test_remove_stale_device(
     assert device_registry.async_get(stale_device.id) is None
 
 
+async def test_remove_device_unloaded_entry(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    pywemo_dli_sockets: list[pywemo.WeMoDevice],
+) -> None:
+    """Devices can be removed while the config entry is unloaded."""
+    assert await async_setup_component(hass, "config", {})
+    await _async_setup_dli_sockets(hass, pywemo_dli_sockets)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    socket_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, pywemo_dli_sockets[0].serial_number), entry.entry_id
+    )
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    client = await hass_ws_client(hass)
+
+    assert (await client.remove_device(socket_device.id))["success"]
+
+
 async def test_options_enable_subscription_false(
     hass: HomeAssistant, pywemo_registry, pywemo_device, wemo_entity
 ) -> None:
