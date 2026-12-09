@@ -20,10 +20,7 @@ from zwave_js_server.const.command_class.meter import (
     RESET_PROPERTY as RESET_METER_PROPERTY,
 )
 from zwave_js_server.const.command_class.sound_switch import DEFAULT_VOLUME_PROPERTY
-from zwave_js_server.const.command_class.thermostat import (
-    THERMOSTAT_FAN_MODE_PROPERTY,
-    THERMOSTAT_SETPOINT_PROPERTY,
-)
+from zwave_js_server.const.command_class.thermostat import THERMOSTAT_FAN_MODE_PROPERTY
 from zwave_js_server.exceptions import UnknownValueData
 from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.value import (
@@ -44,7 +41,6 @@ from .const import (
     LOGGER,
     SIREN_TONE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    THERMOSTAT_MODE_SCHEMA,
 )
 from .discovery_data_template import (
     ConfigurableFanValueMappingDataTemplate,
@@ -682,23 +678,6 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_registry_enabled_default=False,
     ),
-    # climate
-    # thermostats supporting mode (and optional setpoint)
-    ZWaveDiscoverySchema(
-        platform=Platform.CLIMATE,
-        primary_value=THERMOSTAT_MODE_SCHEMA,
-    ),
-    # thermostats supporting setpoint only (and thus not mode)
-    ZWaveDiscoverySchema(
-        platform=Platform.CLIMATE,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.THERMOSTAT_SETPOINT},
-            property={THERMOSTAT_SETPOINT_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        # mode must not be present to prevent dupes
-        absent_values=[THERMOSTAT_MODE_SCHEMA],
-    ),
     # generic text sensors
     ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
@@ -718,36 +697,6 @@ DISCOVERY_SCHEMAS = [
                 CommandClass.SENSOR_MULTILEVEL,
             },
             type={ValueType.NUMBER},
-        ),
-        data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BATTERY},
-            type={ValueType.NUMBER},
-            property={"maximumCapacity"},
-        ),
-        data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BATTERY},
-            type={ValueType.NUMBER},
-            property={"temperature"},
-        ),
-        data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="list",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BATTERY},
-            type={ValueType.NUMBER},
-            property={"chargingStatus", "rechargeOrReplace"},
         ),
         data_template=NumericSensorDataTemplate(),
     ),
