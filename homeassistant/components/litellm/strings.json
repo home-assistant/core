@@ -6,6 +6,7 @@
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "invalid_headers": "One or more custom HTTP headers are invalid. Header names may not contain spaces or control characters, and values may only contain printable ASCII characters and tabs.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
@@ -19,13 +20,28 @@
         "description": "The API key for the LiteLLM proxy at {url} is no longer valid. Enter a new API key.",
         "title": "[%key:common::config_flow::title::reauth%]"
       },
+      "reconfigure": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]",
+          "headers": "Custom HTTP headers",
+          "url": "[%key:common::config_flow::data::url%]"
+        },
+        "data_description": {
+          "api_key": "The LiteLLM API key or virtual key to use for the proxy.",
+          "headers": "Optional HTTP headers sent with every request to the proxy. Use them to identify Home Assistant or the user to the proxy or to a usage tracking service.",
+          "url": "The base URL of your LiteLLM proxy, including the host and port"
+        },
+        "description": "Update the connection to your LiteLLM proxy."
+      },
       "user": {
         "data": {
           "api_key": "[%key:common::config_flow::data::api_key%]",
+          "headers": "Custom HTTP headers",
           "url": "[%key:common::config_flow::data::url%]"
         },
         "data_description": {
           "api_key": "An optional LiteLLM API key or virtual key. Leave empty if your proxy does not require authentication.",
+          "headers": "Optional HTTP headers sent with every request to the proxy. Use them to identify Home Assistant or the user to the proxy or to a usage tracking service.",
           "url": "The base URL of your LiteLLM proxy, including the host and port"
         }
       }

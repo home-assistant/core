@@ -38,9 +38,7 @@ rules:
   # Silver
   action-exceptions: done
   config-entry-unloading: done
-  docs-configuration-parameters:
-    status: exempt
-    comment: the integration has no options
+  docs-configuration-parameters: done
   docs-installation-parameters: done
   entity-unavailable:
     status: done
@@ -84,11 +82,7 @@ rules:
   entity-translations: done
   exception-translations: todo
   icon-translations: todo
-  reconfiguration-flow:
-    status: todo
-    comment: |
-      Only the subentries support reconfiguration. The config entry itself
-      cannot be reconfigured yet.
+  reconfiguration-flow: done
   repair-issues:
     status: exempt
     comment: the integration has no repairs
