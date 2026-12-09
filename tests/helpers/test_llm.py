@@ -1,6 +1,7 @@
 """Tests for the llm helpers."""
 
 from decimal import Decimal
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import probatio
@@ -204,20 +205,83 @@ async def test_get_api_requires_admin(
     with pytest.raises(Unauthorized):
         await llm.async_get_api(hass, "admin-api", no_user_context)
 
-    # Merged API requiring admin also enforces check
-    assert await llm.async_get_api(hass, ["user-api", "admin-api"], admin_context)
-
-    with pytest.raises(Unauthorized):
-        await llm.async_get_api(hass, ["user-api", "admin-api"], read_only_context)
-
     # An API object that is not registered also enforces the check
     admin_api = MyAPI(
         hass=hass, id="unregistered-admin-api", name="Admin", requires_admin=True
     )
     assert await llm.async_get_api(hass, ["user-api", admin_api], admin_context)
 
+    instance = await llm.async_get_api(hass, ["user-api", admin_api], read_only_context)
+    assert instance.api.id == "user-api"
+
+
+@pytest.mark.parametrize(
+    ("caller", "expected_api_id", "skipped"),
+    [
+        pytest.param("admin", "user-api|admin-api", False, id="admin"),
+        pytest.param("read_only", "user-api", True, id="non_admin"),
+        pytest.param("empty_context", "user-api", True, id="empty_context"),
+        pytest.param("no_context", "user-api", True, id="no_context"),
+    ],
+)
+async def test_get_merged_api_skips_unauthorized(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    hass_read_only_user: MockUser,
+    caplog: pytest.LogCaptureFixture,
+    caller: str,
+    expected_api_id: str,
+    skipped: bool,
+) -> None:
+    """Test a merged API leaves out the APIs the caller may not use."""
+    llm.async_register_api(hass, MyAPI(hass=hass, id="user-api", name="User API"))
+    llm.async_register_api(
+        hass,
+        MyAPI(hass=hass, id="admin-api", name="Admin API", requires_admin=True),
+    )
+    contexts = {
+        "admin": Context(user_id=hass_admin_user.id),
+        "read_only": Context(user_id=hass_read_only_user.id),
+        "empty_context": Context(),
+        "no_context": None,
+    }
+    llm_context = llm.LLMContext(
+        platform="test",
+        context=contexts[caller],
+        language="*",
+        assistant="conversation",
+        device_id=None,
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="homeassistant.helpers.llm"):
+        instance = await llm.async_get_api(hass, ["user-api", "admin-api"], llm_context)
+
+    assert instance.api.id == expected_api_id
+    assert (
+        "Skipping LLM API admin-api, it requires an admin user" in caplog.text
+    ) is skipped
+
+
+async def test_get_merged_api_all_admin_unauthorized(
+    hass: HomeAssistant, hass_read_only_user: MockUser
+) -> None:
+    """Test a merged API of only admin APIs is denied to a non-admin user."""
+    llm.async_register_api(
+        hass, MyAPI(hass=hass, id="admin-1", name="Admin 1", requires_admin=True)
+    )
+    llm.async_register_api(
+        hass, MyAPI(hass=hass, id="admin-2", name="Admin 2", requires_admin=True)
+    )
+    llm_context = llm.LLMContext(
+        platform="test",
+        context=Context(user_id=hass_read_only_user.id),
+        language="*",
+        assistant="conversation",
+        device_id=None,
+    )
+
     with pytest.raises(Unauthorized):
-        await llm.async_get_api(hass, ["user-api", admin_api], read_only_context)
+        await llm.async_get_api(hass, ["admin-1", "admin-2"], llm_context)
 
 
 async def test_call_tool_no_existing(

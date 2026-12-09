@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field as dc_field
+import logging
 import re
 from typing import Any, override
 
@@ -34,6 +35,8 @@ from . import (
 )
 from .deprecation import deprecated_function
 from .singleton import singleton
+
+_LOGGER = logging.getLogger(__name__)
 
 ACTION_PARAMETERS_CACHE: HassKey[
     dict[str, dict[str, tuple[str | None, probatio.Schema]]]
@@ -120,25 +123,39 @@ async def async_get_api(
         else:
             raise HomeAssistantError(f"API {key} not found")
 
-    api: API
     if len(llm_apis) == 1:
-        api = llm_apis[0]
-    else:
-        api = MergedAPI(llm_apis)
+        return await async_get_authorized_api_instance(llm_apis[0], llm_context)
 
-    return await async_get_authorized_api_instance(api, llm_context)
+    # Leave out the APIs the caller may not use, so the others keep working.
+    authorized_apis: list[API] = []
+    for api in llm_apis:
+        if await _async_is_authorized(api, llm_context):
+            authorized_apis.append(api)
+        else:
+            _LOGGER.debug("Skipping LLM API %s, it requires an admin user", api.id)
+
+    if not authorized_apis:
+        raise Unauthorized(context=llm_context.context)
+    if len(authorized_apis) == 1:
+        return await authorized_apis[0].async_get_api_instance(llm_context)
+    return await MergedAPI(authorized_apis).async_get_api_instance(llm_context)
+
+
+async def _async_is_authorized(api: API, llm_context: LLMContext) -> bool:
+    """Return if the caller may use the API."""
+    return not api.requires_admin or bool(
+        llm_context.context
+        and llm_context.context.user_id
+        and (user := await api.hass.auth.async_get_user(llm_context.context.user_id))
+        and user.is_admin
+    )
 
 
 async def async_get_authorized_api_instance(
     api: API, llm_context: LLMContext
 ) -> APIInstance:
     """Get an API instance, requiring an admin user if the API requires it."""
-    if api.requires_admin and (
-        not llm_context.context
-        or not llm_context.context.user_id
-        or not (user := await api.hass.auth.async_get_user(llm_context.context.user_id))
-        or not user.is_admin
-    ):
+    if not await _async_is_authorized(api, llm_context):
         raise Unauthorized(context=llm_context.context)
 
     return await api.async_get_api_instance(llm_context)
