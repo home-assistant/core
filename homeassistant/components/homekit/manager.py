@@ -799,6 +799,13 @@ class AppleHomeManager:
         # An accessory removed on the integrations page frees its entity
         if change in (ConfigEntryChange.ADDED, ConfigEntryChange.REMOVED):
             self.async_schedule_reconcile()
+        # One removed before it ran has no move left to finish
+        if (
+            change is ConfigEntryChange.REMOVED
+            and entry.entry_id in self.data.pending_moves
+        ):
+            self.data.pending_moves.discard(entry.entry_id)
+            self._store.async_schedule_save()
         # One that ran before its entry counted as loaded missed its start
         if (
             entry.entry_id in self.data.pending_moves
