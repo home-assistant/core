@@ -1845,3 +1845,5 @@ class AppleHomeManager:
         if enabled:
             # Add the bridge that was held back while switched off
             self.async_schedule_reconcile()
+        # Also when no bridge reloaded, which would have told the page
+        self.async_notify()
