@@ -10,7 +10,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import ClientSessionGenerator
-from roborock import MultiMapsList, RoborockException
+from roborock import MultiMapsList, MultiMapsListMapInfo, RoborockException
 from roborock.data import CombinedMapInfo, RoborockStateCode
 from roborock.devices.traits.v1.map_content import MapContent
 
@@ -609,3 +609,151 @@ async def test_recover_missing_map_skipped_while_cleaning(
         await hass.async_block_till_done()
 
     maps_trait.set_current_map.assert_awaited_once_with(0)
+
+
+@patch("homeassistant.components.roborock.coordinator.MAP_SLEEP", 0)
+async def test_recover_missing_map_skipped_while_returning_and_retries_when_docked(
+    hass: HomeAssistant,
+    mock_roborock_entry: MockConfigEntry,
+    fake_vacuum: FakeDevice,
+) -> None:
+    """Test recovery waits until idle/charging even if in_cleaning is 0."""
+    assert fake_vacuum.v1_properties
+    status_trait = fake_vacuum.v1_properties.status
+    maps_trait = fake_vacuum.v1_properties.maps
+
+    state_value = RoborockStateCode.returning_home
+    map_present_value = 0
+
+    async def refresh_status() -> None:
+        set_trait_attributes(status_trait, STATUS)
+        status_trait.in_cleaning = 0
+        status_trait.state = state_value
+        status_trait.map_present = map_present_value
+
+    async def set_current_map(map_flag: int) -> None:
+        nonlocal map_present_value
+        map_present_value = 1
+        status_trait.map_present = 1
+
+    status_trait.refresh.side_effect = refresh_status
+    maps_trait.current_map = 0
+    maps_trait.set_current_map.side_effect = set_current_map
+
+    await hass.config_entries.async_setup(mock_roborock_entry.entry_id)
+    await hass.async_block_till_done()
+
+    maps_trait.set_current_map.assert_not_awaited()
+
+    state_value = RoborockStateCode.charging
+    now = dt_util.utcnow() + V1_LOCAL_NOT_CLEANING_INTERVAL
+    with patch(
+        "homeassistant.components.roborock.coordinator.dt_util.utcnow",
+        return_value=now,
+    ):
+        async_fire_time_changed(hass, now)
+        await hass.async_block_till_done()
+
+    maps_trait.set_current_map.assert_awaited_once_with(0)
+
+
+@patch("homeassistant.components.roborock.coordinator.MAP_SLEEP", 0)
+async def test_recover_missing_map_single_map_fallbacks_and_no_selection(
+    hass: HomeAssistant,
+    mock_roborock_entry: MockConfigEntry,
+    fake_vacuum: FakeDevice,
+) -> None:
+    """Test fallback map flag resolution when current_map is None."""
+    assert fake_vacuum.v1_properties
+    status_trait = fake_vacuum.v1_properties.status
+    maps_trait = fake_vacuum.v1_properties.maps
+    home_trait = fake_vacuum.v1_properties.home
+
+    state_value = RoborockStateCode.charging
+
+    async def refresh_status() -> None:
+        set_trait_attributes(status_trait, STATUS)
+        status_trait.state = state_value
+        status_trait.map_present = 0
+
+    status_trait.refresh.side_effect = refresh_status
+    maps_trait.current_map = None
+
+    # Fallback 1: single entry in maps.map_info
+    maps_trait.map_info = [MultiMapsListMapInfo(map_flag=2, name="OnlyMap")]
+    await hass.config_entries.async_setup(mock_roborock_entry.entry_id)
+    await hass.async_block_till_done()
+    maps_trait.set_current_map.assert_awaited_once_with(2)
+
+    # Fallback 2: single entry in home.home_map_info when maps.map_info is None
+    maps_trait.set_current_map.reset_mock()
+    maps_trait.map_info = None
+    home_trait.home_map_info = {
+        3: CombinedMapInfo(name="CachedOnly", map_flag=3, rooms=[])
+    }
+    state_value = RoborockStateCode.idle
+    now = dt_util.utcnow() + V1_LOCAL_NOT_CLEANING_INTERVAL
+    with patch(
+        "homeassistant.components.roborock.coordinator.dt_util.utcnow",
+        return_value=now,
+    ):
+        async_fire_time_changed(hass, now)
+        await hass.async_block_till_done()
+    maps_trait.set_current_map.assert_awaited_once_with(3)
+
+    # Multiple maps with current_map=None -> ambiguous, does not reload
+    maps_trait.set_current_map.reset_mock()
+    home_trait.home_map_info = {
+        0: CombinedMapInfo(name="Upstairs", map_flag=0, rooms=[]),
+        1: CombinedMapInfo(name="Downstairs", map_flag=1, rooms=[]),
+    }
+    state_value = RoborockStateCode.charging
+    now = now + V1_LOCAL_NOT_CLEANING_INTERVAL
+    with patch(
+        "homeassistant.components.roborock.coordinator.dt_util.utcnow",
+        return_value=now,
+    ):
+        async_fire_time_changed(hass, now)
+        await hass.async_block_till_done()
+    maps_trait.set_current_map.assert_not_awaited()
+
+
+@patch("homeassistant.components.roborock.coordinator.MAP_SLEEP", 0)
+async def test_recover_missing_map_handles_command_and_refresh_errors(
+    hass: HomeAssistant,
+    mock_roborock_entry: MockConfigEntry,
+    fake_vacuum: FakeDevice,
+) -> None:
+    """Test error handling when set_current_map or update_map fails during recovery."""
+    assert fake_vacuum.v1_properties
+    status_trait = fake_vacuum.v1_properties.status
+    maps_trait = fake_vacuum.v1_properties.maps
+    home_trait = fake_vacuum.v1_properties.home
+
+    state_value = RoborockStateCode.charging
+
+    async def refresh_status() -> None:
+        set_trait_attributes(status_trait, STATUS)
+        status_trait.state = state_value
+        status_trait.map_present = 0
+
+    status_trait.refresh.side_effect = refresh_status
+    maps_trait.current_map = 0
+    maps_trait.set_current_map.side_effect = RoborockException("load failed")
+
+    await hass.config_entries.async_setup(mock_roborock_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_roborock_entry.state is ConfigEntryState.LOADED
+
+    # Next state transition retries and covers update_map raising HomeAssistantError
+    maps_trait.set_current_map.side_effect = None
+    home_trait.refresh.side_effect = RoborockException("refresh failed")
+    state_value = RoborockStateCode.idle
+    now = dt_util.utcnow() + V1_LOCAL_NOT_CLEANING_INTERVAL
+    with patch(
+        "homeassistant.components.roborock.coordinator.dt_util.utcnow",
+        return_value=now,
+    ):
+        async_fire_time_changed(hass, now)
+        await hass.async_block_till_done()
+    assert maps_trait.set_current_map.await_count == 2

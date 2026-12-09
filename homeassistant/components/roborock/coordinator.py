@@ -356,15 +356,22 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         # If the vacuum is currently cleaning and it has been IMAGE_CACHE_INTERVAL
         # since the last map update, you can update the map.
         new_status = self.properties_api.status
-        if new_status.map_present != 0:
+        if (
+            new_status.map_present != 0
+            or self.last_update_state != new_status.state_name
+        ):
             self._map_recovery_attempted = False
 
         recovered_map = False
         if (
             new_status.map_present == 0
             and not self._map_recovery_attempted
-            and not new_status.in_cleaning
-            and new_status.state != RoborockStateCode.cleaning
+            and new_status.state
+            in (
+                RoborockStateCode.idle,
+                RoborockStateCode.charging,
+                RoborockStateCode.charging_complete,
+            )
         ):
             self._last_home_update_attempt = dt_util.utcnow()
             recovered_map = await self._async_recover_missing_map()
