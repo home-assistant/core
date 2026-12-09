@@ -490,14 +490,23 @@ async def test_changes_keep_other_changes(
 
 
 async def test_yaml_media_player_without_controls_can_be_edited(
-    hass: HomeAssistant, hass_storage: dict[str, Any], ws_client: AppleHomeClient
+    hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:
     """Test the empty control list YAML stores is unset, and does not block a change."""
     hass.states.async_set("media_player.tv", "on", {ATTR_DEVICE_CLASS: "tv"})
-    await async_set_up_apple_home(hass, "empty")
-    await hass.data[DATA_MANAGER].async_set_entity_config(
-        "media_player.tv", {CONF_NAME: "TV", "feature_list": {}}
-    )
+    # YAML stored its options with an empty control list
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_NAME: "Main",
+            CONF_PORT: 21063,
+            CONF_ENTITY_CONFIG: {
+                "media_player.tv": {CONF_NAME: "TV", "feature_list": {}}
+            },
+        },
+        options={CONF_FILTER: {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}},
+    ).add_to_hass(hass)
+    await async_setup_homekit(hass)
 
     result = await ws_client.command(
         type="homekit/entity_config/get", entity_id="media_player.tv"
@@ -596,3 +605,36 @@ async def test_options_bridges_disagree_on_are_chosen_in_repairs(
     )
     assert result["conflict"] is False
     assert result["values"] == {}
+
+
+async def test_controls_the_player_lacks_are_refused(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test controls a media player does not support are refused, keeping the saved ones."""
+    hass.states.async_set(
+        SPEAKER,
+        "on",
+        {
+            ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.TURN_ON
+            | MediaPlayerEntityFeature.TURN_OFF
+        },
+    )
+    await async_set_up_apple_home(hass, "empty")
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id=SPEAKER,
+        changes={"feature_list": ["on_off"]},
+    )
+
+    assert (
+        await ws_client.error(
+            type="homekit/entity_config/update",
+            entity_id=SPEAKER,
+            changes={"feature_list": ["on_off", "play_pause"]},
+        )
+        == "invalid_format"
+    )
+    result = await ws_client.command(
+        type="homekit/entity_config/get", entity_id=SPEAKER
+    )
+    assert result["values"] == {"feature_list": ["on_off"]}

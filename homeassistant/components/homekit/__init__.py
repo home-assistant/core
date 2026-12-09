@@ -916,6 +916,15 @@ class HomeKit:
         elif self.status == STATUS_WAIT:
             self._changed_while_starting |= changed
 
+    @property
+    def start_stalled(self) -> bool:
+        """Return if it stopped starting, as an entity it needs has no state."""
+        return (
+            self.status == STATUS_WAIT
+            and self._starting is not None
+            and self._starting.is_set()
+        )
+
     async def async_start(self, *args: Any) -> None:
         """Load storage and start."""
         if self.status != STATUS_READY:
@@ -937,12 +946,17 @@ class HomeKit:
         uuid = await instance_id.async_get(self.hass)
         aid_storage = AccessoryAidStorage(self.hass, self._entry_id)
         iid_storage = AccessoryIIDStorage(self.hass, self._entry_id)
-        # Avoid gather here since it will be I/O bound anyways
-        await aid_storage.async_initialize()
-        await iid_storage.async_initialize()
-        # Only loaded ones, which Apple Home reads and changes
-        self.aid_storage = aid_storage
-        self.iid_storage = iid_storage
+        # Apple Home changes the stored types and IDs of a bridge that does
+        # not run yet through its own copy, so it loads them either before or
+        # after that
+        manager = self.hass.data.get(DATA_MANAGER)
+        async with manager.aid_lock(self._entry_id) if manager else asyncio.Lock():
+            # Avoid gather here since it will be I/O bound anyways
+            await aid_storage.async_initialize()
+            await iid_storage.async_initialize()
+            # Only loaded ones, which Apple Home reads and changes
+            self.aid_storage = aid_storage
+            self.iid_storage = iid_storage
         loaded_from_disk = await self.hass.async_add_executor_job(
             self.setup, async_zc_instance, uuid
         )
@@ -951,7 +965,7 @@ class HomeKit:
 
         if not await self._async_create_accessories():
             return
-        # Stopped while starting, like when its entry is removed
+        # Stopped while starting, like when its entry is removed or reloaded
         if self.status != STATUS_WAIT:
             self._async_stop_accessories()
             return
