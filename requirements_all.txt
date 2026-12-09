@@ -2901,7 +2901,7 @@ python-ripple-api==0.0.3
 python-roborock==7.26.1
 
 # homeassistant.components.smarttub
-python-smarttub==0.0.47
+python-smarttub==0.0.50
 
 # homeassistant.components.systemnexa2
 python-sn2==0.4.0
