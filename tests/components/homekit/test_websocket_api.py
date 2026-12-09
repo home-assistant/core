@@ -4429,7 +4429,7 @@ async def test_camera_not_added_keeps_no_defaults(
 
 
 @pytest.mark.parametrize(
-    ("minor_version", "unique_only"),
+    ("version", "unique_only"),
     [
         pytest.param(1, False, id="older_bridge"),
         pytest.param(2, True, id="newer_bridge"),
@@ -4438,7 +4438,7 @@ async def test_camera_not_added_keeps_no_defaults(
 async def test_accessory_from_a_bridge_links_sensors_as_it_did(
     hass: HomeAssistant,
     ws_client: AppleHomeClient,
-    minor_version: int,
+    version: int,
     unique_only: bool,
 ) -> None:
     """Test a TV paired on its own links the sensors its bridge linked."""
@@ -4450,7 +4450,7 @@ async def test_accessory_from_a_bridge_links_sensors_as_it_did(
     hass.config_entries.async_update_entry(
         bridge,
         data={**bridge.data, CONF_UNIQUE_LINKED_SENSORS: unique_only},
-        minor_version=minor_version,
+        version=version,
     )
     await async_setup_homekit(hass)
 
