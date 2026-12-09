@@ -218,6 +218,145 @@ async def test_list_entities(
     ]
 
 
+@pytest.mark.parametrize(
+    ("filter_data", "expected_entity_ids"),
+    [
+        pytest.param(
+            {},
+            [
+                "light.kitchen",
+                "light.bedroom",
+                "light.disabled",
+                "switch.fan",
+                "sensor.power",
+            ],
+            id="no_filter",
+        ),
+        pytest.param(
+            {
+                "entity_ids": [],
+                "device_ids": [],
+                "config_entry_ids": [],
+                "include": {},
+                "exclude": {},
+            },
+            [
+                "light.kitchen",
+                "light.bedroom",
+                "light.disabled",
+                "switch.fan",
+                "sensor.power",
+            ],
+            id="empty_filters",
+        ),
+        pytest.param(
+            {"entity_ids": ["light.kitchen", "sensor.power", "light.unknown"]},
+            ["light.kitchen", "sensor.power"],
+            id="entity_ids",
+        ),
+        pytest.param(
+            {"include": {"domains": ["light"]}},
+            ["light.kitchen", "light.bedroom", "light.disabled"],
+            id="include",
+        ),
+        pytest.param(
+            {"exclude": {"domains": ["light"]}},
+            ["switch.fan", "sensor.power"],
+            id="exclude",
+        ),
+        pytest.param(
+            {"device_ids": ["kitchen_device", "unknown_device"]},
+            ["light.kitchen", "light.disabled"],
+            id="device_ids",
+        ),
+        pytest.param(
+            {"config_entry_ids": ["fan_entry"]},
+            ["switch.fan"],
+            id="config_entry_ids_entity_without_device",
+        ),
+        pytest.param(
+            {"config_entry_ids": ["light_entry", "unknown_entry"]},
+            ["light.kitchen", "light.bedroom", "light.disabled"],
+            id="config_entry_ids",
+        ),
+        pytest.param(
+            {
+                "device_ids": ["kitchen_device", "bedroom_device"],
+                "entity_ids": ["light.bedroom", "switch.fan"],
+            },
+            ["light.bedroom"],
+            id="device_ids_and_entity_ids",
+        ),
+        pytest.param(
+            {
+                "config_entry_ids": ["light_entry"],
+                "exclude": {"entities": ["light.disabled"]},
+            },
+            ["light.kitchen", "light.bedroom"],
+            id="config_entry_ids_and_exclude",
+        ),
+        pytest.param(
+            {"device_ids": ["kitchen_device"], "config_entry_ids": ["fan_entry"]},
+            [],
+            id="device_ids_and_config_entry_ids_no_match",
+        ),
+    ],
+)
+async def test_list_entities_with_filter(
+    hass: HomeAssistant,
+    client: MockHAClientWebSocket,
+    filter_data: dict[str, Any],
+    expected_entity_ids: list[str],
+) -> None:
+    """Test list entries limited by entity, device, config entry or entity filter."""
+    mock_registry(
+        hass,
+        {
+            "light.kitchen": RegistryEntryWithDefaults(
+                config_entry_id="light_entry",
+                device_id="kitchen_device",
+                entity_id="light.kitchen",
+                platform="test_platform",
+                unique_id="1234",
+            ),
+            "light.bedroom": RegistryEntryWithDefaults(
+                config_entry_id="light_entry",
+                device_id="bedroom_device",
+                entity_id="light.bedroom",
+                platform="test_platform",
+                unique_id="2345",
+            ),
+            "light.disabled": RegistryEntryWithDefaults(
+                config_entry_id="light_entry",
+                device_id="kitchen_device",
+                disabled_by=RegistryEntryDisabler.USER,
+                entity_id="light.disabled",
+                platform="test_platform",
+                unique_id="3456",
+            ),
+            "switch.fan": RegistryEntryWithDefaults(
+                config_entry_id="fan_entry",
+                entity_id="switch.fan",
+                platform="test_platform",
+                unique_id="4567",
+            ),
+            "sensor.power": RegistryEntryWithDefaults(
+                entity_id="sensor.power",
+                platform="test_platform",
+                unique_id="5678",
+            ),
+        },
+    )
+
+    await client.send_json_auto_id(
+        {"type": "config/entity_registry/list", **filter_data}
+    )
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert [entry["entity_id"] for entry in msg["result"]] == expected_entity_ids
+
+
 async def test_list_entities_for_display(
     hass: HomeAssistant, client: MockHAClientWebSocket
 ) -> None:

@@ -41,7 +41,13 @@ def async_setup(hass: HomeAssistant) -> bool:
 
 
 @websocket_api.websocket_command(
-    {probatio.Required("type"): "config/entity_registry/list"}
+    {
+        probatio.Required("type"): "config/entity_registry/list",
+        probatio.Optional("entity_ids"): cv.entity_ids,
+        probatio.Optional("device_ids"): [str],
+        probatio.Optional("config_entry_ids"): [str],
+        **INCLUDE_EXCLUDE_BASE_FILTER_SCHEMA.schema,
+    }
 )
 @callback
 def websocket_list_entities(
@@ -51,19 +57,39 @@ def websocket_list_entities(
 ) -> None:
     """Handle list registry entries command."""
     registry = er.async_get(hass)
+    entity_ids = set(msg.get("entity_ids", [])) or None
+    device_ids = set(msg.get("device_ids", [])) or None
+    config_entry_ids = set(msg.get("config_entry_ids", [])) or None
+    _filter = convert_include_exclude_filter(msg)
+    entity_filter = None if _filter.empty_filter else _filter.get_filter()
     # Build start of response message
     msg_json_prefix = (
         f'{{"id":{msg["id"]},"type": "{websocket_api.TYPE_RESULT}",'
         '"success":true,"result": ['
     ).encode()
     # Concatenate cached entity registry item JSON serializations
-    inner = b",".join(
-        [
-            entry.partial_json_repr
-            for entry in registry.entities.values()
-            if entry.partial_json_repr is not None
-        ]
-    )
+    if entity_ids or device_ids or config_entry_ids or entity_filter:
+        # Filter first, so entries that are left out are not serialized
+        inner = b",".join(
+            [
+                entry.partial_json_repr
+                for entry in registry.entities.values()
+                if (not entity_ids or entry.entity_id in entity_ids)
+                and (not device_ids or entry.device_id in device_ids)
+                and (not config_entry_ids or entry.config_entry_id in config_entry_ids)
+                and (not entity_filter or entity_filter(entry.entity_id))
+                and entry.partial_json_repr is not None
+            ]
+        )
+    else:
+        # Fast path when not filtering
+        inner = b",".join(
+            [
+                entry.partial_json_repr
+                for entry in registry.entities.values()
+                if entry.partial_json_repr is not None
+            ]
+        )
     msg_json = b"".join((msg_json_prefix, inner, b"]}"))
     connection.send_message(msg_json)
 
