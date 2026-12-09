@@ -22,6 +22,9 @@ def indexed_select_key(key: str, index: int) -> str:
 @callback
 def _pipeline_id_by_name(hass: HomeAssistant, name: str) -> str | None:
     """Return the ID of the pipeline with this name."""
+    if name == OPTION_PREFERRED:
+        # The option wins over a pipeline with the same name
+        return None
     pipeline_store = hass.data[KEY_ASSIST_PIPELINE].pipeline_store
     return next(
         (item.id for item in pipeline_store.async_items() if item.name == name),

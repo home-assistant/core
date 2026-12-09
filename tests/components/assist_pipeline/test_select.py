@@ -12,6 +12,7 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.assist_pipeline import (
     DOMAIN,
+    OPTION_PREFERRED,
     Pipeline,
     async_update_pipeline,
 )
@@ -199,6 +200,37 @@ async def test_select_entity_changing_pipelines(
         "Home Assistant",
         pipeline_1.name,
     ]
+
+
+async def test_select_entity_preferred_option_with_same_name_pipeline(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    init_select: MockConfigEntry,
+    pipeline_2: Pipeline,
+) -> None:
+    """Test the preferred option does not follow a pipeline named like it."""
+    config_entry = init_select  # nicer naming
+    config_entry.mock_state(hass, ConfigEntryState.LOADED)
+
+    pipeline_entity_id = entity_registry.async_get_entity_id(
+        Platform.SELECT, DOMAIN, "test-prefix-pipeline"
+    )
+    assert pipeline_entity_id is not None
+
+    await async_update_pipeline(hass, pipeline_2, name=OPTION_PREFERRED)
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": pipeline_entity_id, "option": OPTION_PREFERRED},
+        blocking=True,
+    )
+    await async_update_pipeline(
+        hass, replace(pipeline_2, name=OPTION_PREFERRED), name="Renamed"
+    )
+
+    state = hass.states.get(pipeline_entity_id)
+    assert state is not None
+    assert state.state == OPTION_PREFERRED
 
 
 async def test_select_entity_follows_pipeline_rename(
